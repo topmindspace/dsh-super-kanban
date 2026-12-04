@@ -203,6 +203,22 @@ function readableTitle(raw, fallbackText) {
   return clip(title, 48);
 }
 
+/**
+ * Precedence of a `session/title` event source when folding the title.
+ *
+ * DSH's own `title` projection is last-wins, but it also promises that an
+ * explicit rename (`user`) pins the title and stops automatic generation. A
+ * later `fallback` placeholder must never overwrite a real title, and a
+ * `provider` title must never overwrite a rename. Ranking the sources keeps
+ * both promises, and equal ranks accept the later event (last-wins).
+ */
+function titleSourceRank(kind) {
+  if (kind === "user") return 3;
+  if (kind === "provider") return 2;
+  if (kind === "fallback") return 1;
+  return 0;
+}
+
 /** Last path segment, used for unregistered workspaces (directory deleted). */
 function basenameOf(p) {
   const normalized = String(p || "").replace(/[\\/]+$/, "");
@@ -626,7 +642,7 @@ export function createSessionSource({ dshHome } = {}) {
   function readWorkspaceRegistry() {
     const file = path.join(home, "storages", "workspace.json");
     const diagnostics = [];
-    let registry = { workspaces: [], sessionWorkspace: new Map() };
+    let registry = { workspaces: [], sessionWorkspace: new Map(), archivedSessionIds: new Set() };
     try {
       const stat = fs.statSync(file);
       const signature = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
@@ -634,12 +650,20 @@ export function createSessionSource({ dshHome } = {}) {
       const raw = JSON.parse(fs.readFileSync(file, "utf8"));
       if (!raw || typeof raw !== "object" || Array.isArray(raw) || !raw.tables || typeof raw.tables !== "object") {
         diagnostics.push({ kind: "workspace-registry", message: "workspace.json has an unexpected shape" });
-        return { workspaces: [], sessionWorkspace: new Map(), diagnostics };
+        return { workspaces: [], sessionWorkspace: new Map(), archivedSessionIds: new Set(), diagnostics };
       }
       const table = raw.tables.workspaces && typeof raw.tables.workspaces === "object" ? raw.tables.workspaces : {};
       const order = Array.isArray(raw.global?.workspaceIds) ? new Set(raw.global.workspaceIds) : Object.keys(table);
       const workspaces = [];
       const sessionWorkspace = new Map();
+      // Archiving is a registry-level marker: the session log stays on disk and
+      // keeps changing, so only this set can tell a finished conversation from
+      // one the owner still works in.
+      const archivedSessionIds = new Set(
+        Array.isArray(raw.global?.archivedSessionIds)
+          ? raw.global.archivedSessionIds.filter((id) => typeof id === "string" && id)
+          : [],
+      );
       for (const id of order) {
         if (typeof id !== "string" || !Object.hasOwn(table, id)) continue;
         const entry = table[id];
@@ -656,7 +680,7 @@ export function createSessionSource({ dshHome } = {}) {
         workspaces.push(workspace);
         for (const sessionId of workspace.sessionIds) sessionWorkspace.set(sessionId, workspace);
       }
-      registry = { workspaces, sessionWorkspace };
+      registry = { workspaces, sessionWorkspace, archivedSessionIds };
       workspaceRegistryCache = { signature, value: { ...registry, diagnostics } };
     } catch (error) {
       diagnostics.push({
@@ -855,6 +879,7 @@ export function createSessionSource({ dshHome } = {}) {
         parentSession,
         delegationDepth: depth,
         origin: depth > 0 ? "subagent" : "main",
+        archived: registry.archivedSessionIds.has(item.id),
         lastActivityAt: cache?.lastMessageTime || 0,
         lastPromptAt: cache?.lastPromptAt || 0,
         eventCount: 0,
@@ -1157,8 +1182,10 @@ export function createSessionSource({ dshHome } = {}) {
         case "session/title": {
           const candidate = typeof data.title === "string" ? data.title.trim() : "";
           const source = data.source?.kind;
-          // prefer provider/LLM titles, fall back to any title
-          if (candidate && (source === "provider" || !title || titleSource !== "provider")) {
+          // A user rename pins the title; a generated title may refresh itself
+          // but never overwrite a rename, and a placeholder never wins over
+          // either. Equal ranks keep the later event (DSH folds last-wins).
+          if (candidate && titleSourceRank(source) >= titleSourceRank(titleSource)) {
             title = candidate;
             titleSource = source || "event";
           }

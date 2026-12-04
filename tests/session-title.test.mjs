@@ -612,3 +612,38 @@ test("an unchanged file with a cached parseError is not retried on every increme
     `unchanged corrupt cache must not be retried, got: ${warns.join(" | ")}`,
   );
 });
+
+test("an explicit rename wins over the provider title that preceded it", async (t) => {
+  const renamed = "我改的名字";
+  const { service } = await setup(t, {
+    prepare: (home) => seedTitleHome(home, {
+      titleEvent: event("session/title", 7, T0 + 7000, { title: REAL_TITLE, source: { kind: "provider" } }),
+      extraEvents: [
+        event("session/title", 8, T0 + 8000, { title: renamed, source: { kind: "user" } }),
+      ],
+    }),
+  });
+  const state = await scanBoard(service);
+  const task = autoTask(state);
+  assert.ok(task, "scan should create an auto task");
+  assert.equal(task.title, renamed);
+  assert.equal(task.sessions[0].title, renamed);
+  assert.equal(task.sessionContext.title, renamed);
+});
+
+test("a late fallback placeholder never overwrites a rename", async (t) => {
+  const renamed = "手工命名";
+  const { service } = await setup(t, {
+    prepare: (home) => seedTitleHome(home, {
+      titleEvent: event("session/title", 7, T0 + 7000, { title: REAL_TITLE, source: { kind: "provider" } }),
+      extraEvents: [
+        event("session/title", 8, T0 + 8000, { title: renamed, source: { kind: "user" } }),
+        event("session/title", 9, T0 + 9000, { title: `会话 ${SESSION_ID.slice(-6)}`, source: { kind: "fallback" } }),
+      ],
+    }),
+  });
+  const state = await scanBoard(service);
+  const task = autoTask(state);
+  assert.ok(task, "scan should create an auto task");
+  assert.equal(task.sessions[0].title, renamed);
+});
