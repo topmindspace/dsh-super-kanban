@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 修复与改进
+
+- 归档会话现在是「这件事已经做完」的正式信号：扫描读取工作区注册表里的归档集合，不再把已归档会话解析成新的任务卡；取消归档后下一次扫描即重新纳入，无需重启。
+- 会话标题按来源排序折叠：手动重命名（`source.kind = user`，DSH 用它钉住标题）永远优先于自动生成标题，迟到的占位标题也不会覆盖二者，同级来源仍取更晚的一条。
+- Archiving a Session now keeps it out of the scan: the board reads `global.archivedSessionIds` from the DSH workspace registry, so a finished conversation no longer becomes a new card and comes back on the next scan after unarchiving.
+- Session titles are folded by source rank instead of preferring any generated title: an explicit rename always wins, a late placeholder never overwrites a real title, and equal ranks still take the later event.
+
 ## [0.11.1] - 2026-11-26
 
 ### 修复与改进
