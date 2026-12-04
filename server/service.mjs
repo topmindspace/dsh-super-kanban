@@ -1744,6 +1744,9 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs } = {
 
   function isEligibleForAutoTask(meta, cutoff) {
     if (meta.origin !== "main") return false;
+    // Archiving a Session is the owner's signal that the conversation is done:
+    // it must not be scanned into a new card again, however recently it changed.
+    if (meta.archived) return false;
     // A plugin's own maintenance run is machine work, not an owner task.
     if (isMachineDelegatedSession(meta)) return false;
     if (!meta.hasUserMessages) return false;
@@ -1782,6 +1785,9 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs } = {
     meta.workspaceId = discovered?.workspaceId ?? previous?.workspaceId ?? null;
     meta.workspaceTitle = discovered?.workspaceTitle ?? previous?.workspaceTitle ?? null;
     meta.workspacePath = discovered?.workspacePath ?? previous?.workspacePath ?? null;
+    // Discovery is the only witness of the registry's archive set (the log never
+    // records it), so it must survive the re-parse that rebuilds this meta.
+    meta.archived = discovered?.archived === true;
     meta.goalText = discovered?.goalText ?? meta.goalText ?? previous?.goalText ?? null;
     meta.goalStatus = discovered?.goalStatus ?? meta.goalStatus ?? previous?.goalStatus ?? null;
     meta.turnOutline = parsed.turnOutline || previous?.turnOutline || [];
@@ -1838,6 +1844,7 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs } = {
     meta.workspaceId = discovered.workspaceId ?? meta.workspaceId ?? null;
     meta.workspaceTitle = discovered.workspaceTitle ?? meta.workspaceTitle ?? null;
     meta.workspacePath = discovered.workspacePath ?? meta.workspacePath ?? null;
+    meta.archived = discovered.archived === true;
     meta.goalText = discovered.goalText ?? meta.goalText ?? null;
     meta.goalStatus = discovered.goalStatus ?? meta.goalStatus ?? null;
     meta.file = discovered.file;

@@ -3171,3 +3171,30 @@ test("GET /session/:id/tool-call resolves live session/event calls and falls bac
   const degenerate = await request(service, { route: "/session/tool-call", search: "?callId=c1" });
   assert.equal(degenerate.status, 404);
 });
+
+test("an archived Session is skipped by the scan and returns after unarchiving", async (t) => {
+  const registryFile = (home) => path.join(home, "storages", "workspace.json");
+  const setArchived = (home, ids) => {
+    const registry = JSON.parse(fs.readFileSync(registryFile(home), "utf8"));
+    registry.global.archivedSessionIds = ids;
+    fs.writeFileSync(registryFile(home), JSON.stringify(registry));
+  };
+  const { home, service } = await setup(t, {
+    withSessions: true,
+    prepare: (home) => setArchived(home, ["sess-alpha"]),
+  });
+
+  await command(service, "scan.start");
+  assert.equal((await waitForScan(service)).state, "done");
+  const archived = (await request(service, {})).json;
+  assert.equal(archived.tasks.length, 0, "an archived conversation must not become a card");
+
+  // Archiving is not a tombstone for the whole scan: undoing it brings the
+  // conversation back on the next pass, without a Host restart.
+  setArchived(home, []);
+  await command(service, "scan.start");
+  assert.equal((await waitForScan(service)).state, "done");
+  const live = (await request(service, {})).json;
+  assert.equal(live.tasks.length, 1, "an unarchived conversation is scanned again");
+  assert.equal(live.tasks[0].sessions[0].id, "sess-alpha");
+});
