@@ -3627,7 +3627,7 @@ button.sk-task-row-main{cursor:pointer}
 .sk-host-header .sk-header-btn{color:var(--sk-ink-2)}
 .sk-host-header .sk-header-caret{width:16px;margin-inline-start:-3px;border-radius:5px}
 /* ---------- floating board ---------- */
-.sk-floating{position:fixed;inset:auto;right:16px;display:grid;justify-items:end;gap:8px;
+.sk-floating{position:fixed;inset:auto;right:16px;display:grid;justify-items:end;gap:8px;height:auto;
   bottom:min(calc(max(16px,env(safe-area-inset-bottom)) + var(--sk-float-offset,0px)),calc(100dvh - 64px));
   margin:0;padding:0;border:0;background:transparent;overflow:visible;
   max-width:calc(100vw - 32px);z-index:50;pointer-events:auto;color:var(--sk-ink);font:13px/1.45 var(--dsh-font-family-text-default,system-ui,sans-serif)}
