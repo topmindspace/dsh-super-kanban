@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 编辑灵感便签时，退出前可保留或放弃草稿。任务、设置、续做与 AI 润色的在途操作，以及跨窗口编辑、验收与删除，按用户实际核对的版本处理。
 - 列表、产出、待处理项和维护记录支持分页；在筛选视图创建任务后可定位新卡。已归档任务、项目目录选择、外部来源部分刷新和多任务关系恢复提供相应反馈。
 - 会话读取和扫描减少重复 I/O。网页备份按同一大小上限导入与导出；AI 调用在派发前记录额度，服务重启后可核对用量。
+- 在 Windows 恢复其他系统的备份后，可以按原路径断开本地工具连接，避免误操作当前盘符的同名目录。
 - 采纳 [PR #25](https://github.com/topmindspace/dsh-super-kanban/pull/25) 中的 Playwright 1.65.2 更新。浏览器测试宿主继续使用 React / React DOM 18 的 UMD 构建。
 
 **English.** The loading layout now follows the panel width. Failed or incomplete board reads can be retried, and a failed refresh keeps the last usable snapshot. Idea edits support explicit discard, timeline dates follow the interface language, and filtered views can locate newly created cards. This release also improves cross-window edits and approvals, paginated navigation, partial scans, backup recovery, and AI usage accounting.

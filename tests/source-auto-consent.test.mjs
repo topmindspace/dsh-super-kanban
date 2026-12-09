@@ -105,7 +105,7 @@ test("an interval board scan owns the read lane for its tick; standalone sync st
 function controllerFixture(connections, read) {
   const state = {
     projects: [{ id: project, workspaceId: "fixture" }],
-    localSources: connections.map((c) => ({ ...c, directory: "/synthetic", scope, ignored: [] })),
+    localSources: connections.map((c) => ({ ...c, directory: path.resolve("synthetic"), scope, ignored: [] })),
   };
   state.tasks = state.localSources.map((key) => ({ id: key.tool, projectId: project, externalRefs: [reference(key)] }));
   const c = createLocalSourceController({

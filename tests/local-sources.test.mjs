@@ -179,7 +179,7 @@ test("invalid sessions do not consume directory or session slots, and equivalent
   for (let i = 0; i < 60; i++) {
     insert.run("invalid id " + i, "Invalid", directory, cfg.now);
     insert.run("relative-" + i, "Invalid", "relative/" + i, cfg.now);
-    insert.run("bad/id", "Invalid", "/invalid-" + i, cfg.now);
+    insert.run("bad/id", "Invalid", path.join(cfg.home, "invalid-" + i), cfg.now);
   }
   insert.run("future", "Broken timestamp", directory, cfg.now + 86400000);
   insert.run("valid.1", "First", directory + "/", cfg.now - 10);
@@ -193,7 +193,7 @@ test("invalid sessions do not consume directory or session slots, and equivalent
     ["valid.1", "First", directory], ["valid.2", "valid.2", directory],
   ]);
   assert.deepEqual(await read({ directory: directory + "/", matchOnly: true }), { matched: true });
-  assert.deepEqual(await read({ directory: "/invalid-1", matchOnly: true }), { matched: false });
+  assert.deepEqual(await read({ directory: path.join(cfg.home, "invalid-1"), matchOnly: true }), { matched: false });
   assert.deepEqual((await read({ directory, ids:["valid.1","future"] })).rows, result.rows.slice(0, 1));
 });
 

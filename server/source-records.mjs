@@ -30,7 +30,10 @@ export function normalizeSourceScanIssues(value) {
 }
 export const REF_LIMIT = 32;
 export const validDirectory = (value) => typeof value === "string" && value.length <= 4096 &&
-  !value.includes("\0") && path.isAbsolute(value);
+  !value.includes("\0") && path.isAbsolute(value) &&
+  // On Windows "/work" depends on the current drive. Keep imported POSIX
+  // paths as historical identities without reading from an unrelated drive.
+  (process.platform !== "win32" || path.parse(value).root.length > 1);
 // Historical snapshots from a different desktop OS are still readable in backups.
 const storedDirectory = (v) => validDirectory(v) || (typeof v === "string" && v.length <= 4096 &&
   !v.includes("\0") && (path.win32.isAbsolute(v) || path.posix.isAbsolute(v)));

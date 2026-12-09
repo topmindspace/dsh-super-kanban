@@ -111,7 +111,7 @@ test("a concurrent local preview makes a zero-change board scan partial/deferred
 });
 
 test("scoped refresh excludes paused and other workspaces, checks invalidation after I/O and preserves prior successes", async () => {
-  const first = { tool: "claude", scope, directory: "/synthetic/scope" };
+  const first = { tool: "claude", scope, directory: path.resolve("synthetic", "scope") };
   const second = { ...first, tool: "opencode" };
   const third = { ...first, tool: "workbuddy" };
   const state = {
