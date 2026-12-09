@@ -5,6 +5,7 @@ import { boardLanguage } from "./i18n.mjs";
 const MAX_PATCH_BYTES = 512 * 1024;
 const PROFILE_NAME = /^[A-Za-z0-9._-]{1,64}$/u;
 const LOCALE_ID = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u;
+const isValidProfileName = (name) => typeof name === "string" && PROFILE_NAME.test(name) && name !== "." && name !== "..";
 
 /**
  * Read `preference` from a locale entry in a Cordis patch.
@@ -15,6 +16,7 @@ export function preferenceFromPatch(text) {
   const lines = String(text || "").split(/\r?\n/);
   let entryIndent = null;
   let configIndent = null;
+  let configChildIndent = null;
   let preference = null;
   for (const line of lines) {
     if (!line.trim() || /^\s*#/u.test(line)) continue;
@@ -23,18 +25,27 @@ export function preferenceFromPatch(text) {
     if (entryIndent !== null && indent <= entryIndent) {
       entryIndent = null;
       configIndent = null;
+      configChildIndent = null;
     }
-    if (/^(?:-\s+)?id:\s*locale\s*(?:#.*)?$/u.test(trimmed)) {
+    if (/^(?:-\s+)?id:\s*(?:["']locale["']|locale)\s*(?:#.*)?$/u.test(trimmed)) {
       entryIndent = indent;
       configIndent = null;
+      configChildIndent = null;
       continue;
     }
     if (entryIndent === null || indent <= entryIndent) continue;
+    if (configIndent !== null && indent <= configIndent) {
+      configIndent = null;
+      configChildIndent = null;
+    }
     if (/^config:\s*(?:#.*)?$/u.test(trimmed)) {
       configIndent = indent;
+      configChildIndent = null;
       continue;
     }
-    if (configIndent === null || indent <= configIndent) continue;
+    if (configIndent === null) continue;
+    if (configChildIndent === null) configChildIndent = indent;
+    if (indent !== configChildIndent) continue;
     const match = trimmed.match(/^preference:\s*(.*?)\s*(?:#.*)?$/u);
     if (!match) continue;
     preference = plainScalar(match[1].trim());
@@ -65,7 +76,7 @@ function readPreferenceFile(file) {
 export function profileNameFromContext(ctx) {
   try {
     const name = ctx?.get?.("profileContext")?.name;
-    return typeof name === "string" && PROFILE_NAME.test(name) ? name : "desktop";
+    return isValidProfileName(name) ? name : "desktop";
   } catch {
     return "desktop";
   }
@@ -76,7 +87,7 @@ export function profileNameFromContext(ctx) {
  * therefore wins when it has its own preference. Absence means "no stored choice".
  */
 export function readStoredLocale(dshHome, profileName = "desktop") {
-  const profile = PROFILE_NAME.test(profileName)
+  const profile = isValidProfileName(profileName)
     ? readPreferenceFile(path.join(dshHome, "profiles", profileName, "cordis.patch.yml"))
     : null;
   const home = readPreferenceFile(path.join(dshHome, "cordis.patch.yml"));
@@ -88,7 +99,7 @@ export function readStoredLocale(dshHome, profileName = "desktop") {
 export function localeFromSnapshot(ctx) {
   try {
     const active = ctx?.get?.("locale")?.getSnapshot?.()?.active;
-    return typeof active === "string" && active ? boardLanguage(active) : null;
+    return typeof active === "string" && LOCALE_ID.test(active.trim()) ? boardLanguage(active) : null;
   } catch {
     return null;
   }

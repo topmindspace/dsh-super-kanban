@@ -174,6 +174,8 @@ test("resolveAnalysisSeq accepts only real timeline seqs", () => {
   const parsed = timelineSession();
   assert.equal(resolveAnalysisSeq(12, "", parsed), 12);
   assert.equal(resolveAnalysisSeq("13", "", parsed), 13);
+  assert.equal(resolveAnalysisSeq(12.8, "", parsed), null);
+  assert.equal(resolveAnalysisSeq(true, "", { timeBySeq: new Map([[1, 1]]) }), null);
   assert.equal(resolveAnalysisSeq(0, "", parsed), null, "0 is never a valid citation");
   assert.equal(resolveAnalysisSeq(-3, "", parsed), null);
   assert.equal(resolveAnalysisSeq(Number.NaN, "", parsed), null);
@@ -335,4 +337,52 @@ test("stale historical sessions settle out of review/interrupted/waiting_user at
   })).tasks[0];
   assert.equal(staleTodo.status, "backlog");
   assert.equal(staleTodo.attention, null);
+});
+
+test("polite closing remarks do not falsely trigger waiting_user and done goals take priority", () => {
+  const recentAt = Date.now() - 60_000;
+  const base = (overrides = {}) => ({
+    id: "polite-fixture",
+    title: "常规完成任务",
+    users: [{ seq: 2, text: "请更新首页文案" }],
+    assistants: [{ seq: 3, text: "已更新完成，如有问题请随时告知。" }],
+    todoSnapshots: [],
+    turnStarts: [{ seq: 1 }],
+    lastTurnEnd: { seq: 4, kind: "completed" },
+    lastActivityAt: recentAt,
+    isLive: false,
+    errors: [],
+    toolCalls: [],
+    deliverables: [],
+    ...overrides,
+  });
+
+  const zhPolite = analyzeSessionRules(base()).tasks[0];
+  assert.equal(zhPolite.attention, "review");
+
+  const enPolite = analyzeSessionRules(base({
+    assistants: [{ seq: 3, text: "All changes are complete. If you need anything else, please let me know." }],
+  })).tasks[0];
+  assert.equal(enPolite.attention, "review");
+
+  const doneGoal = analyzeSessionRules(base({
+    goal: { text: "更新首页文案", status: "done" },
+    assistants: [{ seq: 3, text: "任务已完成，请确认最终效果。" }],
+  })).tasks[0];
+  assert.equal(doneGoal.status, "done");
+  assert.equal(doneGoal.completionBasis, "session_goal");
+});
+
+test("literal evidence resolves a real but misplaced event number and leaves ambiguous quotes unlinked", () => {
+  const parsed = timelineSession();
+  parsed.users.push({ seq: 14, text: "please fix the login flow" });
+  parsed.timeBySeq.set(14, 1700000002000);
+  const evidence = normalizeAnalysis({ title: "Review evidence", evidence: [
+    { kind: "assistant", seq: 12, quote: "added tests" },
+    { kind: "user", seq: 13, quote: "please fix the login flow" },
+    { kind: "user", seq: 14, quote: "please fix the login flow" },
+    { kind: "user", seq: 12, quote: "no matching text" },
+  ] }, parsed).evidence;
+  assert.deepEqual(evidence.map(row => row.seq), [13, null, 14, null]);
+  assert.equal(evidence[0].time, parsed.timeBySeq.get(13));
 });

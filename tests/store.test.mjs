@@ -148,7 +148,7 @@ test("normalizeSettingsPatch ignores unknown keys and does not mutate input", ()
 
 test("DEFAULT_SETTINGS matches the documented contract defaults", () => {
   assert.equal(DEFAULT_SETTINGS.autoScan, true);
-  assert.equal(DEFAULT_SETTINGS.aiEnabled, true);
+  assert.equal(DEFAULT_SETTINGS.aiEnabled, false);
   assert.equal(DEFAULT_SETTINGS.initialDays, 7);
   // v3 model route: deprecated `model` survives for read compatibility only.
   assert.equal(DEFAULT_SETTINGS.model, "deepseek-flash");
@@ -253,4 +253,27 @@ test("the deferred-dismissal ledger drops junk and stays bounded", () => {
   assert.equal(Object.keys(deferred).length, REVIEW_SEEN_LIMIT);
   assert.equal(deferred["session-0"], undefined);
   assert.equal(deferred[`session-${REVIEW_SEEN_LIMIT + 19}`], 1);
+});
+
+test("truncateTask retains opening + latest evidence and shares limits with task-merge", async () => {
+  const mergeMod = await import("../server/task-merge.mjs");
+  const storeMod = await import("../server/store.mjs");
+  assert.equal(mergeMod.MANUAL_SUBTASK_LIMIT, storeMod.MANUAL_SUBTASK_LIMIT);
+  assert.equal(mergeMod.EVIDENCE_LIMIT, storeMod.EVIDENCE_LIMIT);
+  assert.equal(mergeMod.SUBTASK_LIMIT, storeMod.SUBTASK_LIMIT);
+
+  const evidence = Array.from({ length: 14 }, (_, i) => ({
+    id: `e_${i}`,
+    kind: "assistant",
+    seq: i + 1,
+    time: 1000 + i * 100,
+    text: `step ${i + 1}`,
+    quote: `quote ${i + 1}`,
+  }));
+  const task = { id: "t_ev", title: "Evidence retention", status: "in_progress", evidence };
+  truncateTask(task);
+  assert.equal(task.evidence.length, storeMod.EVIDENCE_LIMIT);
+  assert.equal(task.evidence[0].id, "e_0");
+  assert.equal(task.evidence[1].id, "e_1");
+  assert.equal(task.evidence.at(-1).id, "e_13", "latest evidence must be preserved instead of sliced off");
 });

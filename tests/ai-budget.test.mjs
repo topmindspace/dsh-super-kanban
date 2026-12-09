@@ -130,6 +130,7 @@ class MockResponse {
 
 function call(service, { method = "GET", route = "/state", body } = {}) {
   const req = new EventEmitter();
+  req.headers = body !== undefined ? { "content-type": "application/json" } : {};
   req.destroyed = false;
   req.destroy = () => {
     req.destroyed = true;
@@ -160,8 +161,8 @@ async function getState(service) {
   return (await call(service)).json;
 }
 
-async function runScan(service) {
-  const started = await command(service, "scan.start", { mode: "full" });
+async function runScan(service, mode = "full") {
+  const started = await command(service, "scan.start", { mode });
   assert.equal(started.status, 200, `scan.start failed: ${JSON.stringify(started.json)}`);
   const deadline = Date.now() + 5000;
   for (;;) {
@@ -243,6 +244,72 @@ function ignoreScript() {
     { type: "finish", reason: { kind: "stop" } },
   ];
 }
+
+function appendTurn(home, id, firstSeq = 11) {
+  const items = [
+    event("user/message", firstSeq, T0 + 60_000, { content: [{ type: "text", text: "把回归结果补进交付报告" }] }),
+    event("turn/start", firstSeq + 1, T0 + 61_000, { turn: firstSeq }),
+    event("turn/end", firstSeq + 2, T0 + 62_000, { turn: firstSeq, reason: { kind: "completed" } }),
+  ];
+  const frames = items.map((item) => zlib.zstdCompressSync(Buffer.from(JSON.stringify(item) + "\n")));
+  fs.appendFileSync(path.join(home, "sessions", "escaped-demo", id, SESSION_FILE_NAME), Buffer.concat(frames));
+}
+
+test("an ignored AI verdict survives rescans and restart until the next user task", async (t) => {
+  const id = "sess-01";
+  const { home, service, host } = await setup(t, { sessionIds: [id], host: makeHost({ scripts: [ignoreScript()] }) });
+  assert.equal((await runScan(service)).tasks.length, 0);
+  assert.equal((await runScan(service, "incremental")).tasks.length, 0);
+  assert.equal(host.streams.length, 1);
+  service.stop();
+
+  const reopened = createKanbanService({ ctx: host.ctx });
+  try {
+    assert.equal((await runScan(reopened)).tasks.length, 0);
+    appendTurn(home, id);
+    const changed = await runScan(reopened, "incremental");
+    assert.equal(changed.tasks.length, 1);
+    assert.equal(changed.tasks[0].primarySessionId, id);
+  } finally {
+    reopened.stop();
+  }
+});
+
+test("manual analysis checkpoints the latest parsed turn and does not pay for it again", async (t) => {
+  const id = "sess-01";
+  const host = makeHost({ scripts: [okScript(), okScript(), okScript()] });
+  const { home, service } = await setup(t, { sessionIds: [id], host });
+  const [task] = (await runScan(service)).tasks;
+  appendTurn(home, id);
+  const analysis = await command(service, "task.analyze", { id: task.id });
+  assert.equal(analysis.status, 200);
+  assert.equal(analysis.json.data.task.sessions[0].seqEnd, 13);
+  const checkpoint = readCacheFile(home).sessions[id].meta;
+  assert.equal(checkpoint.aiLastSeq, 13);
+  assert.equal(checkpoint.lastEventSeq, 13);
+  assert.equal(checkpoint.aiUserCount, 2);
+  const state = await runScan(service, "incremental");
+  assert.equal(state.scan.aiDue, 0);
+  assert.equal(host.streams.length, 2);
+});
+
+test("the current DSH todo wins when the model disagrees on completion", async (t) => {
+  const payload = TASK_PAYLOAD();
+  payload.tasks[0].subtasks = [{ text: "补充测试", done: true, seq: 6 }];
+  const { service } = await setup(t, { sessionIds: ["sess-01"], host: makeHost({ scripts: [okScript(payload), okScript(payload)] }) });
+  const [task] = (await runScan(service)).tasks;
+  const assertTodoProgress = (card) => {
+    const matches = card.subtasks.filter((item) => item.text === "补充测试");
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].source, "todo");
+    assert.equal(matches[0].done, false);
+    assert.equal(card.progress, 50);
+  };
+  assertTodoProgress(task);
+  const analysis = await command(service, "task.analyze", { id: task.id });
+  assert.equal(analysis.status, 200);
+  assertTodoProgress(analysis.json.data.task);
+});
 
 test("a cancelled scan resumes unapplied updates even when the log is unchanged and AI is disabled", async (t) => {
   const held = deferredScript(okScript());
@@ -362,7 +429,7 @@ function writeStateFile(home, { settings = {}, usage = {}, tasks = [] } = {}) {
     version: 2,
     savedAt: new Date().toISOString(),
     tasks,
-    settings: { ...DEFAULT_SETTINGS, autoScan: false, ...settings },
+    settings: { ...DEFAULT_SETTINGS, autoScan: false, aiEnabled: true, ...settings },
     usage: { ...emptyUsage(), ...usage },
     ignoredSessions: [],
     suppressedSessions: [],
@@ -700,6 +767,8 @@ test("task.analyze counts an ignore verdict as a consumed AI call", async (t) =>
   assert.equal(data.engine, "rules", "an ignore verdict creates/updates no LLM card");
   assert.equal(data.aiCalls, 1, "the ignored analysis still consumed one budget unit");
   assert.equal(data.tokens, 920);
+  assert.equal(data.ignored, true);
+  assert.deepEqual(data.task, created.json.data, "no-task verdict preserves the original card and revision");
   assert.match(data.message, /无需建卡/);
   const state = await getState(service);
   assert.equal(state.usage.calls, 1);
@@ -725,6 +794,19 @@ test("task.analyze uses the resolved route and returns provider/model", async (t
   assert.equal(analyzed.json.data.task.ai.provider, "minimax-cn");
 });
 
+test("manual analysis recovers a model citation from the session quote through the service", async (t) => {
+  const payload = TASK_PAYLOAD();
+  payload.tasks[0].keyFacts = [{ text: "已修复登录流程", kind: "progress", seq: 999 }];
+  payload.tasks[0].evidence = [{ kind: "assistant", seq: 3, quote: "已修复登录流程", text: "验证助手引文" }];
+  const host = makeHost({ scripts: [okScript(payload)] });
+  const { service } = await setup(t, { sessionIds: ["sess-01"], host });
+  const { json: created } = await command(service, "task.create", { title: "Review", sessionId: "sess-01" });
+  const analyzed = await command(service, "task.analyze", { id: created.data.id });
+  assert.equal(analyzed.status, 200);
+  assert.equal(analyzed.json.data.task.keyFacts.find(fact => fact.text === "已修复登录流程").seq, 5);
+  assert.equal(analyzed.json.data.task.evidence.find(row => row.text === "验证助手引文").seq, 5);
+});
+
 test("task.polishPrompt uses the resolved route and counts one AI call", async (t) => {
   const host = makeHost({ scripts: [[{ type: "text-delta", index: 0, text: "润色后的提示词" }, { type: "finish", reason: { kind: "stop" } }]] });
   const { service } = await setup(t, { host });
@@ -736,6 +818,27 @@ test("task.polishPrompt uses the resolved route and counts one AI call", async (
   assert.equal(host.streams[0].model, "deepseek-flash");
   const state = await getState(service);
   assert.equal(state.usage.calls, 1);
+});
+
+test("an oversized polish result keeps the complete original and records the attempt", async (t) => {
+  const host = makeHost({ scripts: [
+    [{ type: "usage", usage: { totalTokens: 85 } },
+      { type: "text-delta", text: "修".repeat(3001) },
+      { type: "finish", reason: { kind: "stop" } }],
+  ] });
+  const { service } = await setup(t, { host });
+  const original = "保持 login.ts 与验收条件 3.5 秒";
+  const result = await command(service, "task.polishPrompt", { prompt: original });
+  assert.equal(result.status, 200);
+  assert.equal(result.json.data.prompt, original);
+  assert.equal(result.json.data.polished, false);
+  assert.match(result.json.data.message, /超出长度限制/);
+  assert.match(host.streams[0].system, /保持原语言/);
+  assert.equal(host.streams[0].messages[0].content[0].text, original);
+  const { usage } = await getState(service);
+  assert.equal(usage.budgetUsed, 1);
+  assert.equal(usage.attempts, 1);
+  assert.equal(usage.tokens, 85);
 });
 
 test("failed scans and explicit calls share the daily budget across reload and backup restore", async (t) => {
@@ -1186,4 +1289,185 @@ test("task.analyze falls back to the first linked session when primarySessionId 
   assert.equal(analyzed.json.data.sessions, 1);
   assert.equal(host.streams.length, 1);
   assert.equal(analyzed.json.data.task.title, "回退研判结果");
+});
+
+test("a manual workspace scan only analyzes its sessions and does not advance the global scan clock", async (t) => {
+  const host = makeHost({ scripts:[okScript(), okScript()] });
+  const { service } = await setup(t, { sessionIds:["demo-one","demo-two"], host });
+  const before = await getState(service);
+  assert.equal((await command(service, "scan.start", { workspaceId:"unknown" })).status, 400);
+  const started = await command(service, "scan.start", { workspaceId:"ws-1" });
+  assert.equal(started.json.data.workspaceId, "ws-1");
+  const state = await waitForScan(service);
+  assert.equal(state.scan.total, 1);
+  assert.equal(state.scan.manual, true);
+  assert.equal(state.scan.workspaceTitle, "Workspace 1");
+  assert.equal(state.settings.lastScanAt, before.settings.lastScanAt);
+  assert.ok(state.tasks.length && state.tasks.every((task) => task.workspaceId === "ws-1"));
+  assert.equal(host.streams.length, 1);
+  const all = await runScan(service);
+  assert.equal(all.scan.total, 2);
+  assert.equal(all.scan.workspaceId, null);
+  assert.ok(all.tasks.some((task) => task.workspaceId === "ws-0"));
+  assert.equal(host.streams.length, 2, "a global scan does not pay to reanalyze the unchanged scoped session");
+  await command(service, "settings.update", { patch:{ excludeWorkspaces:["ws-1"] } });
+  assert.equal((await command(service, "scan.start", { workspaceId:"ws-1" })).status, 400);
+});
+
+test("closing AI during a scan cancels the current model call and still applies rules", async (t) => {
+  const gate = deferredScript(okScript(TASK_PAYLOAD("Model-only title")));
+  const host = makeHost({ scripts:[gate.script] });
+  const { service } = await setup(t, { sessionIds:["demo-one"], host });
+  t.after(() => gate.resolve());
+  assert.equal((await command(service, "scan.start", {})).status, 200);
+  await waitFor(() => host.streams.length === 1);
+  assert.equal((await command(service,"settings.update",{ patch:{ aiEnabled:false } })).status, 200);
+  const state = await waitForScan(service);
+  assert.equal(host.streams[0].signal.aborted, true);
+  assert.equal(state.scan.aiDeferredReason, "settings");
+  assert.equal(state.scan.cancelled, false);
+  assert.equal(state.scan.aiCalls, 0);
+  assert.ok(state.tasks.length && state.tasks.every((task) => task.ai.engine === "rules"));
+  assert.match(state.scan.message, /研判设置已更新/);
+});
+
+test("a scan applies evidence to a supporting link made while the model is running", async (t) => {
+  const gate = deferredScript(okScript(TASK_PAYLOAD("Discard this primary verdict")));
+  const host = makeHost({ scripts: [gate.script] });
+  const { service } = await setup(t, {
+    sessionIds: ["sess-01", "sess-02"],
+    state: { settings: { excludeWorkspaces: ["ws-1"] } },
+    host,
+  });
+  t.after(gate.resolve);
+  const primary = (await command(service, "task.create", { title: "Owner task", sessionId: "sess-02" })).json.data;
+  assert.equal((await command(service, "scan.start")).status, 200);
+  await waitFor(() => host.streams.length === 1);
+  assert.equal((await command(service, "task.linkSession", { id: primary.id, sessionId: "sess-01" })).status, 200);
+  gate.resolve();
+  const state = await waitForScan(service);
+  assert.equal(state.tasks.length, 1);
+  const [task] = state.tasks;
+  assert.equal(task.id, primary.id);
+  assert.equal(task.title, "Owner task");
+  assert.equal(task.primarySessionId, "sess-02");
+  assert.equal(task.ai, null);
+  assert.ok(task.evidence.some((item) => item.sessionId === "sess-01"));
+});
+
+test("switching models retries an unchanged session immediately after the previous route fails", async (t) => {
+  const host = makeHost({ scripts:[errorScript("AUTH"), okScript()] });
+  const { service } = await setup(t, { sessionIds:["demo-one"], host });
+  assert.equal((await runScan(service)).scan.aiCalls, 0);
+  assert.equal((await runScan(service)).scan.aiDue, 0);
+  const changed = await command(service,"settings.model",{ provider:"deepseek-account", model:"another-model" });
+  assert.equal(changed.status, 200);
+  assert.equal((await runScan(service)).scan.aiCalls, 1);
+  assert.deepEqual(host.streams.map((call) => call.model), ["deepseek-flash","another-model"]);
+});
+
+test("excluded workspaces are omitted before parsing and remain discoverable for configuration", async (t) => {
+  const host = makeHost({ scripts:[okScript()] });
+  const { service, home } = await setup(t, { sessionIds:["demo-included","demo-excluded"], host });
+  await command(service,"settings.update",{ workspaceChanges:[{ id:"ws-1", excluded:true }] });
+  const state = await runScan(service);
+  assert.equal(state.scan.total, 1);
+  assert.equal(state.scan.processed, 1);
+  assert.equal(host.streams.length, 1);
+  assert.ok(state.tasks.every((task) => task.workspaceId === "ws-0"));
+  assert.equal(state.workspaces.find((w) => w.id === "ws-1").included, false);
+  assert.equal(readCacheFile(home).sessions["demo-excluded"], undefined);
+});
+
+test("switching model during manual analysis leaves the card available for retry", async (t) => {
+  const gate = deferredScript(okScript(TASK_PAYLOAD("Old model verdict")));
+  const host = makeHost({ scripts: [gate.script, okScript()] });
+  const { service, home } = await setup(t, { sessionIds: ["sess-01"], host });
+  t.after(gate.resolve);
+  const created = (await command(service, "task.create", { title: "Keep this card", sessionId: "sess-01" })).json.data;
+  const pending = command(service, "task.analyze", { id: created.id });
+  await waitFor(() => host.streams.length === 1);
+  await command(service, "settings.model", { provider: "deepseek-account", model: "another-model" });
+  gate.resolve();
+  assert.equal((await pending).status, 409);
+  assert.ok(host.streams[0].signal.aborted);
+  assert.deepEqual((await getState(service)).tasks[0].updatedAt, created.updatedAt);
+  const retry = await command(service, "task.analyze", { id: created.id });
+  assert.equal(retry.json.data.engine, "llm");
+  assert.equal(host.streams[1].model, "another-model");
+  assert.ok(readCacheFile(home).sessions["sess-01"].meta.aiAt);
+});
+
+test("disabling AI during prompt polish returns the user's draft", async (t) => {
+  const gate = deferredScript(okScript());
+  const host = makeHost({ scripts: [gate.script] });
+  const { service } = await setup(t, { host });
+  t.after(gate.resolve);
+  const pending = command(service, "task.polishPrompt", { prompt: "Keep my draft" });
+  await waitFor(() => host.streams.length === 1);
+  await command(service, "settings.update", { patch: { aiEnabled: false } });
+  gate.resolve();
+  const result = (await pending).json.data;
+  assert.equal(result.reason, "settings-changed");
+  assert.equal(result.prompt, "Keep my draft");
+  assert.equal(result.polished, false);
+});
+
+test("editing a card during reanalysis does not checkpoint the discarded verdict", async (t) => {
+  const gate = deferredScript(okScript());
+  const host = makeHost({ scripts: [gate.script, okScript()] });
+  const { service, home } = await setup(t, { sessionIds: ["sess-01"], host });
+  t.after(gate.resolve);
+  const created = (await command(service, "task.create", { title: "Draft", sessionId: "sess-01" })).json.data;
+  const pending = command(service, "task.analyze", { id: created.id });
+  await waitFor(() => host.streams.length === 1);
+  const edited = await command(service, "task.update", { id: created.id, patch: { notes: "User edit" } });
+  assert.equal(edited.status, 200);
+  gate.resolve();
+  assert.equal((await pending).status, 409);
+  assert.equal((await getState(service)).tasks[0].notes, "User edit");
+  const state = await runScan(service);
+  assert.equal(state.scan.aiDue, 1);
+  assert.equal(state.scan.aiCalls, 1);
+  assert.ok(readCacheFile(home).sessions["sess-01"].meta.aiAt);
+});
+
+test("scan and manual analysis account for corrections and failed attempts with reported usage", async (t) => {
+  const host = makeHost({ scripts: [
+    okScript({ tasks: [] }, { totalTokens: " ", inputTokens: 42, outputTokens: -5 }),
+    okScript(TASK_PAYLOAD(), { totalTokens: 130 }), errorScript("AUTH"),
+  ] });
+  const { service } = await setup(t, { sessionIds: ["sess-01"], host });
+  const initial = await runScan(service);
+  assert.equal(initial.scan.aiCalls, 1);
+  assert.equal(initial.scan.aiAttempts, 2);
+  assert.equal(initial.scan.tokens, 172);
+  const recheck = (await command(service, "task.analyze", { id: initial.tasks[0].id })).json.data;
+  assert.equal(recheck.engine, "rules");
+  assert.equal(recheck.tokens, 10);
+  const { usage } = await getState(service);
+  assert.equal(usage.tokens, 182);
+  assert.equal(usage.calls, 1);
+  assert.equal(usage.attempts, 3);
+  assert.equal(usage.budgetUsed, 2);
+});
+
+test("changing route drops completed but unapplied scan verdicts and retries the same inputs", async (t) => {
+  const gate = deferredScript(okScript());
+  const host = makeHost({ scripts: [ignoreScript(), okScript(), gate.script, okScript(), okScript(), okScript()] });
+  const { service, home } = await setup(t, { sessionIds: ["one", "two", "three"], host });
+  t.after(gate.resolve);
+  assert.equal((await command(service, "scan.start")).status, 200);
+  await waitFor(() => host.streams.length === 3);
+  assert.equal((await command(service, "settings.model", { provider:"deepseek-account", model:"replacement" })).status, 200);
+  gate.resolve();
+  const state = await waitForScan(service);
+  assert.equal(state.scan.aiPending, 3);
+  assert.equal(state.scan.aiDeferredReason, "settings");
+  assert.equal(state.tasks.length, 3);
+  assert.ok(state.tasks.every((task) => task.ai.engine === "rules"));
+  assert.ok(Object.values(readCacheFile(home).sessions).every((entry) => !entry.meta.aiAt));
+  const retried = await runScan(service, "incremental");
+  assert.equal(retried.scan.aiCalls, 3);
+  assert.ok(retried.tasks.every((task) => task.ai.model === "replacement"));
 });

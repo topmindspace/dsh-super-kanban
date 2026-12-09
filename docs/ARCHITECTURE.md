@@ -2,32 +2,21 @@
 
 Super Kanban 是一个 **DSH 插件包**，由两个半边组成：
 
+```mermaid
+flowchart TD
+  UI["DSH 浏览器界面 · client.js"] -->|"Owner HTTP API · SSE"| Host["DSH Host · index.mjs"]
+  Host --> Service["看板服务 · service.mjs"]
+  Service --> Store["本机看板存储"]
+  Service --> Sources["DSH 会话与外部工具索引"]
+  Service --> LLM["DSH 原生模型服务"]
 ```
-┌────────────────────────────── DSH 桌面 / web ──────────────────────────────┐
-│                                                                            │
-│  Host 半边（Node，插件服务）                  Browser 半边（浏览器 bundle）  │
-│  index.mjs ──► server/service.mjs             client.js                     │
-│                ├─ sessions.mjs   只读扫描      ├─ 全局看板（main slot）       │
-│                ├─ analyzer-rules.mjs           ├─ 侧边栏入口                 │
-│                ├─ analyzer-llm.mjs             ├─ 右侧栏 tab 类型            │
-│                ├─ native-llm.mjs  DSH 模型服务 ├─ 会话头部快捷入口            │
-│                └─ store.mjs      本机持久化    ├─ 窗口浮层（悬浮/快聊）      │
-│                         ▲                     │                             │
-│                         │  HTTP /super-kanban/api（owner 鉴权）              │
-│                         └─────────────────────┘                             │
-│                                                                            │
-│  DSH 原生 LLM 服务（ctx.llm）──► 用户配置的模型提供方（官方账号 / API Key / 第三方）│
-│                                                                            │
-│  数据源（只读）：~/.dsh/storages/workspace.json                              │
-│                  ~/.dsh/sessions/<project>/<session>/session.v4.jsonl.zstd  │
-│                  ~/.dsh/storages/session_projcache/sessions/<id>.json       │
-└────────────────────────────────────────────────────────────────────────────┘
-```
+
+浏览器注册全局看板、侧栏、会话页头入口和悬浮面板。Host 通过 `/super-kanban/api` 提供看板数据和命令。自动扫描读取 DSH 的工作区注册表、会话日志和投影缓存，外部工具连接通过各自的只读索引适配器读取。
 
 设计原则：
 
-- **零构建、零第三方依赖**：host 与 browser 都是手写 ESM/CJS，直接随包分发。
-- **浏览器半边只通过 HTTP API 访问 host**：不直接读文件系统，不做跨源请求。
+- **运行时零第三方依赖**。Host 直接加载 Node 模块，DSH 加载仓库随包提供的 `client.js`。开发时使用 Node 脚本组装浏览器源码。
+- **浏览器半边只通过 HTTP API 访问 host**：通过浏览器文件选择器读取用户选定的文件，模型与索引访问均由 host 管理。
 - **分析永远可降级**：规则引擎是基线，LLM 只是增强；任何 LLM 失败都不影响看板。
 - **模型由 DSH 提供**：AI 研判不直连任何模型端点，统一经 DSH 原生 LLM 服务（`ctx.llm`）发起；
   模型目录、默认模型、第三方 provider 与凭证全部由 DSH 管理，看板只做「目录消费者」。
@@ -39,7 +28,18 @@ Super Kanban 是一个 **DSH 插件包**，由两个半边组成：
 | --- | --- |
 | `index.mjs` | Host 入口：挂载 `/super-kanban/api` 前缀路由，校验 owner 身份，启动/停止服务 |
 | `client.js` | 浏览器半边：单文件 bundle，注册面板 / 入口 / 右侧栏 tab / 会话头部按钮 |
-| `server/service.mjs` | 服务主体：路由分发、状态编排、扫描调度、模型解析、命令处理、SSE 广播 |
+| `client/` | 浏览器源码（22 个文件，经零依赖 `scripts/build-client.mjs` 与 `locales/en.mjs` 装配为 `client.js`）：<br>核心与宿主桥接：`main.js`、`host-bridge.js`、`board-data.js`、`approvals-data.js`、`ai-catalog.js`、`ui-primitives.js`、`board.css`<br>页面与视图：`board-page.js`、`board-columns.js`、`task-views.js`、`projects.js`、`timeline.js`、`maintenance.js`<br>任务与交互：`task-drawer.js`、`continuation.js`、`approvals-ui.js`、`floating-panel.js`、`idea-pad.js`、`quick-chat.js`、`settings-modal.js`、`task-signal.js`、`task-search.js` |
+| `server/service.mjs` | 服务主协调器：路由分发、状态编排、扫描生命周期与命令入口 |
+| `server/sse.mjs` | SSE 订阅通道管理与状态变更广播（`GET /events`） |
+| `server/ai-route.mjs` | 共享 AI 模型解析、DSH 模型目录缓存与 `GET /ai/models` 路由 |
+| `server/continue-prompt.mjs` | 续做草稿本地模板构建（目标、验收条件、未完成项与交付物） |
+| `server/task-merge.mjs` | 显式任务合并、历史与验收条件归集、撤销合并与冲突检测 |
+| `server/local-source-commands.mjs` | 本地外部工具的 `source.*` 命令处理器与会话关联/凭据事务 |
+| `server/ideas.mjs` | 灵感便签命令、并发版本校验与转任务事务 |
+| `server/source-records.mjs` | 来源标识、目录与记录归一化（存储层和工具适配器共用） |
+| `server/board-response.mjs` | 看板快照、展示投影与 HTTP 条件读取（ETag / 304） |
+| `server/scan-task-index.mjs` | 扫描期间按任务 ID、会话绑定和验收归属查找任务，命令提交后按需重建 |
+| `server/local-sources.mjs` | 各工具只读适配器（Codex / OpenCode / Claude Code / WorkBuddy / Antigravity）与限时工作线程。SQLite 查询共享分页前资格条件，多工具导入完成全部只读检查后单事务保存；发现/预览句柄驻留内存，人工关联与凭据随任务持久化 |
 | `server/sessions.mjs` | 会话扫描与解析：发现、zstd 解压、事件解析、摘要 / 证据 / 子任务 / 产物提取 |
 | `server/analyzer-rules.mjs` | 本地规则引擎：从解析结果推导任务、状态、进度、问题、优先级 |
 | `server/native-llm.mjs` | 惰性获取 DSH 模型服务、选择推理设置、读取流式输出和映射用量 |
@@ -50,16 +50,16 @@ Super Kanban 是一个 **DSH 插件包**，由两个半边组成：
 | `server/auth.mjs` | owner 鉴权决策表：优先校验 DSH `>= 0.2.3` `WebServer` 传入的 `PeerScope`，旧版回退 `connection.admit()`；非 owner / 已中止 / 畸形输入一律 fail-closed |
 | `server/task-relations.mjs` | 任务关系校验与环检测、问题文本标识 |
 | `server/http.mjs` | HTTP 公共设施：JSON 响应、受控请求体读取、错误分类、id / 载荷校验 |
-| `server/i18n.mjs` | 无依赖翻译器与请求级语言上下文，供服务端和 `scripts/build-i18n.mjs` 共用 |
+| `server/i18n.mjs` | 无依赖翻译器与请求级语言上下文，供服务端和 `scripts/build-client.mjs` 共用 |
 | `server/locale.mjs` | 从 DSH profile / home 的 `cordis.patch.yml` 读取持久语言偏好与请求头语言解析 |
 | `server/text-projection.mjs` | 可选本机私有展示翻译投影（只读投影，不改写权威存储与证据） |
 | `server/titles.mjs` | 标题相似度：为用户发起的相似任务查询提供确定性的纯字符串打分 |
 | `locale/` | 插件市场与 DSH 插件页的中英元数据（`zh.json` / `en.json`） |
-| `locales/en.mjs` | 单一来源的英文文案目录（经 `scripts/build-i18n.mjs` 嵌入 `client.js`） |
+| `locales/en.mjs` | 单一来源的英文文案目录（经 `scripts/build-client.mjs` 嵌入 `client.js`） |
 | `cordis.patch.yml` | Cordis bundle patch：只把 host 插件 insert 进 profile，**不含 `config:` 块**；看板设置来自 `state.json`（设置页） |
 | `install.sh` / `uninstall.sh` | 把仓库链接进 DSH profile / 定向移除本插件的依赖与 bundle 条目 |
 | `scripts/` | i18n 嵌入检查、校验、文档检查、版本一致性、隐私扫描、市场索引生成、发布辅助 |
-| `tests/` | `node --test` 套件（store / analyzer / sessions / service / client / i18n / locale / text-projection / http / auth / titles / host-entry / package / market-index / privacy） |
+| `tests/` | 零依赖 `node --test` 单元测试套件（24 个 `.test.mjs` 文件，覆盖 store / analyzer / sessions / service / client / i18n / locale / text-projection / http / auth / titles / host-entry / local-sources / scan-task-index / board-response / session-title / install / package / market-index / privacy）与 `tests/browser/` Chromium 端到端回归套件 |
 | `docs/` | 公开文档（含 `LOCALIZATION.md`、`plugin/` 详情页）、截图、GitHub Pages 落地页（`index.html`）与插件市场索引（`index.json`） |
 | `.github/` | CI、发布工作流、Dependabot、Issue/PR 模板 |
 | `CHANGELOG.md` | Keep a Changelog 格式的版本变更记录 |
@@ -79,37 +79,36 @@ Super Kanban 是一个 **DSH 插件包**，由两个半边组成：
 
 因为 DSH 的 API 只服务本机（回环地址），加上 owner 鉴权，看板 API 不会暴露给其他网络来源。
 
-### 扫描流水线（`service.mjs` + `sessions.mjs`）
+### 扫描流水线（`service.mjs` + `sessions.mjs` + `scan-task-index.mjs`）
 
+```mermaid
+flowchart LR
+  Discover["1. 会话发现<br/>workspace.json + sessions + projcache"] --> Sig{"2. 签名比对<br/>sessions-cache"}
+  Sig -->|"未变化"| Skip["跳过解析"]
+  Sig -->|"新增 / 变化 / 待应用"| Parse["3. zstd 多帧解压与解析<br/>有界 LRU(6) · 文件≤64MiB"]
+  Parse --> Rules["4. 规则引擎基线<br/>analyzer-rules.mjs"]
+  Rules --> Gate{"5. AI 门控与预算<br/>ai-route.mjs"}
+  Gate -->|"通过且在预算内"| LLM["DSH 原生 LLM<br/>digest≤1.5KB · ≤3次尝试"]
+  Gate -->|"关闭 / 不可用 / 超预算"| Fallback["沿用规则结论<br/>未研判会话顺延下次"]
+  LLM -->|"成功"| Merge["6. 合并落卡<br/>scan-task-index + 用户锁定保护"]
+  LLM -->|"失败 / 超时(冷却5m)"| Fallback
+  Fallback --> Merge
+  Merge --> Save["7. 原子写 state.json<br/>SSE 推送 + 条件轮询刷新"]
 ```
-discover()                     workspace.json + sessions 目录 + projcache
-   │                           → 会话元数据（cwd / workspace / 标题 / 活动时间）
-   ▼
-签名比对（sessions-cache）      size:mtimeMs 未变化 → 跳过解析
-   │
-   ▼
-loadParsed()                   zstd 多帧解压 → JSONL → 事件模型
-   │                           （成功结果按签名 + meta 指纹进入有界 LRU，最多 6 条）
-   │                           （单会话文件 ≤64 MiB，解压输出 ≤128 MiB）
-   │                           （用户请求 / AI 回复 / 工具调用 / todo /
-   │                             交付物 / 错误 / 轮次结束原因 / 标题）
-   ▼
-analyzeSessionRules()          规则引擎：任务 / 状态 / 进度 / 问题 / 优先级 / 证据
-   │
-   ▼
-buildV2Context()               keyFacts / subtasks / artifacts / sessionContext / goal
-   │
-   ▼
-LLM 门控（可选）                 meaningful-change 门控 + 单次/每日预算
-   │                           → resolveAiRoute()：已保存模型或 DSH 默认
-   │                           → buildDigest() ≤1.5KB → DSH 原生 LLM 服务（ctx.llm）
-   ▼
-合并进看板                     会话锚点稳定 ID；用户锁定字段不覆盖；写历史
-   │
-   ▼
-store.saveState()              原子写（tmp + rename）；经 SSE 通知刷新，并保留轮询恢复
-   │                           （缓存标记尚未应用的会话，供取消或重启后的扫描恢复）
-   │                           （浏览器共享 /state 请求，12 秒超时后可重试）
+
+### 看板内知情审批数据流
+
+```mermaid
+sequenceDiagram
+  participant DSH as DSH 宿主事件 / useSessionStatus
+  participant Host as Host · index.mjs / service.mjs
+  participant UI as 看板前端（全局/右侧/抽屉/悬浮）
+  DSH-->>Host: session/event (tool/call, working-directory/change)
+  Host->>Host: 预裁剪写入有界实时 LRU (200)
+  DSH-->>UI: pending (approval / plan-review / question)
+  UI->>Host: GET /super-kanban/api/session/:id/tool-call?callId=...
+  Host-->>UI: 返回命令 / 工作目录 / 越权理由（缓存未命中回退日志）
+  UI->>DSH: 用户确认后调用原生 pending.answer(...)
 ```
 
 关键行为：
@@ -118,21 +117,23 @@ store.saveState()              原子写（tmp + rename）；经 SSE 通知刷�
 - **自动任务标题**：跟随主来源会话的最新标题。用户编辑过的标题（`lockedFields` 含 `title`，或旧数据中已不同于占位 / 上次会话标题的）和手动任务的标题不会被覆盖；多会话任务只跟主会话，辅助会话改名只更新 `sessions[].title`。旧版缓存若把占位标题写进了解析结果，升级后第一次增量扫描会重新解析一次（`meta.titleRev`），不触发额外的 AI 研判。
 - **插件后台维护会话过滤**：顶层会话若在首次助手回复前出现独占首行的委托标记（如 `[dsh-mnemon:delegated review]`），解析器记录 `delegatedTask` 并将其排除出 `users`，从而阻断自动建卡、证据归集与审阅条钉卡。旧缓存通过 `meta.delegatedRev` 触发一次重分类（含活跃旧卡超出 `initialDays` 的来源会话），扫描结束时对历史遗留的纯维护卡自动收尾（未编辑自动卡移入 `recovery` 并抑制会话，用户编辑过或被引用的自动卡归档保留，手动卡与用户显式恢复/取消归档的卡保持活跃），同时清除混合卡上指向维护会话的残留 `review`。
 - **增量门控**：仅在「用户消息数增加、上一轮 turn 已结束、首次分析、手动重新研判」时调用模型；活跃 turn 内不重复分析；同一会话有最小间隔。
+- **AI 跳过结论**：有效的跳过结果与实际研判轮次一起保存。在新用户消息或新轮次结束前，正常重扫和重启继续尊重该结论。
 - **待审批卡片条**：`turn/end` 事件先把 `task.review` 写到该会话的主任务上（不依赖扫描是否开启或正忙），卡片立刻钉在悬浮入口上方；随后扫描用准确的 `seq` / `kind` 补齐。
   `state.reviewSeen` 记录每个会话已处理到的轮次序号：安装时只播种账本，历史会话不会一次性堆满待审批条；此后每个新轮次只弹一次。验收、手动改状态和忽略会话都会清空 `review` 并记入账本。实时事件可能以 `seq` 为 0 先落，此时若用户已清除，`reviewDeferred` 记下清除时刻，结算扫描只对不晚于该时刻、且本会钉卡的观察补真实序号、不再钉卡（提前扫描到更早序号时保留标记）；其后的新轮次仍会钉一张新卡。
 - **轮次结束触发**：开启自动扫描后，Host 合并 DSH 的 `turn/end` 事件，通常在最新轮次结束至少 2 秒后扫描。连续事件达到 10 秒合并上限时可先扫描已落盘部分，保留仍在等待落盘的更新。事件触发的扫描至少间隔 15 秒，繁忙时顺延。
+- **扫描范围**：会话发现保留全局索引和工作区目录。读取日志和研判之前应用排除清单；用户从项目扫描时只处理指定工作区，保留全局扫描的定时记录。
 - **扫描响应性**：扫描请求先返回，解析和应用阶段按处理时间分段让出事件循环。发送研判和应用结果前检查当前扫描范围，确保并发删除和忽略生效。
 - **模型解析**。每次扫描的 AI 阶段、单卡重判、润色和快聊共用解析逻辑。已保存模型优先，否则实时读取 DSH 默认。模型不可用时，扫描走本地规则。
 - **解析缓存**：`loadParsed` 的有界 LRU(6) 以「文件签名 + 文件 stat + 解析相关 meta 指纹」为键，抽屉轮询/重判/待办导入复用解析结果，文件或元数据变化时重新解析，失败不缓存。
 - **刷新成本**：浏览器每 4s（扫描中 1.2s）轮询 `/state`，但只在轻量 `stateSignature`（任务 id/updatedAt/status/archived + scan/settings/usage/stats/activity/workspaces）变化时才重渲染，避免大 evidence 数组的重复序列化。
   全局、右侧和悬浮看板在同一窗口共享轮询、SSE 和在途读取。写入成功或收到变更事件后开启新一轮，迟到的旧响应会被丢弃。
-- **活跃周期与历史沉寂去噪** · 新装默认活跃周期为 7 天（可配置 1–365 天，设置含 3 天档位）。增量发现保留轻量会话元数据，跳过周期外未变化的日志、研判和自动关联。扩大窗口或全量扫描纳入超过 7 天无活动的旧会话时，规则引擎与 `trustedAnalysis` 不会再将其标为 `in_progress` + `attention: "review"` / `"interrupted"` / `"waiting_user"`：AI 判定已完成且无验收条件/未完成人工子任务的沉寂正常结束会话归入 `done`（`completionBasis: "history_completed"`），其余沉寂旧会话归入 `backlog` 并清空 `attention`；旧会话一旦恢复活跃或产生新轮次，立即回到正常进行中与待确认流程。升级后的扫描同时静默清理存量未编辑自动卡上的陈旧待处理提示。旧卡和既有摘要仍可查看，手动全量扫描覆盖全部历史，维护页亦支持「重置自动任务并重扫」（自动写入恢复点，保留手动任务、项目与当日 AI 预算）。
-- **研判上下文** · 已关联任务优先进入摘要。额外候选仅来自同一工作区，按最近会话活动排序，并受活跃周期及摘要预算限制。
+- **活跃周期与历史沉寂去噪** · 新装默认活跃周期为 7 天（可配置 1–365 天，设置含 3 天档位）。增量发现保留轻量会话元数据，跳过周期外未变化的日志、研判和自动关联。扩大窗口或全量扫描纳入超过 7 天无活动的旧会话时，规则引擎与 `trustedAnalysis` 不会再将其标为 `in_progress` + `attention: "review"` / `"interrupted"` / `"waiting_user"`：AI 判定已完成且无验收条件/未完成人工子任务的沉寂正常结束会话归入 `done`（`completionBasis: "history_completed"`），其余沉寂旧会话归入 `backlog` 并清空 `attention`；旧会话一旦恢复活跃或产生新轮次，立即回到正常进行中与待确认流程。升级后的扫描同时静默清理存量未编辑自动卡上的陈旧待处理提示。旧卡和既有摘要仍可查看，手动全量扫描覆盖全部历史，维护页亦支持「重置自动任务并重扫」（自动写入恢复点，保留手动任务、带本地来源或文件凭据的任务、项目与当日 AI 预算）。
+- **研判上下文** · 派发模型请求时，在会话摘要之后单列最多三张相关卡的 ID、短标题与状态。优先保留本会话已绑定的任务，再从本工作区活跃周期内的未归档、非纯手工任务中选最近的两至三张。单次遍历只维护所需名额；预算未轮到的会话无需选取候选。
   显式或默认 provider 不可用时不自动换模型，直接规则降级并在扫描结论说明；无 `ctx.llm` 的旧 DSH 同样规则降级。
   请求不传 `sessionId`、不传 tools / 图片。
 - **预算**：单次预算按 `aiBudgetMode` 解析（`auto` = min(待研判会话, 每日剩余)；`fixed` = min(单次上限 5–150, 每日剩余)）。
-  按本地日历日累计 `usage.budgetUsed`，失败也占用单位。成功次数和 tokens 独立统计。AI 阶段到 10 分钟时取消在途研判；
-  超预算 / 到点 / 每日耗尽的剩余会话降级规则引擎并保留到下次扫描继续，失败会话有 5 分钟冷却。
+  按本地日历日累计 `usage.budgetUsed`，失败也占用单位。成功次数与 token 用量独立统计，扫描与手动操作均累加各次尝试实际报告的用量。AI 阶段到 10 分钟时取消在途研判；
+  超预算 / 到点 / 每日耗尽的剩余会话降级规则引擎并保留到下次扫描继续，失败会话在同一模型下有 5 分钟冷却。改用其他模型可立即重试。修改 AI 开关、模型或预算后，当前扫描结束未完成的模型请求并继续应用本地结论。
   任务优先级：从未 AI 研判的欠账 > 本轮有变化 > 最近活跃 > 会话 id 兜底（确定性）。
 - **模型目录**：`GET /ai/models` 读取 `listProviders()` + 逐 provider `listModels()`，Host 侧 30s 缓存 + 目录事件失效；
   单个 provider 失败只记入 `failures[]`，不影响扫描。
@@ -184,18 +185,22 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 
 | 路由 | 作用 |
 | --- | --- |
-| `GET /state` | 看板快照：任务、统计、工作区、扫描状态（含 AI 预算观测字段）、设置、用量 |
+| `GET /state` | 看板快照（支持 ETag / `If-None-Match` 304）：任务、项目、灵感便签、统计、工作区、本地来源、扫描状态、设置、模型路由、用量与维护状态 |
 | `GET /ai/models` | AI 模型目录（DSH 原生 LLM 服务；只读，30s 缓存，provider 失败隔离） |
-| `POST /command` | 任务 / 设置 / 扫描等操作（`task.*`、`settings.update`、`scan.*` 等） |
-| `GET /session/:id` | 单会话事件时间线（证据跳转用） |
+| `POST /command` | 任务 / 便签 / 项目 / 来源 / 设置 / 扫描 / 维护命令（强制 `Content-Type: application/json`） |
+| `POST /backup` | 备份预览与恢复专用入口（支持最大 15 MiB JSON，强制 `Content-Type: application/json`） |
+| `POST /chat` | 快聊流式接口（`application/x-ndjson`，支持 7 种模式、追问上下文与任务参考资料） |
+| `GET /sessions` | 搜索可关联的 DSH 会话元数据（支持 `?q=`，最多返回 50 条） |
+| `GET /merge-candidates` | 返回指定任务的同工作区相似合并候选卡片（`?id=<taskId>`） |
+| `GET /session/:id` | 单会话事件时间线（证据跳转用，支持 `?after=&limit=`） |
 | `GET /session/:id/tool-call` | 按 `callId` 查询单次工具调用的命令、工作目录与参数摘要（内存事件缓存优先，日志回退，供看板知情审批） |
-| `GET /export` | 导出完整看板 JSON |
-| `GET /events` | 可选 SSE：扫描进度与任务变化（供第三方集成；浏览器订阅以触发刷新） |
+| `GET /export` | 导出完整看板 JSON（不含宿主内部账本与凭证） |
+| `GET /events` | SSE 推送：扫描进度与状态变更通知（由 `server/sse.mjs` 管理，浏览器订阅触发刷新） |
 | `GET /ping` | 存活探测（开发脚本用，不含敏感数据） |
 
 ## 浏览器半边（`client.js`）
 
-单文件、无构建，通过 DSH 的 `window.__ModuleLoader__.load({ id, factory })` 注册插件。`factory` 内使用 `require("react")` 与 `React.createElement`（无 JSX）。
+开发脚本生成单文件模块，运行时通过 DSH 的 `window.__ModuleLoader__.load({ id, factory })` 注册插件。`factory` 内使用 `require("react")` 与 `React.createElement`（无 JSX）。
 
 ### 注册的扩展点
 
@@ -278,9 +283,9 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 | --- | --- |
 | 网络监听 | 只由 DSH 的本地 web server 提供 API；无独立端口、无外部监听 |
 | API 鉴权 | `WebServer` 预准入 `peer`（DSH `>= 0.2.3`）或 `connection.admit` 回退（旧版 DSH）+ owner 身份校验；非 owner 一律 403 |
-| 出站请求 | 模型请求经 **DSH 原生 LLM 服务**发出，目标是「你在 DSH 中配置的模型服务商」（官方账号 / API Key / 第三方 provider）。研判可选、可关闭，只发压缩摘要；润色和快聊仅在用户使用时发送对应内容。看板自身无其它出站请求（无遥测、无更新检查、无远程配置） |
+| 出站请求 | 模型请求经 **DSH 原生 LLM 服务**发出，目标是「你在 DSH 中配置的模型服务商」（官方账号 / API Key / 第三方 provider）。研判可选、可关闭，发送压缩摘要及最多三张相关卡的简要信息；润色和快聊仅在用户使用时发送对应内容。看板自身无其它出站请求（无遥测、无更新检查、无远程配置） |
 | 凭证 | 不再由插件读取或保存：凭证由 DSH 的 credentials 机制解析，经 `ctx.llm` 使用；插件日志与导出中不含任何 token |
-| 请求内容 | system prompt + 压缩会话摘要（≤1.5KB/会话）：标题、最近用户请求、最近回复、todo、错误、文件与工具摘要；不含全文、不含文件内容；不传 `sessionId`（不会附带官方会话日志扩展字段）、不传 tools / 图片 |
+| 请求内容 | system prompt + 压缩会话摘要（≤1.5KB/会话）及单列的相关卡提示。会话摘要包括标题、最近用户请求、最近回复、todo、错误、文件与工具摘要；不含全文、不含文件内容；不传 `sessionId`（不会附带官方会话日志扩展字段）、不传 tools / 图片 |
 | 第三方模型 | 用户选择第三方 provider 时，相关请求内容会发送给该服务商（由用户自行在 DSH 中配置并承担其条款）；模型选择弹窗标明提供方，README / SECURITY 明确披露 |
 
 ## 扩展点一览
@@ -289,7 +294,7 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 
 - **新的 `POST /command` op**：在 `service.mjs` 的 `ops` 表加处理函数，同时在 `docs/CONTRACT.md` 登记。
 - **新的分析信号**：在 `sessions.mjs` 的 `parseEvents` / `buildDigest` 增加字段，再在规则与 LLM prompt 中消费。
-- **新的 UI 区块**：在 `client.js` 的 `BoardPage` / `TaskDrawer` 内加组件，样式只用 DSH token。
+- **新的 UI 区块**：按界面入口在 `client/` 的对应模块内加组件，然后运行 `npm run build:client`，样式只用 DSH token。
 - **新的入口形态**：注册新的 slot / sidebarRight tab 类型。
 - **存储字段**：在 `store.mjs` 的 `truncateTask` / 迁移函数中维护版本与裁剪规则，并补测试。
 
@@ -318,19 +323,20 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 
 ## 测试
 
-`tests/` 下是零依赖的 `node --test` 套件：
+`tests/` 下是零依赖的 `node --test` 单元测试套件，另有 `tests/browser/` 承载 Chromium 端到端回归测试：
 
 - `store.test.mjs` / `store-robustness.test.mjs`：默认值、裁剪、v1→v2 迁移、损坏文件与畸形 JSON 的自愈；
 - `analyzer.test.mjs`：规则引擎的状态 / 进度 / 问题判断；
-- `analyzer-llm.test.mjs`：原生 LLM 引擎的流累积 / usage 映射 / 失败码 / JSON 修复 / 超时与降级（fake `ctx.llm`，不联网）；
+- `analyzer-llm.test.mjs`：原生 LLM 引擎的流累积 / usage 映射 / 失败码 / JSON 修复 / 截断重试 / 超时与降级（fake `ctx.llm`，不联网）；
 - `ai-budget.test.mjs` / `ai-models.test.mjs`：AI 预算（auto / fixed、优先级、墙钟、冷却、剩余文案）与模型解析、目录端点（fake `ctx`）；
-- `sessions.test.mjs`：会话发现、事件解析、digest 预算、产物 / 子任务提取；
-- `service.test.mjs`：扫描 / 合并 / 命令编排（不启动 DSH）；
-- `http.test.mjs` / `auth.test.mjs`：HTTP 设施与载荷校验 / owner 鉴权 fail-closed；
-- `titles.test.mjs`：合并用的标题相似度；
-- `host-entry.test.mjs`：Cordis 入口（路由前缀、鉴权接线、生命周期）；
-- `package.test.mjs`：包清单、files 列表、DSH 声明与脚本质量门；
-- `market-index.test.mjs`：市场索引格式与生成；
-- `check-privacy.test.mjs`：隐私扫描器的规则与豁免。
+- `sessions.test.mjs` / `session-title.test.mjs`：会话发现、事件解析、标题优先策略、digest 预算、产物 / 子任务提取；
+- `scan-task-index.test.mjs` / `board-response.test.mjs`：扫描任务索引与 ETag 条件响应；
+- `local-sources.test.mjs`：外部本地工具只读索引适配器、过滤资格、分页与连接隔离；
+- `service.test.mjs`：扫描 / 合并 / 级联删除恢复 / 并发冲突 / 命令编排（不启动 DSH）；
+- `client.test.mjs`：前端组件行为、无障碍、键盘交互、乐观更新与 CSS 回归；
+- `i18n.test.mjs` / `locale-server.test.mjs` / `text-projection.test.mjs`：中英文文案完整性、占位符一致性、持久语言读取与展示投影；
+- `http.test.mjs` / `auth.test.mjs` / `titles.test.mjs` / `host-entry.test.mjs`：HTTP 设施、Content-Type 与载荷校验 / owner 鉴权 fail-closed / 标题相似度 / Cordis 入口；
+- `install.test.mjs` / `package.test.mjs` / `market-index.test.mjs` / `check-privacy.test.mjs`：安装脚本保护、包清单、市场索引与隐私扫描器；
+- `tests/browser/workflows.mjs`：隔离 Chromium 端到端回归（双窗口便签编辑与原位二次确认删除、拖拽冲突、任务验收、续做润色、405px 窄屏大项目关联与备份恢复）。
 
-运行：`npm test`。
+运行：`npm test`（全量门禁：`npm run check`）。

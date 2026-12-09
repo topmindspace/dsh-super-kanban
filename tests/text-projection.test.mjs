@@ -67,3 +67,20 @@ test("text catalog cannot replace inherited keys or execute HTML-looking values"
   assert.equal(projected.title, "inherited");
   assert.equal(projected.notes, "<script>$&</script>");
 });
+
+test("text projection respects enabled gate and survives sparse history entries", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "kanban-text-gate-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const file = path.join(home, "storages/super-kanban/translations.en.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ "旧标题": "Legacy title" }));
+  let enabled = false;
+  const projection = createTextProjection(home, undefined, { enabled: () => enabled });
+  const task = { id: "t1", title: "旧标题", history: [null, { note: "旧标题" }] };
+  assert.equal(projection.snapshot().task(task), task);
+  enabled = true;
+  const projected = projection.snapshot().task(task);
+  assert.equal(projected.title, "Legacy title");
+  assert.equal(projected.history[0], null);
+  assert.equal(projected.history[1].note, "Legacy title");
+});

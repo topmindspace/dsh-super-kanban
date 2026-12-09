@@ -1,0 +1,28 @@
+WEBVTT
+
+00:00:00.280 --> 00:00:05.800
+Multiple DSH sessions run in parallel. Click Task board in the sidebar to see everything at once.
+
+00:00:06.280 --> 00:00:12.800
+On first open, it scans your DSH workspaces, runs AI analysis, and populates task cards live.
+
+00:00:13.280 --> 00:00:20.800
+When a session needs permission, inspect the full command and sandbox scope right in the board before approving.
+
+00:00:21.280 --> 00:00:29.800
+Check goals and acceptance criteria, draft a handoff with context, preview AI polish, and place it in the composer.
+
+00:00:30.280 --> 00:00:38.800
+Once a new turn ends, incremental auto-scan updates the same card to 100% and moves it to Done for review.
+
+00:00:39.280 --> 00:00:46.800
+Preview the regression report, verify subtasks and metrics, then lock human acceptance with a full audit trail.
+
+00:00:47.300 --> 00:00:52.800
+Bring Codex and OpenCode local sessions into one project, and press I anytime to capture ideas and promote them to tasks.
+
+00:00:53.000 --> 00:00:56.750
+Claude Code, WorkBuddy, and Antigravity are experimental adapters.
+
+00:00:57.280 --> 00:01:03.800
+Super Kanban — local-first, zero-dependency AI task board for DeepSeek Harness. Make the next step clear.

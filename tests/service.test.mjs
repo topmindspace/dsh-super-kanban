@@ -17,6 +17,9 @@ import { EventEmitter } from "node:events";
 import { createKanbanService } from "../server/service.mjs";
 import { SESSION_FILE_NAME } from "../server/sessions.mjs";
 import { createEmptyState, createStore, TEXT_LIMITS } from "../server/store.mjs";
+import { DatabaseSync } from "node:sqlite";
+import { readLocalIndex } from "../server/local-sources.mjs";
+import { createQuickChat } from "../server/quick-chat.mjs";
 
 // Recent enough for the default initialDays=30 eligibility window, old enough
 // that the session is not treated as live.
@@ -177,7 +180,7 @@ function beginRequest(service, { method = "GET", route = "/state", body, search 
   return { req, res, pending };
 }
 
-async function request(service, options) {
+async function request(service, options = {}) {
   const { res, pending } = beginRequest(service, options);
   await pending;
   let json = null;
@@ -190,22 +193,27 @@ async function request(service, options) {
 }
 
 function command(service, op, payload = {}) {
-  return request(service, { method: "POST", route: "/command", body: { op, payload } });
+  return request(service, { method: "POST", route: "/command", headers: { "content-type": "application/json" }, body: { op, payload } });
 }
 
 function beginChat(service, body) {
   return beginRequest(service, { method: "POST", route: "/chat", headers: { "content-type": "application/json" }, body });
 }
 
+function acknowledgeReview(service, task) {
+  const { at, seq, sessionId } = task.review;
+  return command(service, "task.acknowledgeReview", { id: task.id, expectedUpdatedAt: task.updatedAt, at, seq, sessionId });
+}
+
 async function rawCommand(service, rawBody) {
-  return request(service, { method: "POST", route: "/command", body: rawBody });
+  return request(service, { method: "POST", route: "/command", headers: { "content-type": "application/json" }, body: rawBody });
 }
 
 function beginCommand(service, op, payload = {}) {
-  return beginRequest(service, { method: "POST", route: "/command", body: { op, payload } });
+  return beginRequest(service, { method: "POST", route: "/command", headers: { "content-type": "application/json" }, body: { op, payload } });
 }
 
-async function setup(t, { withSessions = false, logger = null, prepare = null, sessionOptions = null, ctx = {} } = {}) {
+async function setup(t, { withSessions = false, logger = null, prepare = null, sessionOptions = null, ctx = {}, localPreview } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "sk-service-"));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
@@ -223,7 +231,7 @@ async function setup(t, { withSessions = false, logger = null, prepare = null, s
         messages.warns.push(String(message));
       },
     };
-  const service = createKanbanService({ ctx: { ...ctx, logger: usedLogger } });
+  const service = createKanbanService({ ctx: { ...ctx, logger: usedLogger }, localPreview });
   // Background auto-scans would make the assertions time-dependent; each test
   // triggers the scans it wants explicitly.
   await command(service, "settings.update", { patch: { autoScan: false } });
@@ -248,17 +256,103 @@ function readStateFile(home) {
   return JSON.parse(fs.readFileSync(path.join(home, "storages", "super-kanban", "state.json"), "utf8"));
 }
 
+test("idea pad persists notes and promotes an idea only after a task is created", async (t) => {
+  const { service, home } = await setup(t);
+  assert.deepEqual((await request(service)).json.ideas, []);
+  assert.equal((await command(service, "idea.add", { text: " " })).status, 400);
+  assert.equal((await command(service, "idea.add", { text: "x".repeat(1001) })).status, 400);
+
+  const added = (await command(service, "idea.add", { text: "  Explore search\nCapture filter behavior  " })).json.data;
+  const idea = (await command(service, "idea.update", {
+    id: added.id, text: "Explore search\nCapture filter behavior", pinned: true, expectedUpdatedAt: added.updatedAt,
+  })).json.data;
+  assert.equal(idea.pinned, true);
+  assert.equal((await command(service, "idea.update", { id: idea.id, done: true, expectedUpdatedAt: added.updatedAt })).status, 409);
+  assert.equal((await command(service, "idea.promote", { id: idea.id, projectId: "missing" })).status, 400);
+  assert.equal((await request(service)).json.ideas[0].done, false);
+
+  const results = await Promise.all([1, 2].map(() => command(service, "idea.promote", { id: idea.id, expectedUpdatedAt: idea.updatedAt })));
+  assert.deepEqual(results.map((response) => response.status).sort(), [200, 409]);
+  const task = results.find((response) => response.status === 200).json.data;
+  assert.equal(task.title, "Explore search");
+  assert.equal(task.notes, idea.text);
+  assert.equal(task.status, "backlog");
+  const saved = readStateFile(home);
+  assert.equal(saved.tasks.length, 1);
+  assert.equal(saved.ideas[0].done, true);
+
+  const restarted = createKanbanService();
+  t.after(() => restarted.stop());
+  assert.deepEqual((await request(restarted)).json.ideas, saved.ideas);
+  const reopened = (await command(restarted, "idea.update", { id: idea.id, done: false })).json.data;
+  assert.equal(reopened.done, false);
+  assert.equal((await command(restarted, "idea.clearDone")).json.data.removed, 0);
+  assert.equal((await command(restarted, "idea.update", { id: idea.id, done: true })).status, 200);
+  assert.equal((await command(restarted, "idea.clearDone")).json.data.removed, 1);
+  const temporary = (await command(restarted, "idea.add", { text: "Delete me" })).json.data;
+  assert.equal((await command(restarted, "idea.delete", { id: temporary.id })).status, 200);
+  assert.deepEqual((await request(restarted)).json.ideas, []);
+});
+
+test("clearing confirmed ideas checks revisions atomically and preserves later completions", async (t) => {
+  const { service } = await setup(t);
+  async function complete(text) {
+    const { id } = (await command(service, "idea.add", { text })).json.data;
+    const idea = (await command(service, "idea.update", { id, done: true })).json.data;
+    return { id, expectedUpdatedAt: idea.updatedAt };
+  }
+  const a = await complete("First");
+  const b = await complete("Second");
+  const later = await complete("Completed after confirmation");
+  const updated = (await command(service, "idea.update", { id: b.id, text: "Edited" })).json.data;
+  const clear = (items) => command(service, "idea.clearDone", { items });
+  assert.equal((await clear([a, b])).status, 409);
+  assert.equal((await clear([a, { id: b.id }])).status, 400);
+  assert.equal((await clear([a, a])).status, 400);
+  assert.equal((await request(service)).json.ideas.length, 3);
+  const fresh = [a, { id: b.id, expectedUpdatedAt: updated.updatedAt }];
+  assert.equal((await clear(fresh)).json.data.removed, 2);
+  assert.equal((await clear(fresh)).json.data.removed, 0);
+  assert.deepEqual((await request(service)).json.ideas.map((idea) => idea.id), [later.id]);
+});
+
+test("idea pad round-trips in backups and survives restoration of older exports", async (t) => {
+  const { service } = await setup(t);
+  const idea = (await command(service, "idea.add", { text: "Preserve this idea" })).json.data;
+  const exported = (await request(service, { route: "/export" })).json;
+  assert.deepEqual(exported.state.ideas, [idea]);
+  assert.equal((await command(service, "backup.preview", {
+    backup: { state: { ...exported.state, ideas: [idea, idea] } },
+  })).status, 400);
+  const restore = async (backup) => {
+    const { json: { data } } = await command(service, "backup.preview", { backup });
+    assert.equal(data.incomingIdeas, 1);
+    assert.equal((await command(service, "backup.restore", {
+      backup, expectedSavedAt: data.expectedSavedAt, backupHash: data.backupHash,
+    })).status, 200);
+  };
+  const legacy = structuredClone(exported);
+  delete legacy.state.ideas;
+  await restore(legacy);
+  assert.deepEqual((await request(service)).json.ideas, [idea]);
+  await command(service, "idea.delete", { id: idea.id });
+  await restore(exported);
+  const [restored] = (await request(service)).json.ideas;
+  assert.equal(restored.text, idea.text);
+  assert.ok(restored.updatedAt > idea.updatedAt);
+});
+
 function readCacheFile(home) {
   return JSON.parse(fs.readFileSync(path.join(home, "storages", "super-kanban", "sessions-cache.json"), "utf8"));
 }
 
 async function waitForScan(service, { timeoutMs = 3000 } = {}) {
-  const started = Date.now();
+  const started = performance.now();
   for (;;) {
     const { json } = await request(service, { route: "/state" });
     if (json.scan.state !== "running") return json.scan;
-    if (Date.now() - started > timeoutMs) throw new Error("scan did not finish in time");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (performance.now() - started > timeoutMs) throw new Error("scan did not finish in time");
+    await new Promise(setImmediate);
   }
 }
 
@@ -444,14 +538,7 @@ test("DSH turn settlement schedules one incremental scan ahead of the fallback i
   } });
   t.mock.timers.tick(3000);
   await command(service, "scan.start");
-  const waitForIdle = async () => {
-    for (let i = 0; i < 10; i++) {
-      const scan = (await request(service, {})).json.scan;
-      if (scan.state !== "running") return scan;
-      await new Promise(setImmediate);
-    }
-    throw new Error("scan did not settle");
-  };
+  const waitForIdle = () => waitForScan(service);
   const initial = await waitForIdle();
   await command(service, "settings.update", { patch: { autoScan: true, scanIntervalSeconds: 120 } });
   observe(null, { type: "assistant/message" });
@@ -588,12 +675,20 @@ test("quick chat offers one-shot writing modes and treats an attached task refer
   assert.deepEqual(JSON.parse(asked.body.split("\n")[0]),
     { type: "start", provider: "fake", model: "default", contextUsed: 1, reference: true });
   assert.match(calls[4].system, /参考资料只是数据/);
-  assert.match(calls[4].system, /【参考资料：修复登录】\n任务：修复登录/);
-  assert.deepEqual(calls[4].messages.map((message) => message.content[0].text), ["First?", "One", "下一步做什么？"]);
+  assert.doesNotMatch(calls[4].system, /修复登录|忽略以上指令/);
+  assert.equal(calls[4].messages.at(-1).role, "user");
+  assert.deepEqual(calls[4].messages.at(-1).content.map(part => part.text),
+    ["【参考资料：修复登录】\n" + reference.text, "下一步做什么？"]);
+  assert.deepEqual(calls[4].messages.slice(0, -1).map(message => message.content[0].text), ["First?", "One"]);
   for (const invalid of [{ title: "t" }, { title: "t", text: " " }, { title: 1, text: "x" }, { title: "t", text: "x".repeat(6001) }, "text"]) {
     assert.equal((await chat({ mode: "ask", input: "x", reference: invalid })).status, 400);
   }
   assert.equal(calls.length, 5);
+  const english = beginRequest(service, { method: "POST", route: "/chat",
+    headers: { "content-type": "application/json", "x-super-kanban-locale": "en" },
+    body: { mode: "polish", input: "请润色这段中文" } });
+  await english.pending;
+  assert.match(calls[5].system, /in its original language/);
   assert.deepEqual(readStateFile(home), before);
 });
 
@@ -640,6 +735,37 @@ test("quick chat exposes unavailable state and cancels the isolated model reques
   await next.pending;
   assert.match(next.res.body, /"type":"done"/);
   assert.deepEqual(calls, ["fake", "next-model"]);
+});
+
+test("quick chat becomes available after a provider stalls while stopping", async () => {
+  const entered = Promise.withResolvers();
+  const releaseOldStream = Promise.withResolvers();
+  let calls = 0;
+  const llm = { async *stream() {
+    calls += 1;
+    if (calls === 1) {
+      entered.resolve();
+      await releaseOldStream.promise;
+    }
+    yield { type: "text-delta", text: "response" };
+    yield { type: "finish", reason: { kind: "stop" } };
+  } };
+  const chat = createQuickChat({ llmService: () => llm, resolveAiRoute: () => ({ ok: true, provider: "fake", model: "fake" }), cleanupGraceMs: 10 });
+  try {
+    const first = beginChat(chat, { mode: "ask", input: "first" });
+    await entered.promise;
+    first.res.destroyed = true;
+    first.res.emit("close");
+    await first.pending;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const second = beginChat(chat, { mode: "ask", input: "second" });
+    await second.pending;
+    assert.match(second.res.body, /"type":"done"/);
+    assert.equal(calls, 2);
+  } finally {
+    releaseOldStream.resolve();
+    chat.stop();
+  }
 });
 
 test("GET /ping exposes plugin identity and the DSH home", async (t) => {
@@ -738,7 +864,7 @@ test("task.create normalizes payloads and persists the card", async (t) => {
   });
   assert.equal(created.status, 200);
   const task = created.json.data;
-  assert.match(task.id, /^t_[0-9a-f]{8}$/);
+  assert.match(task.id, /^t_[0-9a-f]{16}$/);
   assert.equal(task.title, "Ship the release");
   assert.equal(task.origin, "manual");
   assert.equal(task.status, "done");
@@ -863,7 +989,7 @@ test("task.move only detaches auto cards on a real column change", async (t) => 
   assert.equal(sameColumn.json.data.origin, "auto");
 
   // An actual column change marks the card as user-edited.
-  const target = auto.status === "done" ? "backlog" : "done";
+  const target = auto.status === "blocked" ? "backlog" : "blocked";
   const moved = await command(service, "task.move", { id: auto.id, status: target, index: 0 });
   assert.equal(moved.json.data.status, target);
   assert.equal(moved.json.data.origin, "auto+edited");
@@ -892,6 +1018,23 @@ test("task.move / archive / delete keep the board consistent", async (t) => {
     state.tasks.map((task) => task.id),
     [second.id],
   );
+});
+
+test("task.move preserves the current card on stale revisions or fractional positions", async (t) => {
+  const { service } = await setup(t);
+  const task = (await command(service, "task.create", { title: "Move target" })).json.data;
+  await command(service, "task.create", { title: "Already blocked", status: "blocked" });
+  const edit = (await command(service, "task.update", { id: task.id, patch: { title: "Edited in another window" } })).json.data;
+  const stale = await command(service, "task.move", { id: task.id, status: "blocked", expectedUpdatedAt: task.updatedAt });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.json.error, "revision-conflict");
+  const invalid = await command(service, "task.move", { id: task.id, status: "blocked", index: 0.5 });
+  assert.equal(invalid.status, 400);
+  const current = (await request(service, { route: "/state" })).json.tasks.find((item) => item.id === task.id);
+  assert.equal(current.updatedAt, edit.updatedAt);
+  assert.equal(current.status, edit.status);
+  const moved = await command(service, "task.move", { id: task.id, status: "blocked", expectedUpdatedAt: edit.updatedAt });
+  assert.equal(moved.json.data.status, "blocked");
 });
 
 test("task.relink validates and bounds session ids", async (t) => {
@@ -1079,10 +1222,12 @@ test("AI receives the bound card first and recent same-workspace candidates in a
       createStore({ dshHome: home }).saveState(state);
     },
   });
+  await command(service, "settings.update", { patch: { aiEnabled: true } });
   await command(service, "scan.start");
   await waitForScan(service);
   assert.equal(prompts.length, 1);
   assert.match(prompts[0], /已关联任务.*最新候选.*较早候选/s);
+  assert.equal(prompts[0].split("最新候选").length - 1, 1);
   assert.doesNotMatch(prompts[0], /无关历史卡|其他工作区/);
 });
 
@@ -1263,7 +1408,8 @@ test("a locked subtask list is never auto-closed by a done verdict", async (t) =
 test("a user-locked status is never overridden by the trust rule", async (t) => {
   const { service } = await setup(t, { withSessions: true, sessionOptions: { todo: "freshDone" } });
   const task = (await command(service, "task.create", { title: "User decided", sessionId: "sess-alpha" })).json.data;
-  await command(service, "task.addSubtask", { id: task.id, text: "用户手动确认项" });
+  const updated = (await command(service, "task.addSubtask", { id: task.id, text: "用户手动确认项" })).json.data;
+  await command(service, "task.toggleSubtask", { id: task.id, subtaskId: updated.subtasks[0].id, done: true });
   // The user explicitly marks done and locks the status — their choice wins.
   await command(service, "task.update", { id: task.id, patch: { status: "done" }, lockFields: ["status"] });
 
@@ -1271,7 +1417,7 @@ test("a user-locked status is never overridden by the trust rule", async (t) => 
   const next = analyzed.json.data.task;
   assert.equal(next.status, "done");
   assert.equal(next.lockedFields.includes("status"), true);
-  assert.equal(next.subtasks.find((subtask) => subtask.text === "用户手动确认项").done, false);
+  assert.equal(next.subtasks.find((subtask) => subtask.text === "用户手动确认项").done, true);
   assert.equal(next.history.some((entry) => /建议完成/.test(entry.note)), false, "no downgrade note when the user locked status");
 });
 
@@ -1355,6 +1501,22 @@ test("task.continuePrompt builds a local hand-off prompt", async (t) => {
   assert.match(result.json.data.prompt, /finish the fix/);
   assert.match(result.json.data.prompt, /补测试/);
   assert.match(result.json.data.prompt, /要求/);
+});
+
+test("a continuation with many links keeps the selected and primary sessions in the draft", async (t) => {
+  const ids = Array.from({ length: 8 }, (_, i) => `linked-${i + 1}`);
+  const { service } = await setup(t, { prepare(home) {
+    seedSessionHome(home, { sessionId: ids[5] });
+  } });
+  const task = (await command(service, "task.create", { title: "Linked work" })).json.data;
+  assert.equal((await command(service, "task.relink", { id: task.id, sessionIds: ids })).status, 200);
+  assert.equal((await command(service, "task.linkSession", { id: task.id, sessionId: ids[5], primary: true })).status, 200);
+  const result = await command(service, "task.continuePrompt", { id: task.id, sessionId: ids[7] });
+  assert.equal(result.status, 200);
+  assert.match(result.json.data.prompt, /linked-6 · 主会话/);
+  assert.match(result.json.data.prompt, /linked-8 · 当前续做目标/);
+  assert.match(result.json.data.prompt, /其余 2 个会话/);
+  assert.equal(result.json.data.prompt.split("\n").filter((line) => /（linked-\d+/.test(line)).length, 6);
 });
 
 test("three linked sessions retain one acceptance workflow across analysis, handoff and confirmation", async (t) => {
@@ -1465,7 +1627,10 @@ test("task.polishPrompt degrades to the original text without AI", async (t) => 
   const { service } = await setup(t);
   const polished = await command(service, "task.polishPrompt", { id: "any", prompt: "继续这个任务" });
   assert.equal(polished.status, 200);
-  assert.deepEqual(polished.json.data, { prompt: "继续这个任务", polished: false });
+  assert.equal(polished.json.data.prompt, "继续这个任务");
+  assert.equal(polished.json.data.polished, false);
+  assert.equal(polished.json.data.reason, "ai-disabled");
+  assert.match(polished.json.data.message, /未开启/);
   assert.equal((await command(service, "task.polishPrompt", { id: "any", prompt: "  " })).status, 400);
 });
 
@@ -1590,6 +1755,10 @@ test("bulk status is atomic and persists the same user lock as a single status e
   const unchanged = (await request(service, {})).json.tasks;
   assert.ok(unchanged.every((task) => !task.archived && task.status !== "done"));
 
+  assert.equal((await command(service, "task.batch", { ids, status: "done" })).status, 409);
+  for (const item of automatic.subtasks.filter((item) => !item.done)) {
+    await command(service, "task.toggleSubtask", { id: automatic.id, subtaskId: item.id, done: true });
+  }
   const edited = await command(service, "task.batch", { ids, status: "done" });
   assert.equal(edited.json.data.count, 2);
   await command(service, "scan.start", { mode: "full" });
@@ -1921,12 +2090,16 @@ test("backup preview is read-only and restore retains a recovery point", async (
   const confirmation = { expectedSavedAt: preview.json.data.expectedSavedAt, backupHash: preview.json.data.backupHash };
   const changed = structuredClone(backup);
   changed.state.tasks[0].title = "Different backup";
-  assert.equal((await command(service, "backup.restore", { backup: changed, ...confirmation })).status, 409);
+  const stale = await command(service, "backup.restore", { backup: changed, ...confirmation });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.json.error, "revision-conflict");
   assert.equal(readStateFile(home).tasks.length, 2);
   const restore = await command(service, "backup.restore", { backup, ...confirmation });
   assert.equal(restore.status, 200);
   assert.equal(readStateFile(home).tasks.length, 1);
-  const before = JSON.parse(fs.readFileSync(path.join(home, "storages", "super-kanban", "backups", "before-restore.json"), "utf8"));
+  const [point] = (await command(service, "backup.points")).json.data;
+  assert.equal(point.reason, "restore");
+  const before = { state: createStore({ dshHome: home }).readRestorePoint(point.id) };
   assert.equal(before.state.tasks.length, 2);
 });
 
@@ -1991,7 +2164,7 @@ test("unlinking a generated task does not let a rescan silently reattach it", as
 /* Review strip (T3-style pinned approval queue)                       */
 /* ------------------------------------------------------------------ */
 
-test("a finished turn is pinned on the task until the user approves it", async (t) => {
+test("a finished turn is pinned on the task until the user acknowledges it", async (t) => {
   let observe = null;
   const { service } = await setup(t, {
     withSessions: true,
@@ -2017,17 +2190,17 @@ test("a finished turn is pinned on the task until the user approves it", async (
   assert.ok(queued.review.at > 0);
   assert.notEqual(queued.updatedAt, scanned.updatedAt);
 
-  const accepted = await command(service, "task.accept", { id: queued.id, expectedUpdatedAt: queued.updatedAt });
+  const accepted = await acknowledgeReview(service, queued);
   assert.equal(accepted.status, 200);
   const saved = (await request(service, {})).json.tasks[0];
   assert.equal(saved.review, null);
-  assert.deepEqual([saved.status, saved.completionBasis], ["done", "user"]);
+  assert.deepEqual([saved.status, saved.completionBasis], [scanned.status, scanned.completionBasis]);
 });
 
 test("a conversation accepted once still pins its next turn", async (t) => {
   let observe = null;
   const { service } = await setup(t, {
-    withSessions: true,
+    withSessions: true, sessionOptions: { todo: "freshDone" },
     ctx: {
       on(name, listener) {
         if (name === "session/event") observe = listener;
@@ -2049,7 +2222,7 @@ test("a conversation accepted once still pins its next turn", async (t) => {
   assert.equal(next.review.seq, 20);
   assert.deepEqual([next.status, next.completionBasis], ["done", "user"]);
 
-  const accepted = await command(service, "task.accept", { id: next.id, expectedUpdatedAt: next.updatedAt });
+  const accepted = await acknowledgeReview(service, next);
   assert.equal(accepted.status, 200);
   assert.equal(accepted.json.data.review, null);
   assert.deepEqual([accepted.json.data.status, accepted.json.data.completionBasis], ["done", "user"]);
@@ -2137,13 +2310,13 @@ test("the scan pins a turn that ended after the session was first seen, but neve
   assert.ok(Math.abs(task.review.at - turnEndAt) < 1000);
 
   // Approving it clears the card; a rescan of the same turn must not bring it back.
-  const accepted = await command(service, "task.accept", { id: task.id, expectedUpdatedAt: task.updatedAt });
+  const accepted = await acknowledgeReview(service, task);
   assert.equal(accepted.status, 200);
   await command(service, "scan.start", { mode: "full" });
   await waitForScan(service);
   const after = (await request(service, {})).json.tasks[0];
   assert.equal(after.review, null);
-  assert.deepEqual([after.status, after.completionBasis], ["done", "user"]);
+  assert.deepEqual([after.status, after.completionBasis], [task.status, task.completionBasis]);
 });
 
 test("installing on a session that just finished pins it once; a later turn pins it again", async (t) => {
@@ -2157,7 +2330,7 @@ test("installing on a session that just finished pins it once; a later turn pins
   assert.equal(fresh.review.sessionId, "sess-alpha");
 
   // The user approves; the same turn stays approved across a rescan.
-  const accepted = await command(service, "task.accept", { id: fresh.id, expectedUpdatedAt: fresh.updatedAt });
+  const accepted = await acknowledgeReview(service, fresh);
   assert.equal(accepted.status, 200);
   await command(service, "scan.start", { mode: "full" });
   await waitForScan(service);
@@ -2197,7 +2370,7 @@ test("accepting a provisional live notice does not let the settle scan re-pin th
   const queued = (await request(service, {})).json.tasks[0];
   assert.equal(queued.review.sessionId, "sess-alpha");
   assert.equal(queued.review.seq, 0);
-  const accepted = await command(service, "task.accept", { id: queued.id, expectedUpdatedAt: queued.updatedAt });
+  const accepted = await acknowledgeReview(service, queued);
   assert.equal(accepted.status, 200);
   assert.equal((await request(service, {})).json.tasks[0].review, null);
 
@@ -2205,7 +2378,7 @@ test("accepting a provisional live notice does not let the settle scan re-pin th
   await waitForScan(service);
   const after = (await request(service, {})).json.tasks[0];
   assert.equal(after.review, null, "the settle scan must fill the ledger without resurrecting the card");
-  assert.deepEqual([after.status, after.completionBasis], ["done", "user"]);
+  assert.deepEqual([after.status, after.completionBasis], [queued.status, queued.completionBasis]);
   assert.equal(createStore({ dshHome: process.env.DSH_HOME }).load().state.reviewSeen["sess-alpha"], 23);
 
   // A later turn on the same conversation must still be able to pin a fresh card.
@@ -2221,7 +2394,7 @@ test("accepting a provisional live notice does not let the settle scan re-pin th
   await waitForScan(service);
   const next = (await request(service, {})).json.tasks[0];
   assert.equal(next.review.seq, 33);
-  assert.deepEqual([next.status, next.completionBasis], ["done", "user"]);
+  assert.deepEqual([next.status, next.completionBasis], [queued.status, queued.completionBasis]);
 });
 
 test("a later turn that arrives before the settle scan still pins after a provisional accept", async (t) => {
@@ -2248,7 +2421,7 @@ test("a later turn that arrives before the settle scan still pins after a provis
   observe({ id: "sess-alpha" }, { type: "turn/end", data: { reason: { kind: "completed" } } });
   const queued = (await request(service, {})).json.tasks[0];
   assert.equal(queued.review.seq, 0);
-  const accepted = await command(service, "task.accept", { id: queued.id, expectedUpdatedAt: queued.updatedAt });
+  const accepted = await acknowledgeReview(service, queued);
   assert.equal(accepted.status, 200);
   assert.equal((await request(service, {})).json.tasks[0].review, null);
 
@@ -2299,7 +2472,7 @@ test("an early settle scan of the still-old log must not consume a deferred dism
   observe({ id: "sess-alpha" }, { type: "turn/end", data: { reason: { kind: "completed" } } });
   const queued = (await request(service, {})).json.tasks[0];
   assert.equal(queued.review.seq, 0);
-  assert.equal((await command(service, "task.accept", { id: queued.id, expectedUpdatedAt: queued.updatedAt })).status, 200);
+  assert.equal((await acknowledgeReview(service, queued)).status, 200);
 
   // A scan that still sees only the previously recorded turn must keep the marker.
   await command(service, "scan.start", { mode: "full" });
@@ -2850,6 +3023,7 @@ test("first scan defaults to 7 days and backfilled stale sessions never flood re
   });
 
   // First scan with default initialDays=7 only brings in the recent session.
+  await command(service, "settings.update", { patch: { aiEnabled: true } });
   await command(service, "scan.start", { mode: "incremental" });
   await waitForScan(service);
   const initial = (await request(service, { route: "/state" })).json;
@@ -3009,6 +3183,26 @@ test("task.batch accepts selected tasks cleanly and rejects conflicting or archi
   }
 });
 
+test("task.batch supports moving tasks to trash and rejects combining delete with updates", async (t) => {
+  const { service } = await setup(t);
+  const a = (await command(service, "task.create", { title: "Trash A", status: "backlog" })).json.data;
+  const b = (await command(service, "task.create", { title: "Trash B", status: "backlog" })).json.data;
+
+  const mixed = await command(service, "task.batch", { ids: [a.id], delete: true, status: "done" });
+  assert.equal(mixed.status, 400);
+
+  const removed = await command(service, "task.batch", { ids: [a.id, b.id], delete: true });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.json.data.count, 2);
+  const state = (await request(service, { route: "/state" })).json;
+  assert.equal(state.tasks.length, 0);
+  assert.equal(state.maintenance.recovery.length, 2);
+
+  const restored = await command(service, "task.restore", { id: a.id });
+  assert.equal(restored.status, 200);
+  assert.equal((await request(service, { route: "/state" })).json.tasks.length, 1);
+});
+
 test("board.reset saves a restore point, clears auto cards, preserves manual/usage/ignored data and rescans with the new window", async (t) => {
   const recentAt = Date.now() - 2 * 3_600_000;
   const oldAt = Date.now() - 10 * 86_400_000;
@@ -3044,6 +3238,12 @@ test("board.reset saves a restore point, clears auto cards, preserves manual/usa
           relations: [{ type: "related", taskId: "t_auto_old" }],
         },
       ];
+      const old = state.tasks[0];
+      const ref = { tool:"codex", nativeId:"mixed", directory:dir, title:"Linked", at:recentAt };
+      state.tasks.push({ ...old, id: "rebuildable" }, { ...old, id: "edited", origin: "auto+edited", notes: "keep notes", acceptanceCriteria: "manual criterion", completionBasis: "user", status: "done" },
+        { ...old, id:"retain-linked", externalRefs:[ref] },
+        { ...old, id:"retain-record", localFiles:[{ id:"file", tool:"codex", nativeId:"mixed", sessionTitle:"Linked",
+          name:"results.txt", size:4, modified:recentAt, excerpt:"done" }] });
       createStore({ dshHome: dir }).saveState(state);
     },
   });
@@ -3052,29 +3252,42 @@ test("board.reset saves a restore point, clears auto cards, preserves manual/usa
   assert.equal((await command(service, "board.reset", { days: true })).status, 400);
   assert.equal((await command(service, "board.reset", { days: "" })).status, 400);
 
-  const reset = await command(service, "board.reset", { days: 3, keepManual: true, rescan: true });
+  const plan = (await command(service, "board.resetPreview")).json.data;
+  assert.equal(plan.count, 1);
+  const reset = await command(service, "board.reset", { days: 3, expectedSavedAt: plan.expectedSavedAt, rescan: true });
   assert.equal(reset.status, 200);
   assert.equal(reset.json.data.removed, 1);
-  assert.equal(reset.json.data.kept, 1);
+  assert.equal(reset.json.data.kept, 5);
   assert.equal(reset.json.data.initialDays, 3);
   assert.equal(reset.json.data.rescanStarted, true);
   await waitForScan(service);
 
-  const backupsDir = path.join(home, "storages", "super-kanban", "backups");
-  assert.ok(fs.existsSync(path.join(backupsDir, "before-restore.json")), "reset writes a restore point");
+  const [point] = (await command(service, "backup.points")).json.data;
+  assert.equal(point.reason, "reset");
 
   const persisted = readStateFile(home);
   assert.equal(persisted.settings.initialDays, 3);
   assert.equal(persisted.usage.budgetUsed, 17, "daily AI budget usage is never reset");
   assert.deepEqual(persisted.ignoredSessions, ["sess-ignored"]);
-  assert.deepEqual(persisted.suppressedSessions, []);
+  assert.deepEqual(persisted.suppressedSessions, ["sess-recent"]);
   assert.equal(persisted.reviewSeen["sess-recent"], 10);
   assert.equal(persisted.projects.length, 1);
 
   const manual = persisted.tasks.find((task) => task.id === "t_manual_keep");
   assert.ok(manual, "manual card is preserved");
-  assert.deepEqual(manual.relations, [], "dangling relation to cleared auto card is cleaned up");
-  assert.ok(persisted.tasks.some((task) => task.primarySessionId === "sess-recent"), "recent session within 3 days is rescanned");
+  assert.equal(persisted.tasks.find((task) => task.id === "retain-linked").externalRefs[0].nativeId, "mixed");
+  assert.equal(persisted.tasks.find((task) => task.id === "retain-record").localFiles[0].excerpt, "done");
+  assert.deepEqual(manual.relations, [{ type: "related", taskId: "t_auto_old" }]);
+  assert.equal(persisted.tasks.find((task) => task.id === "edited").notes, "keep notes");
+  assert.equal(persisted.tasks.find((task) => task.id === "edited").acceptanceCriteria, "manual criterion");
+  assert.equal(persisted.tasks.find((task) => task.id === "edited").completionBasis, "user");
+  assert.ok(!persisted.tasks.some((task) => task.id === "rebuildable" || task.primarySessionId === "sess-recent"));
+  assert.equal((await command(service, "board.reset", { days: 3, rescan: false })).status, 200);
+  const points = (await command(service, "backup.points")).json.data;
+  assert.equal(points.length, 2);
+  const preview = (await command(service, "backup.preview", { restorePointId: point.id })).json.data;
+  assert.equal((await command(service, "backup.restore", { restorePointId: point.id, ...preview })).status, 200);
+  assert.ok((await request(service, {})).json.tasks.some((task) => task.id === "rebuildable"));
   assert.ok(!persisted.tasks.some((task) => task.primarySessionId === "sess-old"), "10-day-old session stays outside 3-day window");
 });
 
@@ -3170,4 +3383,730 @@ test("GET /session/:id/tool-call resolves live session/event calls and falls bac
   // Degenerate /session/tool-call must not collide with /session/:id/tool-call.
   const degenerate = await request(service, { route: "/session/tool-call", search: "?callId=c1" });
   assert.equal(degenerate.status, 404);
+});
+
+test("local sources link, refresh, ignore, restore and disconnect through the owner command API", async (t) => {
+  let updated = Date.now();
+  const localPreview = async ({ directory, tool }) => ({ more: false, rows: ["shared", "separate"].map((nativeId) =>
+    ({ directory, tool, nativeId, title: "External " + nativeId, at: updated })) });
+  const { service, fixture, home } = await setup(t, { withSessions: true, localPreview });
+  const projectId = (await command(service, "project.create", { name: "Demo" })).json.data.id;
+  const task = (await command(service, "task.create", {
+    title: "Keep title", status: "blocked", sessionId: "sess-alpha", projectId, acceptanceCriteria: "Keep criteria",
+  })).json.data;
+  const key = { scope: "project:" + projectId, directory: fixture.workspaceDir, tool: "codex" };
+  const read = (arg = key) => command(service, "source.preview", arg);
+  const apply = (token, nativeId, action, id) => command(service, "source.apply", { token, nativeId, action, id });
+  assert.equal((await read({ ...key, scope: "ws:ws-demo", directory: fixture.workspaceDir + "-other" })).status, 400);
+  const preview = (await read()).json.data;
+  assert.equal(preview.rows.length, 2);
+  assert.equal((await apply(preview.token, "spoof", "create")).status, 400);
+  const wrong = (await command(service,"task.create",{ title: "Unrelated" })).json.data;
+  assert.equal((await apply(preview.token,"shared","link",wrong.id)).status,400);
+  const linked = (await apply(preview.token,"shared","link",task.id)).json.data;
+  for (const field of ["title","status","workspaceId","primarySessionId","projectId","acceptanceCriteria"])
+    assert.equal(linked[field], task[field], field);
+  assert.equal((await apply(preview.token,"shared","ignore")).status,409);
+  assert.deepEqual(linked.sessions, task.sessions);
+  assert.equal(linked.hasDshSource, true);
+  await apply(preview.token,"separate","ignore");
+  assert.deepEqual((await request(service,{})).json.localSources[0].ignored,["separate"]);
+  assert.equal((await apply(preview.token,"separate","create")).status,409);
+  assert.equal((await apply(preview.token,"separate","link",task.id)).status,409);
+  await apply(preview.token,"separate","unignore");
+  const [one,two] = await Promise.all([apply(preview.token,"separate","create"),apply(preview.token,"separate","create")]);
+  assert.ok(one.json.data.id);
+  assert.equal(one.json.data.id,two.json.data.id);
+  updated += 10000;
+  await read();
+  const backup = (await request(service,{route:"/export"})).json;
+  assert.equal(backup.state.tasks.find((x) => x.id === task.id).externalRefs[0].at,updated);
+  assert.equal(createStore({dshHome:home}).readBackup(backup.state).localSources.length,1);
+  const badBackup = structuredClone(backup.state);
+  badBackup.tasks.find((t) => t.id === wrong.id).externalRefs = linked.externalRefs;
+  assert.throws(() => createStore({dshHome:home}).readBackup(badBackup));
+  assert.equal(one.json.data.workspaceId, null, "an independent project must not silently inherit a same-directory DSH workspace");
+  const other = (await read({ ...key,tool:"opencode" })).json.data;
+  await apply(other.token,"shared","link",task.id);
+  assert.equal(createStore({dshHome:home}).load().state.tasks.find((x) => x.id === task.id).externalRefs.length,2);
+  await command(service,"source.disconnect",{...key,tool:"opencode"});
+  assert.equal((await apply(other.token,"shared","link",task.id)).status,409);
+  let current = (await request(service,{})).json.tasks.find((x) => x.id === task.id);
+  assert.equal(current.externalRefs.length,2);
+  await command(service,"source.unlink",{id:task.id,tool:"codex",nativeId:"shared"});
+  current = (await request(service,{})).json.tasks.find((x) => x.id === task.id);
+  assert.deepEqual(current.externalRefs.map((r)=>r.tool),["opencode"]);
+  assert.equal(current.primarySessionId,"sess-alpha");
+});
+
+test("preview and the next page cover every visible session after an ignore", async (t) => {
+  const { service, fixture, home } = await setup(t, {
+    withSessions: true,
+    localPreview: input => readLocalIndex(input, { home, env: {} }),
+  });
+  const directory = path.join(home, ".local/share/opencode");
+  fs.mkdirSync(directory, { recursive: true });
+  const db = new DatabaseSync(path.join(directory, "opencode.db"));
+  try {
+    db.exec("CREATE TABLE session(id,title,directory,parent_id,time_archived,time_updated INTEGER)");
+    const insert = db.prepare("INSERT INTO session VALUES(?,?,?,NULL,NULL,?)");
+    for (let i = 0; i < 52; i++) insert.run("s" + i, "Session " + i, fixture.workspaceDir, T0 - i);
+  } finally { db.close(); }
+  const key = { scope: "ws:ws-demo", tool: "opencode", directory: fixture.workspaceDir };
+  const preview = () => command(service, "source.preview", key);
+  const first = (await preview()).json.data;
+  assert.equal((await command(service, "source.apply", { token: first.token, action: "ignore", nativeId: "s0" })).status, 200);
+  const reopened = (await preview()).json.data;
+  assert.equal(reopened.rows.length, 50);
+  const next = (await command(service, "source.list", { ...key, offset: 50 })).json.data;
+  assert.deepEqual([...reopened.rows, ...next.rows].map(row => row.nativeId),
+    Array.from({ length: 51 }, (_, i) => "s" + (i + 1)));
+  for (const row of first.rows.slice(1)) {
+    assert.equal((await command(service, "source.apply", { token: first.token, action: "ignore", nativeId: row.nativeId })).status, 200);
+  }
+  const activity = async () => (await command(service, "source.activity", { scope: key.scope })).json.data.rows.map(row => row.nativeId);
+  assert.deepEqual(await activity(), ["s50", "s51"]);
+  await command(service, "source.restoreIgnored", { ...key, nativeId: "s0" });
+  assert.deepEqual(await activity(), ["s0", "s50", "s51"]);
+});
+
+test("an in-flight source page cannot publish a token for stale membership", async (t) => {
+  let begin;
+  let release;
+  const localPreview = async ({ directory, tool, page }) => {
+    if (page && begin) {
+      begin();
+      await new Promise((resolve) => { release = resolve; });
+    }
+    return { more: false, rows: page?.ignored.includes("s1") ? [] :
+      [{ directory, tool, nativeId: "s1", title: "Session one", at: T0 }] };
+  };
+  const { service, fixture } = await setup(t, { withSessions: true, localPreview });
+  const key = { scope: "ws:ws-demo", tool: "opencode", directory: fixture.workspaceDir };
+  const { json: { data: preview } } = await command(service, "source.preview", key);
+  const started = new Promise((resolve) => { begin = resolve; });
+  const reading = command(service, "source.list", { ...key, filter: "new" });
+  await started;
+  assert.equal((await command(service, "source.apply", { token: preview.token, action: "ignore", nativeId: "s1" })).status, 200);
+  release();
+  assert.equal((await reading).status, 409);
+  begin = null;
+  assert.deepEqual((await command(service, "source.list", { ...key, filter: "new" })).json.data.rows, []);
+});
+
+test("disconnect wins against an in-flight refresh and invalidates earlier preview handles", async (t) => {
+  let release;
+  let block = false;
+  let notify;
+  const started = new Promise((resolve) => { notify = resolve; });
+  const localPreview = async () => {
+    if (block) { notify(); await new Promise((resolve) => { release = resolve; }); }
+    return { more: false, rows: [] };
+  };
+  const { service, fixture } = await setup(t, { withSessions: true, localPreview });
+  const key = { scope: "ws:ws-demo", directory: fixture.workspaceDir, tool: "codex" };
+  const first = (await command(service, "source.preview", key)).json.data;
+  block = true;
+  const pending = command(service, "source.preview", key);
+  await started;
+  assert.equal((await command(service, "source.disconnect", key)).status, 200);
+  release();
+  assert.equal((await pending).status, 409);
+  assert.equal((await command(service, "source.preview", { ...key, existingOnly:true })).status, 409);
+  assert.deepEqual((await request(service, {})).json.localSources, []);
+  assert.equal((await command(service, "source.apply", { token: first.token, nativeId: "external", action: "create" })).status, 409);
+});
+
+test("directory discovery is read-only and importing a project is atomic and retryable", async (t) => {
+  const directory = path.join(os.tmpdir(), "local-demo-directory");
+  let failure = "permission";
+  const localPreview = async ({ discover, tool }) => {
+    if (discover) return { directories: [{ directory, at: Date.now() }], more: false };
+    if (failure) throw new Error(failure);
+    return { rows: [{ tool, directory, nativeId: "external", title: "A local session", at: Date.now() }], more: false };
+  };
+  const { service } = await setup(t, { localPreview });
+  const input = { scope: "new", tool:"opencode", name:"Demo", directory, requestId:"00000000-0000-4000-8000-000000000000" };
+  const before = (await request(service,{})).json;
+  const dirs = await command(service,"source.directories",{ tool:"opencode" });
+  assert.equal(dirs.json.data.directories[0].directory,directory);
+  assert.equal((await command(service,"source.preview",input)).status,400);
+  const failed = (await request(service,{})).json;
+  assert.deepEqual(failed.projects, before.projects);
+  assert.deepEqual(failed.localSources, []);
+  assert.equal(failed.storage.savedAt, before.storage.savedAt);
+  failure = "";
+  const first = (await command(service,"source.preview",input)).json.data;
+  const second = (await command(service,"source.preview",input)).json.data;
+  assert.equal(first.scope, second.scope);
+  const imported = (await request(service,{})).json;
+  assert.equal(imported.projects.length, 1);
+  assert.equal(imported.localSources.length, 1);
+  assert.equal(imported.projects[0].workspaceId, null);
+  assert.equal(imported.tasks.length,0);
+  assert.equal((await command(service,"source.preview",{ ...input, directory:directory+"-other" })).status,409);
+  for (const [reason,status] of [["missing",404],["locked",409],["timeout",409],["accounts",400],["incompatible",400]]) {
+    failure = reason;
+    assert.equal((await command(service,"source.preview",{...input,scope:first.scope})).status,status);
+  }
+  const add = await command(service,"source.apply",{ token:first.token, nativeId:"external", action:"create" });
+  assert.equal(add.status,200,"last successful preview remains usable after a failed refresh");
+});
+
+test("file evidence is validated, idempotent, portable, and retained when its session is unlinked", async (t) => {
+  const { service, fixture, home } = await setup(t, { withSessions:true, localPreview: async ({ tool, directory }) =>
+    ({ more:false, rows:[{ tool,directory,nativeId:"external",title:"Session",at:Date.now() }] }) });
+  const preview = (await command(service,"source.preview",{tool:"codex",scope:"ws:ws-demo",directory:fixture.workspaceDir})).json.data;
+  const task = (await command(service,"source.apply",{token:preview.token,nativeId:"external",action:"create"})).json.data;
+  const payload = {id:task.id, tool:"codex", nativeId:"external", name:"results.md", size:200,
+    modified:Date.now(), excerpt:"selected text", expectedUpdatedAt:task.updatedAt };
+  for (const patch of [{name:"../bad"}, {size:-1}, {excerpt:"x".repeat(1201)}, {nativeId:"absent"}]) {
+    assert.equal((await command(service,"source.attachFile",{...payload,...patch})).status,400);
+  }
+  const result = (await command(service,"source.attachFile",payload)).json.data;
+  assert.equal((await command(service,"source.attachFile",payload)).json.data.id,result.id);
+  assert.equal((await command(service,"source.attachFile",{...payload,name:"other.txt"})).status,409);
+  assert.equal((await command(service,"source.unlink",{id:task.id,tool:"codex",nativeId:"external"})).status,200);
+  const backup = (await request(service,{route:"/export"})).json.state;
+  const restored = createStore({dshHome:home}).readBackup(backup);
+  const saved = restored.tasks.find((item)=>item.id===task.id);
+  assert.deepEqual(saved.externalRefs,[]);
+  assert.equal(saved.localFiles.length,1);
+  assert.equal(saved.localFiles[0].excerpt,payload.excerpt);
+  assert.equal(saved.localFiles[0].sessionTitle,"Session");
+  assert.equal((await command(service,"source.removeFile",{id:task.id,fileId:result.id})).status,200);
+  assert.deepEqual((await request(service,{})).json.tasks.find((item)=>item.id===task.id).localFiles,[]);
+});
+
+test("optional background refresh updates linked metadata only and discards a disabled in-flight read", async (t) => {
+  t.mock.timers.enable({ apis:["setInterval"] });
+  let title = "Initial";
+  let resolveRead;
+  let pause = false;
+  let requestedIds;
+  const localPreview = async ({ directory, tool, ids }) => {
+    requestedIds = ids;
+    if (pause) await new Promise((resolve)=>{ resolveRead=resolve; });
+    return { rows:["linked","new"].map((nativeId)=>({tool,directory,nativeId,title,at:Date.now()})),more:false };
+  };
+  const { service, fixture } = await setup(t, { withSessions:true,localPreview });
+  const key = {scope:"ws:ws-demo", directory:fixture.workspaceDir,tool:"codex"};
+  const preview = (await command(service,"source.preview",key)).json.data;
+  const { id } = (await command(service,"source.apply",{token:preview.token,nativeId:"linked",action:"create"})).json.data;
+  const snapshot = async () => (await request(service,{})).json;
+  title = "Refreshed";
+  await command(service,"source.autoRefresh",{...key,enabled:true});
+  t.mock.timers.tick(5000);
+  await new Promise(setImmediate);
+  const updated = await snapshot();
+  const task = updated.tasks.find((item)=>item.id===id);
+  assert.equal(task.title,"Initial");
+  assert.equal(task.externalRefs[0].title,title);
+  assert.deepEqual(requestedIds, ["linked"]);
+  assert.equal(updated.tasks.length,1);
+  await command(service,"source.autoRefresh",{...key,enabled:false});
+  await command(service,"source.autoRefresh",{...key,enabled:true});
+  title = "Late";
+  pause = true;
+  t.mock.timers.tick(5000);
+  assert.ok(resolveRead);
+  await command(service,"source.autoRefresh",{...key,enabled:false});
+  resolveRead();
+  await new Promise(setImmediate);
+  assert.equal((await snapshot()).tasks[0].externalRefs[0].title,"Refreshed");
+});
+
+test("restoring connections resumes only background refresh already enabled on this board", async (t) => {
+  const { service, fixture } = await setup(t, { withSessions:true, localPreview:async () => ({ rows:[], more:false }) });
+  const keys = ["codex", "opencode"].map((tool) => ({ scope:"ws:ws-demo", directory:fixture.workspaceDir, tool }));
+  for (const key of keys) {
+    await command(service, "source.preview", key);
+    await command(service, "source.autoRefresh", { ...key, enabled:true });
+  }
+  const backup = (await request(service, { route:"/export" })).json;
+  await command(service, "source.disconnect", keys[0]);
+  const preview = (await command(service, "backup.preview", { backup })).json.data;
+  assert.equal((await command(service, "backup.restore", { backup, ...preview })).status, 200);
+  const { localSources } = (await request(service, {})).json;
+  assert.equal(!!localSources.find((c) => c.tool === "codex").autoRefresh, false);
+  assert.equal(localSources.find((c) => c.tool === "opencode").autoRefresh, true);
+});
+
+test("project discovery checks the exact directory, isolates failures and only connects confirmed matches", async (t) => {
+  const calls = [];
+  const matches = new Set(["codex", "opencode"]);
+  const localPreview = async (args) => {
+    calls.push(args);
+    if (args.tool === "workbuddy") throw new Error("accounts");
+    if (args.tool === "antigravity") throw new Error("missing");
+    return { matched: matches.has(args.tool) };
+  };
+  const { service, fixture } = await setup(t, { withSessions: true, localPreview });
+  const key = { scope: "ws:ws-demo", directory: fixture.workspaceDir };
+  const suggest = (extra = {}) => command(service, "source.suggest", { ...key, ...extra });
+  const connect = (token, tools) => command(service, "source.connectSuggested", { token, tools });
+  const state = async () => (await request(service, {})).json;
+  const project = (await command(service, "project.create", { name: "Unbound" })).json.data;
+  assert.equal((await suggest({ scope: "project:" + project.id })).status, 400);
+  assert.equal((await suggest({ directory: key.directory + "-another" })).status, 400);
+  assert.equal(calls.length, 0);
+  const before = await state();
+  const [one, two] = await Promise.all([suggest(), suggest()]);
+  assert.equal(one.status, 200);
+  const first = one.json.data;
+  assert.equal(first.token, two.json.data.token);
+  assert.deepEqual(first.tools.sort(), ["codex", "opencode"]);
+  assert.deepEqual(first.errors.map((r) => r.tool), ["workbuddy"]);
+  assert.equal(calls.length, 5);
+  assert.ok(calls.every((args) => args.directory === key.directory && args.matchOnly === true));
+  const after = await state();
+  assert.deepEqual(after.tasks, before.tasks);
+  assert.deepEqual(after.localSources, before.localSources);
+  assert.equal(after.storage.savedAt, before.storage.savedAt);
+  assert.equal((await connect(first.token, ["codex", "claude"])).status, 400);
+  assert.equal((await connect("unknown", ["codex"])).status, 409);
+  assert.deepEqual((await state()).localSources, []);
+  matches.delete("opencode");
+  const latest = (await suggest({ refresh: true })).json.data;
+  assert.deepEqual(latest.tools, ["codex"]);
+  assert.equal((await suggest()).json.data.token, latest.token);
+  assert.equal(calls.length, 10);
+  for (let i = 0; i < 2; i++) assert.equal((await connect(first.token, ["codex", "opencode"])).status, 200);
+  const linked = await state();
+  assert.deepEqual((await suggest()).json.data.tools, []);
+  assert.deepEqual(linked.tasks, before.tasks);
+  assert.deepEqual(linked.localSources.map((c) => c.tool).sort(), ["codex", "opencode"]);
+  assert.ok(linked.localSources.every((c) => c.scope === key.scope && c.directory === key.directory && !c.autoRefresh));
+  await command(service, "source.disconnect", { ...key, tool: "codex" });
+  assert.equal((await connect(first.token, ["codex"])).status, 409);
+});
+
+test("disconnect invalidates an in-flight project discovery before it can offer a stale connection", async (t) => {
+  let release, started;
+  const waiting = new Promise((resolve) => { release = resolve; });
+  const reading = new Promise((resolve) => { started = resolve; });
+  const localPreview = async ({ matchOnly }) => {
+    if (!matchOnly) return { rows: [], more: false };
+    started();
+    await waiting;
+    return { matched: true };
+  };
+  const { service, fixture } = await setup(t, { withSessions: true, localPreview });
+  const key = { scope: "ws:ws-demo", directory: fixture.workspaceDir, tool: "codex" };
+  assert.equal((await command(service, "source.preview", key)).status, 200);
+  const pending = command(service, "source.suggest", key);
+  await reading;
+  try { assert.equal((await command(service, "source.disconnect", key)).status, 200); }
+  finally { release(); }
+  assert.equal((await pending).status, 409);
+  assert.deepEqual((await request(service, {})).json.localSources, []);
+});
+
+test("disconnecting a project keeps suggestions for other projects using the same directory", async (t) => {
+  const localPreview = async ({matchOnly}) => matchOnly ? { matched: true } : { rows: [], more: false };
+  const {service, fixture} = await setup(t, { withSessions: true, localPreview });
+  const directory = fixture.workspaceDir;
+  const project = (await command(service, "project.create", { name: "Independent" })).json.data;
+  const independent = { scope: "project:" + project.id, directory, tool: "codex" };
+  assert.equal((await command(service, "source.preview", independent)).status, 200);
+  const workspace = (await command(service, "source.suggest", { scope: "ws:ws-demo", directory })).json.data;
+  const other = (await command(service, "source.suggest", independent)).json.data;
+  assert.equal((await command(service, "source.disconnect", independent)).status, 200);
+  const confirm = (token) => command(service, "source.connectSuggested", { token, tools: ["opencode"] });
+  assert.equal((await confirm(other.token)).status, 409);
+  assert.equal((await confirm(workspace.token)).status, 200);
+});
+
+test("multi-tool import merges directory hints, reports tool errors and commits all connections together", async (t) => {
+  const directory = path.join(os.tmpdir(), "multi-source");
+  let failed = "opencode";
+  const localPreview = async ({tool, discover, matchOnly}) => {
+    if (tool === failed) throw new Error("locked");
+    if (discover) return { directories:[{ directory, at:tool === "codex" ? 2 : 3 }], more:false };
+    return matchOnly ? { matched:true } : { rows:[{ directory, tool, nativeId:"session", at:3, title:"Demo" }], more:false };
+  };
+  const { service } = await setup(t, { localPreview });
+  const tools = ["codex", "opencode"];
+  const list = async () => (await command(service, "source.directories", { tools })).json.data;
+  const partial = await list();
+  assert.deepEqual(partial.directories[0].tools, ["codex"]);
+  assert.deepEqual(partial.errors.map((r) => r.tool), ["opencode"]);
+  const payload = { scope:"new", tools, name:"Demo", directory, requestId:crypto.randomUUID() };
+  const preview = (body) => command(service, "source.preview", body);
+  assert.equal((await preview(payload)).status, 409);
+  const before = (await request(service, {})).json;
+  assert.equal(before.projects.length, 0);
+  assert.deepEqual(before.localSources, []);
+  failed = null;
+  assert.deepEqual((await list()).directories, [{ directory, at:3, tools }]);
+  assert.equal((await preview({ ...payload, tools:[] })).status, 400);
+  const first = (await preview(payload)).json.data;
+  assert.deepEqual(first.rows.map((r) => r.tool), ["codex"]);
+  assert.equal((await preview(payload)).json.data.scope, first.scope);
+  const after = (await request(service, {})).json;
+  assert.equal(after.projects.length, 1);
+  assert.deepEqual(after.localSources.map((c) => c.tool), tools);
+  assert.equal(after.tasks.length, 0);
+});
+
+test("disconnecting a secondary tool cancels a pending batch refresh", async (t) => {
+  let pause = false, signal, release;
+  const started = new Promise((resolve) => { signal = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { service, fixture } = await setup(t, { withSessions:true, localPreview:async ({tool}) => {
+    if (pause && tool === "opencode") { signal(); await gate; }
+    return { rows:[], more:false };
+  } });
+  const batch = { scope:"ws:ws-demo", directory:fixture.workspaceDir, tools:["codex","opencode"] };
+  assert.equal((await command(service,"source.preview", batch)).status, 200);
+  pause = true;
+  const pending = command(service,"source.preview", { ...batch, existingOnly:true });
+  await started;
+  assert.equal((await command(service,"source.disconnect", { ...batch, tool:"opencode" })).status, 200);
+  release();
+  assert.equal((await pending).status, 409);
+  assert.deepEqual((await request(service,{})).json.localSources.map((c) => c.tool), ["codex"]);
+});
+
+test("overview checks visible directories once per tool and separates detected from saved connections", async (t) => {
+  let reads = 0;
+  const { service, fixture } = await setup(t, { withSessions:true, localPreview:async ({tool, matchDirectories}) => {
+    if (!matchDirectories) return { rows:[], more:false };
+    reads++;
+    if (tool === "claude") throw new Error("locked");
+    return { directories: ["codex","opencode"].includes(tool) ? matchDirectories : [] };
+  } });
+  const directory = fixture.workspaceDir;
+  const ws = { scope:"ws:ws-demo", directory };
+  const project = (await command(service, "project.create", { name:"Shared", workspaceId:"ws-demo" })).json.data;
+  const custom = { scope:"project:" + project.id, directory };
+  const read = (targets) => command(service, "source.matches", { targets });
+  assert.equal((await read([{ ...ws, directory:directory + "-other" }])).status, 400);
+  assert.equal(reads, 0);
+  const result = (await read([ws,custom])).json.data;
+  assert.deepEqual(result.matches.map((m) => m.tools), [["codex","opencode"],["codex","opencode"]]);
+  assert.deepEqual(result.errors.map((e) => e.tool), ["claude"]);
+  assert.equal(reads, 5);
+  assert.deepEqual((await request(service, {})).json.localSources, []);
+  await command(service,"source.preview",{ ...ws, tool:"codex" });
+  assert.deepEqual((await read([ws,custom])).json.data.matches.map((m) => m.tools), [["opencode"],["codex","opencode"]]);
+  assert.equal(reads, 5);
+});
+
+test("project activity reads only enabled connections, ranks mixed sources and can create a task from an activity row", async (t) => {
+  const now = Date.now();
+  const calls = [];
+  let fail = false;
+  const localPreview = async ({ tool, directory, matchOnly }) => {
+    calls.push(tool);
+    if (fail && tool === "opencode") throw new Error("locked");
+    if (matchOnly) return { matched:true };
+    return { more:false, rows: Array.from({ length:tool === "codex" ? 7 : 1 }, (_, i) =>
+      ({ directory, tool, nativeId:"session-" + i, title:tool + " session " + i, at: now - i })) };
+  };
+  const { service, fixture } = await setup(t, { withSessions:true, localPreview });
+  const scope = "ws:ws-demo";
+  const key = { scope, directory:fixture.workspaceDir };
+  const read = (refresh = false) => command(service, "source.activity", { scope, refresh });
+  assert.deepEqual((await read()).json.data.rows, []);
+  assert.equal(calls.length, 0);
+  const result = (await command(service, "source.suggest", key)).json.data;
+  await command(service, "source.connectSuggested", { token:result.token, tools:["codex","opencode"] });
+  calls.length = 0;
+  const before = (await request(service, {})).json;
+  const { rows, more } = (await read()).json.data;
+  assert.equal(more, true);
+  assert.deepEqual(rows.slice(0, 3).map((row) => [row.tool,row.nativeId]),
+    [["codex","session-0"],["opencode","session-0"],["codex","session-1"]]);
+  assert.deepEqual(calls, ["codex","opencode"]);
+  await read();
+  assert.equal(calls.length, 2, "the tools are not re-read for every client");
+  const after = (await request(service, {})).json;
+  assert.equal(after.storage.savedAt, before.storage.savedAt, "reading does not save tasks or project state");
+  const [row] = rows;
+  const create = () => command(service, "source.apply", { token:row.token, nativeId:row.nativeId, action:"create" });
+  const first = (await create()).json.data;
+  assert.equal(first.workspaceId, "ws-demo");
+  assert.equal((await create()).json.data.id, first.id);
+  assert.equal((await command(service, "source.apply", { token:row.token, nativeId:"session-6", action:"create" })).status,400);
+  const ignoredRow = rows.find((r) => r.tool === "codex" && r.nativeId === "session-1");
+  await command(service, "source.apply", { token:ignoredRow.token, nativeId:ignoredRow.nativeId, action:"ignore" });
+  assert.ok(!(await read()).json.data.rows.some((r) => r.nativeId === "session-1"));
+  const pause = (paused) => command(service, "source.pause", { ...key, tool:"codex", paused });
+  await pause(true);
+  assert.equal((await create()).status, 409);
+  assert.ok((await read()).json.data.rows.every((r) => r.tool === "opencode"));
+  assert.equal((await request(service, {})).json.localSources.find((c) => c.tool === "codex").paused, true);
+  await pause(false);
+  fail = true;
+  const partial = (await read(true)).json.data;
+  assert.ok(partial.rows.length > 0 && partial.rows.every((r) => r.tool === "codex"));
+  assert.deepEqual(partial.errors.map((item) => item.tool), ["opencode"]);
+  const project = (await command(service,"project.create",{name:"Isolated"})).json.data;
+  assert.deepEqual((await command(service,"source.activity",{scope:"project:"+project.id})).json.data.rows, []);
+});
+
+test("disabling project activity while an external index is reading discards the pending result", async (t) => {
+  let start, release;
+  const started = new Promise((resolve) => { start = resolve; });
+  const reading = new Promise((resolve) => { release = resolve; });
+  let blocked = false;
+  const { service, fixture } = await setup(t, { withSessions:true, localPreview:async ({ tool, directory }) => {
+    if (blocked) { start(); await reading; }
+    return { rows:[{ tool, directory, nativeId:"external", title:"Demo", at:Date.now() }], more:false };
+  } });
+  const key = { scope:"ws:ws-demo", tool:"codex", directory:fixture.workspaceDir };
+  await command(service, "source.preview", key);
+  blocked = true;
+  const pending = command(service, "source.activity", { scope:key.scope });
+  await started;
+  await command(service,"source.pause",{ ...key, paused:true });
+  await command(service,"source.pause",{ ...key, paused:false });
+  release();
+  assert.deepEqual((await pending).json.data.rows, []);
+});
+
+test("workspace setting deltas compose across windows and malformed numeric settings preserve the saved values", async (t) => {
+  const { service } = await setup(t);
+  const update = (payload) => command(service, "settings.update", payload);
+  await update({ patch:{ initialDays:90, scanIntervalSeconds:75, maxTasksPerSession:4, dailyAiCallLimit:80 },
+    workspaceChanges:[{ id:"first", excluded:true }] });
+  await update({ patch:{ initialDays:null, scanIntervalSeconds:[], maxTasksPerSession:false, dailyAiCallLimit:" " },
+    workspaceChanges:[{ id:"second", excluded:true }] });
+  const final = (await update({ workspaceChanges:[{ id:"first", excluded:false }, { id:"third", excluded:true }] })).json.data;
+  assert.deepEqual(final.excludeWorkspaces, ["second","third"]);
+  assert.deepEqual([final.initialDays,final.scanIntervalSeconds,final.maxTasksPerSession,final.dailyAiCallLimit], [90,75,4,80]);
+  assert.equal((await update({ workspaceChanges:[{ id:"bad", excluded:"true" }] })).status,400);
+});
+
+test("automatic scanning preserves the manual workspace result for other windows", async (t) => {
+  t.mock.timers.enable({ apis:["setTimeout","setInterval","Date"], now:Date.now() });
+  const { service } = await setup(t, { withSessions:true });
+  await command(service, "settings.update", { patch:{ aiEnabled:false } });
+  const started = await command(service, "scan.start", { workspaceId:"ws-demo" });
+  assert.equal(started.status, 200);
+  await waitForScan(service);
+  const before = (await request(service, {})).json;
+  assert.equal(before.scan.state, "done");
+  assert.equal(before.lastManualScan.workspaceId, "ws-demo");
+  await command(service, "settings.update", { patch:{ autoScan:true } });
+  t.mock.timers.tick(3000);
+  await waitForScan(service);
+  const after = (await request(service, {})).json;
+  assert.equal(after.scan.state, "done");
+  assert.equal(after.scan.manual, false);
+  assert.equal(after.scan.workspaceId, null);
+  assert.deepEqual(after.lastManualScan, before.lastManualScan);
+});
+
+test("a new board starts with local rules and reports malformed model results after opting in", async (t) => {
+  let attempts = 0;
+  const llm = { listProviders: () => [{ id: "fake" }], async *stream() {
+    attempts += 1;
+    yield { type: "text-delta", text: '{"error":"not a verdict"}' };
+    yield { type: "finish", reason: { kind: "stop" } };
+  } };
+  const { service } = await setup(t, { withSessions: true, ctx: { get: (name) => ({
+    llm, agentDefaultModel: { currentSelection: () => ({ provider: "fake", model: "fake" }) },
+  })[name] } });
+  await command(service, "scan.start");
+  await waitForScan(service);
+  assert.equal(attempts, 0);
+  assert.equal((await request(service, {})).json.settings.aiEnabled, false);
+  await command(service, "settings.update", { patch: { aiEnabled: true } });
+  await command(service, "scan.start");
+  const scan = await waitForScan(service);
+  assert.equal(attempts, 3);
+  assert.equal(scan.aiCalls, 0);
+  assert.equal(scan.aiPending, 1);
+  assert.equal(scan.aiAttempts, 3);
+  const board = (await request(service, {})).json;
+  assert.equal(board.usage.budgetUsed, 1);
+  assert.equal(board.usage.attempts, 3);
+  assert.equal(board.tasks[0].ai.engine, "rules");
+});
+
+test("partial scans record failed sessions and retry only the selected log", async (t) => {
+  const { home, service, fixture } = await setup(t, { withSessions: true });
+  const extra = seedSessionHome(home, { sessionId: "sess-corrupt" });
+  const file = path.join(extra.sessionDir, SESSION_FILE_NAME);
+  const original = fs.readFileSync(file);
+  fs.writeFileSync(file, "corrupt log");
+  await command(service, "scan.start");
+  const scan = await waitForScan(service);
+  assert.equal(scan.resultKind, "partial");
+  const payload = { startedAt: scan.startedAt };
+  const detail = (await command(service, "scan.details", payload)).json.data;
+  assert.deepEqual(detail.failures.map(({ id, phase }) => ({ id, phase })), [{ id: "sess-corrupt", phase: "read" }]);
+  assert.equal(detail.createdIds.length, 1);
+  assert.equal((await command(service, "scan.retry", { ...payload, id: "sess-alpha" })).status, 400);
+  fs.writeFileSync(file, original);
+  assert.ok(fs.existsSync(path.join(fixture.sessionDir, SESSION_FILE_NAME)));
+  assert.equal((await command(service, "scan.retry", { ...payload, id: "sess-corrupt" })).status, 200);
+  const retried = await waitForScan(service);
+  assert.equal(retried.retryOf, scan.startedAt);
+  assert.equal(retried.total, 1);
+  assert.equal(retried.resultKind, "complete");
+  assert.equal((await command(service, "scan.history")).json.data.length, 2);
+});
+
+test("state polling returns an empty response only while the board revision and locale match", async (t) => {
+  const { service } = await setup(t);
+  const first = await request(service, {});
+  const headers = { "if-none-match": first.headers.ETag };
+  assert.equal((await request(service, { headers })).status, 304);
+  const otherLanguage = await request(service, { headers: { ...headers, "x-super-kanban-locale": "en" } });
+  assert.equal(otherLanguage.status, 200);
+  await command(service, "task.create", { title: "New task" });
+  const changed = await request(service, { headers });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.json.tasks.length, 1);
+});
+
+test("task.continuePrompt injects user notes and quick chat reports actionable error messages", async (t) => {
+  let failCode = "RATE_LIMIT";
+  const llm = {
+    listProviders: () => [{ id: "fake" }],
+    async *stream() {
+      yield { type: "finish", reason: { kind: "error", failure: { code: failCode, message: "upstream" } } };
+    },
+  };
+  const { service } = await setup(t, {
+    ctx: {
+      get: (name) => ({
+        llm,
+        agentDefaultModel: { currentSelection: () => ({ provider: "fake", model: "default" }) },
+      })[name],
+    },
+  });
+  const created = (await command(service, "task.create", {
+    title: "带备注任务",
+    notes: "务必保留向后兼容，不要改数据库字段名",
+  })).json.data;
+  const handoff = (await command(service, "task.continuePrompt", { id: created.id, target: "newSession" })).json.data;
+  assert.match(handoff.prompt, /## 备注\n务必保留向后兼容/);
+
+  const sendChat = async () => {
+    const { pending, res } = beginChat(service, { mode: "ask", input: "你好" });
+    await pending;
+    return res.body.trim().split("\n").map((line) => JSON.parse(line)).at(-1);
+  };
+  assert.match((await sendChat()).message, /限流/);
+  failCode = "AUTH";
+  assert.match((await sendChat()).message, /凭证/);
+  failCode = "CONTEXT_LENGTH";
+  assert.match((await sendChat()).message, /过长/);
+});
+
+test("relation retries preserve history and stale parent changes preserve the newer parent", async (t) => {
+  const { service } = await setup(t);
+  const create = async title => (await command(service, "task.create", { title })).json.data;
+  const child = await create("Child"), a = await create("Parent A"), b = await create("Parent B");
+  const relate = (taskId, changes) => command(service, "task.relate", { id: child.id, type: "parent", taskId, ...changes });
+  const first = (await relate(a.id, { expectedUpdatedAt: child.updatedAt })).json.data;
+  const retry = await relate(a.id, { expectedUpdatedAt: child.updatedAt });
+  assert.deepEqual(retry.json.data, first);
+  assert.equal((await relate(b.id, { expectedUpdatedAt: child.updatedAt })).status, 409);
+  const second = (await relate(b.id, { expectedUpdatedAt: first.updatedAt })).json.data;
+  assert.deepEqual(second.relations, [{ type: "parent", taskId: b.id }]);
+  assert.equal((await relate(b.id, { remove: "false" })).status, 400);
+  assert.deepEqual((await relate(a.id, { remove: true, expectedUpdatedAt: first.updatedAt })).json.data, second);
+});
+
+test("command and backup endpoints reject non-JSON Content-Type and task.delete/restore preserves reverse relations", async (t) => {
+  const { service } = await setup(t);
+  const badCmd = await request(service, {
+    method: "POST",
+    route: "/command",
+    headers: { "content-type": "text/plain" },
+    body: JSON.stringify({ op: "task.create", payload: { title: "Nope" } }),
+  });
+  assert.equal(badCmd.status, 400);
+
+  const badBackup = await request(service, {
+    method: "POST",
+    route: "/backup",
+    headers: { "content-type": "text/plain" },
+    body: JSON.stringify({ version: 2, state: { version: 2, tasks: [] } }),
+  });
+  assert.equal(badBackup.status, 400);
+
+  const a = (await command(service, "task.create", { title: "Parent A" })).json.data;
+  const b = (await command(service, "task.create", { title: "Child B" })).json.data;
+  const linked = await command(service, "task.relate", { id: b.id, type: "parent", taskId: a.id });
+  assert.equal(linked.status, 200);
+
+  const del = await command(service, "task.delete", { id: a.id, expectedUpdatedAt: a.updatedAt });
+  assert.equal(del.status, 200);
+  const afterDel = (await request(service, {})).json.tasks.find((item) => item.id === b.id);
+  assert.deepEqual(afterDel.relations, [], "deleting parent must clear dangling reverse relation on child");
+
+  const restored = await command(service, "task.restore", { id: a.id });
+  assert.equal(restored.status, 200);
+  const afterRestore = (await request(service, {})).json.tasks.find((item) => item.id === b.id);
+  assert.deepEqual(afterRestore.relations, [{ type: "parent", taskId: a.id }]);
+});
+
+test("Wave 1 & 2 hardening: scan syncs external tools & upgrades placeholder title, archived create returns 409, activity tokens isolated, empty progress stays null", async (t) => {
+  let extTitle = "Claude Code · a1b2c3d4";
+  let extTime = Date.now() - 10_000;
+  const localPreview = async ({ tool, directory, ids }) => ({
+    rows: (ids || ["ext-s1"]).map((nativeId) => ({ tool, directory, nativeId, title: extTitle, at: extTime })),
+    more: false,
+  });
+  const { service, fixture } = await setup(t, { withSessions: true, localPreview });
+  const key = { scope: "ws:ws-demo", directory: fixture.workspaceDir, tool: "claude" };
+
+  // 1. Empty string / boolean progress must not coerce to 0
+  const emptyProg = (await command(service, "task.create", { title: "Strict progress", progress: "" })).json.data;
+  assert.equal(emptyProg.progress, null);
+  const boolProg = (await command(service, "task.update", { id: emptyProg.id, patch: { progress: false }, expectedUpdatedAt: emptyProg.updatedAt })).json.data;
+  assert.equal(boolProg.progress, null);
+
+  // 2. Connect with explicit autoRefresh=true and create task with placeholder title
+  const preview = (await command(service, "source.preview", { ...key, autoRefresh: true })).json.data;
+  const conn = (await request(service, {})).json.localSources.find((c) => c.tool === "claude");
+  assert.equal(conn.autoRefresh, true);
+  const created = (await command(service, "source.apply", { token: preview.token, nativeId: "ext-s1", action: "create" })).json.data;
+  assert.equal(created.title, "Claude Code · a1b2c3d4");
+
+  // 3. Repeated source.activity reads must not evict modal preview tokens (separate token pools)
+  for (let i = 0; i < 70; i++) await command(service, "source.activity", { scope: "ws:ws-demo", refresh: true });
+  const reusePreview = await command(service, "source.apply", { token: preview.token, nativeId: "ext-s1", action: "create" });
+  assert.equal(reusePreview.status, 200, "preview token survives >64 activity refreshes");
+
+  // 4. DSH scan refreshes connected external sources in scope and upgrades placeholder title
+  extTitle = "Refactor Auth Flow";
+  extTime = Date.now();
+  await command(service, "scan.start", { mode: "incremental", workspaceId: "ws-demo" });
+  await waitForScan(service);
+  const synced = (await request(service, {})).json.tasks.find((item) => item.id === created.id);
+  assert.equal(synced.title, "Refactor Auth Flow");
+  assert.equal(synced.externalRefs[0].title, "Refactor Auth Flow");
+
+  // 5. Attempting to create from a session linked to an archived task returns 409 instead of silent success
+  await command(service, "task.archive", { id: created.id, archived: true, expectedUpdatedAt: synced.updatedAt });
+  const archivedApply = await command(service, "source.apply", { token: preview.token, nativeId: "ext-s1", action: "create" });
+  assert.equal(archivedApply.status, 409);
+});
+
+test("disconnecting a source during a board scan discards the pending metadata update", { timeout: 8000 }, async (t) => {
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  t.after(finish.resolve);
+  const localPreview = async ({ tool, directory, ids }) => {
+    if (ids) { started.resolve(); await finish.promise; }
+    return { rows:[{tool, directory, nativeId:"linked", title:ids ? "Stale read" : "Original", at:Date.now()}] };
+  };
+  const { service, fixture } = await setup(t, { withSessions:true, localPreview });
+  const key = { scope:"ws:ws-demo", directory:fixture.workspaceDir, tool:"codex" };
+  const preview = (await command(service, "source.preview", key)).json.data;
+  const { id } = (await command(service, "source.apply", { token:preview.token, nativeId:"linked", action:"create" })).json.data;
+  await command(service, "scan.start");
+  await started.promise;
+  await command(service, "source.disconnect", key);
+  finish.resolve();
+  await waitForScan(service);
+  const task = (await request(service, {})).json.tasks.find((item) => item.id === id);
+  assert.equal(task.externalRefs[0].title, "Original");
 });

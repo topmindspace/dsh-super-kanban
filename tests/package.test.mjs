@@ -105,9 +105,15 @@ test("package.json scripts run the local quality gates", () => {
   assert.match(pkg.scripts.validate, /scripts\/validate\.mjs/);
   assert.match(pkg.scripts["check:privacy"], /scripts\/check-privacy\.mjs/);
   assert.match(pkg.scripts["market:index"], /scripts\/build-market-index\.mjs/);
-  assert.match(pkg.scripts.prepublishOnly, /npm test/);
-  assert.match(pkg.scripts.prepublishOnly, /validate/);
-  assert.match(pkg.scripts.prepublishOnly, /check:privacy/);
+  const effectivePrepublish = pkg.scripts.prepublishOnly === "npm run check"
+    ? pkg.scripts.check
+    : pkg.scripts.prepublishOnly;
+  assert.match(effectivePrepublish, /check:client/);
+  assert.match(effectivePrepublish, /npm test/);
+  assert.match(effectivePrepublish, /validate/);
+  assert.match(effectivePrepublish, /check:privacy/);
+  assert.match(effectivePrepublish, /check:docs/);
+  assert.match(effectivePrepublish, /check:version/);
 });
 
 test("the host, client and bundle files exist", () => {

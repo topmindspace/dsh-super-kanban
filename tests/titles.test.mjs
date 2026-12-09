@@ -54,3 +54,9 @@ test("titleMergeScore takes the discounted character overlap", () => {
   }
   assert.equal(titleMergeScore("AB", "AB"), 1);
 });
+
+test("titleMergeScore does not inflate unrelated short Latin titles via char overlap", () => {
+  // "tap site" and "api test" share all characters {a,e,i,p,s,t} yet are unrelated.
+  assert.ok(titleMergeScore("tap site", "api test") < 0.4);
+  assert.ok(titleMergeScore("fix login flow", "fix login bug") >= 0.45);
+});

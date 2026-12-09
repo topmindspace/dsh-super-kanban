@@ -96,7 +96,9 @@ class MockResponse extends EventEmitter {
 
 async function call(service, { method = "GET", route = "/state", headers = {}, search = "", body } = {}) {
   const req = mockReq();
-  req.headers = headers;
+  req.headers = body !== undefined && !Object.keys(headers).some((k) => k.toLowerCase() === "content-type")
+    ? { "content-type": "application/json", ...headers }
+    : headers;
   const res = new MockResponse();
   const url = new URL(`http://plugin.local${route}${search}`);
   const pending = service.handle(req, res, { route, url, method });
@@ -179,4 +181,16 @@ test("server generation stays Chinese by default and follows the stored or reque
   });
   assert.equal(englishAgain.status, 200);
   assert.match((await waitForScan(fromProfile)).message, /Scan finished/);
+});
+
+test("preferenceFromPatch resets config indent after leaving config block and accepts quoted id", () => {
+  const yaml = [
+    "- id: \"locale\"",
+    "  config:",
+    "    other: true",
+    "  extra:",
+    "    preference: en-US",
+  ].join("\n");
+  assert.equal(preferenceFromPatch(yaml), null);
+  assert.equal(preferenceFromPatch("- id: \"locale\"\n  config:\n    preference: en-US\n"), "en-US");
 });

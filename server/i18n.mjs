@@ -44,8 +44,9 @@ export function createTranslator(catalog, language = "en") {
     const active = typeof language === "function" ? language() : language;
     const chinese = /^zh(?:-|$)/i.test(String(active || ""));
     const message = !chinese && Object.hasOwn(catalog, source) ? catalog[source] : source;
+    const list = Array.isArray(values) ? values : values && typeof values === "object" ? values : [];
     return message.replace(/\{(\d+)\}/g, (token, index) =>
-      Object.hasOwn(values, index) ? String(values[index]) : token);
+      Object.hasOwn(list, index) ? String(list[index]) : token);
   };
 }
 

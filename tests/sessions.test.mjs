@@ -759,6 +759,7 @@ test("buildDigest: prioritizes recent changes, todos, errors and tool summary", 
     ],
     errors: [{ seq: 13, time: T0 + 13, text: "npm test 失败" }],
     toolCalls: [{ seq: 14, time: T0 + 14, name: "write", callId: "c1", args: JSON.stringify({ path: "tests/a.test.mjs" }) }],
+    deliverables: [{ seq: 15, time: T0 + 15, files: [{ path: "/tmp/out/report.pdf" }] }],
   });
   const digest = buildDigest(parsed, {
     workspaceTitle: "Alpha",
@@ -771,6 +772,7 @@ test("buildDigest: prioritizes recent changes, todos, errors and tool summary", 
   assert.match(digest, /待办:/);
   assert.match(digest, /\[x\]写测试/);
   assert.match(digest, /错误:\[13\]/);
+  assert.match(digest, /交付物:report\.pdf/);
   assert.match(digest, /写入:tests\/a\.test\.mjs/);
   assert.match(digest, /已有任务:t_abc「已有卡片」in_progress/);
 });
@@ -1319,7 +1321,16 @@ test("extractToolCallDetail extracts commands, targets, justifications and bound
   assert.equal(write.command, null);
   assert.equal(write.path, "src/index.mjs");
   assert.ok(write.argsPreview.includes("src/index.mjs"));
-  assert.ok(write.argsPreview.length < 400, "large string fields are clipped in argsPreview");
+  assert.ok(write.argsPreview.length <= 2000);
+  assert.equal(write.approvalContextComplete, true);
+  const long = extractToolCallDetail({ name: "bash", callId: "long", cwd: "/demo", args: { command: "x".repeat(4100) } });
+  assert.equal(long.truncated, true);
+  assert.equal(long.approvalContextComplete, false);
+  const overridden = extractToolCallDetail({ name: "bash", callId: "cwd", cwd: "/demo/default",
+    args: { command: "echo test", workdir: "/demo/selected", timeout: 20 } });
+  assert.equal(overridden.cwd, "/demo/selected");
+  assert.equal(overridden.approvalContextComplete, true);
+  assert.deepEqual(JSON.parse(overridden.argsPreview), { timeout: 20 });
 
   const malformed = extractToolCallDetail({ callId: "call-bad", name: "custom_tool", args: "{unterminated" });
   assert.equal(malformed.command, null);
@@ -1361,4 +1372,16 @@ test("extractToolCallDetail extracts commands, targets, justifications and bound
   assert.equal(found.command, "ls -la");
   assert.equal(found.cwd, "/projects/alpha/sub");
   assert.equal(source.findToolCall(parsed, "missing-call"), null);
+});
+
+test("session digest and deliverables follow directory changes and only files enter the artifact list", (t) => {
+  const root = tempDir(t, "sk-session-cwd-");
+  const cwd = path.join(root, "checkout");
+  fs.mkdirSync(cwd);
+  fs.writeFileSync(path.join(cwd, "result.txt"), "Done");
+  const parsed = { id:"example", session:{ cwd:root }, toolCalls:[
+    { name:"write", seq:4, cwd, args:JSON.stringify({ path:"result.txt" }) }
+  ], deliverables:[{ seq:5, cwd, files:[{ path:"." }] }] };
+  assert.deepEqual(toolBrief(parsed, { workspacePath:root }).files, ["checkout/result.txt"]);
+  assert.deepEqual(extractArtifacts(parsed, { workspacePath:root }).map((f) => f.path), ["checkout/result.txt"]);
 });

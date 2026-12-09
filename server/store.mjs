@@ -16,10 +16,15 @@ import { t } from "./i18n.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { normalizeRelations } from "./task-relations.mjs";
+import { normalizeRelations, validateRelationGraph } from "./task-relations.mjs";
+import { clipText } from "./http.mjs";
 import { normalizeProjects, normalizeTaskPlanning, NOTES_LIMIT, PROJECT_NAME_LIMIT } from "./projects.mjs";
 
+import { normalizeRefs, normalizeConnections, sourceKey, REF_LIMIT, localFileRecord, FILE_LIMIT } from "./source-records.mjs";
+
 export const STORE_VERSION = 2;
+export const IDEA_LIMIT = 200;
+export const IDEA_TEXT_LIMIT = 1000;
 
 /** v2 storage caps (contract §E). */
 export const EVIDENCE_LIMIT = 8;
@@ -126,12 +131,12 @@ export function normalizeAiRoutePair(settings) {
 export const DEFAULT_SETTINGS = {
   autoScan: true,
   scanIntervalSeconds: 120,
-  aiEnabled: true,
+  aiEnabled: false,
   /**
    * @deprecated v0.5 — the model is resolved from the DSH native LLM service
    * (`settings.aiProvider/aiModel` or the DSH default). Kept only so old states
    * and third-party clients keep loading; it is normalized but never used for
-   * analysis. Slated for removal in v0.6.
+   * analysis.
    */
   model: "deepseek-flash",
   initialDays: 7,
@@ -166,6 +171,7 @@ export function emptyUsage() {
     date: todayKey(),
     calls: 0,
     budgetUsed: 0,
+    attempts: 0,
     tokens: 0,
     lastScan: { calls: 0, tokens: 0, durationMs: 0, digestBytesAvg: 0 },
   };
@@ -180,6 +186,7 @@ export function rolloverUsage(usage, now = Date.now()) {
       date,
       calls: 0,
       budgetUsed: 0,
+      attempts: 0,
       tokens: 0,
       lastScan: { calls: 0, tokens: 0, durationMs: 0, digestBytesAvg: 0 },
     };
@@ -188,6 +195,7 @@ export function rolloverUsage(usage, now = Date.now()) {
     date,
     calls: Math.max(0, Number(base.calls) || 0),
     budgetUsed: Math.max(0, Number(base.calls) || 0, Number(base.budgetUsed) || 0),
+    attempts: Math.max(0, Number(base.calls) || 0, Number(base.attempts) || 0),
     tokens: Math.max(0, Number(base.tokens) || 0),
     lastScan: {
       calls: Math.max(0, Number(base.lastScan?.calls) || 0),
@@ -204,12 +212,19 @@ export function emptyScanState() {
     phase: null,
     mode: null,
     first: false,
+    manual: false,
+    retryOf: null,
+    resultKind: null,
+    workspaceId: null,
+    workspaceTitle: null,
     startedAt: null,
     finishedAt: null,
     processed: 0,
     total: 0,
     historicalSkipped: 0,
     conversationSkipped: 0,
+    sessionReadFailures: 0,
+    applyFailures: 0,
     applyTotal: 0,
     applyProcessed: 0,
     cancelling: false,
@@ -227,10 +242,16 @@ export function emptyScanState() {
     aiDailyLimit: 0,
     aiAttempts: 0,
     aiPending: 0,
-    aiDeferredReason: null, // null | "budget" | "time" | "daily"
+    aiDeferredReason: null, // null | "budget" | "time" | "daily" | "settings"
     message: t("等待首次扫描"),
     error: null,
   };
+}
+
+function normalizeScanState(raw) {
+  const workspaceId = typeof raw.workspaceId === "string" && raw.workspaceId.length <= 220 ? raw.workspaceId : null;
+  return { ...emptyScanState(), ...raw, manual: raw.manual === true, workspaceId,
+    workspaceTitle: workspaceId && typeof raw.workspaceTitle === "string" ? raw.workspaceTitle.slice(0, 220) : null };
 }
 
 export function createEmptyState() {
@@ -238,7 +259,9 @@ export function createEmptyState() {
     version: STORE_VERSION,
     savedAt: new Date().toISOString(),
     tasks: [],
+    ideas: [],
     projects: [],
+    localSources: [],
     settings: { ...DEFAULT_SETTINGS },
     usage: emptyUsage(),
     ignoredSessions: [],
@@ -253,6 +276,7 @@ export function createEmptyState() {
     workspaces: [],
     activity: [],
     scan: emptyScanState(),
+    scanHistory: [],
   };
 }
 
@@ -268,9 +292,9 @@ export function stableTaskId(seed, index = 0) {
 
 let manualCounter = 0;
 export function newManualTaskId(title) {
-  manualCounter = (manualCounter + 1) % 1000;
-  const digest = crypto.createHash("sha1").update(`manual:${Date.now()}:${manualCounter}:${title}`).digest("hex");
-  return `t_${digest.slice(0, 8)}`;
+  manualCounter = (manualCounter + 1) % 1000000;
+  const digest = crypto.createHash("sha1").update(`manual:${Date.now()}:${manualCounter}:${crypto.randomUUID()}:${title}`).digest("hex");
+  return `t_${digest.slice(0, 16)}`;
 }
 
 export function shortId(prefix, seed) {
@@ -283,11 +307,6 @@ export function pushHistory(task, entry, limit = HISTORY_LIMIT) {
   task.history = Array.isArray(task.history) ? task.history : [];
   task.history.push({ at: new Date().toISOString(), by: "ai", ...entry });
   if (task.history.length > limit) task.history = task.history.slice(-limit);
-}
-
-function clipText(value, max) {
-  const text = typeof value === "string" ? value : String(value ?? "");
-  return text.length > max ? `${text.slice(0, Math.max(0, max - 1))}…` : text;
 }
 
 /** Positive integer sequence number, or null when absent/invalid (never 0). */
@@ -316,7 +335,7 @@ export function normalizeTaskReview(value) {
 
 /** Bounded ledger of the last turn-end seq already considered per session. */
 export function normalizeReviewSeen(value) {
-  const result = {};
+  const result = Object.create(null);
   if (!isRecord(value)) return result;
   // Keep the newest entries: the service deletes the oldest ones first.
   const entries = Object.entries(value);
@@ -330,7 +349,7 @@ export function normalizeReviewSeen(value) {
 
 /** Bounded map of sessions whose provisional review was dismissed, to a timestamp. */
 export function normalizeReviewDeferred(value) {
-  const result = {};
+  const result = Object.create(null);
   if (!isRecord(value)) return result;
   const entries = Object.entries(value);
   for (const [id, flag] of entries.slice(Math.max(0, entries.length - REVIEW_SEEN_LIMIT))) {
@@ -384,15 +403,19 @@ export function normalizeMilestoneRecord(item) {
 export function truncateTask(task, projectIds) {
   if (!task) return task;
   normalizeTaskPlanning(task, projectIds);
+  if (task.localFiles) task.localFiles = Array.isArray(task.localFiles) ? task.localFiles.map(localFileRecord).filter(Boolean).slice(0, FILE_LIMIT) : [];
+  if (task.externalRefs) task.externalRefs = normalizeRefs(task.externalRefs).slice(0, REF_LIMIT);
   if (Array.isArray(task.evidence)) {
-    task.evidence = task.evidence
-      .filter((item) => item && typeof item === "object")
-      .slice(0, EVIDENCE_LIMIT)
-      .map((item) => ({
-        ...item,
-        text: clipText(item.text, EVIDENCE_TEXT_LIMIT),
-        quote: clipText(item.quote, EVIDENCE_QUOTE_LIMIT),
-      }));
+    const valid = task.evidence.filter((item) => item && typeof item === "object");
+    const head = Math.min(2, Math.max(0, EVIDENCE_LIMIT - 2));
+    const bounded = valid.length <= EVIDENCE_LIMIT
+      ? valid
+      : [...valid.slice(0, head), ...valid.slice(-(EVIDENCE_LIMIT - head))];
+    task.evidence = bounded.map((item) => ({
+      ...item,
+      text: clipText(item.text, EVIDENCE_TEXT_LIMIT),
+      quote: clipText(item.quote, EVIDENCE_QUOTE_LIMIT),
+    }));
   } else {
     task.evidence = [];
   }
@@ -535,6 +558,24 @@ function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function normalizeIdeas(value) {
+  const ideas = [];
+  const ids = new Set();
+  if (!Array.isArray(value)) return ideas;
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.id !== "string" || !item.id || item.id.length > 200 || ids.has(item.id) ||
+        typeof item.text !== "string" || !item.text.trim() || item.text.length > IDEA_TEXT_LIMIT ||
+        typeof item.pinned !== "boolean" || typeof item.done !== "boolean" ||
+        typeof item.createdAt !== "string" || !Number.isFinite(Date.parse(item.createdAt)) ||
+        typeof item.updatedAt !== "string" || !Number.isFinite(Date.parse(item.updatedAt))) continue;
+    const { id, text, pinned, done, createdAt, updatedAt } = item;
+    ids.add(id);
+    ideas.push({ id, text: text.trim(), pinned, done, createdAt, updatedAt });
+    if (ideas.length >= IDEA_LIMIT) break;
+  }
+  return ideas;
+}
+
 /** Task records from untrusted JSON; non-objects are dropped, not crashed on. */
 function taskList(value) {
   return (Array.isArray(value) ? value : []).filter(isRecord);
@@ -560,7 +601,7 @@ function migrateStateV1V2(raw) {
   if (Array.isArray(raw.deletedLog)) state.deletedLog = raw.deletedLog.filter(isRecord);
   if (Array.isArray(raw.workspaces)) state.workspaces = raw.workspaces.filter(isRecord);
   if (Array.isArray(raw.activity)) state.activity = raw.activity.filter(isRecord);
-  if (isRecord(raw.scan)) state.scan = { ...emptyScanState(), ...raw.scan };
+  if (isRecord(raw.scan)) state.scan = normalizeScanState(raw.scan);
   state.usage = rolloverUsage(raw.usage);
   return state;
 }
@@ -569,24 +610,26 @@ function migrateStateV1V2(raw) {
 export function normalizeSettingsPatch(patch) {
   const result = {};
   if (!patch || typeof patch !== "object") return result;
+  const hasNumber = (value) => (typeof value === "number" || (typeof value === "string" && value.trim())) &&
+    Number.isFinite(Number(value));
   if (typeof patch.autoScan === "boolean") result.autoScan = patch.autoScan;
-  if (Number.isFinite(Number(patch.scanIntervalSeconds))) {
+  if (hasNumber(patch.scanIntervalSeconds)) {
     result.scanIntervalSeconds = Math.min(3600, Math.max(30, Math.round(Number(patch.scanIntervalSeconds))));
   }
   if (typeof patch.aiEnabled === "boolean") result.aiEnabled = patch.aiEnabled;
   if (typeof patch.model === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(patch.model.trim())) {
     result.model = patch.model.trim();
   }
-  if (Number.isFinite(Number(patch.initialDays))) {
+  if (hasNumber(patch.initialDays)) {
     result.initialDays = Math.min(365, Math.max(1, Math.round(Number(patch.initialDays))));
   }
-  if (Number.isFinite(Number(patch.maxTasksPerSession))) {
+  if (hasNumber(patch.maxTasksPerSession)) {
     result.maxTasksPerSession = Math.min(10, Math.max(1, Math.round(Number(patch.maxTasksPerSession))));
   }
   if (Array.isArray(patch.excludeWorkspaces)) {
     result.excludeWorkspaces = [...new Set(patch.excludeWorkspaces.filter((id) => typeof id === "string"))].slice(0, 100);
   }
-  if (Number.isFinite(Number(patch.maxAiCallsPerScan))) {
+  if (hasNumber(patch.maxAiCallsPerScan)) {
     result.maxAiCallsPerScan = Math.min(
       AI_CALLS_PER_SCAN_MAX,
       Math.max(AI_CALLS_PER_SCAN_MIN, Math.round(Number(patch.maxAiCallsPerScan))),
@@ -603,7 +646,7 @@ export function normalizeSettingsPatch(patch) {
   if (patch.aiBudgetMode === "auto" || patch.aiBudgetMode === "fixed") {
     result.aiBudgetMode = patch.aiBudgetMode;
   }
-  if (Number.isFinite(Number(patch.dailyAiCallLimit))) {
+  if (hasNumber(patch.dailyAiCallLimit)) {
     result.dailyAiCallLimit = Math.min(500, Math.max(10, Math.round(Number(patch.dailyAiCallLimit))));
   }
   return result;
@@ -678,10 +721,12 @@ export function createStore({ dshHome, logger } = {}) {
     }
   }
 
+  let writeSeq = 0;
   /** Atomic write: JSON.stringify → tmp file → rename over the target. */
   function writeJson(file, data) {
     ensureDirs();
-    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    writeSeq = (writeSeq + 1) % 1000000;
+    const tmp = `${file}.${process.pid}.${Date.now()}.${writeSeq}.tmp`;
     try {
       fs.writeFileSync(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
       fs.renameSync(tmp, file);
@@ -757,6 +802,7 @@ export function createStore({ dshHome, logger } = {}) {
           delete meta.aiUserCount;
           delete meta.aiTurnEndKind;
           delete meta.aiDigestBytes;
+          delete meta.aiIgnored;
           delete meta.llmError;
         }
         diagnostics.push({ kind: "migrate", message: t("sessions-cache v{0} → v{1}（AI 门控标记已重置，首扫将重新研判）", [cacheVersion, STORE_VERSION]) });
@@ -769,7 +815,11 @@ export function createStore({ dshHome, logger } = {}) {
     // Hand-edited/partially corrupted JSON must never crash the board later:
     // keep only records with the shape the rest of the service assumes.
     target.tasks = taskList(raw.tasks);
+    target.ideas = normalizeIdeas(raw.ideas);
     target.projects = projects;
+    const projectIds = new Set(target.projects.map((project) => project.id));
+    target.localSources = normalizeConnections(raw.localSources)
+      .filter((c) => !c.scope.startsWith("project:") || projectIds.has(c.scope.slice(8)));
     if (isRecord(raw.settings)) {
       target.settings = normalizeAiRoutePair({
         ...DEFAULT_SETTINGS,
@@ -784,10 +834,14 @@ export function createStore({ dshHome, logger } = {}) {
     if (Array.isArray(raw.deletedLog)) target.deletedLog = raw.deletedLog.filter(isRecord);
     if (Array.isArray(raw.workspaces)) target.workspaces = raw.workspaces.filter(isRecord);
     if (Array.isArray(raw.activity)) target.activity = raw.activity.filter(isRecord);
-    if (isRecord(raw.scan)) target.scan = { ...emptyScanState(), ...raw.scan };
+    if (isRecord(raw.scan)) target.scan = normalizeScanState(raw.scan);
+    if (Array.isArray(raw.scanHistory)) target.scanHistory = raw.scanHistory.filter((entry) => isRecord(entry) &&
+      isRecord(entry.scan) && typeof entry.scan.startedAt === "string").slice(0, 10).map((entry) => ({
+      scan: normalizeScanState(entry.scan), createdIds: stringList(entry.createdIds), updatedIds: stringList(entry.updatedIds),
+      failures: Array.isArray(entry.failures) ? entry.failures.filter((item) => isRecord(item) && typeof item.id === "string") : [],
+    }));
     if (typeof raw.savedAt === "string" && Number.isFinite(Date.parse(raw.savedAt))) target.savedAt = raw.savedAt;
     target.usage = rolloverUsage(raw.usage);
-    const projectIds = new Set(target.projects.map((project) => project.id));
     for (const task of target.tasks) truncateTask(task, projectIds);
     if (Array.isArray(raw.recovery)) {
       target.recovery = raw.recovery.filter((entry) => isRecord(entry) && recoverableTask(entry.task) &&
@@ -803,12 +857,16 @@ export function createStore({ dshHome, logger } = {}) {
     return isRecord(task) && typeof task.id === "string" && task.id && typeof task.title === "string" && task.title.trim();
   }
 
-  function saveState(state) {
+  function saveState(state, { dirtyTaskIds } = {}) {
     if (stateWriteBlocked) throw Object.assign(new Error("state-file-unavailable"), { code: "storage-unavailable" });
     state.version = STORE_VERSION;
     state.savedAt = new Date(Math.max(Date.now(), (Date.parse(state.savedAt) || 0) + 1)).toISOString();
     state.usage = rolloverUsage(state.usage);
-    for (const task of state.tasks) truncateTask(task);
+    if (dirtyTaskIds === undefined) {
+      for (const task of state.tasks) truncateTask(task);
+    } else if (dirtyTaskIds.size > 0) {
+      for (const task of state.tasks) if (dirtyTaskIds.has(task.id)) truncateTask(task);
+    }
     // Tombstones and ignored lists stay bounded.
     if (state.deletedLog.length > 50) state.deletedLog = state.deletedLog.slice(-50);
     state.recovery = (state.recovery || []).slice(-50);
@@ -828,12 +886,20 @@ export function createStore({ dshHome, logger } = {}) {
       throw new TypeError(t("请选择当前看板导出的备份文件"));
     }
     const projects = normalizeProjects(raw.projects);
+    if (Object.hasOwn(raw, "ideas") && (!Array.isArray(raw.ideas) || normalizeIdeas(raw.ideas).length !== raw.ideas.length)) {
+      throw new TypeError(t("备份中有无效或重复的灵感便签"));
+    }
     if (Object.hasOwn(raw, "projects") && (!Array.isArray(raw.projects) || projects.length !== raw.projects.length ||
         projects.some((project, index) => project.workspaceId !== (raw.projects[index].workspaceId || null)))) {
       throw new TypeError(t("备份中有无效项目、重复项目或重复的工作区绑定"));
     }
     const projectIds = new Set(projects.map((project) => project.id));
+    if (raw.localSources !== undefined && (!Array.isArray(raw.localSources) ||
+        normalizeConnections(raw.localSources).length !== raw.localSources.length ||
+        raw.localSources.some((c) => c.scope.startsWith("project:") && !projectIds.has(c.scope.slice(8)))))
+      throw new TypeError(t("备份中有无效或重复的本地工具连接"));
     const ids = new Set();
+    const linkedRefs = new Set();
     for (const task of raw.tasks) {
       if (!recoverableTask(task) || ids.has(task.id)) {
         throw new TypeError(t("备份中有无效或重复的任务"));
@@ -841,16 +907,60 @@ export function createStore({ dshHome, logger } = {}) {
       if (task.projectId != null && task.projectId !== "" && !projectIds.has(task.projectId)) {
         throw new TypeError(t("备份中的任务关联了缺失的项目"));
       }
+      if (task.localFiles !== undefined && (!Array.isArray(task.localFiles) || task.localFiles.length > FILE_LIMIT ||
+          !task.localFiles.every(localFileRecord) || new Set(task.localFiles.map((f) => f.id)).size !== task.localFiles.length))
+        throw new TypeError(t("文件凭据无效或重复"));
+      if (task.externalRefs !== undefined) {
+        const refs = normalizeRefs(task.externalRefs);
+        if (!Array.isArray(task.externalRefs) || refs.length > REF_LIMIT || refs.length !== task.externalRefs.length ||
+            refs.some((ref) => linkedRefs.has(sourceKey(ref)))) throw new TypeError(t("备份中有无效或重复的本地会话"));
+        for (const ref of refs) linkedRefs.add(sourceKey(ref));
+      }
       ids.add(task.id);
     }
+    const relationCheck = validateRelationGraph(raw.tasks);
+    if (!relationCheck.ok) throw new TypeError(relationCheck.error);
     const restored = createEmptyState();
     copyFields(restored, raw, projects);
     restored.scan = emptyScanState();
     return restored;
   }
 
-  function saveRestorePoint(state) {
-    writeJson(path.join(backupsDir, "before-restore.json"), { state });
+  function listRestorePoints() {
+    try {
+      return fs.readdirSync(backupsDir, { withFileTypes: true }).flatMap((entry) => {
+        if (!entry.isFile()) return [];
+        if (entry.name === "before-restore.json") return [{ id: entry.name, at: null, reason: "restore" }];
+        const match = /^point-(\d{13})-(reset|restore)-[a-f\d-]{36}\.json$/.exec(entry.name);
+        return match ? [{ id: entry.name, at: Number(match[1]), reason: match[2] }] : [];
+      }).sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
+    } catch (error) {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    }
+  }
+
+  function readRestorePoint(id) {
+    if (!listRestorePoints().some((point) => point.id === id)) throw new TypeError(t("找不到该恢复点"));
+    return JSON.parse(fs.readFileSync(path.join(backupsDir, id), "utf8")).state;
+  }
+
+  function saveRestorePoint(state, reason) {
+    const id = `point-${Date.now()}-${reason}-${crypto.randomUUID()}.json`;
+    writeJson(path.join(backupsDir, id), { state });
+    let pruneFailed = false;
+    try {
+      for (const point of listRestorePoints().filter((entry) => entry.id !== id && entry.at).slice(BACKUP_KEEP - 1)) {
+        try {
+          fs.unlinkSync(path.join(backupsDir, point.id));
+        } catch {
+          pruneFailed = true;
+        }
+      }
+    } catch {
+      pruneFailed = true;
+    }
+    if (pruneFailed) log.warn?.("[super-kanban] could not prune old board restore points");
   }
 
   return {
@@ -862,6 +972,8 @@ export function createStore({ dshHome, logger } = {}) {
     saveState,
     saveCache,
     readBackup,
+    listRestorePoints,
+    readRestorePoint,
     saveRestorePoint,
     ensureDirs,
     backupCorrupt,

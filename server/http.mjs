@@ -73,13 +73,14 @@ export function readBody(req, { limit = DEFAULT_BODY_LIMIT, timeoutMs = DEFAULT_
 
     req.on("data", (chunk) => {
       if (settled) return;
-      size += chunk.length;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += buf.length;
       if (size > limit) {
         fail(tooLarge());
         destroy();
         return;
       }
-      chunks.push(chunk);
+      chunks.push(buf);
     });
     req.on("end", () => {
       if (settled) return;
@@ -122,8 +123,8 @@ export function classifyError(error) {
 
 /** Clip a string to `max` code units (non-strings become ""). */
 export function clipText(value, max) {
-  const text = typeof value === "string" ? value : "";
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  if (typeof value !== "string" || !Number.isFinite(max) || max <= 0) return "";
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
 /** True when every array item is a string (empty array included). */

@@ -178,7 +178,7 @@ async function request(service, options) {
 }
 
 function command(service, op, payload = {}) {
-  return request(service, { method: "POST", route: "/command", body: { op, payload } });
+  return request(service, { method: "POST", route: "/command", headers: { "content-type": "application/json" }, body: { op, payload } });
 }
 
 async function setup(t, { prepare = null, ctx = {} } = {}) {
@@ -310,6 +310,9 @@ test("accepting a card does not freeze a placeholder title; a later session titl
   const first = await scanBoard(service);
   const task = autoTask(first);
   assert.equal(task.title, PLACEHOLDER);
+  for (const item of task.subtasks.filter((item) => !item.done)) {
+    await command(service, "task.toggleSubtask", { id: task.id, subtaskId: item.id, done: true });
+  }
   const accepted = await command(service, "task.accept", { id: task.id });
   assert.equal(accepted.status, 200);
   assert.equal(accepted.json.data.origin, "auto+edited");

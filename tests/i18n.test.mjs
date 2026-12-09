@@ -57,3 +57,10 @@ test("generated descriptions follow the board language and keep evidence verbati
   assert.equal(runWithLanguage("zh", () => t("用户最新要求：{0}", [data])), `用户最新要求：${data}`);
   assert.equal(runWithLanguage("en", () => t("用户最新要求：{0}", [data])), `Latest user request: ${data}`);
 });
+
+test("createTranslator tolerates null and non-object interpolation values", () => {
+  const translate = createTranslator({ "hello {0}": "hi {0}" });
+  assert.equal(translate("hello {0}", null), "hi {0}");
+  assert.equal(translate("hello {0}", 42), "hi {0}");
+  assert.equal(translate("hello {0}", undefined), "hi {0}");
+});

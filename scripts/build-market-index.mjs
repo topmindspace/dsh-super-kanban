@@ -60,7 +60,7 @@ export function gitHead(root = ROOT) {
   return output;
 }
 
-/** Compare two exact SemVer versions; positive when `left` is newer. */
+/** Compare two exact SemVer 2.0 versions; positive when `left` is newer. */
 export function compareSemver(left, right) {
   const a = SEMVER.exec(String(left || ""));
   const b = SEMVER.exec(String(right || ""));
@@ -69,12 +69,26 @@ export function compareSemver(left, right) {
     const difference = Number(a[index]) - Number(b[index]);
     if (difference !== 0) return difference;
   }
-  const prereleaseA = a[4];
-  const prereleaseB = b[4];
-  if (!prereleaseA && prereleaseB) return 1;
-  if (prereleaseA && !prereleaseB) return -1;
-  if (!prereleaseA && !prereleaseB) return 0;
-  return String(prereleaseA).localeCompare(String(prereleaseB), "en");
+  const preA = a[4] ? a[4].split(".") : [];
+  const preB = b[4] ? b[4].split(".") : [];
+  if (preA.length === 0 && preB.length === 0) return 0;
+  if (preA.length === 0) return 1;
+  if (preB.length === 0) return -1;
+  for (let index = 0; index < Math.max(preA.length, preB.length); index += 1) {
+    if (preA[index] === undefined) return -1;
+    if (preB[index] === undefined) return 1;
+    const numericA = /^\d+$/u.test(preA[index]);
+    const numericB = /^\d+$/u.test(preB[index]);
+    if (numericA && numericB) {
+      const difference = Number(preA[index]) - Number(preB[index]);
+      if (difference !== 0) return difference;
+    } else if (numericA !== numericB) {
+      return numericA ? -1 : 1;
+    } else if (preA[index] !== preB[index]) {
+      return preA[index] < preB[index] ? -1 : 1;
+    }
+  }
+  return 0;
 }
 
 /** Existing versions of this plugin from a previously generated index. */
@@ -292,7 +306,41 @@ function main() {
     `  versions        : ${index.plugins[0].versions.map((entry) => entry.version).join(", ")}`,
   ];
   if (options.check) {
-    console.log(`✓ market index is valid for ${pkg.name}@${pkg.version} (${options.source} source)`);
+    if (!fs.existsSync(outputFile)) {
+      console.error(`market:index: ${path.relative(root, outputFile) || outputFile} is missing; run "npm run market:index"`);
+      return 1;
+    }
+    let existing;
+    try {
+      existing = readJson(outputFile);
+      validateMarketIndex(existing, options.indexUrl ?? deriveIndexUrl(pkg));
+    } catch (error) {
+      console.error(`market:index: committed index is invalid: ${error.message}`);
+      return 1;
+    }
+    const existingPlugin = existing.plugins?.find((plugin) => plugin.name === pkg.name);
+    const existingLatest = existingPlugin?.versions?.[0];
+    if (!existingPlugin || existingLatest?.version !== pkg.version) {
+      console.error(
+        `market:index: committed index latest version is ${String(existingLatest?.version)}, expected ${pkg.version}; run "npm run market:index"`,
+      );
+      return 1;
+    }
+    if ((existingLatest.engines?.dsh ?? undefined) !== (pkg.engines?.dsh ?? undefined)) {
+      console.error(
+        `market:index: committed index engines.dsh (${String(existingLatest.engines?.dsh)}) differs from package.json (${String(pkg.engines?.dsh)})`,
+      );
+      return 1;
+    }
+    if (path.basename(outputFile) === "index.json" && path.basename(path.dirname(outputFile)) === "docs") {
+      const sourceIcon = path.join(root, "icon.svg");
+      const publishedIcon = path.join(path.dirname(outputFile), "icon.svg");
+      if (!fs.existsSync(publishedIcon) || !fs.readFileSync(sourceIcon).equals(fs.readFileSync(publishedIcon))) {
+        console.error(`market:index: docs/icon.svg is missing or differs from icon.svg; run "npm run market:index"`);
+        return 1;
+      }
+    }
+    console.log(`✓ committed market index is valid for ${pkg.name}@${pkg.version} (${existingLatest.source?.type || options.source} source)`);
     return 0;
   }
   if (options.print) {

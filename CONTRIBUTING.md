@@ -24,9 +24,9 @@ and the pull-request flow.
 | Path | Purpose |
 | --- | --- |
 | `index.mjs` | Host entry: mounts the API on the DSH web server and starts the service. |
-| `client.js` | Browser half: hand-written, build-free DSH client plugin bundle. |
+| `client/` → `client.js` | Modular browser sources and stylesheet (22 files), assembled into the DSH loader bundle via `scripts/build-client.mjs`. |
 | `cordis.patch.yml` | Cordis bundle patch that inserts the plugin into a DSH profile. |
-| `server/` | Host implementation: session scanning, rules/LLM analysis, localization, store, HTTP service. |
+| `server/` | Modular host implementation (25 `.mjs` modules): service orchestrator, SSE, AI routing, session scanning, rules/LLM analysis, continuation templates, task merge, local-tool commands/adapters, localization, store, and HTTP utilities. |
 | `locale/` / `locales/` | Plugin listing metadata (`locale/zh.json`, `locale/en.json`) and the shared English UI/server message catalog (`locales/en.mjs`). |
 | `package.json` | npm package metadata, DSH plugin manifest (`dsh` field) and scripts. |
 | `icon.svg` | DSH plugin icon (36×36 SVG, transparent canvas). |
@@ -68,15 +68,16 @@ so plugins you installed after Super Kanban keep their own configuration.
 Useful commands:
 
 ```bash
-npm run build:i18n            # embed locales/en.mjs and shared translator into client.js
-npm run check:i18n            # verify client.js matches locales/en.mjs
+npm run build:client          # assemble sources, styles and translations into client.js
+npm run check:client          # verify the shipped client matches its sources
 npm test                      # node --test "tests/**/*.test.mjs"
 npm run validate              # metadata, syntax, files, cordis patch, market index
 npm run check:privacy         # scan repository text for personal data / credentials
-npm run check:docs            # doc links/anchors, screenshots, README.zh/en parity, Pages page
+npm run check:docs            # doc links/anchors, bilingual links, screenshots, README parity, Pages checks
+npm run build:demo            # build standalone dist/demo/ and sync docs/index.html chapters (--check to verify)
 npm run check:version         # package.json / CHANGELOG / market index / compatibility ranges
 npm run check                 # run every check above (what CI verifies)
-npm run market:index          # regenerate docs/index.json (git source, current HEAD)
+node scripts/build-market-index.mjs --check # verify committed docs/index.json and docs/icon.svg match HEAD
 npm pack --dry-run            # inspect the published tarball contents
 ```
 
@@ -88,15 +89,15 @@ is required for the test suite.
 
 ## Code conventions
 
-- **Zero third-party dependencies.** Use the Node.js standard library only.
-- ES modules (`.mjs`), async/await, no build step, no transpiler.
-- The browser bundle is hand-written and loaded through DSH's
+- **Zero third-party runtime dependencies.** Browser regression tooling lives in `tests/browser/`.
+- ES modules (`.mjs`), async/await and native JavaScript.
+- The browser bundle is generated from `client/` and loaded through DSH's
   `__ModuleLoader__`; it may only depend on the modules DSH injects via
   `dsh.client.inject`.
 - Keep host and client boundaries as documented in `docs/ARCHITECTURE.md`; new
   API routes and task fields belong in the contract docs first.
 - Style: 2-space indentation, LF line endings, UTF-8 (see `.editorconfig`).
-- Comments and identifiers in English; user-facing source strings are Chinese keys with English translations in `locales/en.mjs` (run `npm run build:i18n` after editing translations; see [docs/LOCALIZATION.md](docs/LOCALIZATION.md)).
+- Comments and identifiers in English; user-facing source strings are Chinese keys with English translations in `locales/en.mjs` (run `npm run build:client` after editing translations; see [docs/LOCALIZATION.md](docs/LOCALIZATION.md)).
 - Never log tokens or credentials, and never write outside
   `$DSH_HOME/storages/super-kanban/`.
 - Keep public docs and tests free of real workspace names, session ids, user

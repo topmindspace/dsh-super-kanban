@@ -1,0 +1,14 @@
+{
+  "name": "super-kanban-browser-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs",
+    "install:chromium": "playwright install chromium"
+  },
+  "devDependencies": {
+    "playwright": "1.64.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}

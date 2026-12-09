@@ -2,7 +2,7 @@
 /**
  * Super Kanban — repository privacy scanner.
  *
- * Scans the files that would be published (git-tracked files when a repository
+ * Scans the files that would be published (tracked and non-ignored new files when a repository
  * is available, otherwise a walk of the working tree that honours the local
  * ignore directories) for personal data, local machine paths, session ids and
  * credential material. Zero third-party dependencies and safe to run in CI.
@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-const SKIP_DIRS = new Set(["node_modules", ".git", "internal", "dev", "dist", "data", "out", "tmp", ".tmp", ".cache"]);
+const SKIP_DIRS = new Set(["node_modules", ".git", "internal", "dev", "dist", "data", "out", "tmp", ".tmp", ".cache", ".playwright-mcp"]);
 const TEXT_EXTENSIONS = new Set([
   ".md",
   ".mjs",
@@ -37,6 +37,7 @@ const TEXT_EXTENSIONS = new Set([
   ".bash",
   ".html",
   ".css",
+  ".vtt",
   ".ts",
   ".editorconfig",
   ".gitignore",
@@ -155,7 +156,7 @@ export function checkFilePath(relativePath) {
 
 function isTextCandidate(filePath) {
   const base = path.basename(filePath);
-  if (TEXT_BASENAMES.has(base)) return true;
+  if (TEXT_BASENAMES.has(base) || checkFilePath(filePath).length) return true;
   return TEXT_EXTENSIONS.has(path.extname(filePath).toLowerCase());
 }
 
@@ -207,9 +208,10 @@ export function scanText(text, { file = "<text>" } = {}) {
 export function scanFile(filePath, { relativeTo = path.dirname(filePath) } = {}) {
   const relativePath = path.isAbsolute(filePath) ? path.relative(relativeTo, filePath) : filePath;
   const pathFindings = checkFilePath(relativePath);
+  if (pathFindings.length) return pathFindings;
   let buffer;
   try {
-    const stat = fs.statSync(filePath);
+    const stat = fs.lstatSync(filePath);
     if (!stat.isFile() || stat.size > MAX_SCAN_BYTES) return pathFindings;
     buffer = fs.readFileSync(filePath);
   } catch {
@@ -243,21 +245,21 @@ function walkTextFiles(root) {
 }
 
 /**
- * Candidate files for a privacy scan: git-tracked files when the checkout has
+ * Candidate files for a privacy scan: tracked and non-ignored new files when the checkout has
  * a repository, otherwise a filtered working-tree walk.
  * @param {string} [root]
  * @returns {string[]} absolute file paths
  */
 export function listCandidates(root = ROOT) {
   try {
-    const output = execFileSync("git", ["ls-files", "-z"], {
+    const output = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], {
       cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
-    const tracked = output.split("\0").filter(Boolean);
-    if (tracked.length > 0) {
-      return tracked.filter((relative) => isTextCandidate(relative)).map((relative) => path.join(root, relative));
+    const entries = output.split("\0").filter(Boolean);
+    if (entries.length > 0) {
+      return entries.filter((relative) => isTextCandidate(relative)).map((relative) => path.join(root, relative));
     }
   } catch {
     // Not a git checkout (or git unavailable): fall back to the working tree.

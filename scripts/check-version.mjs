@@ -150,8 +150,6 @@ function checkChangelog(root, pkg, failures) {
       `${file}: latest release entry is ${latest.version} but package.json is ${pkg.version}; add the changelog entry and move the previous one below it`,
     );
   }
-  if (!latest.date) failures.push(`${file}:${String(latest.line)}: release entry for ${latest.version} needs an ISO date (YYYY-MM-DD)`);
-  else if (!ISO_DATE.test(latest.date)) failures.push(`${file}:${String(latest.line)}: invalid date "${latest.date}"`);
   const seen = new Set();
   let previous = null;
   for (const release of releases) {
@@ -173,15 +171,17 @@ function checkChangelog(root, pkg, failures) {
     }
     previous = release;
     const link = links.get(release.version);
+    const tagBoundary = new RegExp(`(?:\\/tag\\/|\\/tree\\/|\\/compare\\/|\\.\\.\\.)v${escapeRegExp(release.version)}(?:$|\\.\\.\\.|[^0-9A-Za-z.-])`, "u");
     if (!link) {
       failures.push(`${file}: missing link definition "[${release.version}]: ..." at the bottom of the file`);
-    } else if (!link.includes(`v${release.version}`)) {
+    } else if (!tagBoundary.test(link)) {
       failures.push(`${file}: link for ${release.version} does not point at tag v${release.version}`);
     }
   }
   const unreleased = links.get("Unreleased");
+  const unreleasedPattern = new RegExp(`\\/compare\\/v${escapeRegExp(pkg.version)}\\.\\.\\.HEAD$`, "u");
   if (!unreleased) failures.push(`${file}: missing "[Unreleased]: ..." link definition`);
-  else if (!unreleased.includes(`v${pkg.version}`)) {
+  else if (!unreleasedPattern.test(unreleased)) {
     failures.push(`${file}: "[Unreleased]" compare link must start at v${pkg.version} (found ${unreleased})`);
   }
 }

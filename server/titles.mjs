@@ -42,7 +42,33 @@ export function titleCharOverlap(left, right) {
   return overlap / Math.min(a.size, b.size);
 }
 
-/** Conservative duplicate score: bigram Jaccard, char overlap discounted. */
+const CJK_CHARS = /\p{Script=Han}/gu;
+
+/** Word-token Jaccard for Latin/numeric titles (avoids 26-letter subset inflation). */
+function wordTokenSimilarity(left, right) {
+  const tokens = (value) => new Set(
+    String(value || "").toLowerCase().match(/[a-z0-9]+/gu) || [],
+  );
+  const a = tokens(left);
+  const b = tokens(right);
+  if (a.size === 0 || b.size === 0) return 0;
+  let overlap = 0;
+  for (const token of a) if (b.has(token)) overlap += 1;
+  return overlap / (a.size + b.size - overlap);
+}
+
+/**
+ * Conservative duplicate score: bigram Jaccard, plus discounted character
+ * overlap only for CJK titles of sufficient length (Latin scripts have only 26
+ * letters, so subset overlap produces false positives like "Fix API" vs
+ * "Export financial report").
+ */
 export function titleMergeScore(left, right) {
-  return Math.max(titleBigramSimilarity(left, right), titleCharOverlap(left, right) * 0.9);
+  const bigram = titleBigramSimilarity(left, right);
+  const leftHan = (String(left || "").match(CJK_CHARS) || []).length;
+  const rightHan = (String(right || "").match(CJK_CHARS) || []).length;
+  if (Math.min(leftHan, rightHan) >= 4) {
+    return Math.max(bigram, titleCharOverlap(left, right) * 0.9);
+  }
+  return Math.max(bigram, wordTokenSimilarity(left, right) * 0.9);
 }

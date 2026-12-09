@@ -5,6 +5,14 @@ import vm from "node:vm";
 
 const source = readFileSync(new URL("../client.js", import.meta.url), "utf8");
 
+test("the shipped floating review popover uses its content height on Safari", () => {
+  const rules = [...source.matchAll(/(?:^|})\s*\.sk-floating\s*\{([^}]+)\}/gm)];
+  const heights = rules.flatMap(([, declarations]) =>
+    [...declarations.matchAll(/(?:^|;)\s*height\s*:\s*([^;}]+)/gi)].map(([, value]) => value.trim()),
+  );
+  assert.equal(heights.at(-1), "auto");
+});
+
 function loadClient(services, { snapshot, view = "attention", filters, prefs, clipboard, fetch, onState, browser, inspect = false } = {}) {
   const registrations = new Map();
   let nextState = snapshot ? { initial: null, value: snapshot } : null;
@@ -20,9 +28,12 @@ function loadClient(services, { snapshot, view = "attention", filters, prefs, cl
       // Seed the initial /state result without mounting polling or DOM effects.
       if (nextState && (initial === nextState.initial ||
         (Array.isArray(initial) && !initial.length && Array.isArray(nextState.initial) && !nextState.initial.length))) {
-        const { value } = nextState;
-        nextState = null;
-        return [value, (next) => onState?.(next)];
+        if (nextState.skip > 0) nextState.skip -= 1;
+        else {
+          const { value } = nextState;
+          nextState = null;
+          return [value, (next) => onState?.(next)];
+        }
       }
       return [typeof initial === "function" ? initial() : initial, (value) => onState?.(value)];
     },
@@ -39,6 +50,7 @@ function loadClient(services, { snapshot, view = "attention", filters, prefs, cl
     localStorage: { getItem: (key) => ({
       "dsh-super-kanban:view:page": snapshot ? view : null,
       "dsh-super-kanban:filters": filters ? JSON.stringify(filters) : null,
+      "dsh-super-kanban:filters:side": filters ? JSON.stringify(filters) : null,
       "dsh-super-kanban:prefs": prefs ? JSON.stringify(prefs) : null,
     })[key] },
     navigator: { clipboard },
@@ -51,8 +63,8 @@ function loadClient(services, { snapshot, view = "attention", filters, prefs, cl
   const script = inspect ? source.replace("return { apply, inject:",
     "return { apply, useBoardData, command, draftChanges, chatContext, floatingSummary, floatingReview, canAcceptTask, canAcceptReview, subscribeBoardRefresh, normalizePrefs, quickCapturePayload, " +
     "folderGlyph, folderColor, t, STATUS_META, FLOAT_TABS, displayLocale, analyzeErrorToast, " +
-    "markdownBlocks, renderInline, taskChatReference, ArtifactsView, TaskCollection, TaskLinks, MaintenanceView, SettingsModal, scanProgressInfo, " +
-    "describePendingInteraction, collectLiveApprovals, settleInteraction, fetchToolCallDetail, PendingInteractionCard, ApprovalModal, ApprovalStrip, TaskCard, inject:") : source;
+    "markdownBlocks, renderInline, taskChatReference, ArtifactsView, taskTools, timelineEvents, ProjectOverview, suggestedSourceScope, TaskCollection, taskCollectionRows, TaskLinks, taskPickerOptions, MaintenanceView, SettingsModal, settingsChanges, scanProgressInfo, createTaskSearch, " +
+    "describePendingInteraction, collectLiveApprovals, settleInteraction, fetchToolCallDetail, PendingInteractionCard, ApprovalModal, ApprovalStrip, TaskCard, TaskDrawer, OptionPills, IdeaPad, NewTaskModal, BoardSkeleton, ContinueTaskModal, ProjectsView, inject:") : source;
   vm.runInNewContext(script, context, { filename: "client.js" });
   plugin.apply({
     get: (name) => name === "locale" ? services.locale || { getSnapshot: () => ({ active: "zh" }) } : services[name],
@@ -69,8 +81,19 @@ function loadClient(services, { snapshot, view = "attention", filters, prefs, cl
     },
   });
   const host = registrations.get("main").render({}).children[0].props.host;
-  return { registrations, host, plugin, seedNextState: (value, initial = null) => { nextState = { initial, value }; } };
+  return { registrations, host, plugin, seedNextState: (value, initial = null, skip = 0) => { nextState = { initial, value, skip }; } };
 }
+
+test("acceptance timeline labels survive a language switch and legacy records", () => {
+  for (const active of ["zh", "en"]) {
+    const { plugin } = loadClient({ locale: { getSnapshot: () => ({ active }) } }, { inspect: true });
+    const history = [{ action: "accept", note: "Custom note" }, { note: "确认验收" }, { note: "Accept" }]
+      .map((event) => ({ ...event, kind: "status", by: "user", at: "2026-01-01" }));
+    const events = plugin.timelineEvents([{ id: "t", history }], "all", 0);
+    assert.equal(events.length, 3);
+    for (const event of events) assert.equal(event.label, plugin.t("已验收"));
+  }
+});
 
 function* elements(node) {
   if (Array.isArray(node)) {
@@ -86,6 +109,53 @@ function renderedText(node) {
   return typeof node === "object" && node ? renderedText(node.children) : String(node ?? "");
 }
 
+test("the main and side boards expose the shared idea pad and pending count", () => {
+  const snapshot = { tasks: [], ideas: [{ id: "open", done: false }, { id: "done", done: true }] };
+  for (const slot of ["main", "sidebar.right.pane.tab"]) {
+    const updates = [];
+    const { registrations } = loadClient({}, { snapshot, onState: (value) => updates.push(value) });
+    const board = registrations.get(slot).render({}).children[0];
+    const trigger = [...elements(board.type(board.props))].find((node) => node.props?.["aria-keyshortcuts"] === "I");
+    assert.equal(trigger.props["aria-label"], "灵感便签（1 条待处理）");
+    assert.equal(trigger.props["aria-expanded"], false);
+    trigger.props.onClick();
+    assert.equal(updates.pop(), true);
+  }
+});
+
+test("the idea pad orders pinned notes first and task conversion submits the source revision and full text", async () => {
+  const requests = [];
+  const { plugin } = loadClient({}, { inspect: true, fetch: async (_url, options) => {
+    requests.push(JSON.parse(options.body));
+    return { ok: true, json: async () => ({ ok: true, data: { id: "task" } }) };
+  } });
+  const idea = { id: "pinned", text: "Search offline\nKeep the original details", pinned: true, updatedAt: "revision" };
+  const pad = plugin.IdeaPad({
+    ideas: [{ id: "older", text: "Regular note" }, idea, { id: "completed", text: "Already done", done: true }],
+    draft: "",
+    onPromote: (value) => requests.push(value.id),
+  });
+  const buttons = [...elements(pad)].filter((node) => node.props?.className === "sk-idea-text");
+  assert.deepEqual(buttons.map((node) => renderedText(node)), [idea.text, "Regular note"]);
+  const promotion = [...elements(pad)].find((node) => node.props?.["aria-label"] === "将灵感转为任务");
+  promotion.props.onClick();
+  assert.equal(requests.shift(), idea.id);
+
+  const modal = plugin.NewTaskModal({ idea, defaultProjectId: "project", defaultWorkspaceId: "workspace",
+    projects: [], workspaces: [], pushToast() {}, onCreate() {} });
+  const title = [...elements(modal)].find((node) => node.type === "input" && node.props?.["data-sk-initial-focus"]);
+  assert.equal(title.props.value, "Search offline");
+  const create = [...elements(modal)].find((node) => node.type === "button" && renderedText(node) === "创建任务");
+  await create.props.onClick();
+  const [{ op, payload }] = requests;
+  assert.equal(op, "idea.promote");
+  assert.equal(payload.id, idea.id);
+  assert.equal(payload.expectedUpdatedAt, idea.updatedAt);
+  assert.equal(payload.notes, idea.text);
+  assert.equal(payload.projectId, "project");
+  assert.equal(payload.workspaceId, "workspace");
+});
+
 test("artifact filtering groups mixed-case suffixes, uses the basename and preserves source actions", () => {
   const { plugin, seedNextState } = loadClient({}, { inspect: true });
   const opened = [];
@@ -98,7 +168,9 @@ test("artifact filtering groups mixed-case suffixes, uses the basename and prese
     onOpen: (id) => opened.push(id),
   };
   const view = plugin.ArtifactsView(props);
-  const options = [...elements(view)].filter((node) => node.type === "option").map((node) => renderedText(node));
+  const pills = [...elements(view)].find((node) => node.type?.name === "OptionPills" && node.props?.label === "文件类型");
+  assert.ok(pills);
+  const options = Array.from(pills.props.options, (item) => item.label);
   assert.deepEqual(options, ["全部类型（5）", ".md（2）", ".svg（1）", "无扩展名（2）"]);
   seedNextState(".md", "");
   const filtered = plugin.ArtifactsView(props);
@@ -109,6 +181,80 @@ test("artifact filtering groups mixed-case suffixes, uses the basename and prese
   assert.deepEqual(opened, ["b"]);
   seedNextState(".pdf", "");
   assert.match(renderedText(plugin.ArtifactsView(props)), /当前范围没有此类型的产出/);
+});
+
+test("task search reuses saved fields and picks up live paths, task IDs, and checklist text", () => {
+  const { plugin } = loadClient({}, { inspect: true });
+  const match = plugin.createTaskSearch();
+  let reads = 0;
+  const task = { id: "work-201", subtasks: [{ text: "核对告警" }], evidence: [{ get text() { reads++; return "Deployment log"; } }] };
+  assert.equal(match(task, []), true);
+  assert.equal(reads, 0);
+  assert.equal(match(task, ["work-201", "核对告警", "deployment"]), true);
+  assert.equal(match({ ...task, writeOverlap: { path: "/tmp/current.md" } }, ["current.md"]), true);
+  assert.equal(match(task, ["current.md"]), false);
+  assert.equal(reads, 1);
+  assert.equal(plugin.createTaskSearch()({ ...task, evidence: [{ text: "Updated record" }] }, ["updated"]), true);
+});
+
+test("a global board with only older results can open history without clearing search", () => {
+  const historical = { id: "old", title: "Historical item", status: "backlog", origin: "auto",
+    lastActivityAt: Date.now() - 20 * 86400000 };
+  const updates = [];
+  const { registrations } = loadClient({}, { snapshot: { tasks: [historical] }, view: "board",
+    filters: { query: "historical", activity: "recent" }, onState: (value) => updates.push(value) });
+  const board = registrations.get("main").render({}).children[0];
+  const view = board.type(board.props);
+  const action = [...elements(view)].find((node) => node.type === "button" && renderedText(node) === "查看历史任务（1）");
+  assert.ok(action);
+  action.props.onClick();
+  assert.deepEqual({ ...updates.at(-1)({ query: "historical", activity: "recent" }) }, { query: "historical", activity: "history" });
+});
+
+test("import suggests an exact directory shared by tools and leaves ambiguous projects for the user to choose", () => {
+  const { plugin } = loadClient({}, { inspect: true });
+  const projects = [{ id:"one" }, { id:"two" }, { id:"old", archived:true }];
+  const connections = [
+    { directory:"/demo/alpha", tool:"codex", scope:"project:one" },
+    { directory:"/other/alpha", tool:"opencode", scope:"project:two" },
+    { directory:"/demo/alpha", tool:"opencode", scope:"project:old" },
+  ];
+  const suggest = (tool, ws = []) => plugin.suggestedSourceScope("/demo/alpha", tool, connections, projects, ws);
+  assert.equal(suggest("opencode"), "project:one");
+  connections.push({ directory:"/demo/alpha", tool:"claude", scope:"project:two" });
+  assert.equal(suggest("opencode"), "");
+  const duplicateWorkspaces = ["a", "b"].map((id) => ({ id, path:"/demo/alpha/" }));
+  assert.equal(suggest("opencode", duplicateWorkspaces), "");
+  connections.push({ directory:"/demo/alpha/", tool:"opencode", scope:"ws:b" });
+  assert.equal(suggest("opencode", duplicateWorkspaces), "ws:b");
+  assert.equal(suggest("opencode", [{ id:"ws", path:"/demo/alpha" }]), "ws:ws");
+  assert.equal(suggest("codex"), "project:one");
+  assert.equal(suggest(["codex","claude"]), "");
+  assert.equal(suggest(["codex","opencode"]), "project:one");
+});
+
+test("a mixed task keeps DSH membership and each tool shows its own events and files", () => {
+  const { plugin } = loadClient({}, { inspect: true });
+  const now = Date.now();
+  const task = { id: "mixed", hasDshSource: true,
+    artifacts: [{ id:"dsh-file", path:"dsh.md" }],
+    evidence: [{ time:now, kind:"deliverable", text:"DSH evidence" }],
+    externalRefs: [{ tool:"codex", nativeId:"c", at:now, title:"Codex activity" },
+      { tool:"opencode", nativeId:"o", at:now, title:"OpenCode activity" }],
+    localFiles: [{ id:"local-file", tool:"opencode", name:"results.txt", modified:now }],
+  };
+  const idsFor = (tool) => [...elements(plugin.ArtifactsView({ tasks:[task], tools:tool ? [tool] : [] }))]
+    .flatMap((node) => node.props?.file || node.props?.artifact || []).map((file) => file.id).sort();
+  assert.deepEqual(idsFor(""), ["dsh-file", "local-file"]);
+  assert.deepEqual(idsFor("opencode"), ["local-file"]);
+  assert.deepEqual(idsFor("dsh"), ["dsh-file"]);
+  assert.deepEqual(idsFor("codex"), []);
+  assert.deepEqual(Array.from(plugin.timelineEvents([task], "all", 0, ["codex"]), (event) => event.detail), ["Codex activity"]);
+  assert.deepEqual(Array.from(plugin.timelineEvents([task], "all", 0, ["dsh"]), (event) => event.detail), ["DSH evidence"]);
+  const combined = plugin.timelineEvents([task], "all", 0, ["codex","opencode"]);
+  assert.deepEqual(Array.from(combined, (e) => e.detail).sort(), ["Codex activity","OpenCode activity"]);
+  task.externalRefs = [];
+  assert.deepEqual(Array.from(plugin.taskTools(task)), ["dsh","opencode"]);
 });
 
 test("board shows first scan phase progress and a direct route to organize new tasks", () => {
@@ -124,13 +270,12 @@ test("board shows first scan phase progress and a direct route to organize new t
 
   const changes = [];
   const done = loadClient({}, { snapshot: { tasks: [], scan: {
-    state: "done", first: true, newTasks: 8,
+    state: "done", first: true, newTasks: 8, startedAt: "scan-id", finishedAt: "finished", resultKind: "complete",
   } }, view: "board", onState: (value) => changes.push(value) }).registrations.get("main").render({}).children[0];
-  const organize = [...elements(done.type(done.props))].find((node) => node.type === "button" && renderedText(node) === "在列表中整理");
+  const organize = [...elements(done.type(done.props))].find((node) => node.type === "button" && renderedText(node) === "查看明细");
   assert.ok(organize);
   organize.props.onClick();
-  assert.ok(changes.includes("list"));
-  assert.ok(changes.some((value) => value?.activity === "all"));
+  assert.ok(changes.includes("scan-id"));
 });
 
 test("list selection discards hidden IDs and select-all works from a partial selection", () => {
@@ -150,13 +295,51 @@ test("list selection discards hidden IDs and select-all works from a partial sel
   assert.deepEqual(Array.from(changes.pop()).sort(), ["a", "b"]);
 });
 
+test("drawer order follows filtered workspaces, parent tasks and due dates", () => {
+  const { plugin } = loadClient({}, { inspect: true });
+  const tasks = [
+    { id: "child", workspaceId: "w", attention: "review", pinned: true, dueDate: "2026-12-05", relations: [{ type: "parent", taskId: "parent" }] },
+    { id: "other", workspaceId: "s", attention: "acceptance", priority: "P1", dueDate: "2026-12-10" },
+    { id: "parent", workspaceId: "w", attention: "review" },
+    { id: "complete", workspaceId: "s", status: "done", pinned: true },
+    { id: "hidden", workspaceId: "s", archived: true, attention: "review" },
+  ];
+  const ids = (mode, preset) => Array.from(plugin.taskCollectionRows(tasks, mode, preset, new Map(), new Date(2026, 11, 8)).rows, (task) => task.id);
+  assert.deepEqual(ids("list", "review"), ["child", "other", "parent"]);
+  assert.deepEqual(ids("hierarchy", "review"), ["other", "parent", "child"]);
+  assert.deepEqual(ids("schedule", ""), ["child", "other", "parent"]);
+});
+
+test("relation and merge pickers bound their option lists and find distant exact IDs", () => {
+  const { plugin } = loadClient({}, { inspect: true });
+  const tasks = Array.from({ length: 10000 }, (_, i) => ({ id: "demo-" + i, title: "Card " + i }));
+  const chosen = tasks.at(-1);
+  const first = plugin.taskPickerOptions(tasks, tasks[0].id, "", chosen);
+  assert.equal(first.options.length, 51);
+  assert.equal(first.more, true);
+  assert.equal(first.options[0], chosen);
+  const found = plugin.taskPickerOptions(tasks, tasks[0].id, "demo-9999", null);
+  assert.deepEqual(Array.from(found.options), [chosen]);
+  assert.equal(found.more, false);
+  const missing = plugin.taskPickerOptions(tasks, tasks[0].id, "unmatched", chosen);
+  assert.ok(missing.empty);
+  assert.deepEqual(Array.from(missing.options), [chosen]);
+});
+
 test("selecting a linked session as the merge source focuses the merge picker", () => {
   const changes = [];
   const { plugin, seedNextState } = loadClient({}, { inspect: true, onState: (value) => changes.push(value) });
   const task = { id: "target", title: "Target", sessions: [] };
   const source = { id: "source", title: "Source", sessions: [{ id: "linked" }] };
+  const props = { task, tasks: [task, source] };
+  const closed = plugin.TaskLinks(props);
+  assert.equal(closed.children[1], null);
+  closed.props.onToggle({ currentTarget: { open: true } });
+  assert.equal(changes.pop(), true);
+  seedNextState(true, false);
+  const body = plugin.TaskLinks(props).children[1];
   seedNextState({ total: 1, sessions: [{ id: "linked", title: "A source session" }] });
-  const view = plugin.TaskLinks({ task, tasks: [task, source] });
+  const view = body.type(body.props);
   const merge = [...elements(view)].find((node) => node.props?.["aria-label"] === "合并到当前任务");
   const picker = [...elements(merge)].find((node) => node.type === "select");
   let focused = false;
@@ -306,8 +489,10 @@ test("the main toolbar keeps views and filters in one row and scan details in th
   const view = board.type(board.props);
   const toolbar = [...elements(view)].find((node) => node.props?.className === "sk-slimbar");
   assert.ok([...elements(toolbar)].some((node) => node.props?.["aria-label"] === "任务视图"));
-  assert.ok([...elements(toolbar)].some((node) => node.props?.["aria-label"] === "按项目筛选"));
-  assert.ok([...elements(toolbar)].some((node) => node.props?.["aria-label"] === "任务时间范围"));
+  assert.ok([...elements(toolbar)].some((node) => node.props?.["aria-label"] === "按项目筛选") ||
+    [...elements(view)].some((node) => node.type?.name === "OptionPills" && node.props?.label === "按项目筛选"));
+  assert.ok([...elements(toolbar)].some((node) => node.props?.["aria-label"] === "任务时间范围" ||
+    (node.type?.name === "OptionPills" && node.props?.label === "任务时间范围")));
   const scan = [...elements(view)].find((node) => node.props?.["aria-label"] === "扫描会话");
   assert.match(scan.props.title, /低价值跳过 1/);
   assert.doesNotMatch(renderedText(view), /低价值跳过 1/);
@@ -679,7 +864,7 @@ test("floating acceptance sends the task revision and refreshes a conflicting sn
     ["/super-kanban/api/command", { op: "task.accept", payload: { id: "ready", expectedUpdatedAt: "revision" } }],
     ["/super-kanban/api/state", null],
   ]);
-  assert.ok(changes.includes("任务已更新，请查看最新状态后再确认。"));
+  assert.ok(changes.includes("revision-conflict"));
   assert.ok(changes.some((value) => value?.tasks?.[0]?.completionBasis === "user"));
 });
 
@@ -1076,12 +1261,12 @@ test("the strip check still accepts when a supporting session is running", async
   const stripElement = [...elements(rendered)].find((node) => node.type?.name === "ReviewStrip");
   assert.ok(stripElement, "the primary review stays on the strip while a supporting session runs");
   const strip = stripElement.type(stripElement.props);
-  const check = [...elements(strip)].find((node) => node.props?.["aria-label"] === "确认完成：联合交付");
+  const check = [...elements(strip)].find((node) => node.props?.["aria-label"] === "标记本轮已查看：联合交付");
   assert.ok(check);
   await check.props.onClick({ stopPropagation() {} });
   assert.deepEqual(requests[0],
-    ["/super-kanban/api/command", { op: "task.accept", payload: { id: "joint", expectedUpdatedAt: "rev-3" } }],
-    "clicking the check must call task.accept, not silently no-op");
+    ["/super-kanban/api/command", { op: "task.acknowledgeReview", payload: { id: "joint", expectedUpdatedAt: "rev-3", sessionId: task.review.sessionId, seq: task.review.seq, at: task.review.at } }],
+    "clicking the check acknowledges the turn without accepting the whole task");
 });
 
 test("a finished turn stays pinned until its hover check mark is clicked", async () => {
@@ -1109,11 +1294,11 @@ test("a finished turn stays pinned until its hover check mark is clicked", async
   assert.match(renderedText(strip), /生成本周周报/);
   assert.match(renderedText(strip), /数据管道 · (刚刚|\d+ 分钟前)/);
   assert.doesNotMatch(renderedText(strip), /待审批|已完成|本轮结束/);
-  const check = [...elements(strip)].find((node) => node.props?.["aria-label"] === "确认完成：生成本周周报");
+  const check = [...elements(strip)].find((node) => node.props?.["aria-label"] === "标记本轮已查看：生成本周周报");
   assert.ok(check, "the check mark is present (revealed by hover in CSS)");
   await check.props.onClick({ stopPropagation() {} });
   assert.deepEqual(requests[0],
-    ["/super-kanban/api/command", { op: "task.accept", payload: { id: "weekly", expectedUpdatedAt: "rev-1" } }]);
+    ["/super-kanban/api/command", { op: "task.acknowledgeReview", payload: { id: "weekly", expectedUpdatedAt: "rev-1", sessionId: task.review.sessionId, seq: task.review.seq, at: task.review.at } }]);
   const open = [...elements(strip)].find((node) => node.props?.["aria-label"] === "打开会话：生成本周周报");
   open.props.onClick();
   assert.deepEqual(opens, ["source"]);
@@ -1140,11 +1325,11 @@ test("a new turn on an already accepted task can be approved from its card", asy
   const stripElement = [...elements(rendered)].find((node) => node.type?.name === "ReviewStrip");
   assert.ok(stripElement, "the accepted task with a fresh review is pinned again");
   const strip = stripElement.type(stripElement.props);
-  const check = [...elements(strip)].find((node) => node.props?.["aria-label"] === "确认完成：再看一版");
+  const check = [...elements(strip)].find((node) => node.props?.["aria-label"] === "标记本轮已查看：再看一版");
   assert.ok(check);
   await check.props.onClick({ stopPropagation() {} });
   assert.deepEqual(requests[0],
-    ["/super-kanban/api/command", { op: "task.accept", payload: { id: "again", expectedUpdatedAt: "rev-2" } }]);
+    ["/super-kanban/api/command", { op: "task.acknowledgeReview", payload: { id: "again", expectedUpdatedAt: "rev-2", sessionId: task.review.sessionId, seq: task.review.seq, at: task.review.at } }]);
 });
 
 test("the open conversation keeps a lone approve check when its card is tucked away", async () => {
@@ -1171,7 +1356,7 @@ test("the open conversation keeps a lone approve check when its card is tucked a
   assert.ok(check, "the active conversation keeps an approve check");
   await check.props.onClick();
   assert.deepEqual(requests[0],
-    ["/super-kanban/api/command", { op: "task.accept", payload: { id: "active", expectedUpdatedAt: "rev-1" } }]);
+    ["/super-kanban/api/command", { op: "task.acknowledgeReview", payload: { id: "active", expectedUpdatedAt: "rev-1", sessionId: task.review.sessionId, seq: task.review.seq, at: task.review.at } }]);
 });
 
 test("the lone approve check survives an empty floating entry", () => {
@@ -1306,7 +1491,7 @@ test("attention offers bulk review organization and list supports review filter 
   ];
   const signals = new Map([
     ["r1", { label: "待确认进度", rank: 2 }],
-    ["r2", { label: "待验收", rank: 2 }],
+    ["r2", { kind: "acceptance", label: "等待交付验收", rank: 2 }],
   ]);
   let organized = false;
   const attentionView = plugin.TaskCollection({
@@ -1321,7 +1506,7 @@ test("attention offers bulk review organization and list supports review filter 
 
   seedNextState(["r1", "r2"], []);
   const listView = plugin.TaskCollection({
-    mode: "list", tasks, signals, initialPreset: "review",
+    mode: "list", tasks, signals, preset: "review",
     taskActions: { handlers: () => ({}), button: () => null },
     reload: async () => {},
     pushToast: () => {},
@@ -1330,10 +1515,10 @@ test("attention offers bulk review organization and list supports review filter 
   assert.match(listText, /仅显示待确认（2）/);
   assert.match(listText, /Review 1/);
   assert.doesNotMatch(listText, /Done 1/);
-  const confirmBtn = [...elements(listView)].find((node) => node.type === "button" && renderedText(node) === "确认完成");
+  const confirmBtn = [...elements(listView)].find((node) => node.type === "button" && renderedText(node) === "批量验收");
   assert.ok(confirmBtn);
   await confirmBtn.props.onClick();
-  assert.deepEqual(requests[0], ["/super-kanban/api/command", { op: "task.batch", payload: { ids: ["r1", "r2"], accept: true } }]);
+  assert.deepEqual(requests[0], ["/super-kanban/api/command", { op: "task.batch", payload: { ids: ["r1", "r2"], accept: true, revisions: {} } }]);
 });
 
 test("maintenance view confirms and dispatches board.reset with the chosen window, and settings offers 3 days", async () => {
@@ -1342,7 +1527,7 @@ test("maintenance view confirms and dispatches board.reset with the chosen windo
     inspect: true,
     fetch: async (url, options) => {
       requests.push([url.pathname, JSON.parse(options.body)]);
-      return { ok: true, json: async () => ({ ok: true, data: { removed: 2, kept: 1, initialDays: 7, rescanStarted: true } }) };
+      return { ok: true, json: async () => ({ ok: true, data: { removed: 1, kept: 2, initialDays: 7, rescanStarted: true } }) };
     },
   });
   const data = {
@@ -1356,24 +1541,24 @@ test("maintenance view confirms and dispatches board.reset with the chosen windo
     storage: { writable: true },
     maintenance: {},
   };
-  seedNextState(7, 0);
+  seedNextState({ count: 1, titles: ["Untouched card"], expectedSavedAt: "reset-rev" }, null, 4);
   const view = plugin.MaintenanceView({ data, reload: async () => {}, pushToast: () => {}, startScan: () => {} });
   const text = renderedText(view);
   assert.match(text, /重置自动任务并重扫/);
-  assert.match(text, /将清除 2 项自动任务并按最近 7 天重扫/);
+  assert.match(text, /将重建 1 项未手动整理的任务，并扫描最近 7 天/);
   const confirmBtn = [...elements(view)].find((node) => node.type === "button" && renderedText(node) === "确认重置并重扫");
   assert.ok(confirmBtn);
   await confirmBtn.props.onClick();
-  assert.deepEqual(requests[0], ["/super-kanban/api/command", { op: "board.reset", payload: { days: 7, keepManual: true, rescan: true } }]);
+  assert.deepEqual(requests[0], ["/super-kanban/api/command", { op: "board.reset", payload: { days: 7, rescan: true, expectedSavedAt: "reset-rev" } }]);
 
   const settingsView = plugin.SettingsModal({
     settings: {}, route: null, modelOpen: false, workspaces: [],
     prefs: { surface: "page", floatEnabled: false, floatStyle: "badge", floatPosition: "right", floatSummaries: ["acceptance"], floatHideEmpty: false, floatSize: "normal", floatPinned: false },
     usage: null, onPrefsChange: () => {}, onClose: () => {}, onSave: async () => {}, onScan: () => {}, pushToast: () => {},
   });
-  const windowSelect = [...elements(settingsView)].find((node) => node.type === "select" && node.props["aria-label"] === "活跃周期");
-  assert.equal(windowSelect.props.value, 7);
-  assert.ok(windowSelect.children.flat().some((option) => option?.props?.value === 3), "activity window includes 3 days");
+  const windowPills = [...elements(settingsView)].find((node) => node.type?.name === "OptionPills" && node.props?.label === "活跃周期");
+  assert.equal(windowPills.props.value, 7);
+  assert.ok(windowPills.props.options.some((option) => option.value === 3), "activity window includes 3 days");
 });
 
 test("analyzeErrorToast respects structured busy codes in both English and Chinese", () => {
@@ -1600,7 +1785,11 @@ test("board banner, task card action bar, attention card, and floating strip wir
   const { registrations, plugin } = loadClient({
     uiWorkspace: { openSession: (id) => opened.push(id) },
     sidebarRight: { screen: () => ({ sessionId: "other-session" }) },
-  }, { snapshot: { tasks: [task] }, view: "board", inspect: true });
+  }, { snapshot: { tasks: [task] }, view: "board", inspect: true, fetch: async () => ({
+    ok: true, json: async () => ({ ok: true, found: true, toolCall: {
+      callId: "call-live-1", command: "echo test", cwd: "/demo", approvalContextComplete: true,
+    } }),
+  }) });
   const root = registrations.get("main").render({ useSessionStatus: (select) => select(statuses) }).children[0];
   const board = root.type(root.props);
   const view = board.type(board.props);
@@ -1641,7 +1830,15 @@ test("board banner, task card action bar, attention card, and floating strip wir
   assert.ok(openBtn && allowBtn && rejectBtn);
   openBtn.props.onClick();
   assert.deepEqual(opened, ["sess-live"]);
+  assert.equal(allowBtn.props.disabled, true);
+  assert.equal(rejectBtn.props.disabled, false);
   await allowBtn.props.onClick();
+  assert.deepEqual(decisions, []);
+  await plugin.fetchToolCallDetail("sess-live", "call-live-1");
+  const withContext = plugin.PendingInteractionCard({ item: enrichedTask.pendingSessions[0], openSession: () => {}, pushToast: (text, tone) => toasts.push([text, tone]) });
+  const allowWithContext = [...elements(withContext)].find((node) => node.type === "button" && renderedText(node) === "允许一次");
+  assert.equal(allowWithContext.props.disabled, false);
+  await allowWithContext.props.onClick();
   assert.deepEqual(decisions, ["allowed-once"]);
   assert.equal(toasts[0][1], "info");
 
@@ -1783,4 +1980,464 @@ test("approval audit hardening: CUA least-privilege primary button, elevated san
     assert.match(renderedText(trigger), /待审批权限\s*1/);
   }
   assert.match(source, /const floatingStatus = message && !showPanel && !reviews\.length/);
+});
+
+test("local tool scope selects mixed cards once, combines with project scope, and stays hidden on DSH-only boards", () => {
+  const ref = { tool: "opencode", nativeId: "shared", title: "Trace" };
+  const tasks = [
+    { id:"mixed", projectId:"p", primarySessionId:"dsh", externalRefs:[ref] },
+    { id:"external", projectId:"p", externalRefs:[{ ...ref, nativeId:"other" }] },
+    { id:"dsh", projectId:"p" }, { id:"elsewhere", projectId:"q", externalRefs:[ref] },
+  ].map((t)=>({ ...t, title:t.id, status:"backlog" }));
+  const board = (list, filters, surface = "page") => {
+    const { registrations } = loadClient({}, { view:"board", snapshot:{ tasks:list, projects:[{id:"p",name:"Project"}] }, filters });
+    const page = registrations.get("main").render({}).children[0];
+    return [...elements(page.type({ ...page.props, surface }))];
+  };
+  const ids = (view) => Array.from(view.find((e)=>e.type?.name === "Column" && e.props.status === "backlog").props.tasks,(task)=>task.id).sort();
+  assert.deepEqual(ids(board(tasks,{project:"p",tool:"opencode"})),["external","mixed"]);
+  assert.deepEqual(ids(board(tasks,{project:"p",tool:"dsh"})),["dsh","mixed"]);
+  assert.deepEqual(ids(board(tasks,{project:"p"})),["dsh","external","mixed"]);
+  assert.ok(!board([tasks[2]],{}).some((e)=>e.props?.["aria-label"] === "按工具筛选"));
+  const otherProject = { ...tasks[3], externalRefs:[{ ...ref, tool:"claude" }] };
+  const projectPicker = board([...tasks, otherProject], {project:"p"}).find((e) => e.props?.["aria-label"] === "按工具筛选");
+  assert.doesNotMatch(renderedText(projectPicker), /Claude Code/);
+  const sidePicker = board(tasks, {tool:"opencode"}, "side").find((e)=>e.props?.["aria-label"] === "按工具筛选");
+  const pressed = [...elements(sidePicker)].filter((node) => node.props?.["aria-pressed"]).map(renderedText);
+  assert.deepEqual(pressed, ["OpenCode"]);
+  assert.deepEqual(ids(board(tasks,{project:"p",tools:["opencode","dsh","unknown","opencode"]})),["dsh","external","mixed"]);
+  assert.match(renderedText(sidePicker), /全部工具.*DSH.*OpenCode/);
+});
+
+test("project discovery belongs to a scoped full board and first-time users can start from Projects", () => {
+  const workspace = { id: "ws", title: "Workspace", path: "/workspace" };
+  const project = { id: "p", name: "Project", workspaceId: workspace.id };
+  const view = (filters, surface = "page", projects = [project]) => {
+    const { registrations } = loadClient({}, { view: "board", filters,
+      snapshot: { tasks: [], projects, workspaces: [workspace] } });
+    const page = registrations.get("main").render({}).children[0];
+    return [...elements(page.type({ ...page.props, surface }))];
+  };
+  const suggestions = (nodes) => nodes.find((e) => e.type?.name === "ProjectSuggestions");
+  const global = view({});
+  assert.ok(global.some((e) => e.type === "button" && renderedText(e) === "从项目连接本地工具"));
+  assert.equal(suggestions(global), undefined);
+  assert.equal(suggestions(view({ workspace: "ws" })).props.scope, "ws:ws");
+  assert.deepEqual(Array.from(suggestions(view({ project: "p" })).props.directories), [workspace.path]);
+  assert.equal(suggestions(view({ project: "p" }, "page", [{ ...project, archived: true }])), undefined);
+  assert.equal(suggestions(view({ project: "p" }, "side")), undefined);
+  assert.equal(suggestions(view({ project: "p" }, "page", [{ id: "p", name: "Unbound" }])), undefined);
+});
+
+test("an empty recent project links directly to its connected sessions and its own history", () => {
+  const workspace = { id: "ws", title: "Workspace", path: "/demo/project" };
+  const scope = { workspace: "ws", activity: "recent" };
+  const old = Date.now() - 40 * 86400000;
+  const historic = { id: "old", title: "Past task", origin: "auto", status: "done", lastActivityAt: old };
+  const tasks = [{ ...historic, workspaceId: "ws" }, { ...historic, id: "other", workspaceId: "other" }];
+  const stateChanges = [];
+  const { registrations } = loadClient({}, { view: "board", filters: scope,
+    snapshot: { tasks, workspaces: [workspace], localSources: [{ scope: "ws:ws", directory: workspace.path, tool: "codex" }] },
+    onState: (next) => stateChanges.push(next) });
+  const page = registrations.get("main").render({}).children[0];
+  const tree = [...elements(page.type(page.props))];
+  const empty = tree.find((node) => node.props?.className === "sk-empty-v3 sk-project-empty");
+  assert.match(renderedText(empty), /此项目近期没有匹配的任务/);
+  assert.ok(!tree.some((node) => node.props?.["aria-label"] === "按工具筛选"), "unlinked tools are session sources, not task filters");
+  const actions = [...elements(empty)].filter((node) => node.type === "button");
+  assert.deepEqual(actions.map(renderedText), ["新建项目任务", "查看历史任务（1）"]);
+  assert.ok(tree.some((node) => node.type?.name === "ProjectActivity"));
+  tree.find((node) => node.type === "button" && renderedText(node) === "查看本地会话").props.onClick();
+  assert.equal(stateChanges.at(-1).scope, "ws:ws");
+  assert.equal(stateChanges.at(-1).directory, workspace.path);
+  actions[1].props.onClick();
+  const filters = stateChanges.at(-1)(scope);
+  assert.equal(filters.workspace, "ws");
+  assert.equal(filters.activity, "history");
+});
+
+test("project overview distinguishes confirmed AI analysis from rules and puts actionable items first", () => {
+  const { plugin } = loadClient({}, { inspect:true });
+  const at = new Date().toISOString();
+  const tasks = [
+    { id:"rules", title:"Rules task", status:"blocked", ai:{ engine:"rules", analyzedAt:at } },
+    { id:"ai", title:"AI task", status:"in_progress", ai:{ engine:"llm", analyzedAt:at } },
+    { id:"external", title:"Imported task", status:"backlog", externalRefs:[{ tool:"codex" }] },
+    { id:"archived", title:"Archived", archived:true, ai:{ engine:"llm", analyzedAt:at } },
+  ];
+  const signals = new Map([
+    ["ai",{ rank:0, label:"等待批准" }], ["rules",{ rank:1, label:"待处理问题", text:"修复测试失败" }],
+  ]);
+  const opened = [];
+  const overview = plugin.ProjectOverview({ name:"Demo", tasks, signals, settings:{},
+    aiRoute:{ ok:true }, onOpen:(id) => opened.push(id) });
+  const copy = renderedText(overview);
+  assert.match(copy, /3 项未完成/);
+  assert.match(copy, /AI 研判 1 项.*规则整理 1 项/);
+  assert.match(copy, /AI task.*等待批准.*Rules task.*修复测试失败/);
+  const first = [...elements(overview)].find((node) => node.type === "button" && renderedText(node).includes("AI task"));
+  first.props.onClick();
+  assert.deepEqual(opened, ["ai"]);
+});
+
+test("settings drafts only send edited fields and workspace changes", () => {
+  const { plugin } = loadClient({}, { inspect: true });
+  const original = { autoScan:true, aiEnabled:true, initialDays:7, excludeWorkspaces:["skip","leave"] };
+  const changes = plugin.settingsChanges(original, { ...original, initialDays:30, excludeWorkspaces:["leave","new"] });
+  assert.equal(JSON.stringify(changes), JSON.stringify({
+    patch:{ initialDays:30 }, workspaceChanges:[{ id:"skip", excluded:false }, { id:"new", excluded:true }],
+  }));
+  assert.equal(JSON.stringify(plugin.settingsChanges(original, original)), '{"patch":{},"workspaceChanges":[]}');
+});
+
+test("plan approval requires opening the plan in the same request card", async () => {
+  const decisions = [];
+  const { plugin, seedNextState } = loadClient({}, { inspect: true });
+  const item = { kind: "plan-review", id: "session", key: "review-key", canAct: true, canAnswer: () => true,
+    planMarkdown: "# Plan\nRun locally", allow: async () => decisions.push("approved") };
+  const render = () => plugin.PendingInteractionCard({ item, openSession() {}, pushToast() {} });
+  const find = (view) => [...elements(view)].find((node) => node.type === "button" && renderedText(node) === "允许一次");
+  const before = find(render());
+  assert.ok(before.props.disabled);
+  await before.props.onClick();
+  assert.deepEqual(decisions, []);
+  seedNextState(item.planMarkdown);
+  const after = find(render());
+  assert.equal(after.props.disabled, false);
+  await after.props.onClick();
+  assert.deepEqual(decisions, ["approved"]);
+});
+
+test("manual workspace scan results name their scope, retry that scope and organize its results", async () => {
+  const changes = [], requests = [];
+  const workspace = { id:"ws", title:"Current workspace", path:"/demo/workspace" };
+  const view = (scan, lastManualScan) => {
+    const { registrations } = loadClient({}, { view:"board", filters:{ workspace:"ws", query:"stale" },
+      snapshot:{ tasks:[], workspaces:[workspace], scan, lastManualScan },
+      onState:(value) => changes.push(value), fetch:async (url, options) => {
+        if (options?.body) requests.push(JSON.parse(options.body));
+        return { ok:true, json:async () => ({ ok:true, data:{} }) };
+      } });
+    const page = registrations.get("main").render({}).children[0];
+    return [...elements(page.type(page.props))];
+  };
+  const common = { state:"done", mode:"incremental", manual:true, workspaceId:"ws", workspaceTitle:workspace.title,
+    message:"Scan complete", resultKind:"complete", startedAt:new Date().toISOString(), finishedAt:new Date().toISOString(), newTasks:2 };
+  const result = view(common).find((node) => node.props?.className === "sk-board-notice sk-scan-result");
+  assert.match(renderedText(result), /Current workspace.*Scan complete.*新增 2/);
+  [...elements(result)].find((node) => renderedText(node) === "查看明细" && node.type === "button").props.onClick();
+  assert.ok(changes.includes(common.startedAt));
+  const background = { ...common, manual:false, workspaceId:null, workspaceTitle:null, newTasks:0, message:"Background complete" };
+  const retained = view(background, common).find((node) => node.props?.className === "sk-board-notice sk-scan-result");
+  assert.match(renderedText(retained), /Current workspace.*Scan complete.*新增 2/);
+  assert.ok(!view(background, { ...common, finishedAt:new Date(Date.now()-190000).toISOString() })
+    .some((node) => node.props?.className === "sk-board-notice sk-scan-result"));
+  const failed = view(background, { ...common, state:"error" }).find((node) => node.props?.className === "sk-board-notice sk-scan-result");
+  await [...elements(failed)].find((node) => node.type === "button" && renderedText(node) === "重试扫描").props.onClick();
+  assert.deepEqual(requests[0], { op:"scan.start", payload:{ mode:"incremental", workspaceId:"ws" } });
+});
+
+test("board defaults to board view, expands scope pills for small workspace sets, and hides zero-change scan banners", () => {
+  const workspaces = [
+    { id: "ws-1", title: "Aurora", included: true },
+    { id: "ws-2", title: "Nimbus", included: true },
+  ];
+  const zeroScan = {
+    state: "done", manual: true, mode: "incremental", newTasks: 0, updatedTasks: 0,
+    message: "扫描完成", startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), resultKind: "complete",
+  };
+  const { registrations } = loadClient({}, { view: null, snapshot: { tasks: [], workspaces, scan: zeroScan } });
+  const page = registrations.get("main").render({}).children[0];
+  const tree = [...elements(page.type(page.props))];
+  const boardTab = tree.find((node) => node.type === "button" && renderedText(node) === "看板");
+  assert.equal(boardTab.props["aria-pressed"], true, "default landing view should be board");
+  const scopePills = tree.find((node) => node.type?.name === "OptionPills" && node.props?.label === "按项目筛选");
+  assert.deepEqual(Array.from(scopePills.props.options, (o) => o.label), ["全部范围", "Aurora", "Nimbus"]);
+  assert.ok(!tree.some((node) => node.props?.className === "sk-board-notice sk-scan-result"), "zero-change manual scan should not occupy a full banner");
+});
+
+test("list view offers expanded grouping pills, one-click batch status/priority/delete, and inline attention actions", async () => {
+  const requests = [];
+  const { plugin, seedNextState } = loadClient({}, {
+    inspect: true,
+    fetch: async (url, options) => {
+      requests.push([url.pathname, JSON.parse(options.body)]);
+      return { ok: true, json: async () => ({ ok: true, data: { count: 1 } }) };
+    },
+  });
+  const tasks = [
+    {
+      id: "t1", title: "Deliver report", status: "in_progress", priority: "P1", attention: "acceptance",
+      primarySessionId: "s1", artifacts: [{ id: "f1", kind: "deliverable", name: "report.md", path: "docs/report.md", sessionId: "s1" }],
+      subtasks: [], updatedAt: "2026-12-04T00:00:00Z",
+    },
+  ];
+  const signals = new Map([["t1", { kind: "acceptance", label: "等待交付验收", rank: 2, text: "report.md" }]]);
+  const accepted = [], continued = [], openedSessions = [];
+  const attView = plugin.TaskCollection({
+    mode: "attention", tasks, signals,
+    taskActions: { handlers: () => ({}), button: () => null },
+    openSession: (id) => openedSessions.push(id),
+    onAccept: (task) => accepted.push(task.id),
+    onContinue: (task, purpose) => continued.push([task.id, purpose]),
+  });
+  const attButtons = [...elements(attView)].filter((node) => node.type === "button");
+  attButtons.find((b) => renderedText(b) === "打开来源").props.onClick();
+  attButtons.find((b) => renderedText(b) === "继续").props.onClick();
+  attButtons.find((b) => renderedText(b) === "确认验收").props.onClick();
+  assert.deepEqual(openedSessions, ["s1"]);
+  assert.deepEqual(continued, [["t1", "verify"]]);
+  assert.deepEqual(accepted, ["t1"]);
+
+  seedNextState(["t1"], []);
+  const listView = plugin.TaskCollection({
+    mode: "list", listGroup: "flat", onListGroup: () => {}, tasks, signals,
+    taskActions: { handlers: () => ({}), button: () => null },
+    reload: async () => {}, pushToast: () => {},
+  });
+  const groupPills = [...elements(listView)].find((node) => node.type?.name === "OptionPills" && node.props?.label === "列表分组");
+  assert.deepEqual(Array.from(groupPills.props.options, (o) => o.label), ["平铺", "按工作区", "按到期日"]);
+  const batchStatusPills = [...elements(listView)].find((node) => node.type?.name === "OptionPills" && node.props?.label === "批量状态");
+  await batchStatusPills.props.onChange("done");
+  assert.deepEqual(requests[0], ["/super-kanban/api/command", { op: "task.batch", payload: { ids: ["t1"], status: "done" } }]);
+});
+
+test("TaskDrawer allows one-click inline status/priority edits, shows lock badge, and exposes prev/next navigation", async () => {
+  const requests = [];
+  const { plugin } = loadClient({}, {
+    inspect: true,
+    fetch: async (url, options) => {
+      requests.push(JSON.parse(options.body));
+      return { ok: true, json: async () => ({ ok: true, data: {} }) };
+    },
+  });
+  const task = {
+    id: "t2", title: "Inline drawer task", status: "backlog", priority: "P2",
+    lockedFields: ["status"], updatedAt: "2026-12-04T00:00:00Z",
+  };
+  const nav = [];
+  const drawer = plugin.TaskDrawer({
+    task, tasks: [task], workspaces: [], projects: [], prevTaskId: "t1", nextTaskId: "t3",
+    onOpenTask: (id) => nav.push(id), ctxProps: {}, settings: {}, desktopFiles: false,
+    onClose: () => {}, onChanged: async () => {}, onAskChat: () => {}, pushToast: () => {},
+  });
+  const nodes = [...elements(drawer)];
+  assert.ok(nodes.some((n) => n.type === "button" && renderedText(n).includes("已锁定 1 项")));
+  nodes.find((n) => n.type === "button" && n.props?.["aria-label"] === "下一项任务").props.onClick();
+  assert.deepEqual(nav, ["t3"]);
+  const prioPills = nodes.find((n) => n.type?.name === "OptionPills" && n.props?.label === "优先级");
+  await prioPills.props.onChange("P0");
+  assert.deepEqual(requests[0], {
+    op: "task.update",
+    payload: { id: "t2", patch: { priority: "P0" }, lockFields: ["priority"], expectedUpdatedAt: task.updatedAt },
+  });
+
+  const drawerWithProjects = plugin.TaskDrawer({
+    task, tasks: [task], workspaces: [],
+    projects: [{ id: "p1", name: "核心研发", archived: false }, { id: "p2", name: "文档站点", archived: false }],
+    prevTaskId: "t1", nextTaskId: "t3",
+    onOpenTask: () => {}, ctxProps: {}, settings: {}, desktopFiles: false,
+    onClose: () => {}, onChanged: async () => {}, onAskChat: () => {}, pushToast: () => {},
+  });
+  const projPills = [...elements(drawerWithProjects)].find((n) => n.type?.name === "OptionPills" && n.props?.label === "所属项目");
+  assert.ok(projPills, "drawer renders expanded OptionPills for <= 4 projects");
+  assert.deepEqual(Array.from(projPills.props.options, (o) => o.label), ["未归属", "核心研发", "文档站点"]);
+});
+
+test("Wave 2 UI/UX hardening: initialEditing preserved, inline idea delete confirm, ApprovalStrip siblings, narrow project CSS", () => {
+  const { plugin } = loadClient({}, { inspect: true });
+  const task = { id: "t1", title: "Edit target", status: "backlog", priority: "P1", lockedFields: ["status", "goal"], updatedAt: "2026-12-06T00:00:00Z" };
+  const editDrawer = plugin.TaskDrawer({
+    task, tasks: [task], workspaces: [], projects: [], initialEditing: true,
+    onOpenTask: () => {}, ctxProps: {}, settings: {}, desktopFiles: false,
+    onClose: () => {}, onChanged: async () => {}, onAskChat: () => {}, pushToast: () => {},
+  });
+  const editNodes = [...elements(editDrawer)];
+  assert.ok(editNodes.some((n) => n.props?.className === "sk-edit-fields"), "initialEditing=true must stay in edit mode on mount");
+
+  // ApprovalStrip uses sibling buttons rather than nested interactive <article role="button">
+  const strip = plugin.ApprovalStrip({
+    items: [{ key: "s1:p1", id: "s1", title: "Approve write", label: "等待授权", toolName: "shell", headline: "npm test" }],
+    onApprove: () => {},
+  });
+  const stripNodes = [...elements(strip)];
+  const article = stripNodes.find((n) => n.type === "article");
+  assert.equal(article.props?.role, undefined, "ApprovalStrip article must not nest button inside role=button");
+  assert.equal(stripNodes.filter((n) => n.type === "button" && n.props?.className?.includes("sk-pin-")).length, 2);
+
+  // IdeaPad no longer uses window.confirm and supports blocked inert isolation
+  assert.doesNotMatch(source, /window\.confirm/);
+  const blockedPad = plugin.IdeaPad({ ideas: [], draft: "", blocked: true, reload: async () => {}, onClose: () => {}, pushToast: () => {} });
+  assert.equal(blockedPad.props?.inert, "");
+
+  // Narrow project view keeps .sk-narrow-views visible and board allows horizontal scroll
+  assert.match(source, /\.sk-slimbar\.is-project-view>:not\(\.sk-view-switch,\.sk-view-picker,\.sk-narrow-views\)\{display:none\}/);
+  assert.match(source, /\.sk-board-v3\{grid-template-columns:var\(--sk-col-tpl,repeat\(4,minmax\(0,1fr\)\)\);overflow-x:auto;overscroll-behavior-x:contain\}/);
+  assert.match(source, /@media \(forced-colors:active\)/);
+});
+
+test("v0.13 DSH-native UX: initial/empty scan renders 4-column skeleton, scan banner spinner & result tone", () => {
+  // 1. Empty board while scan is running renders BoardSkeleton instead of blank null
+  const runningScan = {
+    state: "running", first: true, mode: "incremental", processed: 2, total: 5,
+    startedAt: new Date().toISOString(),
+  };
+  const { registrations, plugin } = loadClient({}, {
+    inspect: true,
+    view: "board",
+    snapshot: { tasks: [], workspaces: [{ id: "ws1", title: "Aurora", included: true }], scan: runningScan },
+  });
+  const page = registrations.get("main").render({}).children[0];
+  const tree = [...elements(page.type(page.props))];
+  assert.ok(tree.some((n) => n.props?.className?.includes("sk-scan-banner is-scanning")), "running scan uses .sk-scan-banner.is-scanning");
+  assert.ok(tree.some((n) => n.props?.className === "sk-scan-spinner"), "running scan shows inline spinner");
+  const skelCall = tree.find((n) => n.type?.name === "BoardSkeleton");
+  assert.ok(skelCall && skelCall.props?.scanning === true, "empty scanning board renders BoardSkeleton with scanning=true");
+
+  // 2. BoardSkeleton renders 4 status columns in wide mode and single-column tabs in narrow mode
+  const wideSkel = [...elements(plugin.BoardSkeleton({ narrow: false, scanning: true }))];
+  assert.equal(wideSkel.filter((n) => n.props?.className === "sk-col sk-skel-col").length, 4);
+  assert.ok(wideSkel.some((n) => n.props?.className?.includes("sk-skeleton-board") && n.props?.className?.includes("is-scanning")));
+  const narrowSkel = [...elements(plugin.BoardSkeleton({ narrow: true, scanning: false }))];
+  assert.ok(narrowSkel.some((n) => n.props?.className?.includes("sk-skeleton-narrow")));
+  assert.equal(narrowSkel.filter((n) => n.props?.className === "sk-skel-card").length, 3);
+
+  // 3. Scan result banner preserves className contract while exposing semantic data-tone
+  const doneScan = {
+    state: "done", manual: true, mode: "incremental", workspaceId: "ws1", workspaceTitle: "Aurora",
+    newTasks: 1, updatedTasks: 0, message: "扫描完成", resultKind: "complete",
+    startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(),
+  };
+  const doneView = loadClient({}, { view: "board", snapshot: { tasks: [], workspaces: [], scan: doneScan } });
+  const donePage = doneView.registrations.get("main").render({}).children[0];
+  const resultBanner = [...elements(donePage.type(donePage.props))].find((n) => n.props?.className === "sk-board-notice sk-scan-result");
+  assert.equal(resultBanner?.props?.["data-tone"], "done");
+});
+
+test("v0.13 DSH-native UX: card fresh/semantic classes, accepted drawer badge, project progress, reduced-motion guard", () => {
+  const { plugin } = loadClient({}, { inspect: true });
+  const taskActions = { handlers: () => ({}), button: () => null };
+  const baseTask = {
+    id: "t-fresh", title: "Aurora login animation", status: "in_progress", priority: "P1",
+    progress: 60, workspaceTitle: "Aurora", lastActivityAt: new Date().toISOString(),
+    sessionContext: { isLive: true },
+    pendingSessions: [{ key: "s1:c1", id: "s1", label: "工具审批", toolName: "shell", canAct: true, canAnswer: () => true }],
+  };
+  const card = plugin.TaskCard({
+    task: baseTask, signal: null, freshKind: "added", enterIndex: 2,
+    onOpen: () => {}, onApprove: () => {}, onAccept: () => {}, taskActions,
+    onDragStart: () => {}, onDragEnd: () => {}, dragging: false,
+  });
+  assert.match(card.props.className, /\bis-running\b/);
+  assert.match(card.props.className, /\bhas-approval\b/);
+  assert.match(card.props.className, /\bis-fresh-added\b/);
+  assert.equal(card.props["data-fresh"], "added");
+  assert.equal(card.props.style?.["--sk-enter-i"], 2);
+
+  // Accepted drawer button receives .is-accepted styling, unaccepted ready task uses primary
+  const acceptedTask = {
+    id: "t-acc", title: "Delivered report", status: "done", completionBasis: "user", priority: "P2",
+    updatedAt: "2026-12-06T00:00:00Z",
+    artifacts: [{ id: "a1", kind: "deliverable", name: "report.md", path: "docs/report.md" }],
+  };
+  const drawer = plugin.TaskDrawer({
+    task: acceptedTask, tasks: [acceptedTask], workspaces: [], projects: [],
+    onOpenTask: () => {}, ctxProps: {}, settings: {}, desktopFiles: false,
+    onClose: () => {}, onChanged: async () => {}, onAskChat: () => {}, pushToast: () => {},
+  });
+  const accBtn = [...elements(drawer)].find((n) => n.type === "button" && renderedText(n).includes("已人工验收"));
+  assert.ok(accBtn && accBtn.props.className.includes("is-accepted"), "accepted drawer button uses .is-accepted class");
+  const unacceptedTask = { ...acceptedTask, id: "t-wait", completionBasis: "ai" };
+  const waitDrawer = plugin.TaskDrawer({
+    task: unacceptedTask, tasks: [unacceptedTask], workspaces: [], projects: [],
+    onOpenTask: () => {}, ctxProps: {}, settings: {}, desktopFiles: false,
+    onClose: () => {}, onChanged: async () => {}, onAskChat: () => {}, pushToast: () => {},
+  });
+  const waitBtn = [...elements(waitDrawer)].find((n) => n.type === "button" && renderedText(n).includes("确认验收"));
+  assert.ok(waitBtn && waitBtn.props.className.includes("primary"), "ready-to-accept drawer button uses .primary class");
+
+  // ProjectsView renders DSH-native progress bar when workspace has tasks
+  const projTree = [...elements(plugin.ProjectsView({
+    projects: [], workspaces: [{ id: "w1", title: "Aurora", included: true }],
+    tasks: [acceptedTask, { ...baseTask, workspaceId: "w1" }, { ...acceptedTask, id: "t-w1", workspaceId: "w1" }],
+    historicalIds: new Set(), signals: new Map(),
+    onOpen: () => {}, onWorkspace: () => {}, onEdit: () => {}, onNew: () => {}, today: "2026-12-06",
+  }))];
+  assert.ok(projTree.some((n) => n.props?.className === "sk-project-progress"), "project card shows DSH progress bar");
+
+  // CSS reduced-motion guard covers all v0.13 animations and preserves DSH tokens
+  assert.match(source, /\.sk-skeleton-board\.sk-loading-v3\{display:grid/);
+  assert.match(source, /\.sk-card\.sk-card-v3\.is-fresh-added\{/);
+  assert.match(source, /\.sk-continue-draft-field\.is-polishing::after\{/);
+  assert.match(source, /@media \(prefers-reduced-motion:reduce\)\{[\s\S]*\.sk-skel-line[\s\S]*\.sk-card\.sk-card-v3\.is-fresh-added[\s\S]*animation:none!important\}/);
+});
+
+test("v0.14 UX standardization: uniform project cards, folded project header strip, 4-slot task cards, and external tasks in floating summary", () => {
+  const { plugin } = loadClient({}, { inspect: true });
+  const now = Date.now();
+
+  // 1. ProjectsView cards use uniform 4-section layout (h4 title, ratio badge, always-present progress rail, QuickMenuButton instead of <details>)
+  const workspaces = [
+    { id: "w1", title: "dsh-super-kanban", path: "/demo/a", included: true },
+    { id: "w2", title: "empty-ws", path: "/demo/b", included: true },
+  ];
+  const tasks = [
+    { id: "t1", title: "Active task", status: "in_progress", workspaceId: "w1", lastActivityAt: now },
+    { id: "t2", title: "Done task", status: "done", workspaceId: "w1", lastActivityAt: now },
+  ];
+  const projNodes = [...elements(plugin.ProjectsView({
+    projects: [], workspaces, tasks,
+    connections: [{ scope: "ws:w1", tool: "codex", directory: "/demo/a" }],
+    historicalIds: new Set(), signals: new Map(),
+    onOpen: () => {}, onWorkspace: () => {}, onEdit: () => {}, onNew: () => {}, today: "2026-12-06",
+  }))];
+  assert.equal(projNodes.filter((n) => n.type === "h4").length, 2, "project card headings use h4 under h3 section");
+  assert.equal(projNodes.filter((n) => n.props?.className?.includes("sk-project-progress")).length, 2, "every project card reserves the progress rail for height alignment");
+  assert.ok(!projNodes.some((n) => n.props?.className === "sk-project-more"), "no layout-breaking <details class='sk-project-more'> inside grid cards");
+  assert.equal(projNodes.filter((n) => n.type?.name === "QuickMenuButton").length, 2, "each project card uses uniform QuickMenuButton");
+
+  // 2. Scoped project board folds overview strip by default when tasks exist
+  const scoped = loadClient({}, {
+    view: "board",
+    filters: { workspace: "w1", activity: "recent" },
+    snapshot: {
+      tasks,
+      workspaces,
+      localSources: [{ scope: "ws:w1", directory: "/demo/a", tool: "codex" }],
+    },
+  });
+  const scopedPage = scoped.registrations.get("main").render({}).children[0];
+  const scopedTree = [...elements(scopedPage.type(scopedPage.props))];
+  const fold = scopedTree.find((n) => n.type === "details" && n.props?.className === "sk-project-fold");
+  assert.ok(fold, "project board wraps overview + external activity inside collapsible .sk-project-fold");
+  assert.equal(fold.props.open, false, "project top overview is collapsed by default when board already has tasks");
+
+  // 3. TaskCard renders standardized origin, focus, and bottom progress slots
+  const card = plugin.TaskCard({
+    task: {
+      id: "ext-1", title: "Codex refactor task", status: "backlog", priority: "P2",
+      workspaceTitle: "dsh-super-kanban", lastActivityAt: now,
+      externalRefs: [{ tool: "codex", nativeId: "c1", directory: "/demo/a", title: "Codex refactor task", at: now }],
+    },
+    signal: null, onOpen: () => {}, onApprove: () => {}, onAccept: () => {},
+    taskActions: { handlers: () => ({}), button: () => null },
+    onDragStart: () => {}, onDragEnd: () => {}, dragging: false,
+  });
+  const cardNodes = [...elements(card)];
+  assert.ok(cardNodes.some((n) => n.props?.className === "sk-card-origin"));
+  assert.ok(cardNodes.some((n) => n.props?.className === "sk-card-focus"));
+  assert.ok(cardNodes.some((n) => n.props?.className?.includes("sk-card-progress-v3")));
+
+  // 4. Floating summary includes external-tool-only tasks instead of hiding them
+  const extOnlyTask = {
+    id: "ext-only", title: "Antigravity task", status: "in_progress", lastActivityAt: now,
+    externalRefs: [{ tool: "antigravity", nativeId: "ag1", directory: "/demo/a", title: "Antigravity task", at: now }],
+  };
+  const floatSum = plugin.floatingSummary([extOnlyTask], new Map(), 7, now);
+  assert.deepEqual(Array.from(floatSum.recent, (row) => row.task.id), ["ext-only"]);
+
+  // 5. CSS enforces equal-height project grid, standard task card height, and folded strip
+  assert.match(source, /\.sk-project-grid\{align-items:stretch;gap:12px\}/);
+  assert.match(source, /\.sk-project-fold\{/);
+  assert.match(source, /\.sk-source-mode-tabs\{/);
 });

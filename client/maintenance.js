@@ -1,0 +1,208 @@
+function MaintenanceView({ data, reload, pushToast, startScan, onScanDetails, onBack, backLabel }) {
+  const maintenance = data.maintenance || {};
+  const pending = React.useRef(false);
+  const [busy, setBusy] = React.useState(false);
+  const [backup, setBackup] = React.useState(null);
+  const [preview, setPreview] = React.useState(null);
+  const [backupError, setBackupError] = React.useState("");
+  const restoreBlocked = data.storage?.writable === false ? t("看板无法写入，恢复操作暂不可用。")
+    : data.scan?.state === "running" ? t("请等待扫描结束后再恢复备份。") : "";
+  const [points, setPoints] = React.useState(null);
+  const [scanHistory, setScanHistory] = React.useState(null);
+  const [pointsError, setPointsError] = React.useState("");
+  const [historyError, setHistoryError] = React.useState("");
+  const mountedRef = React.useRef(true);
+  const pointsSeq = React.useRef(0);
+  const historySeq = React.useRef(0);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const [resetDays, setResetDays] = React.useState(() => Number(data.settings?.initialDays) || DEFAULT_INITIAL_DAYS);
+  const [resetPlan, setResetPlan] = React.useState(null);
+  React.useEffect(() => {
+    const next = Number(data.settings?.initialDays);
+    if (!resetPlan && Number.isFinite(next) && next >= 1) setResetDays(next);
+  }, [data.settings?.initialDays]);
+  const resetOptions = [...new Set([3, 7, 14, 30, resetDays])].sort((a, b) => a - b);
+  const run = async (action, message, refresh = true) => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      await action();
+      if (message) pushToast(message, "info");
+      if (refresh) await reload(true);
+    } catch (cause) {
+      pushToast(cause.message, "error");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+  const readPoints = async () => {
+    const seq = ++pointsSeq.current;
+    setPointsError("");
+    try {
+      const result = (await command("backup.points")).data;
+      if (mountedRef.current && seq === pointsSeq.current) setPoints(result);
+    } catch (error) {
+      if (mountedRef.current && seq === pointsSeq.current) setPointsError(error.message);
+    }
+  };
+  const readHistory = async () => {
+    const seq = ++historySeq.current;
+    setHistoryError("");
+    try {
+      const result = (await command("scan.history")).data;
+      if (mountedRef.current && seq === historySeq.current) setScanHistory(result);
+    } catch (error) {
+      if (mountedRef.current && seq === historySeq.current) setHistoryError(error.message);
+    }
+  };
+  const clearPreview = () => {
+    setBackup(null);
+    setPreview(null);
+    setBackupError("");
+  };
+  const showBackup = async (input, label) => {
+    const result = await command("backup.preview", input);
+    setBackup(input);
+    setPreview({ ...result.data, filename: label });
+  };
+  const prepareBackup = (label, read) => run(async () => {
+    clearPreview();
+    try {
+      await showBackup(await read(), label);
+    } catch (error) {
+      setBackupError(error.message);
+    }
+  }, null, false);
+  const previewBackup = (file) => {
+    if (!file) return;
+    void prepareBackup(file.name, async () => {
+      if (file.size > 15 * 1024 * 1024) throw new Error(t("备份文件超过 15 MiB，请先缩小备份范围"));
+      const raw = await file.text();
+      try { return { backup: JSON.parse(raw) }; }
+      catch { throw new Error(t("备份文件不是有效的 JSON")); }
+    });
+  };
+
+  return h("div", { className: "sk-collection sk-maintenance" },
+    onBack ? h("div", { className: "sk-maint-bar" },
+      h("button", { type: "button", className: "sk-btn ghost", onClick: onBack }, h(Icon, { name: "back", size: 14 }), backLabel || t("返回看板")),
+      h("h2", null, t("维护与备份"))) : null,
+    h("section", { className: "sk-management-card" },
+      h("h3", null, t("扫描与存储")),
+      data.scan?.state !== "running" ? h("p", null,
+        data.scan?.startedAt ? h("strong", null, data.scan.workspaceTitle || t("全部工作区"), " · ") : null,
+        data.scan?.message || t("尚未扫描")) : null,
+      maintenance.parseFailures ? h("p", null, t("索引中有 {0} 个会话需要重新读取", [maintenance.parseFailures])) : null,
+      h("details", { onToggle: (event) => {
+        if (event.currentTarget.open) void readHistory();
+      } }, h("summary", null, t("最近扫描记录")),
+        historyError ? h("div", { className: "sk-inline-actions" },
+          h("p", { role: "alert" }, historyError),
+          h("button", { className: "sk-btn", type: "button", onClick: readHistory }, t("重试"))) : scanHistory?.length ? scanHistory.map((entry) => h("div", { className: "sk-management-row", key: entry.startedAt },
+          h("span", null, `${entry.workspaceTitle || t("全部工作区")} · ${relTimeValue(entry.finishedAt)}`, h("small", { className: "sk-note-tiny" }, " · ", entry.message)),
+          h("button", { className: "sk-btn", type: "button", onClick: () => onScanDetails(entry.startedAt) }, t("查看明细")))) :
+          h("p", null, scanHistory ? t("暂无扫描记录") : t("正在读取扫描明细…"))),
+      h("p", null, data.storage?.requiresRestart ? t("无法读取看板存储，请检查后重启 DSH")
+        : data.storage?.writable === false ? t("存储暂不可写") : t("存储可用"),
+        data.storage?.savedAt ? t(" · 最近保存 {0}", [relTimeValue(data.storage.savedAt)]) : ""),
+      h("div", { className: "sk-batchbar" },
+        h("button", { className: "sk-btn", type: "button", onClick: () => startScan("full"), disabled: data.scan?.state === "running" || busy }, t("扫描全部历史")),
+        data.storage?.writable === false && !data.storage?.requiresRestart ? h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => run(() => command("storage.retry"), t("看板已保存")) }, t("重试保存")) : null,
+        h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => run(downloadExport, t("已导出看板备份")) }, t("导出备份"))),
+      h("div", { className: "sk-batchbar" },
+        h("span", { className: "sk-batch-label" }, t("重置并重扫范围")),
+        h(OptionPills, {
+          label: t("重置并重扫范围"),
+          value: resetDays,
+          compact: true,
+          disabled: busy || data.scan?.state === "running",
+          onChange: (value) => {
+            setResetDays(Number(value));
+            setResetPlan(null);
+          },
+          options: resetOptions.map((days) => ({ value: days, label: t("最近 {0} 天", [days]) })),
+        }),
+        h("button", { className: "sk-btn", type: "button", disabled: busy || data.scan?.state === "running",
+          onClick: () => run(async () => setResetPlan((await command("board.resetPreview")).data), null, false) }, t("重置自动任务并重扫"))),
+      resetPlan ? h("div", { className: "sk-board-notice sk-maintenance-plan" },
+        h("div", { className: "grow" },
+          h("strong", null, t("将重建 {0} 项未手动整理的任务，并扫描最近 {1} 天", [resetPlan.count, resetDays])),
+          h("p", null, t("人工编辑、人工验收、关联与文件凭据会保留。操作前会保存恢复点。")),
+          resetPlan.titles.length ? h("details", null, h("summary", null, t("查看将重建的任务")),
+            h("ul", null, resetPlan.titles.map((title, i) => h("li", { key: i }, title)),
+              resetPlan.count > resetPlan.titles.length ? h("li", null, t("还有 {0} 项", [resetPlan.count - resetPlan.titles.length])) : null)) : null),
+        h("button", { className: "sk-btn", type: "button", disabled: busy || data.scan?.state === "running", onClick: () => run(async () => {
+          try {
+            await command("board.reset", { days: resetDays, rescan: true, expectedSavedAt: resetPlan.expectedSavedAt });
+          } catch (cause) {
+            if (cause.code !== "revision-conflict") throw cause;
+            setResetPlan((await command("board.resetPreview")).data);
+            pushToast(t("看板已变化，已刷新预览，请再次确认"), "info");
+            return;
+          }
+          setResetPlan(null);
+          if (points) await readPoints();
+          pushToast(t("已重置自动任务并开始按最近 {0} 天重扫", [resetDays]), "info");
+        }) }, t("确认重置并重扫")),
+        h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => setResetPlan(null) }, t("取消"))) : null,
+      h("details", { onToggle: (event) => {
+        if (event.currentTarget.open) void readPoints();
+      } }, h("summary", null, t("本机恢复点")),
+        pointsError ? h("p", { role: "alert" }, pointsError) : points?.length ? points.map((point) => {
+          const label = point.at ? `${point.reason === "reset" ? t("重置前") : t("恢复前")} · ${new Date(point.at).toLocaleString(displayLocale())}` : t("旧版恢复点");
+          return h("div", { className: "sk-management-row", key: point.id }, h("span", null, label),
+            h("button", { className: "sk-btn", type: "button", disabled: busy || data.scan?.state === "running",
+              onClick: () => prepareBackup(label, () => ({ restorePointId: point.id })) }, t("预览恢复")));
+        }) : h("p", null, points ? t("暂无恢复点") : t("正在读取恢复点…")),
+        h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: readPoints }, t("刷新"))),
+      h("label", { className: "sk-field" }, t("选择备份以预览"),
+        h("input", { type: "file", accept: ".json,application/json", disabled: busy,
+          onChange: (event) => { const file = event.target.files?.[0]; event.target.value = ""; previewBackup(file); } })),
+      backupError ? h("p", { role: "alert", className: "sk-error-detail" }, backupError) : null,
+      preview ? h("div", { className: "sk-board-notice sk-restore-preview" },
+        h("div", null,
+          h("strong", null, preview.filename),
+          h("p", null, t("任务 {0} → {1}", [preview.current, preview.incoming]),
+            Number.isInteger(preview.incomingProjects) ? t(" · 项目 {0} → {1}", [preview.currentProjects, preview.incomingProjects]) : null,
+            Number.isInteger(preview.incomingIdeas) ? t(" · 灵感便签 {0} → {1}", [preview.currentIdeas, preview.incomingIdeas]) : null),
+          h("p", { className: "sub" }, restoreBlocked || t("恢复后将替换当前看板数据。系统会先保存本机恢复点。"))),
+        h("div", { className: "sk-inline-actions" },
+          h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: clearPreview }, t("取消")),
+          h("button", { className: "sk-btn danger", type: "button", disabled: busy || Boolean(restoreBlocked), onClick: () => run(async () => {
+            try {
+              await command("backup.restore", { ...backup, expectedSavedAt: preview.expectedSavedAt, backupHash: preview.backupHash });
+            } catch (cause) {
+              if (cause.code !== "revision-conflict") throw cause;
+              clearPreview();
+              try {
+                await showBackup(backup, preview.filename);
+                pushToast(t("看板已变化，已刷新预览，请再次确认"), "info");
+              } catch (error) { setBackupError(error.message); }
+              return;
+            }
+            clearPreview();
+            if (points) await readPoints();
+            pushToast(t("备份已恢复，已保留恢复前的快照"), "info");
+          }) }, t("确认恢复")))) : null),
+    h("section", { className: "sk-management-card" },
+      h("h3", null, t("回收站与合并记录")),
+      (maintenance.recovery || []).length ? maintenance.recovery.slice().reverse().map((entry) =>
+        h("div", { className: "sk-management-row", key: entry.id },
+          h("span", null, entry.title),
+          h("button", { type: "button", className: "sk-btn", disabled: busy,
+            onClick: () => run(() => command("task.restore", { id: entry.id }), t("任务已恢复")),
+          }, entry.kind === "merge" ? t("撤销合并") : t("恢复")))) : h("p", null, t("暂无可恢复任务"))),
+    h("section", { className: "sk-management-card" },
+      h("h3", null, t("忽略的会话")),
+      (maintenance.ignoredSessions || []).length ? maintenance.ignoredSessions.map((entry) =>
+        h("div", { className: "sk-management-row", key: entry.id },
+          h("span", null, entry.title),
+          h("button", { className: "sk-btn", type: "button", disabled: busy,
+            onClick: () => run(() => command("session.unignore", { sessionId: entry.id }), t("已恢复扫描")),
+          }, t("恢复扫描")))) : h("p", null, t("暂无忽略会话"))));
+}

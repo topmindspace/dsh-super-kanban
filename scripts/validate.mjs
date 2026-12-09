@@ -29,7 +29,7 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const PATH_SEGMENT = /^[A-Za-z0-9._@+-]+$/;
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const DATA_ICON = /^data:(?:image\/svg\+xml|image\/png|image\/jpeg|image\/webp);base64,([A-Za-z0-9+/]*={0,2})$/;
-const SKIP_DIRS = new Set(["node_modules", ".git", "internal", "dev", "dist", "data", "out", "tmp", ".tmp", ".cache"]);
+const SKIP_DIRS = new Set(["node_modules", ".git", "internal", "dev", "dist", "data", "out", "tmp", ".tmp", ".cache", ".playwright-mcp"]);
 
 /** Required public repository files (relative to the repository root). */
 export const REQUIRED_FILES = [
@@ -60,7 +60,10 @@ export const REQUIRED_FILES = [
   ".github/ISSUE_TEMPLATE/feature_request.yml",
   ".github/ISSUE_TEMPLATE/config.yml",
   ".github/PULL_REQUEST_TEMPLATE.md",
+  "client/main.js",
+  "scripts/build-client.mjs",
   "scripts/build-i18n.mjs",
+  "scripts/build-demo.mjs",
   "scripts/validate.mjs",
   "scripts/check-privacy.mjs",
   "scripts/check-docs.mjs",
@@ -69,6 +72,7 @@ export const REQUIRED_FILES = [
   "scripts/release.mjs",
   "tests/ai-budget.test.mjs",
   "tests/ai-models.test.mjs",
+  "tests/board-response.test.mjs",
   "tests/store.test.mjs",
   "tests/store-robustness.test.mjs",
   "tests/analyzer.test.mjs",
@@ -82,22 +86,29 @@ export const REQUIRED_FILES = [
   "tests/host-entry.test.mjs",
   "tests/client.test.mjs",
   "tests/i18n.test.mjs",
+  "tests/install.test.mjs",
+  "tests/local-sources.test.mjs",
   "tests/locale-server.test.mjs",
   "tests/text-projection.test.mjs",
   "tests/package.test.mjs",
   "tests/market-index.test.mjs",
   "tests/check-privacy.test.mjs",
+  "tests/scan-task-index.test.mjs",
+  "tests/browser/workflows.mjs",
   "docs/ARCHITECTURE.md",
   "docs/CONTRACT.md",
   "docs/DESIGN.md",
   "docs/DEVELOPMENT.md",
   "docs/INSTALL.md",
   "docs/LOCALIZATION.md",
+  "docs/LOCAL-TOOLS.md",
   "docs/MARKET.md",
+  "docs/QUALITY-REVIEW.md",
   "docs/ROADMAP.md",
   "docs/SCREENSHOTS.md",
   "docs/TROUBLESHOOTING.md",
   "docs/WORKFLOWS.md",
+  "docs/WORKFLOWS.en.md",
   "docs/plugin/en.md",
   "docs/plugin/zh.md",
   "docs/index.html",
@@ -108,6 +119,15 @@ export const REQUIRED_FILES = [
 /** Host implementation modules that must ship with the plugin. */
 export const REQUIRED_SERVER_FILES = [
   "server/service.mjs",
+  "server/ai-route.mjs",
+  "server/continue-prompt.mjs",
+  "server/local-source-commands.mjs",
+  "server/local-sources.mjs",
+  "server/scan-task-index.mjs",
+  "server/source-records.mjs",
+  "server/sse.mjs",
+  "server/ideas.mjs",
+  "server/board-response.mjs",
   "server/sessions.mjs",
   "server/analyzer-rules.mjs",
   "server/analyzer-llm.mjs",
@@ -119,6 +139,7 @@ export const REQUIRED_SERVER_FILES = [
   "server/locale.mjs",
   "server/projects.mjs",
   "server/quick-chat.mjs",
+  "server/task-merge.mjs",
   "server/task-relations.mjs",
   "server/text-projection.mjs",
   "server/titles.mjs",
@@ -562,6 +583,15 @@ function checkRequiredFiles(root, problem, note, failures) {
   const before = failures.length;
   for (const file of [...REQUIRED_FILES, ...REQUIRED_SERVER_FILES]) {
     if (!fs.existsSync(path.join(root, file))) problem(`missing required repository file: ${file}`);
+  }
+  const serverDir = path.join(root, "server");
+  if (fs.existsSync(serverDir)) {
+    const listed = new Set(REQUIRED_SERVER_FILES);
+    for (const entry of fs.readdirSync(serverDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".mjs")) continue;
+      const relative = `server/${entry.name}`;
+      if (!listed.has(relative)) problem(`unlisted server module (add to REQUIRED_SERVER_FILES): ${relative}`);
+    }
   }
   if (failures.length === before) note(`repository files (${REQUIRED_FILES.length + REQUIRED_SERVER_FILES.length})`);
 }

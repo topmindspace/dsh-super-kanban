@@ -40,16 +40,16 @@ jobs:
       - name: Syntax check all JavaScript (node --check)
         run: |
           files="index.mjs client.js"
-          for dir in server scripts tests; do
-            files="$files $(find "$dir" -type f \( -name '*.mjs' -o -name '*.js' \) | sort | tr '\n' ' ')"
+          for dir in server client locales scripts tests; do
+            files="$files $(find "$dir" -maxdepth 2 -type f \( -name '*.mjs' -o -name '*.js' \) | sort | tr '\n' ' ')"
           done
           for file in $files; do
             node --check "$file"
           done
           echo "node --check passed for: $files"
 
-      - name: Check browser i18n catalog sync
-        run: npm run check:i18n
+      - name: Check generated browser client
+        run: npm run check:client
 
       - name: Unit tests
         run: npm test
@@ -76,6 +76,9 @@ jobs:
       - name: Documentation links, screenshots and structure
         run: npm run check:docs
 
+      - name: Build demo page and its media
+        run: npm run build:demo
+
       - name: Version, changelog and compatibility consistency
         run: npm run check:version
 
@@ -84,6 +87,7 @@ jobs:
           npm pack --dry-run --json > pack-dry-run.json
           node --input-type=module - <<'NODE'
           import fs from "node:fs";
+          import { REQUIRED_SERVER_FILES } from "./scripts/validate.mjs";
           const report = JSON.parse(fs.readFileSync("pack-dry-run.json", "utf8"))[0];
           const files = report.files.map((file) => file.path);
           const pluginDetails = ["docs/plugin/en.md", "docs/plugin/zh.md"];
@@ -96,21 +100,7 @@ jobs:
             "LICENSE",
             "README.md",
             "package.json",
-            "server/service.mjs",
-            "server/sessions.mjs",
-            "server/analyzer-rules.mjs",
-            "server/analyzer-llm.mjs",
-            "server/native-llm.mjs",
-            "server/store.mjs",
-            "server/auth.mjs",
-            "server/http.mjs",
-            "server/i18n.mjs",
-            "server/locale.mjs",
-            "server/projects.mjs",
-            "server/quick-chat.mjs",
-            "server/task-relations.mjs",
-            "server/text-projection.mjs",
-            "server/titles.mjs",
+            ...REQUIRED_SERVER_FILES,
             "locale/en.json",
             "locale/zh.json",
             "locales/en.mjs",
@@ -124,7 +114,7 @@ jobs:
           // Locale detail pages are referenced by the installed plugin. npm may
           // also include the matching market icon through the icon.svg pattern.
           const allowedDocs = new Set([...pluginDetails, "docs/icon.svg"]);
-          const forbidden = ["dev/", "internal/", "tests/", "scripts/", "docs/", ".github/", "node_modules/"];
+          const forbidden = ["client/", "dev/", "internal/", "tests/", "scripts/", "docs/", ".github/", "node_modules/", "dist/", "out/", ".playwright-mcp/"];
           const leaked = files.filter((entry) => !allowedDocs.has(entry) && forbidden.some((prefix) => entry.startsWith(prefix)));
           if (leaked.length > 0) {
             console.error(`npm pack must not contain repository-only files: ${leaked.join(", ")}`);
@@ -132,6 +122,19 @@ jobs:
           }
           console.log(`npm pack contains ${files.length} files; required entries present, no repo-only files.`);
           NODE
+
+  browser:
+    name: Chromium board workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22.19"
+      - run: npm ci --prefix tests/browser
+      - run: npm run install:chromium --prefix tests/browser -- --with-deps
+      - run: npm test --prefix tests/browser
 
   windows:
     name: Windows Node ${{ matrix.node }}

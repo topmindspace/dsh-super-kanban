@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { CONTENT_RULES, checkFilePath, scanText } from "../scripts/check-privacy.mjs";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { listCandidates, CONTENT_RULES, checkFilePath, scanText } from "../scripts/check-privacy.mjs";
 
 /**
  * The forbidden samples are assembled from fragments exactly like the scanner's
@@ -95,4 +99,14 @@ test("every content rule is reachable and has a unique id", () => {
   assert.ok(ids.includes("absolute-home-path"));
   assert.ok(ids.includes("session-id"));
   assert.ok(ids.includes("github-token"));
+});
+
+test("privacy scan includes new source files before staging and skips ignored files", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sk-scan-"));
+  t.after(() => fs.rmSync(root, { recursive:true, force:true }));
+  execFileSync("git", ["init", "-q", root]);
+  fs.writeFileSync(path.join(root, ".gitignore"), "ignored.md\n");
+  execFileSync("git", ["add", ".gitignore"], { cwd:root });
+  for (const name of ["new.mjs","ignored.md",".env"]) fs.writeFileSync(path.join(root,name), "sample");
+  assert.deepEqual(listCandidates(root).map((file) => path.basename(file)).sort(), [".env",".gitignore","new.mjs"]);
 });

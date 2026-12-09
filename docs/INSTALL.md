@@ -7,7 +7,7 @@
 - 市场索引：<https://topmindspace.github.io/dsh-super-kanban/index.json>
 - 许可证：[MIT](../LICENSE)
 
-> 文档按 **0.11.x** 系列编写；具体可用版本以 DSH 插件页显示与 npm latest 为准。遇到问题请先看 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)。
+> 文档按 **0.12.x** 系列编写；具体可用版本以 DSH 插件页显示与 npm latest 为准。遇到问题请先看 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)。
 
 ## 0. 前置条件
 
@@ -23,7 +23,7 @@
 
 ## 1. 安装（四种方式）
 
-> 每种方式都支持**安装特定版本**；下例用当前版本 `0.11.0`，换成你的目标版本号即可。
+> 每种方式都支持**安装特定版本**；发布版示例使用 `0.12.0`，换成你的目标版本号即可。
 > 安装后可用 [2.3 节](#23-命令行查看实际安装版本)的命令验证实际版本。
 
 ### 方式 A：插件市场索引（推荐）
@@ -38,7 +38,7 @@
    ```
 
 3. 打开 **Super Kanban** 的详情页：这里会列出该插件在索引中的**全部可用版本**（按新→旧排列）；
-4. **安装特定版本**：在版本列表里选择精确版本（如 `0.11.0`）→ **安装** → **启用**；选定哪个就安装哪个，第三方插件不会自动升级；
+4. **安装特定版本**：在版本列表里选择精确版本（如 `0.12.0`）→ **安装** → **启用**；选定哪个就安装哪个，第三方插件不会自动升级；
 5. 回到主窗口按 `Cmd+R` 刷新。左侧栏出现「任务看板」即安装成功。
 
 > 市场索引来自第三方（本仓库 `docs/`）。DSH 会在安装前提示信任风险，请确认来源为本仓库后再继续。
@@ -49,15 +49,15 @@
 1. DSH → 插件 → **添加插件**；
 2. 输入包名：
    - 不带版本：`dsh-super-kanban`（安装 npm latest）；
-   - 带版本：`dsh-super-kanban@0.11.0`（**推荐写精确版本**，见第 3 节）；
+   - 带版本：`dsh-super-kanban@0.12.0`（**推荐写精确版本**，见第 3 节）；
 3. 安装 → 启用 → 刷新窗口。
 
 适合能访问 npm registry 的用户。插件无第三方运行时依赖。
 
-**安装特定版本**（命令行等价写法，先完全退出 DSH）：
+**在 Web profile 安装特定版本**（先停止该 Web 实例）：
 
 ```bash
-dsh plugin --profile desktop add dsh-super-kanban@0.11.0
+dsh plugin --profile web add dsh-super-kanban@0.12.0
 ```
 
 ### 方式 C：Git 仓库
@@ -74,7 +74,7 @@ dsh plugin --profile desktop add dsh-super-kanban@0.11.0
 > ```bash
 > git clone https://github.com/topmindspace/dsh-super-kanban.git
 > cd dsh-super-kanban
-> git checkout v0.11.0        # 换成目标 Release 的 tag
+> git checkout v0.12.0        # 换成目标 Release 的 tag
 > ./install.sh -y
 > ```
 
@@ -84,14 +84,14 @@ dsh plugin --profile desktop add dsh-super-kanban@0.11.0
 
 **D1. 插件页选择本地目录**：DSH → 插件 → 添加插件 → 选择本仓库根目录 → 安装 → 启用 → 刷新。
 
-**安装特定版本**：先在克隆目录 `git checkout v0.11.0`（换成目标 tag），再在插件页选择该目录安装。
+**安装特定版本**：先在克隆目录 `git checkout v0.12.0`（换成目标 tag），再在插件页选择该目录安装。
 
 **D2. 命令行安装**（把工作区链接进 DSH profile）：
 
 ```bash
 git clone https://github.com/topmindspace/dsh-super-kanban.git
 cd dsh-super-kanban
-git checkout v0.11.0        # 安装特定版本：固定到目标 Release；跟随 main 则省略此行
+git checkout v0.12.0        # 安装特定版本：固定到目标 Release；跟随 main 则省略此行
 ./install.sh -y            # 交互式运行可去掉 -y
 ```
 
@@ -118,7 +118,7 @@ DSH 插件页安装 **npm/市场来源** 的包时，会把**精确版本**写�
 ```jsonc
 // ~/.dsh/profiles/desktop/package.json
 "dependencies": {
-  "dsh-super-kanban": "0.11.0",                    // 插件页/npm 安装：精确版本
+  "dsh-super-kanban": "0.12.0",                    // 插件页/npm 安装：精确版本
   // 或
   "dsh-super-kanban": "link:/path/to/checkout"    // 源码/本地目录安装
 }
@@ -130,9 +130,11 @@ DSH 插件页安装 **npm/市场来源** 的包时，会把**精确版本**写�
 
 安装或更新后，启用插件并刷新 DSH，再按以下步骤检查：
 
-1. 从左侧栏打开「任务看板」，确认可以切换到「项目」和「日程」。进入任一会话，确认页头有看板图标，界面上有悬浮入口。点入口展开悬浮看板，再点面板页头的「停靠到会话右侧」，确认右侧看板打开、悬浮面板随之收起。
+1. 从左侧栏打开「任务看板」，确认可以切换到「项目」与「列表 → 按到期日（日程）」。进入任一会话，确认页头有看板图标，界面上有悬浮入口。点入口展开悬浮看板，再点面板页头的「停靠到会话右侧」，确认右侧看板打开、悬浮面板随之收起。
 2. 检查工具栏是否显示当前模型。打开「选择模型」，可跟随 DSH 默认或选定具体模型。点「应用模型」后，快聊和后续 AI 研判共用此选择。
 3. 打开「快聊」，确认可以切换问答、写提示词、解释、总结、润色、译成中文和译成英文。有可用模型时，发送一条问答并追问，再试一次「放入会话」。
+
+4. 测试本地源码时，打开「项目 → 从工具导入项目」，应能同时勾选 Codex 与 OpenCode。项目卡上的「可接入」表示该目录近 7 天有符合条件的会话，确认后会在项目内显示动态。源码预览可能沿用已发布包版本；核对实际 profile 的源码链接和这两个界面特征。[本地工具指南](LOCAL-TOOLS.md)
 
 对照[界面截图](SCREENSHOTS.md)。入口缺失或界面仍是旧版时，先[核对实际安装版本](#23-命令行查看实际安装版本)，再按[刷新步骤](#35-更新后界面仍旧4-步快速排查)排查。
 
@@ -162,7 +164,8 @@ node -p "JSON.parse(require('fs').readFileSync(require('os').homedir() + '/.dsh/
 
 | 输出 | 含义 |
 | --- | --- |
-| `0.11.0` | 精确版本（插件页/npm 安装的典型结果） |
+| `0.12.0` | 精确版本（插件页/npm 安装的典型结果） |
+| `^0.12.0` | 可安装 0.12.x 补丁版本 |
 | `^0.11.0` | 可安装 0.11.x 补丁版本 |
 | `^0.10.0` | 可安装 0.10.x 补丁版本 |
 | `link:/path/to/checkout` | 源码安装，版本跟随该目录，无需按版本升级 |
@@ -175,8 +178,8 @@ node -p "JSON.parse(require('fs').readFileSync(require('os').homedir() + '/.dsh/
 2. DSH 插件页只对**按需安装的官方插件**提供「更新」按钮；对第三方插件，界面会提示：**“其他插件请先卸载再安装新版”**。
 3. 通过插件页/npm 安装的依赖是**精确版本**，所以升级 = **卸载旧版 → 安装目标版本**（不会只改个 `package.json` 就自动生效）。
 4. 更新完成后：**先按 `Cmd+R` 刷新窗口**；如果界面没变，**完全退出 DSH 再重新打开**（客户端 bundle 有缓存）。
-5. 跨 minor 升级必须用**精确版本**（见 3.3）；`^0.10.0` 只解析 0.10.x。
-6. **升级到 0.11.0** 后会保留任务、项目、已选模型和活跃周期，并启用看板内知情审批（支持在全局看板、右侧看板、任务详情、悬浮看板与悬浮入口直接查看完整命令或方案正文并就地处理）。从 0.9.x 升级时，悬浮入口改为默认常驻，不需要时可右键入口选「隐藏悬浮入口」，或在「看板设置 → 显示与入口」关闭；默认看板形态沿用你之前的选择。新一轮结束后，入口上方会钉一张待审批卡片，点对号确认验收；安装时不会把历史轮次一次性堆上。
+5. 跨 minor 升级必须用**精确版本**（见 3.3）；`^0.11.0` 只解析 0.11.x。
+6. **升级到 0.11.0** 后会保留任务、项目、已选模型和活跃周期，并启用看板内知情审批（支持在全局看板、右侧看板、任务详情、悬浮看板与悬浮入口直接查看完整命令或方案正文并就地处理）。从 0.9.x 升级时，悬浮入口改为默认常驻，不需要时可右键入口选「隐藏悬浮入口」，或在「看板设置 → 显示与入口」关闭；默认看板形态沿用你之前的选择。新一轮结束后，入口上方可显示轮次结果。点对号标记本轮已查看；要验收整项任务，请打开任务详情，核对交付物和未完成子任务后点「确认验收」；安装时不会把历史轮次一次性堆上。
 
 ### 3.2 推荐升级步骤（所有安装方式通用）
 
@@ -187,21 +190,21 @@ node -p "JSON.parse(require('fs').readFileSync(require('os').homedir() + '/.dsh/
    cp -R ~/.dsh/storages/super-kanban ~/.dsh/storages/super-kanban.backup
    ```
 
-3. **完全退出 DSH**（不是只关窗口）。插件文件被占用时安装可能失败或残留旧文件。
+3. 通过命令行更新桌面 profile 前，等待当前执行结束并完全退出 DSH；通过插件页更新时，保持窗口打开，按宿主的提示重载。
 4. 按安装来源升级：
 
-   **A. 市场（发现）**：插件 → 已安装 → Super Kanban → **卸载** → 插件 → 发现 → 打开 Super Kanban 详情 → 在版本列表里**选择目标版本**（如 `0.11.0`）→ **安装** → **启用**。
+   **A. 市场（发现）**：插件 → 已安装 → Super Kanban → **卸载** → 插件 → 发现 → 打开 Super Kanban 详情 → 在版本列表里**选择目标版本**（如 `0.12.0`）→ **安装** → **启用**。
 
-   **B. npm**：插件 → 已安装 → Super Kanban → **卸载** → 添加插件 → 输入**精确版本** `dsh-super-kanban@0.11.0` → 安装 → 启用。
+   **B. npm**：插件 → 已安装 → Super Kanban → **卸载** → 添加插件 → 输入**精确版本** `dsh-super-kanban@0.12.0` → 安装 → 启用。
 
-   **C. Git**：插件 → 已安装 → 卸载 → 添加插件 → 重新粘贴仓库地址（DSH 会 pin 到当前 commit）→ 安装 → 启用。要**指定版本**，先按方式 C 的 tag 流程 `git checkout v0.11.0`，再用方式 D 的本地目录安装。
+   **C. Git**：插件 → 已安装 → 卸载 → 添加插件 → 重新粘贴仓库地址（DSH 会 pin 到当前 commit）→ 安装 → 启用。要**指定版本**，先按方式 C 的 tag 流程 `git checkout v0.12.0`，再用方式 D 的本地目录安装。
 
    **D. 源码 / 本地目录**：
 
    ```bash
    cd /path/to/dsh-super-kanban
    git fetch --tags
-   git checkout v0.11.0     # 用目标 Release 的 tag；跟随 main 则用 git pull
+   git checkout v0.12.0     # 用目标 Release 的 tag；跟随 main 则用 git pull
    ./install.sh -y         # 重新链接（首次安装已 link 的可省略，但仍建议刷新 profile）
    ```
 
@@ -213,20 +216,21 @@ node -p "JSON.parse(require('fs').readFileSync(require('os').homedir() + '/.dsh/
 | --- | --- |
 | `^0.10.0` | `>=0.10.0 <0.11.0` |
 | `^0.11.0` | `>=0.11.0 <0.12.0` |
-| `0.11.0` | 仅 `0.11.0` |
+| `^0.12.0` | `>=0.12.0 <0.13.0` |
+| `0.12.0` | 仅 `0.12.0` |
 
-从旧版升级时，卸载后安装目标精确版本，例如 `dsh-super-kanban@0.11.0`。刷新窗口后按第 2 节核对实际运行版本。
+从旧版升级时，卸载后安装目标精确版本，例如 `dsh-super-kanban@0.12.0`。刷新窗口后按第 2 节核对实际运行版本。
 
 ### 3.4 高级：命令行升级（可选）
 
-适合熟悉终端的用户。**先完全退出 DSH**（桌面版 profile 被占用时命令会失败）：
+以下命令适用于由 CLI 管理的 Web profile。桌面应用提示 `managed exclusively by the Electron application` 时，通过桌面插件页安装，或按方式 D2 链接本地源码。
 
 ```bash
 # 安装/升级到精确版本（dsh plugin 会把参数转发给 profile 里的 pnpm）
-dsh plugin --profile desktop add dsh-super-kanban@0.11.0
+dsh plugin --profile web add dsh-super-kanban@0.12.0
 
 # 卸载
-dsh plugin --profile desktop remove dsh-super-kanban
+dsh plugin --profile web remove dsh-super-kanban
 ```
 
 - `dsh plugin …` 需要终端里能使用 `dsh` CLI；若没有，请优先使用插件页。
@@ -251,10 +255,10 @@ dsh plugin --profile desktop remove dsh-super-kanban
    ```
 
 2. 完全退出 DSH；
-3. 卸载当前版本（插件页或 `dsh plugin --profile desktop remove dsh-super-kanban`）；
-4. 安装目标旧版本的**精确版本**（例如从 `0.11.0` 回滚到 `0.10.8`）：
-   - 插件页：在市场详情页选择 `0.10.8`，或添加 `dsh-super-kanban@0.10.8`。
-   - 源码：`git checkout v0.10.8 && ./install.sh -y`。
+3. 卸载当前版本（桌面使用插件页，Web profile 使用 `dsh plugin --profile web remove dsh-super-kanban`）；
+4. 安装目标旧版本的**精确版本**（例如从 `0.12.0` 回滚到 `0.11.1`）：
+   - 插件页：在市场详情页选择 `0.11.1`，或添加 `dsh-super-kanban@0.11.1`。
+   - 源码：`git checkout v0.11.1 && ./install.sh -y`。
 5. 启用 → 刷新窗口 → 按第 2 节验证。
 
 > 回滚后如果插件报告数据文件损坏：插件会自动把损坏文件移到 `~/.dsh/storages/super-kanban/backups/` 并重建。也可以手动恢复备份目录，或删除 `state.json` 让看板重新扫描生成。
@@ -281,12 +285,14 @@ rm -rf ~/.dsh/storages/super-kanban
 
 ## 6. 数据位置
 
+迁移或回滚前，可先在「维护与备份」导出 JSON，并按[恢复流程](WORKFLOWS.md#导出和恢复)核对导入预览。
+
 | 内容 | 路径 |
 | --- | --- |
 | 看板状态（任务 / 设置 / 扫描状态） | `~/.dsh/storages/super-kanban/state.json` |
 | 会话分析缓存 | `~/.dsh/storages/super-kanban/sessions-cache.json` |
 | 损坏文件备份 | `~/.dsh/storages/super-kanban/backups/` |
-| 导出 | 看板页头「⋯」→ 导出 JSON（或设置弹窗里的「导出 JSON」）：`super-kanban-YYYY-MM-DD.json`（如 `super-kanban-2026-11-05.json`） |
+| 导出 | 看板页头「⋯」→ 导出 JSON（或「维护与备份 → 导出备份」）：`super-kanban-YYYY-MM-DD.json`（如 `super-kanban-2026-11-05.json`） |
 
 只读的数据源（插件不会修改）：`~/.dsh/storages/workspace.json`、`~/.dsh/sessions/**`、`~/.dsh/storages/session_projcache/**`。
 
@@ -312,7 +318,7 @@ rm -rf ~/.dsh/storages/super-kanban
 ```bash
 export DSH_HOME="$HOME/.dsh-dev"
 dsh web --port 56790          # 首次运行会创建隔离 profile
-./install.sh -y               # 当前 check-out 会被链接进该 profile
+DSH_PROFILE=web ./install.sh -y  # 停止实例后在相同 DSH_HOME 下链接，再启动
 ```
 
 打开 `http://127.0.0.1:56790`，刷新窗口后从左侧栏打开「任务看板」。`client.js` 改动刷新窗口即生效；host 半（`index.mjs` / `server/**`）改动需重载 profile（或重启该 DSH 实例）后生效。详见 [DEVELOPMENT.md](DEVELOPMENT.md)。
@@ -327,8 +333,8 @@ dsh plugin --profile web add dsh-super-kanban@^0.4.0
 node -p "JSON.parse(require('fs').readFileSync(require('os').homedir() + '/.dsh-dev/profiles/web/package.json', 'utf8')).dependencies['dsh-super-kanban']"
 node -p "require(require('os').homedir() + '/.dsh-dev/profiles/web/node_modules/dsh-super-kanban/package.json').version"
 
-# 3) 换成精确版本重装，确认界面换成 v0.11.0
-dsh plugin --profile web add dsh-super-kanban@0.11.0
+# 3) 换成精确版本重装，确认界面换成 v0.12.0
+dsh plugin --profile web add dsh-super-kanban@0.12.0
 ```
 
-> 桌面版 profile（`desktop`）由桌面 App 持有：命令行操作前**完全退出 DSH**，否则会提示 profile 被占用或安装失败。
+> 桌面版和 Web 实例使用各自的 profile。源码链接安装至 `desktop` 后重新打开桌面应用，核对项目页入口。

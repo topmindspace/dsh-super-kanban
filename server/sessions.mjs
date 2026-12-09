@@ -1,4 +1,5 @@
-import { t } from "./i18n.mjs";
+import { currentLanguage, runWithLanguage, t } from "./i18n.mjs";
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 /**
  * Super Kanban — session source.
  *
@@ -36,6 +37,35 @@ const PROJCACHE_DIR = ["storages", "session_projcache", "sessions"];
 const PARSED_CACHE_LIMIT = 6;
 const MAX_COMPRESSED_SESSION_BYTES = 64 * 1024 * 1024;
 const MAX_DECODED_SESSION_BYTES = 128 * 1024 * 1024;
+export const SCAN_PARSE_WORKER_THRESHOLD = 1024 * 1024;
+
+const SCAN_READ_TIMEOUT_MS = 30_000;
+
+export function readScanSource(dshHome, task, signal) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: { scanSource: true, dshHome, task, language: currentLanguage() },
+    });
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+      fn(value);
+    };
+    const abort = () => { void worker.terminate(); finish(reject, signal.reason); };
+    const timer = setTimeout(() => { void worker.terminate(); finish(reject, new Error("scan-read-timeout")); }, SCAN_READ_TIMEOUT_MS);
+    signal.addEventListener("abort", abort, { once: true });
+    worker.once("message", ({ data, error }) => {
+      if (error) finish(reject, new Error(error));
+      else finish(resolve, data);
+    });
+    worker.once("error", (error) => finish(reject, error));
+    worker.once("exit", () => finish(reject, new Error("scan-read-worker-ended")));
+  });
+}
 /** Injected user-role events that are useful context but not human requests. */
 const ASYNC_SIGNAL_KINDS = new Set(["agent-message", "subagent-settled", "tool-jobs", "model-selection"]);
 
@@ -51,7 +81,7 @@ const ASYNC_SIGNAL_KINDS = new Set(["agent-message", "subagent-settled", "tool-j
  * that renames its operation, or a second plugin adopting the same convention,
  * is still recognised without touching this table.
  */
-const DELEGATED_TASK_MARKER = /^(\[dsh-[a-z0-9][a-z0-9-]*:delegated\s+[a-z][a-z0-9_-]*\])(?:\r?\n|$)/i;
+const DELEGATED_TASK_MARKER = /^(\[dsh-[a-z0-9][a-z0-9-]*:delegated\s+[a-z][a-z0-9_-]*\])[ \t]*(?:\r?\n|$)/i;
 /** Upper bound on the stored marker, so cache metadata never carries the prompt. */
 const DELEGATED_TASK_LIMIT = 60;
 
@@ -75,9 +105,9 @@ export function decompressSessionBuffer(buf) {
     zlib.zstdDecompressSync(input, { maxOutputLength: Math.max(1, remaining) });
   let start = buf.indexOf(ZSTD_MAGIC);
   if (start === -1) {
-    // Future/uncompressed logs: a plain JSONL file starts with '{'.
-    const head = buf.subarray(0, 32).toString("utf8").trimStart();
-    if (head.startsWith("{")) return buf.toString("utf8");
+    // Future/uncompressed logs: a plain JSONL file starts with '{' (tolerate UTF-8 BOM).
+    const head = buf.subarray(0, 32).toString("utf8").replace(/^\uFEFF/, "").trimStart();
+    if (head.startsWith("{")) return buf.toString("utf8").replace(/^\uFEFF/, "");
     return decompress(buf).toString("utf8");
   }
 
@@ -196,8 +226,8 @@ function readableTitle(raw, fallbackText) {
   if (looksLikePath) title = "";
   if (!title) {
     const firstLine = String(fallbackText || "").split("\n").find((line) => line.trim()) || "";
-    // Drop a leading @path / absolute path token and its punctuation.
-    title = firstLine.replace(/^\s*@?["']?(?:\/|~\/)[^\s，,。;；:：]+["']?\s*[，,。;；:：\-—]?\s*/, "");
+    // Drop a leading @path / absolute path token (POSIX or Windows) and its punctuation.
+    title = firstLine.replace(/^\s*@?["']?(?:\/|~\/|[A-Za-z]:[\\/])[^\s，,。;；:：]+["']?\s*[，,。;；:：\-—]?\s*/, "");
   }
   title = title.replace(/^[#>*\-\s]+/, "").replace(/\s+/g, " ").trim();
   return clip(title, 48);
@@ -293,18 +323,14 @@ export function extractToolCallDetail(call) {
   const args = parseToolArgs(call);
   const nonEmpty = (value, max) => (typeof value === "string" && value.trim() ? clip(value.trim(), max) : null);
   const preserveText = (value, max) => (typeof value === "string" && value.trim() ? clip(value, max) : null);
-  const command =
-    name === "terminal_send"
-      ? preserveText(args.text, TOOL_CALL_COMMAND_LIMIT)
-      : preserveText(args.command, TOOL_CALL_COMMAND_LIMIT) ||
-        preserveText(args.script, TOOL_CALL_COMMAND_LIMIT) ||
-        preserveText(args.code, TOOL_CALL_COMMAND_LIMIT);
+  const commandKey = (name === "terminal_send" ? ["text"] : ["command", "script", "code"])
+    .find((key) => typeof args[key] === "string" && args[key].trim());
+  const rawCommand = commandKey ? args[commandKey] : null;
+  const command = preserveText(rawCommand, TOOL_CALL_COMMAND_LIMIT);
   const targetPath = nonEmpty(args.path || args.file_path || args.filePath || args.file, 400);
-  const cwd =
-    nonEmpty(call.cwd, 400) ||
-    nonEmpty(args.cwd, 400) ||
-    nonEmpty(args.workdir, 400) ||
-    nonEmpty(args.working_directory, 400);
+  const cwdKey = ["cwd", "workdir", "working_directory"].find((key) => typeof args[key] === "string" && args[key].trim());
+  const rawCwd = cwdKey ? args[cwdKey] : call.cwd;
+  const cwd = nonEmpty(rawCwd, 400);
   const description = nonEmpty(args.description, TOOL_CALL_TEXT_LIMIT);
   const justification = nonEmpty(args.justification, TOOL_CALL_TEXT_LIMIT);
   const sandboxPermissions = nonEmpty(args.sandbox_permissions, 80);
@@ -315,6 +341,26 @@ export function extractToolCallDetail(call) {
       argsPreview = clip(rawArgs, TOOL_CALL_SUMMARY_LIMIT);
     }
   }
+  let serializedArgs = null;
+  let extraArgs = null;
+  try {
+    const value = typeof call.args === "string" ? JSON.parse(call.args) : call.args;
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      if (command) {
+        const visibleKeys = new Set([commandKey, cwdKey, "description", "justification", "sandbox_permissions"]);
+        const extra = Object.entries(value).filter(([key]) => !visibleKeys.has(key));
+        if (extra.length) extraArgs = JSON.stringify(Object.fromEntries(extra), null, 2);
+      } else serializedArgs = JSON.stringify(value, null, 2);
+      if (command) serializedArgs = extraArgs || "{}";
+    }
+  } catch { /* Keep the bounded raw preview available. */ }
+  const argumentPreviewComplete = Boolean(serializedArgs && serializedArgs.length <= TOOL_CALL_SUMMARY_LIMIT);
+  if (command && extraArgs) argsPreview = clip(extraArgs, TOOL_CALL_SUMMARY_LIMIT);
+  else if (!command && argumentPreviewComplete) argsPreview = serializedArgs;
+  const truncated = Boolean((rawCommand?.length || 0) > TOOL_CALL_COMMAND_LIMIT || (typeof rawCwd === "string" && rawCwd.trim().length > 400) ||
+    (serializedArgs && !argumentPreviewComplete) || (command && [
+      [args.description, TOOL_CALL_TEXT_LIMIT], [args.justification, TOOL_CALL_TEXT_LIMIT], [args.sandbox_permissions, 80],
+    ].some(([value, max]) => typeof value === "string" && value.trim().length > max)));
   return {
     callId: typeof call.callId === "string" && call.callId ? call.callId : null,
     name,
@@ -325,6 +371,8 @@ export function extractToolCallDetail(call) {
     justification,
     sandboxPermissions,
     argsPreview,
+    truncated,
+    approvalContextComplete: command ? Boolean(cwd && serializedArgs && !truncated) : argumentPreviewComplete && !truncated,
     seq: Number.isInteger(call.seq) && call.seq > 0 ? call.seq : null,
     time: Number.isFinite(Number(call.time)) && Number(call.time) > 0 ? Number(call.time) : 0,
   };
@@ -335,17 +383,22 @@ function posixPath(relative) {
   return path.sep === "/" ? relative : relative.split(path.sep).join("/");
 }
 
-function resolveArtifactPath(rawPath, workspaceRoot, fallbackRoot) {
+function resolveArtifactPath(rawPath, root) {
   if (typeof rawPath !== "string") return null;
   const trimmed = rawPath.trim();
   if (!trimmed || trimmed.length > 400) return null;
-  const root = workspaceRoot || fallbackRoot || null;
   try {
     if (path.isAbsolute(trimmed)) return path.resolve(trimmed);
     return root ? path.resolve(root, trimmed) : null;
   } catch {
     return null;
   }
+}
+
+// Session imports can remap the original workspace. Explicit directory changes
+// still belong to their recorded checkout in both the card and the digest.
+function eventRoot(event, parsed, workspaceRoot) {
+  return event.cwd && event.cwd !== parsed.session?.cwd ? event.cwd : workspaceRoot;
 }
 
 /**
@@ -362,8 +415,7 @@ export function extractArtifacts(parsed, { workspacePath = null, max = LOCAL_ART
   const failedCalls = new Set((parsed.toolResults || []).filter((item) => item.isError && item.toolCallId).map((item) => item.toolCallId));
   for (const item of parsed.deliverables || []) {
     for (const file of item.files || []) {
-      const cwd = item.cwd && item.cwd !== parsed.session?.cwd ? item.cwd : workspaceRoot;
-      const absPath = resolveArtifactPath(file.path, cwd);
+      const absPath = resolveArtifactPath(file.path, eventRoot(item, parsed, workspaceRoot));
       if (!absPath) continue;
       candidates.push({ absPath, seq: item.seq, time: item.time, description: file.description || "", priority: 0 });
     }
@@ -374,7 +426,7 @@ export function extractArtifacts(parsed, { workspacePath = null, max = LOCAL_ART
     const args = parseToolArgs(call);
     const absPath = resolveArtifactPath(
       args.path || args.file_path || args.filePath || args.file,
-      call.cwd && call.cwd !== parsed.session?.cwd ? call.cwd : workspaceRoot,
+      eventRoot(call, parsed, workspaceRoot),
     );
     if (!absPath) continue;
     candidates.push({ absPath, seq: call.seq, time: call.time, description: "", priority: 1 });
@@ -387,20 +439,24 @@ export function extractArtifacts(parsed, { workspacePath = null, max = LOCAL_ART
     if (seen.has(candidate.absPath)) continue;
     // Only advertise artifacts that still exist on disk (DSH preview must open).
     try {
-      if (!fs.existsSync(candidate.absPath)) continue;
+      if (!fs.statSync(candidate.absPath, { throwIfNoEntry:false })?.isFile()) continue;
     } catch {
       continue;
     }
     seen.add(candidate.absPath);
     chosen.push(candidate);
   }
+function relativeWithinRoot(workspaceRoot, absPath) {
+  if (!workspaceRoot || !absPath) return absPath;
+  const rel = path.relative(workspaceRoot, absPath);
+  if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return absPath;
+  return posixPath(rel);
+}
+
   return chosen.map((candidate) => ({
     id: `a_${shortHash(`${parsed.id}:${candidate.absPath}`)}`,
     name: path.basename(candidate.absPath),
-    path:
-      workspaceRoot && candidate.absPath.startsWith(workspaceRoot + path.sep)
-        ? posixPath(path.relative(workspaceRoot, candidate.absPath))
-        : candidate.absPath,
+    path: relativeWithinRoot(workspaceRoot, candidate.absPath),
     absPath: candidate.absPath,
     sessionId: parsed.id,
     seq: candidate.seq,
@@ -501,12 +557,13 @@ export function toolBrief(parsed, { baselineSeq = 0, workspacePath = null } = {}
     const args = parseToolArgs(call);
     const absPath = resolveArtifactPath(
       args.path || args.file_path || args.filePath || args.file,
-      workspaceRoot,
-      parsed.session?.cwd,
+      eventRoot(call, parsed, workspaceRoot),
     );
     if (!absPath) continue;
-    const relative =
-      workspaceRoot && absPath.startsWith(workspaceRoot + path.sep) ? posixPath(path.relative(workspaceRoot, absPath)) : absPath;
+    const relative = workspaceRoot ? (() => {
+      const rel = path.relative(workspaceRoot, absPath);
+      return rel && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel) ? posixPath(rel) : absPath;
+    })() : absPath;
     if (seen.has(relative)) continue;
     seen.add(relative);
     files.push(clip(relative, 80));
@@ -597,13 +654,28 @@ export function buildDigest(
   const errors = (parsed.errors || []).filter((error) => error.seq > baselineSeq).slice(-2);
   if (errors.length) add(t("错误:"), errors.map((error) => `[${error.seq}] ${clip(error.text.replace(/\s+/g, " "), 90)}`).join(" "), 260);
   const brief = toolBrief(parsed, { baselineSeq, workspacePath: parsed.session?.cwd });
+  const deliverableNames = [];
+  for (const item of parsed.deliverables || []) {
+    if (item.seq <= baselineSeq) continue;
+    for (const file of item.files || []) {
+      const name = basenameOf(file?.path);
+      if (name && !deliverableNames.includes(name)) deliverableNames.push(clip(name, 48));
+      if (deliverableNames.length >= 3) break;
+    }
+    if (deliverableNames.length >= 3) break;
+  }
   const toolParts = [];
+  if (deliverableNames.length) toolParts.push(t("交付物:{0}", [deliverableNames.join(",")]));
   if (brief.files.length) toolParts.push(t("写入:{0}", [brief.files.slice(0, 5).join(",")]));
   if (brief.commandNames.length) toolParts.push(t("工具:{0}", [brief.commandNames.join(",")]));
   if (toolParts.length) add("", toolParts.join(" | "), 220);
 
   // Fill remaining room with older context (never sacrifices the sections above).
-  const olderUser = [...(parsed.users || [])].reverse().find((message) => message !== latestUser);
+  const firstUser = parsed.users?.[0] || null;
+  if (baselineSeq === 0 && firstUser && firstUser !== latestUser) {
+    add(`U[${firstUser.seq}] `, firstUser.text, 120);
+  }
+  const olderUser = [...(parsed.users || [])].reverse().find((message) => message !== latestUser && message !== firstUser);
   if (olderUser) add(`U[${olderUser.seq}] `, olderUser.text, 120);
   const previousAssistant = parsed.assistants?.length > 1 ? parsed.assistants[parsed.assistants.length - 2] : null;
   if (previousAssistant && previousAssistant !== latestAssistant) add(`A[${previousAssistant.seq}] `, previousAssistant.text, 120);
@@ -628,7 +700,11 @@ export function createSessionSource({ dshHome } = {}) {
     const diagnostics = [];
     let registry = { workspaces: [], sessionWorkspace: new Map() };
     try {
-      const stat = fs.statSync(file);
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16 * 1024 * 1024) {
+        diagnostics.push({ kind: "workspace-registry", message: "workspace.json is invalid or too large" });
+        return { workspaces: [], sessionWorkspace: new Map(), diagnostics };
+      }
       const signature = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
       if (workspaceRegistryCache?.signature === signature) return workspaceRegistryCache.value;
       const raw = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -688,6 +764,8 @@ export function createSessionSource({ dshHome } = {}) {
   function readProjcache(sessionId) {
     const file = path.join(home, ...PROJCACHE_DIR, `${sessionId}.json`);
     try {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4 * 1024 * 1024) return null;
       const raw = JSON.parse(fs.readFileSync(file, "utf8"));
       const record = raw?.record || {};
       const rows = record.rows || {};
@@ -912,6 +990,7 @@ export function createSessionSource({ dshHome } = {}) {
    */
   function metaFingerprint(meta) {
     return JSON.stringify([
+      currentLanguage(),
       meta?.id,
       meta?.title,
       meta?.parentSession,
@@ -960,11 +1039,11 @@ export function createSessionSource({ dshHome } = {}) {
     const sigKey = typeof meta?.sigKey === "string" ? meta.sigKey : "";
     let actualSig = "";
     let metaKey = "";
-    if (file && sigKey) {
+    if (file) {
       actualSig = fileSigKey(file);
       metaKey = metaFingerprint(meta);
       const cached = parsedCache.get(file);
-      if (cached && actualSig && cached.sigKey === sigKey && cached.actualSig === actualSig && cached.metaKey === metaKey) {
+      if (cached && actualSig && cached.actualSig === actualSig && cached.metaKey === metaKey) {
         // LRU touch: re-insert so the hottest session survives eviction.
         parsedCache.delete(file);
         parsedCache.set(file, cached);
@@ -974,19 +1053,24 @@ export function createSessionSource({ dshHome } = {}) {
     }
     const diagnostics = [];
     let text = "";
+    let readSig = actualSig;
     try {
       const stat = fs.lstatSync(meta.file);
-      if (!stat.isFile()) throw new Error("invalid-session-file");
+      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("invalid-session-file");
       if (stat.size > MAX_COMPRESSED_SESSION_BYTES) throw new Error("session-log-too-large");
+      readSig = `${stat.size}:${stat.mtimeMs}`;
       text = decompressSessionBuffer(fs.readFileSync(meta.file));
     } catch (error) {
-      throw new Error(`decompress-failed: ${String(error?.message || error)}`);
+      const code = String(error?.message || error);
+      if (["invalid-session-file", "session-log-too-large", "zstd-decompress-failed"].includes(code)) throw error;
+      throw new Error(`decompress-failed: ${code}`);
     }
     const { events, badLines } = parseJsonlEvents(text);
     if (badLines > 0) diagnostics.push({ kind: "jsonl", badLines });
     if (events.length === 0) throw new Error("empty-session-log");
-    const parsed = parseEvents(meta, events, diagnostics);
-    if (file && sigKey && actualSig) rememberParsed(file, sigKey, actualSig, metaKey, parsed);
+    const effectiveMeta = readSig && readSig !== sigKey ? { ...meta, sigKey: readSig } : meta;
+    const parsed = parseEvents(effectiveMeta, events, diagnostics);
+    if (file && readSig) rememberParsed(file, readSig, readSig, metaKey || metaFingerprint(meta), parsed);
     return parsed;
   }
 
@@ -1040,7 +1124,7 @@ export function createSessionSource({ dshHome } = {}) {
           lastSeedSeq = event.seq;
           break;
         case "working-directory/change":
-          workingDirectory = typeof data.cwd === "string" && path.isAbsolute(data.cwd) ? data.cwd : null;
+          if (typeof data.cwd === "string" && path.isAbsolute(data.cwd)) workingDirectory = data.cwd;
           break;
         case "user/message": {
           const text = textOfContent(data.content).trim();
@@ -1053,17 +1137,21 @@ export function createSessionSource({ dshHome } = {}) {
           //
           // DSH writes its own injected context (system reminders, tool lists)
           // as owner-role messages ahead of the real prompt, so the marker is
-          // not necessarily the first one. It must however arrive before the
-          // first assistant reply: a marker pasted into a live conversation
-          // never demotes that conversation.
+          // not necessarily the first one. However:
+          // - if a real human message already preceded the marker, or
+          // - if a human later continues the session after assistant replies,
+          // treat the session as a normal user conversation rather than pure
+          // machine maintenance so human work is never retired.
           if ((text || images) && (sourceKind === undefined || sourceKind === "user")) {
-            if (!conversationStarted) {
+            const isSystemReminder = !images && /^<system-reminder[\s>]/i.test(text);
+            if (!conversationStarted && users.every((u) => !u.images && /^<system-reminder[\s>]/i.test(u.text))) {
               const marker = DELEGATED_TASK_MARKER.exec(text);
               if (marker !== null) {
                 delegatedTask = marker[1].slice(0, DELEGATED_TASK_LIMIT);
                 break;
               }
             }
+            if (delegatedTask && conversationStarted && !isSystemReminder) delegatedTask = null;
             users.push({ seq: event.seq, time: event.time, text, images });
           } else if (text && ASYNC_SIGNAL_KINDS.has(sourceKind)) {
             // Injected context (team mail, background-job notices, model switch…)
@@ -1090,6 +1178,7 @@ export function createSessionSource({ dshHome } = {}) {
                 time: event.time,
                 name: String(content.name),
                 callId: content.id,
+                cwd: workingDirectory,
                 args: typeof content.arguments === "string" ? content.arguments : JSON.stringify(content.arguments ?? ""),
               });
             }
@@ -1156,11 +1245,12 @@ export function createSessionSource({ dshHome } = {}) {
         }
         case "session/title": {
           const candidate = typeof data.title === "string" ? data.title.trim() : "";
-          const source = data.source?.kind;
-          // prefer provider/LLM titles, fall back to any title
-          if (candidate && (source === "provider" || !title || titleSource !== "provider")) {
+          const source = data.source?.kind || "event";
+          const rank = (kind) => (kind === "user" ? 3 : kind === "provider" ? 2 : 1);
+          // Explicit user renames always take priority over LLM/provider titles.
+          if (candidate && (!title || rank(source) >= rank(titleSource))) {
             title = candidate;
-            titleSource = source || "event";
+            titleSource = source;
           }
           break;
         }
@@ -1199,7 +1289,7 @@ export function createSessionSource({ dshHome } = {}) {
     for (const list of [
       users,
       signals,
-      timeBySeq,
+      systemNotices,
       assistants,
       toolCalls,
       toolResults,
@@ -1582,3 +1672,15 @@ export function createSessionSource({ dshHome } = {}) {
 }
 
 export { readableTitle, shortHash, clip };
+
+if (!isMainThread && workerData?.scanSource) {
+  runWithLanguage(workerData.language, () => {
+    try {
+      const source = createSessionSource({ dshHome: workerData.dshHome });
+      const data = workerData.task.meta ? source.loadParsed(workerData.task.meta) : source.discover();
+      parentPort.postMessage({ data });
+    } catch (error) {
+      parentPort.postMessage({ error: String(error?.message || error) });
+    }
+  });
+}

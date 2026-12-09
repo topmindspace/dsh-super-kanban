@@ -41,12 +41,13 @@ const NEGATIVE_PATTERNS = [
   /重新做/,
   /没反应/,
   /没有效果/,
-  /缺/,
-  /漏/,
+  /(?<!不|没有|没)(?:缺少|缺失|缺了|缺乏)/,
+  /(?<!不|没有|没)(?:遗漏|漏掉|漏了)/,
   /不一致/,
   /不对齐/,
+  /\b(?:still broken|doesn'?t work|not working|regression|rollback)\b/i,
 ];
-const STRONG_NEGATIVE = [/还是不行/, /报错/, /失败/, /不对/, /坏了/, /崩了/, /无法/, /回滚/];
+const STRONG_NEGATIVE = [/还是不行/, /报错/, /失败/, /不对/, /坏了/, /崩了/, /无法/, /回滚/, /\b(?:still broken|doesn'?t work|not working|rollback)\b/i];
 
 function tagRules() {
   return [
@@ -122,7 +123,7 @@ function normalizeGoal(text, max = 80) {
     .replace(/\n+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  const withoutPath = flat.replace(/^@?["']?(?:\/|~\/)[^\s，,。;；:：]+["']?\s*[，,。;；:：\-—]?\s*/, "");
+  const withoutPath = flat.replace(/^@?["']?(?:\/|~\/|[A-Za-z]:[\\/])[^\s，,。;；:：]+["']?\s*[，,。;；:：\-—]?\s*/, "");
   const sentence = withoutPath.split(/(?<=[。！？!?；;])\s*/)[0] || withoutPath;
   return clip(sentence.trim() || flat, max);
 }
@@ -176,7 +177,12 @@ function inferStatus(parsed) {
   let staleCompleted = false;
   const stale = daysIdle > STALE_SESSION_DAYS;
   const latestReply = parsed.assistants.at(-1)?.text || "";
-  const requestsDecision = /(?:请(?:先)?(?:确认|选择|提供|告知|决定)|等待(?:你|用户)(?:确认|选择|回复)|(?:please|could you) (?:confirm|choose|provide|clarify))/i.test(latestReply.slice(-600));
+  // Strip polite sign-off clauses like "如有问题请告知" so routine closings do not trigger waiting_user.
+  const replyTail = latestReply
+    .slice(-600)
+    .replace(/(?:如(?:有|需)[^。！？!?\n]{0,18}|如果(?:你|您)?(?:有|需要|还有)[^。！？!?\n]{0,18})请(?:随时)?(?:告知|说明|联系|告诉我|反馈)/g, "")
+    .replace(/\b(?:if you (?:have|need)[^.!?\n]{0,40},?\s*)?please let me know\b/gi, "");
+  const requestsDecision = /(?:请(?:先)?(?:确认|选择|提供|告知|决定)|等待(?:你|用户)(?:确认|选择|回复)|(?:please|could you) (?:confirm|choose|provide|clarify))/i.test(replyTail);
   if (parsed.isLive) {
     status = "in_progress";
     reason = t("会话仍在进行中（最后一轮尚未结束）");
@@ -190,6 +196,10 @@ function inferStatus(parsed) {
     status = stale ? "backlog" : "in_progress";
     reason = stale ? t("最后一轮被中止且已多日无活动") : t("最后一轮被中止");
     attention = stale ? null : "interrupted";
+  } else if (lastTurnEnd.kind === "completed" && parsed.goal?.status === "done") {
+    status = "done";
+    completionBasis = "session_goal";
+    reason = t("DSH 会话目标已标记完成");
   } else if (requestsDecision) {
     status = stale ? "backlog" : "in_progress";
     attention = stale ? null : "waiting_user";
@@ -197,10 +207,6 @@ function inferStatus(parsed) {
   } else if (todoFresh && pendingTodos > 0) {
     status = stale ? "backlog" : "in_progress";
     reason = stale ? t("最新待办仍有 {0} 项未完成且已多日无活动", [pendingTodos]) : t("最新待办仍有 {0} 项未完成", [pendingTodos]);
-  } else if (lastTurnEnd.kind === "completed" && parsed.goal?.status === "done") {
-    status = "done";
-    completionBasis = "session_goal";
-    reason = t("DSH 会话目标已标记完成");
   } else if (lastTurnEnd.kind === "completed" && todoFresh && todoCounts.total > 0 && pendingTodos === 0) {
     status = "done";
     completionBasis = "session_todos";
@@ -423,9 +429,13 @@ export function analyzeSessionRules(parsed, { workspaceTitle = null, workspacePa
   const subtasks = extractSubtasks(parsed);
   const artifacts = extractArtifacts(parsed, { workspacePath: workspacePath || parsed.session?.cwd });
   const progress =
-    subtasks.length > 0
-      ? clamp(Math.round((subtasks.filter((subtask) => subtask.done).length / subtasks.length) * 100), 0, 100)
-      : inferProgress(parsed, decision);
+    status === "done"
+      ? 100
+      : decision.todoFresh && decision.todoCounts.total > subtasks.length
+        ? inferProgress(parsed, decision)
+        : subtasks.length > 0
+          ? clamp(Math.round((subtasks.filter((subtask) => subtask.done).length / subtasks.length) * 100), 0, 100)
+          : inferProgress(parsed, decision);
   const keyFacts = buildKeyFacts(parsed, { goalText: goal, subtasks, issues, artifacts, decision });
 
   const evidenceSource = parsed.evidence;
@@ -498,6 +508,14 @@ function asText(value, limit) {
 const TIMELINE_CACHE = new WeakMap();
 const EMPTY_TIMELINE = Object.freeze([]);
 
+function foldWhitespace(text) {
+  return String(text || "").replace(/\s+/g, " ").trim();
+}
+
+function normalizeNeedle(quote) {
+  return foldWhitespace(quote).replace(/…+$/, "").trim();
+}
+
 function timelineOf(parsed) {
   if (!parsed || typeof parsed !== "object") return EMPTY_TIMELINE;
   const cached = TIMELINE_CACHE.get(parsed);
@@ -505,7 +523,7 @@ function timelineOf(parsed) {
   const items = [];
   const push = (seq, text) => {
     const number = Number(seq);
-    const value = typeof text === "string" ? text.trim() : "";
+    const value = typeof text === "string" ? foldWhitespace(text) : "";
     if (!Number.isFinite(number) || number <= 0 || !value) return;
     items.push({ seq: Math.floor(number), text: value });
   };
@@ -524,6 +542,7 @@ function timelineOf(parsed) {
   for (const error of parsed.errors || []) push(error?.seq, error?.text);
   for (const signal of parsed.signals || []) push(signal?.seq, signal?.text);
   for (const notice of parsed.systemNotices || []) push(notice?.seq, notice?.text);
+  for (const item of parsed.evidence || []) push(item.seq, item.quote);
   items.sort((left, right) => left.seq - right.seq || left.text.localeCompare(right.text));
   TIMELINE_CACHE.set(parsed, items);
   return items;
@@ -544,12 +563,11 @@ function timelineOf(parsed) {
  */
 export function resolveAnalysisSeq(rawSeq, quote, parsed) {
   const timeBySeq = parsed?.timeBySeq instanceof Map ? parsed.timeBySeq : null;
-  const numeric = Number(rawSeq);
-  if (Number.isFinite(numeric) && numeric > 0) {
-    const seq = Math.floor(numeric);
+  const seq = typeof rawSeq === "string" && /^\d+$/.test(rawSeq) ? Number(rawSeq) : rawSeq;
+  if (Number.isSafeInteger(seq) && seq > 0) {
     if (!timeBySeq || timeBySeq.has(seq)) return seq;
   }
-  const needle = typeof quote === "string" ? quote.trim() : "";
+  const needle = typeof quote === "string" ? normalizeNeedle(quote) : "";
   if (!needle) return null;
   const timeline = timelineOf(parsed);
   if (timeline.length === 0) return null;
@@ -565,12 +583,27 @@ export function resolveAnalysisSeq(rawSeq, quote, parsed) {
   return best ? best.seq : null;
 }
 
-/** Resolve seq + wall-clock time for one normalized analysis item. */
-function resolveSeqTime(rawSeq, quote, parsed) {
-  const seq = resolveAnalysisSeq(rawSeq, quote, parsed);
-  const timeBySeq = parsed?.timeBySeq instanceof Map ? parsed.timeBySeq : null;
-  const time = seq !== null && timeBySeq ? Number(timeBySeq.get(seq)) || 0 : 0;
-  return { seq, time };
+/** Verify a literal quote separately from a paraphrased issue or fact. */
+function resolveEvidenceSeq(rawSeq, quote, parsed) {
+  const supplied = resolveAnalysisSeq(rawSeq, "", parsed);
+  const needle = normalizeNeedle(quote);
+  if (!needle) return supplied;
+  const timeline = timelineOf(parsed);
+  const exact = new Set();
+  const contained = new Set();
+  let suppliedHasText = false;
+  for (const event of timeline) {
+    if (event.seq === supplied) suppliedHasText = true;
+    if (!event.text.includes(needle)) continue;
+    if (event.seq === supplied) return supplied;
+    contained.add(event.seq);
+    if (event.text === needle) exact.add(event.seq);
+  }
+  const matches = exact.size ? exact : contained;
+  if (matches.size === 1) return matches.values().next().value;
+  // A numbered event without a retained excerpt can still be linked by its
+  // original seq. Conflicting text or several possible sources cannot.
+  return matches.size || suppliedHasText ? null : supplied;
 }
 
 /**
@@ -583,12 +616,13 @@ export function normalizeAnalysis(raw, parsed, { engine = "llm", model = null } 
   if (!title) return null;
   const status = STATUSES.includes(raw.status) ? raw.status : "in_progress";
   const priority = PRIORITIES.includes(raw.priority) ? raw.priority : "P2";
-  const progress =
-    raw.progress === null || raw.progress === undefined
-      ? null
-      : Number.isFinite(Number(raw.progress))
-        ? clamp(raw.progress, 0, 100)
+  const numericProgress =
+    typeof raw.progress === "number"
+      ? (Number.isFinite(raw.progress) ? raw.progress : null)
+      : typeof raw.progress === "string" && raw.progress.trim() !== "" && Number.isFinite(Number(raw.progress))
+        ? Number(raw.progress)
         : null;
+  const progress = numericProgress === null ? null : clamp(numericProgress, 0, 100);
   const sessionId = parsed?.id || parsed?.sessionId || null;
   const sessionTitle = parsed?.title || parsed?.sessionTitle || null;
   const issues = (Array.isArray(raw.issues) ? raw.issues : [])
@@ -647,10 +681,12 @@ export function normalizeAnalysis(raw, parsed, { engine = "llm", model = null } 
     .filter((item) => EVIDENCE_KINDS.includes(item?.kind))
     .slice(0, 5)
     .map((item, index) => {
-      const quote = asText(item.quote, 160) || asText(item.text, 160);
-      // Accept the model seq only when it exists in the real timeline; otherwise
-      // recover it from the quote. Unresolved seqs are null (never a fake #0).
-      const { seq, time } = resolveSeqTime(item.seq, quote || asText(item.text, 240), parsed);
+      const rawQuote = typeof item.quote === "string" ? item.quote.trim() : "";
+      const rawText = typeof item.text === "string" ? item.text.trim() : "";
+      const seq = rawQuote
+        ? resolveEvidenceSeq(item.seq, rawQuote, parsed)
+        : resolveAnalysisSeq(item.seq, rawText, parsed);
+      const time = seq !== null && parsed?.timeBySeq instanceof Map ? Number(parsed.timeBySeq.get(seq)) || 0 : 0;
       return {
         id: `e_${(sessionId || "x").slice(-6)}_${item.kind}_${seq ?? "na"}_${index}`,
         kind: item.kind,

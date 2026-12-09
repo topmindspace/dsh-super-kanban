@@ -49,8 +49,8 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Check browser i18n catalog sync
-        run: npm run check:i18n
+      - name: Check generated browser client
+        run: npm run check:client
 
       - name: Repository validation
         run: npm run validate
@@ -81,7 +81,29 @@ jobs:
           fi
 
       - name: Package contents (npm pack --dry-run)
-        run: npm pack --dry-run
+        run: |
+          npm pack --dry-run --json > pack-dry-run.json
+          node --input-type=module - <<'NODE'
+          import fs from "node:fs";
+          import { REQUIRED_SERVER_FILES } from "./scripts/validate.mjs";
+          const report = JSON.parse(fs.readFileSync("pack-dry-run.json", "utf8"))[0];
+          const files = report.files.map((file) => file.path);
+          const pluginDetails = ["docs/plugin/en.md", "docs/plugin/zh.md"];
+          const required = ["index.mjs", "client.js", "cordis.patch.yml", "icon.svg", "CHANGELOG.md", "LICENSE", "README.md", "package.json", ...REQUIRED_SERVER_FILES, "locale/en.json", "locale/zh.json", "locales/en.mjs", ...pluginDetails];
+          const missing = required.filter((entry) => !files.includes(entry));
+          if (missing.length > 0) {
+            console.error(`npm pack is missing required files: ${missing.join(", ")}`);
+            process.exit(1);
+          }
+          const allowedDocs = new Set([...pluginDetails, "docs/icon.svg"]);
+          const forbidden = ["client/", "dev/", "internal/", "tests/", "scripts/", "docs/", ".github/", "node_modules/", "dist/", "out/", ".playwright-mcp/"];
+          const leaked = files.filter((entry) => !allowedDocs.has(entry) && forbidden.some((prefix) => entry.startsWith(prefix)));
+          if (leaked.length > 0) {
+            console.error(`npm pack must not contain repository-only files: ${leaked.join(", ")}`);
+            process.exit(1);
+          }
+          console.log(`npm pack contains ${files.length} files; verified.`);
+          NODE
 
   publish:
     name: Publish to npm

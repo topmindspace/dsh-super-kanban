@@ -1,0 +1,93 @@
+const TIMELINE_HISTORY = { get create() { return t("新建任务"); }, get status() { return t("状态变化"); }, get progress() { return t("进度更新"); }, get archive() { return t("归档变更"); }, get merge() { return t("合并任务"); }, get edit() { return t("任务更新"); } };
+const TIMELINE_EVIDENCE = { get user() { return t("需求与反馈"); }, get assistant() { return t("会话进展"); }, get deliverable() { return t("交付"); }, get artifact() { return t("产物"); }, get error() { return t("问题"); }, get todo() { return t("事项进度"); } };
+
+function timelineEvents(tasks, range, cutoff, tools = []) {
+  const events = [];
+  const seen = new Set();
+  const inRange = (at) => at && (range === "all" || (range === "history" ? at < cutoff : at >= cutoff));
+  for (const task of tasks) {
+    const before = events.length;
+    const historical = isHistoricalTask(task, cutoff);
+    (task.history || []).forEach((item, index) => {
+      const at = timeValue(item.at);
+      // Older histories recorded only the localized note at the time of acceptance.
+      const accepted = item.kind === "status" && (item.action === "accept" ||
+        (!item.action && (item.note === "确认验收" || item.note === "Accept")));
+      const label = accepted ? t("已验收") : TIMELINE_HISTORY[item.kind];
+      if (!label || !inRange(at) || (tools.length && !tools.includes("dsh") && item.by === "ai") || (range === "recent" && historical && item.by === "ai")) return;
+      const detail = item.kind === "status" && STATUS_META[item.to] ? STATUS_META[item.to].label :
+        item.kind === "progress" && typeof item.to === "number" ? `${item.to}%` : item.note || "";
+      events.push({ key: `${task.id}:history:${index}`, at, label, detail, task });
+    });
+    const includeDsh = !tools.length || tools.includes("dsh");
+    const evidence = includeDsh ? task.evidence || [] : [];
+    const deliveries = new Set();
+    let hasSourceEvent = false;
+    for (const ref of task.externalRefs || []) {
+      if (tools.length && !tools.includes(ref.tool)) continue;
+      const key = JSON.stringify(["local", ref.tool, ref.nativeId]);
+      if (!inRange(ref.at) || seen.has(key)) continue;
+      seen.add(key);
+      hasSourceEvent = true;
+      events.push({ key, at: ref.at, label: t("{0} 会话更新", [TOOL_NAMES[ref.tool]]), detail: ref.title, task });
+    }
+    for (const item of evidence) {
+      const at = timeValue(item.time);
+      const label = TIMELINE_EVIDENCE[item.kind];
+      const sessionId = item.sessionId || task.primarySessionId;
+      const key = JSON.stringify([sessionId || task.id, item.kind, item.seq || at, item.seq ? "" : item.text]);
+      if (!label || !inRange(at)) continue;
+      hasSourceEvent = true;
+      if (item.kind === "deliverable" && item.seq) deliveries.add(JSON.stringify([sessionId, item.seq]));
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const detail = item.kind === "assistant" || item.kind === "user" ? item.quote || item.text : item.text;
+      events.push({ key, at, label, detail, task, sessionId, sessionTitle: item.sessionTitle });
+    }
+    for (const artifact of includeDsh ? artifactsOf(task) : []) {
+      const at = timeValue(artifact.time);
+      const sessionId = artifact.sessionId || task.primarySessionId;
+      if (artifact.kind !== "deliverable" || !inRange(at)) continue;
+      hasSourceEvent = true;
+      if (deliveries.has(JSON.stringify([sessionId, artifact.seq]))) continue;
+      const key = JSON.stringify([sessionId || task.id, "delivery-file", artifact.seq || at, artifact.path || artifact.name]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      events.push({ key, at, label: t("交付"), detail: artifact.name, task, sessionId });
+    }
+    const at = taskActivityAt(task);
+    if (includeDsh && events.length === before && !hasSourceEvent && inRange(at)) {
+      events.push({ key: `${task.id}:activity`, at, label: t("最近活动"), detail: "", task, sessionId: task.primarySessionId });
+    }
+  }
+  return events.sort((a, b) => b.at - a.at || a.key.localeCompare(b.key));
+}
+
+function TimelineView({ tasks, range, cutoff, tools, title, onOpen, onSession, onAllTime, onClearFilters }) {
+  const [limit, setLimit] = React.useState(40);
+  const events = React.useMemo(() => timelineEvents(tasks, range, cutoff, tools), [tasks, range, cutoff, tools]);
+  const days = new Map();
+  for (const item of events.slice(0, limit)) {
+    const day = localDateKey(item.at);
+    if (!days.has(day)) days.set(day, []);
+    days.get(day).push(item);
+  }
+  return h("section", { className: "sk-collection sk-timeline", "aria-label": t("项目时间线") },
+    h("h2", null, title ? t("{0} · 时间线", [title]) : t("项目时间线")),
+    !events.length ? h("div", { className: "sk-empty-v3" }, t("这个范围内还没有可展示的进展。"),
+      onAllTime ? h("button", { type: "button", className: "sk-text", onClick: onAllTime }, t("查看全部时间")) : null,
+      onClearFilters ? h("button", { type: "button", className: "sk-text", onClick: onClearFilters }, t("清空筛选")) : null) : null,
+    [...days].map(([day, entries]) => h("section", { key: day, className: "sk-timeline-day" },
+      h("h3", null, day),
+      h("ol", null, entries.map((item) => h("li", { key: item.key },
+        h("div", { className: "sk-timeline-meta" },
+          h("time", { dateTime: new Date(item.at).toISOString() }, new Date(item.at).toLocaleTimeString(displayLocale(), { hour: "2-digit", minute: "2-digit" })),
+          h("span", null, item.label), item.task.workspaceTitle ? h("span", null, item.task.workspaceTitle) : null),
+        h("div", { className: "sk-timeline-links" },
+          h("button", { type: "button", className: "sk-text sk-timeline-task", onClick: () => onOpen(item.task.id) }, item.task.title),
+          item.sessionId ? h("button", { type: "button", className: "sk-text",
+            title: item.sessionTitle || undefined, "aria-label": item.sessionTitle ? t("打开来源会话：{0}", [item.sessionTitle]) : undefined,
+            onClick: () => onSession(item.sessionId) }, t("打开来源会话")) : null),
+        item.detail ? h("p", null, item.detail) : null))))),
+    events.length > limit ? h("button", { type: "button", className: "sk-btn", onClick: () => setLimit((current) => current + 40) }, t("显示更多记录")) : null);
+}

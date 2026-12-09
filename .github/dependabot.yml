@@ -1,9 +1,4 @@
-# Dependabot configuration — https://docs.github.com/code-security/dependabot
-#
-# Super Kanban has zero npm/pnpm dependencies by design (see CONTRIBUTING.md),
-# so the only ecosystem worth tracking is the GitHub Actions used by CI and the
-# release workflow. Updates arrive as grouped weekly pull requests and are
-# validated by the existing CI jobs.
+# Dependabot checks workflow actions and the isolated browser test dependencies.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
@@ -27,5 +22,13 @@ updates:
       - "ci"
     groups:
       github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: "npm"
+    directory: "/tests/browser"
+    schedule:
+      interval: "weekly"
+    groups:
+      browser-tests:
         patterns:
           - "*"

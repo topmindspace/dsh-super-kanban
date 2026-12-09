@@ -5,8 +5,8 @@
 ## 0. 运行形态
 
 - DSH 插件包，通过 profile 的 `dsh.profile.bundles` 加载；`cordis.patch.yml` 插入 host 插件行。
-- Host 入口 `index.mjs` 只做路由挂载与 owner 鉴权，实现集中在 `server/service.mjs`。
-- 浏览器半边是单文件 bundle（无构建），由 DSH 模块加载器加载。
+- Host 入口 `index.mjs` 只做路由挂载与 owner 鉴权，实现由 `server/service.mjs` 与 24 个领域子模块共同承载。
+- 浏览器半边由 `client/` 源码（22 个文件）和 `locales/en.mjs` 经零依赖 `scripts/build-client.mjs` 装配为随包分发的单文件 `client.js`，由 DSH 模块加载器直接加载（运行时无构建、零第三方依赖）。
 - 数据目录：`$DSH_HOME/storages/super-kanban/`（`state.json`、`sessions-cache.json`、`backups/`）。
 - 数据源（只读）：`$DSH_HOME/storages/workspace.json`、`$DSH_HOME/sessions/<project>/<session>/session.v4.jsonl.zstd`、`$DSH_HOME/storages/session_projcache/sessions/<session>.json`。
 - 研判、润色和快聊经 **DSH 原生 LLM 服务**（`ctx.llm`）发起，模型目录 / 默认模型 / 第三方 provider / 凭证全部由 DSH 管理；看板不直连模型端点、不读取凭证文件（模型解析与预算规则见 §5）。
@@ -24,7 +24,7 @@ type Priority = "P0" | "P1" | "P2" | "P3";
 
 ```jsonc
 {
-  "id": "t_xxxxxxxx",                    // 稳定 ID；自动任务以 primarySessionId 为种子
+  "id": "t_xxxxxxxxxxxxxxxx",            // 稳定 ID；自动任务以 primarySessionId 为种子，手动任务为 16 位十六进制并判重
   "title": "示例任务标题",
   "goal": { "text": "1-3 句任务目标", "status": "active|done|none", "source": "session|task" },
   "status": "in_progress",
@@ -79,14 +79,14 @@ type Priority = "P0" | "P1" | "P2" | "P3";
   // v2 新增字段
   "keyFacts": [                          // ≤6 条，≤60 字
     { "id": "k_x", "text": "关键事实", "kind": "status|progress|issue|decision|artifact|goal",
-      "sessionId": "session-...", "seq": 0|null }
+      "sessionId": "session-...", "seq": 42|null }
   ],
   "subtasks": [                          // 生成类 ≤12 条、手动 ≤100 条，每条 ≤60 字
-    { "id": "s_x", "text": "子任务", "done": false, "source": "ai|todo|manual", "seq": 0|null }
+    { "id": "s_x", "text": "子任务", "done": false, "source": "ai|todo|manual", "seq": 56|null }
   ],
   "artifacts": [                         // ≤24 条；name ≤80 字
     { "id": "a_x", "name": "README.md", "path": "workspace 相对路径",
-      "absPath": "/abs/path/README.md", "sessionId": "session-...", "seq": 0|null, "time": 0,
+      "absPath": "/abs/path/README.md", "sessionId": "session-...", "seq": 98|null, "time": 1793694532136,
       "description": "交付说明，可为空字符串" }
   ],
   "sessionContext": {
@@ -123,7 +123,7 @@ type Priority = "P0" | "P1" | "P2" | "P3";
 - 旧 `settings.model` 字段已 **deprecated**：仅为旧状态 / 旧客户端兼容保留，**不权威、不用于研判，UI 不再展示**；
   模型选择来自 `settings.aiProvider/aiModel`（空 = 跟随 DSH 默认模型）。
 - `review` 是「待审批卡片条」的唯一数据源：任务的主会话出现新的 `turn/end` 时由 Host 写入（实时事件先落，结算扫描补准确的 `seq`/`kind`）。
-  它不改变任务列状态；用户点对号才走 `task.accept`（`status: "done"` + `completionBasis: "user"`）并清空该字段。
+  它不改变任务列状态；用户点对号调用 `task.acknowledgeReview` 清空提醒，保留任务状态与完成依据。
   手动改状态、拖到「已完成」或忽略来源会话也会清空。已是 `done + user` 的任务不会被迟到的扫描把同一轮重新排队；其后的新轮次仍会钉一张新卡。实时事件以 `seq` 为 0 先落、用户已清除后，结算扫描只补账本，不再把同一轮钉回。
 - 自动任务的 `title` 跟随主来源会话的最新标题（解析优先用 `session/title` 事件，投影缓存标题只作兜底）。扫描会刷新仍等于占位「会话 + id 后六位」、或仍等于该会话上次写入 `sessions[].title` 的标题。`lockedFields` 含 `title` 的用户编辑、已改成其他文案的旧卡、以及 `origin: "manual"` 的标题都不会被覆盖；多会话任务只跟 `primarySessionId`。显式 `task.analyze` 仍可按原规则更新未锁定的标题（含手动卡）。
 - 插件后台维护会话过滤：在首次助手回复之前、头部独占一行携带委托标记（形如 `[dsh-<plugin>:delegated <op>]`）的顶层会话会被解析为 `delegatedTask`，既不自动建卡、不触发 `review`，也不参与证据归集。历史版本已建出的纯维护会话卡在扫描后自动收尾：未编辑的自动卡移入 `recovery`（可通过 `task.restore` 恢复）并抑制来源会话；用户编辑过、置顶、锁定非状态字段、新增手动子任务或被其他任务引用的自动卡改为归档；手动卡（`origin: "manual"`）以及用户显式恢复或取消归档的卡（`maintenanceRetained: true`）永不自动清理。
@@ -169,7 +169,13 @@ type Priority = "P0" | "P1" | "P2" | "P3";
   "ok": true,
   "generatedAt": "ISO",
   "tasks": [ /* 含归档任务，客户端按 archived 过滤 */ ],
+  "projects": [ /* 自建项目列表：{ id, name, notes, dueDate, workspaceId, archived, updatedAt } */ ],
+  "ideas": [ /* 灵感便签列表：{ id, text, pinned, done, createdAt, updatedAt } */ ],
+  "localSources": [ /* 已连接的外部工具来源与运行态同步信息 */ ],
+  "lastManualScan": null,                 // 本次宿主运行中最近一次手动扫描结论（供后台扫描后继续查看）
+  "writeOverlaps": [],                    // 近 15 分钟同一 Git 工作树与文件的并发写入提示分组
   "storage": { "writable": true, "savedAt": "ISO|null", "requiresRestart": false },
+  "maintenance": { "sessionReadFailures": 0, "recovery": [], "ignoredSessions": [] },
   "stats": {
     "total": 10, "archived": 0,
     "byStatus": { "backlog": 2, "in_progress": 3, "blocked": 1, "done": 4 },
@@ -189,7 +195,9 @@ type Priority = "P0" | "P1" | "P2" | "P3";
     "state": "idle|running|done|error",
     "phase": "discover|read|ai|apply|null",
     "mode": "incremental|full|null",
-    "first": false,                         // 首次扫描或其重试
+    "first": false,                         // 首次全局扫描或其重试
+    "manual": true,                         // 用户触发的扫描
+    "workspaceId": null, "workspaceTitle": null, // null 表示扫描所有已纳入的工作区
     "cancelling": false,                    // 已收到取消请求，等待扫描退出
     "cancelled": false,                     // 结束时是否由用户取消
     "discoveryIncomplete": false,           // 至少一部分会话目录不可读
@@ -197,6 +205,7 @@ type Priority = "P0" | "P1" | "P2" | "P3";
     "processed": 10, "total": 10,
     "historicalSkipped": 0,                  // 增量扫描未读取的历史会话数
     "conversationSkipped": 0,               // 未生成任务的纯闲聊会话数
+    "sessionReadFailures": 0, "applyFailures": 0, // 本轮读取或写入任务失败的会话数
     "applyProcessed": 2, "applyTotal": 2,    // 看板写入阶段的处理进度
     "newTasks": 0, "updatedTasks": 2, "aiCalls": 3, "tokens": 5120,
     // v0.5 新增，全部可选 / additive；旧客户端可忽略
@@ -207,14 +216,14 @@ type Priority = "P0" | "P1" | "P2" | "P3";
     "aiDailyLimit": 150,                     // 本轮 AI 阶段实时同步的当日预算上限
     "aiAttempts": 3,                         // 本次实际 provider attempt 次数（含内部重试）
     "aiPending": 2,                          // 本次未拿到 AI 结论、下次继续的会话数（含失败待重试）
-    "aiDeferredReason": null,                // null|"budget"|"time"|"daily"
+    "aiDeferredReason": null,                // null|"budget"|"time"|"daily"|"settings"
     "message": "扫描完成：10/10 个会话 · AI 3 次/5120 tokens · 剩余 2 个会话下次扫描继续",
     "error": null
   },
   "settings": {
     "autoScan": true,
     "scanIntervalSeconds": 120,             // 自动增量扫描间隔
-    "aiEnabled": true,                      // false 时扫描按钮显示「扫描（仅规则）」
+    "aiEnabled": false,                     // 新看板默认仅用本地规则
     "model": "deepseek-flash",              // deprecated：不权威、不用于研判，仅为旧状态/旧客户端兼容保留（v0.6 移除）
     "aiProvider": "",                       // 与 aiModel 成对，空串表示跟随 DSH 默认
     "aiModel": "",
@@ -249,7 +258,7 @@ type Priority = "P0" | "P1" | "P2" | "P3";
 - 模型未配置或提供方不可用时，结论包含模型状态及配置入口。
 - `扫描失败：<错误信息>` / `扫描已取消（已完成部分保留）`；
 - 扫描过程中的瞬时提示（如 `AI 研判 N 个会话（预算 M）…`）也会写入 `scan.message`（SSE / 轮询可见），
-  看板根据 `phase` 显示发现会话、读取会话、AI 研判或更新看板的进度。维护视图展示最终结论。
+  看板根据 `phase` 显示发现会话、读取会话、AI 研判或更新看板的进度。`lastManualScan` 保留本次宿主运行中的最后一份手动扫描结论，后台扫描完成后仍可在看板内查看近期手动结果。手动扫描在看板内展示范围和结果，维护视图保留最近一次结论。修改看板 AI 开关、模型或预算会停止当前扫描中尚未完成的 AI 研判，剩余部分按本地规则处理。
 
 `updatedTasks` 统计本轮研判或会话刷新实际更新的任务数。同一任务由多个会话更新时只计一次。规则重扫结果未变化时保留任务版本。
 
@@ -264,7 +273,7 @@ type Priority = "P0" | "P1" | "P2" | "P3";
 
 `usage.date` 跟随用户本地日历日：每日 AI 调用计数与 `dailyAiCallLimit` 在**本地午夜**滚动重置；
 设置页用 `usage.budgetUsed` 显示今日研判预算。旧数据缺失该字段时从 `usage.calls` 初始化。
-`usage.calls` 和 `usage.tokens` 统计成功的研判与润色。恢复旧备份时保留当日预算和用量的较高值。
+`usage.calls` 统计成功的研判与润色。`usage.tokens` 累加模型服务实际报告的 token，涵盖纠错重试及失败尝试。恢复旧备份时保留当日预算和用量的较高值。
 
 ### GET `/ai/models`
 
@@ -298,33 +307,57 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 
 ### POST `/command`
 
-请求：`{ "op": "<op>", "payload": { ... } }`；响应：`{ "ok": true, "data": ... }`。扫描触发为 202 语义但返回 HTTP 200。
+请求必须携带 `Content-Type: application/json`（否则返回 `415 unsupported-media-type`），请求体为 `{ "op": "<op>", "payload": { ... } }`；响应：`{ "ok": true, "data": ... }`。扫描触发为 202 语义但返回 HTTP 200。
 请求体不是 JSON 对象、`payload` 不是对象或 `op` 未知时返回 `400`（`invalid-input` / `unknown-op`）。
 
 | op | payload | 说明 |
 | --- | --- | --- |
-| `task.create` | `{title, goal?, status?, priority?, tags?, workspaceId?, sessionId?, progress?}` | 手动建卡 |
-| `task.update` | `{id, patch: {...}, lockFields?: string[]}` | 用户编辑；`lockFields` 中字段加锁。界面保存标题时会把 `title` 加入锁定，扫描不再覆盖 |
-| `task.move` | `{id, status, index?}` | 拖拽换列 |
-| `task.archive` | `{id, archived: boolean}` | 归档 / 恢复 |
-| `task.delete` | `{id}` | 删除（自动任务也允许，记入历史） |
+| `task.create` | `{title, goal?, status?, priority?, tags?, workspaceId?, sessionId?, progress?, projectId?, dueDate?, notes?, acceptanceCriteria?}` | 手动建卡（生成 `t_<16 hex>` ID 并判重） |
+| `idea.add` | `{text}` | 新增灵感便签，返回便签 |
+| `idea.update` | `{id, text?, pinned?, done?, expectedUpdatedAt?}` | 编辑正文、置顶或勾选，返回便签 |
+| `idea.delete` | `{id, expectedUpdatedAt?}` | 删除便签，返回 `{removed: true}` |
+| `idea.clearDone` | `{items?: [{id, expectedUpdatedAt}]}` | 按确认时的清单删除已完成便签，返回 `{removed}`。旧客户端传 `{}` 时仍清理全部已完成项。 |
+| `idea.promote` | `{id, expectedUpdatedAt?, ...taskFields}` | 创建手动任务并标记便签已完成，两项变更一并保存。默认以首行为标题、全文为备注，返回任务 |
+| `task.update` | `{id, patch: {...}, lockFields?: string[], expectedUpdatedAt?}` | 用户编辑；`lockFields` 中字段加锁，版本冲突返回 409。界面保存标题时会把 `title` 加入锁定，扫描不再覆盖 |
+| `task.move` | `{id, status, index?, expectedUpdatedAt?}` | 拖拽换列。位置须为整数，卡片版本已变化时返回 409 |
+| `task.archive` | `{id, archived: boolean, expectedUpdatedAt?}` | 归档 / 恢复（支持乐观锁校验） |
+| `task.delete` | `{id, expectedUpdatedAt?}` | 删除并写入 `recovery`；级联清理其他卡片指向本卡的反向 `relations`，并在 `task.restore` 时无损还原 |
 | `task.relink` | `{id, sessionIds: string[]}` | 手动改来源会话（**Host 接口已支持，当前 UI 未暴露**，保留给后续版本） |
-| `task.unlock` | `{id, fields?: string[]}` | 解锁字段，交还 AI 维护 |
+| `task.unlock` | `{id, fields?: string[], expectedUpdatedAt?}` | 解锁字段，交还 AI 维护 |
 | `task.analyze` | `{id}` | 立即重跑研判：**只研判主来源会话**（`primarySessionId`，旧卡回退 `sessions[0]`）；一次最多 1 个预算单位；与扫描 / 其他 AI 命令互斥（见下）；AI 不可用/超预算自动降级规则 |
 | `task.continuePrompt` | `{id, target: "session"\|"newSession", purpose?, sessionId?}` | 本地生成续做草稿，`sessionId` 可指定当前任务的任一关联会话 |
-| `task.accept` | `{id, expectedUpdatedAt?}` | 人工验收并锁定完成状态，同时清空 `review`。归档任务须先恢复，过期修订返回 409 |
-| `task.polishPrompt` | `{id, prompt}` | AI 润色提示词（耗 1 个预算单位；与扫描 / 其他 AI 命令互斥，见下；不可用时原样返回） |
-| `task.importTodos` | `{id}` | 从来源会话导入待办为子任务 |
-| `task.toggleSubtask` | `{id, subtaskId, done}` | 勾选子任务 |
-| `task.addSubtask` | `{id, text}` | 新增子任务 |
-| `task.removeSubtask` | `{id, subtaskId}` | 删除子任务 |
+| `task.accept` | `{id, expectedUpdatedAt?}` | 人工验收并锁定完成状态，同时清空 `review`。归档任务须先恢复。还有未完成子任务或修订过期时返回 409。 |
+| `task.acknowledgeReview` | `{ id, sessionId, seq, at, expectedUpdatedAt? }` | 确认已查看指定会话轮次，保留任务状态和进度。轮次变化返回 409。 |
+| `task.polishPrompt` | `{id, prompt}` | 返回可核对的 AI 润色稿。输入和输出上限均为 3000 字符，超长或截断的模型结果返回原稿。与扫描及其他 AI 命令互斥，模型调用计 1 个预算单位 |
+| `task.importTodos` | `{id, expectedUpdatedAt?}` | 从来源会话导入待办为子任务 |
+| `task.toggleSubtask` | `{id, subtaskId, done, expectedUpdatedAt?}` | 勾选子任务 |
+| `task.addSubtask` | `{id, text, expectedUpdatedAt?}` | 新增子任务 |
+| `task.removeSubtask` | `{id, subtaskId, expectedUpdatedAt?}` | 删除子任务 |
+| `task.pin` | `{id, pinned, expectedUpdatedAt?}` | 置顶 / 取消置顶 |
+| `task.issue` | `{id, text, resolve?, expectedUpdatedAt?}` | 手动记录或解决任务问题 |
+| `task.relate` | `{id, taskId, type, remove?, expectedUpdatedAt?}` | 建立或移除任务关系（`parent` / `depends_on` / `related`），拒绝自引用、未知类型、悬空目标与环路 |
+| `task.linkSession` | `{id, sessionId, primary?, continuation?, remove?, expectedUpdatedAt?}` | 关联或解除 DSH 来源会话 |
+| `task.merge` | `{id, sourceId, expectedUpdatedAt?, expectedSourceUpdatedAt?}` | 显式合并两张任务卡并保存可撤销快照 |
+| `task.restore` | `{recoveryId}` | 从 `recovery` 恢复已删除任务（含被级联清理的反向关系）或撤销合并 |
+| `task.batch` | `{ids, status?, accept?, archived?, priority?, projectId?}` | 批量操作（最多 200 项） |
+| `project.create` / `project.update` | `{name, ...}` / `{id, patch, expectedUpdatedAt?}` | 创建或更新自建项目 |
 | `session.ignore` / `session.unignore` | `{sessionId}` | 跳过或恢复自动扫描，在会话关系与维护视图操作 |
-| `settings.update` | `{patch: {...settings}}` | 更新扫描、预算等设置。旧模型字段和预算兼容见 §6 |
+| `settings.update` | `{patch?: {...settings}, workspaceChanges?: [{id, excluded}]}` | 更新发生改变的字段；工作区变化在最新排除集合上应用。仍接受旧全量排除清单。旧模型字段和预算兼容见 §6 |
 | `settings.model` | `{provider, model}` | 原子保存模型对，均为空串时跟随 DSH 默认。返回 `{settings, aiRoute}`。缺字段、格式错误或半对返回 400 |
-| `scan.start` | `{mode: "incremental"\|"full"}` | 增量按活跃周期扫描；全量显式扫描历史，仍遵守工作区范围、忽略清单和预算。繁忙时返回 `409 busy` |
+| `scan.start` | `{mode: "incremental"\|"full", workspaceId?: string}` | 增量按活跃周期扫描；全量扫描历史。传工作区 ID 时只分析该工作区且保留全局扫描周期。未知或排除范围返回 400，繁忙返回 `409 busy`。 |
 | `scan.cancel` | `{}` | 取消扫描 |
+| `scan.history` / `scan.details` | `{}` / `{ startedAt }` | 最近 10 次扫描的概况，或某轮的新增 ID、更新 ID 与失败会话。 |
+| `scan.retry` | `{ startedAt, id? }` | 重试指定失败会话。省略 ID 时重试该轮所有失败会话。 |
+| `board.resetPreview` / `board.reset` | `{days?}` / `{days?, expectedSavedAt?, rescan?}` | 预览并重置自动卡片并重扫（先存恢复点，保留人工数据） |
+| `backup.points` / `storage.retry` | `{}` | 列出本机恢复点 / 重试持久化落盘 |
 
 `op` 必须是命令表自身的属性：`"constructor"`、`"__proto__"` 等非自有属性名一律返回 `400 unknown-op`。
+
+人工验收在任务历史中写入 `kind: "status"` 和 `action: "accept"`。时间线切换显示语言时通过动作识别验收，也能识别旧记录中的中英文验收说明。
+
+清理确认只覆盖清单内的便签。清单内仍存在的便签如有更新，整批返回 `409`，用户刷新后可重新确认。重复 ID 或缺少版本返回 `400`。已删除的条目可安全重试，确认期间在其他窗口新增的完成项会保留。
+
+灵感便签保存在看板本机存储中。全局看板和会话右侧看板共用同一组便签。`GET /state` 和 JSON 备份的 `state` 均含 `ideas`，每条包含 `id, text, pinned, done, createdAt, updatedAt`。最多 200 条，每条正文去除首尾空白后最多 1000 字符。旧备份缺少 `ideas` 字段时，恢复会保留当前便签。带 `expectedUpdatedAt` 的操作遇到过期版本时返回 `409`。已完成的便签需要重新标为未完成后才可再转为任务。
 
 扫描与显式 AI 命令（`task.analyze` / `task.polishPrompt`）共享同一个 analyzer 实例，三者互斥：并发请求返回
 `409 busy`（扫描进行中 →「扫描进行中，请稍后再试」；显式 AI 命令之间 →「其他 AI 任务进行中，请稍后再试」；
@@ -345,7 +378,7 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
   请求期间自动扫描顺延到下一 tick。
 - 模型按 §5.2 解析。成功后任务的 `ai.provider/model` 记录本次实际使用的模型。
 - **一次 `task.analyze` 最多消耗 1 个预算单位**（一次 analyze，内部重试不重复计）：即使判定「无需建卡」
-  （`ignore`/空任务）也消耗 1 次；失败 attempt 的 tokens 不计入 `tokens`。
+  （`ignore: true` 且任务列表为空）也消耗 1 次。此时命令返回 `ignored: true`，保留原卡字段和修订号。空任务但未明确跳过时先请求模型纠正。返回的 `tokens` 包含本次操作所有已报告用量的尝试。
 - AI 不可用或本次预算不足时用规则引擎重判，`engine:"rules"`，`message` 说明原因（会话日志解析失败除外：返回 400）。
 
 `task.continuePrompt` 返回：
@@ -450,7 +483,7 @@ Owner 以 `application/json` 提交 `{ mode, input, context?, reference? }`。�
 Host 只构造用户文本和助手文本消息。
 
 `ask` 还可提交 `reference: { title, text }`，用于用户主动附带的参考资料，例如一张任务的摘要。`title` 最多 200，
-`text` 为 1–6,000 个 UTF-16 代码单元。Host 把它放进系统提示，并声明其中的内容只是数据。其余模式忽略 `context` 和 `reference`。
+`text` 为 1–6,000 个 UTF-16 代码单元。Host 将资料放入当前用户消息的独立文本块，系统提示说明如何使用这份资料。其余模式忽略 `context` 和 `reference`。
 
 响应是 `application/x-ndjson`，每行一个 JSON 事件。
 
@@ -482,13 +515,15 @@ Host 只构造用户文本和助手文本消息。
 - `GET /merge-candidates?id=任务ID` 返回同工作区相似卡片，只有用户执行 `task.merge` 才会改动任务。
 - `task.update` 接受可选的 `expectedUpdatedAt`。版本冲突返回 HTTP 409 / `revision-conflict`。
 - `task.linkSession` 接受 `{ id, sessionId, primary?, continuation?, remove? }`。续做会话被设为主会话，旧会话可继续补充产物与证据。
-- `task.relate` 接受 `{ id, taskId, type, remove? }`。类型为 `parent`、`depends_on`、`related`，父子与依赖关系分别检查循环。
+- `task.relate` 接受 `{ id, taskId, type, remove?: boolean, expectedUpdatedAt? }`。类型为 `parent`、`depends_on`、`related`，父子与依赖关系分别检查循环。重放相同添加或移除操作会保留卡片修订和历史。实际变更若遇修订不符则返回 409。
 - `task.issue` 接受 `{ id, text, resolve? }`。手动记录的问题和已解决的同名问题在后台刷新后保留。
 - `task.batch` 接受 `{ ids, status?, accept?, archived?, priority?, projectId? }`，单次最多 200 项。批量状态沿用 `task.update` 的状态变更语义并锁定状态；`accept: true` 沿用 `task.accept` 的确认完成语义（不可与 `status` 同时传入，未同时传 `archived: false` 时拒绝已归档任务）。`task.pin` 接受 `{ id, pinned }`。
-- `board.reset` 接受 `{ days?, keepManual?, rescan? }`。扫描或研判进行中返回 409；先写入恢复点，默认保留手动任务（`keepManual !== false`）和自建项目、清理失效关系、重置自动任务与会话缓存，并保留当日 `usage`、`ignoredSessions` 与 `reviewSeen`；`days`（1–365）同步更新 `settings.initialDays`，`rescan !== false` 时在提交后立即触发增量重扫。
+- `board.resetPreview` 返回将重建的任务数、标题预览和当前修订。随后 `board.reset` 接受 `{ days?, expectedSavedAt?, rescan? }`，保存恢复点，重建尚未人工整理、没有持久关系的自动卡。保留人工编辑与验收、删除抑制、忽略清单、关联凭据和当日用量。
+- `backup.points` 列出本机恢复点，`backup.preview` / `backup.restore` 支持 `restorePointId`。恢复继续核对修订和内容摘要。
+- `GET /state` 返回 ETag。由同一语言请求得到的 ETag 可随 `If-None-Match` 提交，内容相同时返回空的 304。服务会重新检查元数据、任务版本和展示翻译目录；扫描期间重新生成快照。
 - `task.merge` 接受 `{ id, sourceId, expectedUpdatedAt?, expectedSourceUpdatedAt? }`。主会话优先保留目标任务的主会话，合并后的会话按人工关联处理。删除和合并记录可用 `task.restore` 恢复。合并后目标版本发生变化时，撤销返回冲突以保护新修改。
 - `backup.preview` 接受 `{ backup }`，返回当前和待恢复的任务及项目数量、`expectedSavedAt` 与 `backupHash`。
-- `backup.restore` 接受 `{ backup, expectedSavedAt, backupHash }`。文件内容或看板版本变化时返回 409，恢复前先保留当前看板快照。恢复后的任务和项目使用新的版本；备份中仍匹配目标版本的合并记录可以继续撤销。浏览器支持最高 15 MiB 的备份文件，使用独立的 `POST /backup` 入口。
+- `backup.restore` 接受 `{ backup, expectedSavedAt, backupHash }`。文件内容或看板版本变化时返回 HTTP 409 / `revision-conflict`，客户端重新预览并等待确认。恢复前先保留当前看板快照。恢复后的任务和项目使用新的版本；备份中仍匹配目标版本的合并记录可以继续撤销。浏览器支持最高 15 MiB 的备份文件，使用独立的 `POST /backup` 入口（强制 `Content-Type: application/json`，否则返回 `415`）。
 - `storage.retry` 重试保存。用户写入失败返回 HTTP 503 / `storage-unavailable`，且内存回滚。
 
 手动子任务上限为 100 项，自动提取的摘要子任务最多 12 项。产物按交付类型和时间排序，任务可保留最多 24 项。
@@ -600,18 +635,19 @@ if (target) ctx.get("sidebarRight").toggleFullscreen(target);
 - **每日上限**：`dailyAiCallLimit`（10–500，默认 150）是**每日 analyzer 预算单位上限**，按用户本地日历日滚动重置。
 - **预算单位口径**：一次 `analyze` 消耗 1 个预算单位——扫描中的每个会话、`task.analyze` 的一次重新研判
   （**每次最多 1 个**，即使判定无需建卡 / `ignore` / 空任务也计 1 次）、`task.polishPrompt` 的一次润色各计 1；
-  失败 analyze 也占 1 个；**内部重试不重复计单位**。`usage.calls` / `usage.tokens` 只累计成功调用，
-  失败 attempt 的 tokens 不计入。
+  失败 analyze 也占 1 个；**内部重试不重复计单位**。每次尝试使用最后一帧累计用量。有效总数优先，缺失时汇总有效的输入、输出、缓存读取和写入数；服务未报告用量时计零。
 - 每日上限**不是硬成本 / 硬请求上限**：一次 analyze 最多 3 次 provider attempt（含内部重试），最坏出站请求 / 费用
   可达预算单位的 3×（默认每日最坏 450 次 attempt）；文档与界面不得宣称「日成本硬上限」。
 - **AI 阶段墙钟 600 秒（10 分钟）**。到点停止派发并取消在途请求，继续应用本地结果。单次模型调用也有 60 秒期限。
   未研判会话标记为「下次继续」，扫描结论显示超时原因。
+- 手动重判或润色期间关闭 AI 或切换所选模型时，在途请求取消。重判返回 409，润色返回原稿及 `reason: "settings-changed"`。已发起的调用按原有预算规则计入。人工编辑导致修订冲突时，保留人工版本，成功研判的缓存标记仅在任务写入成功后保存。
+- AI 的直接引文按已保留的原文核对。引文与所给事件不符但唯一匹配另一事件时，采用后者的编号和时间。多个事件均可能是出处且原编号未获印证时，保留文字并留空链接。概括性事实和待办沿用编号定位。
 - **优先级**：从未做过 AI 研判的欠账 > 本轮有变化 > 最近活跃时间降序 > 会话 id 兜底（确定性）。
 - **失败冷却 300 秒（5 分钟）**：会话级 analyze 失败后记录 `llmError` / `aiErrorAt`，冷却期内本轮不再尝试，
   避免每轮扫描反复烧预算；用户取消（abort）不写错误、不冷却。
 - **超限行为**：超出单次预算 / 墙钟 / 每日上限后，未研判会话降级规则引擎并**保留待下次重试**；
   `scan.aiPending` = 本次未拿到 AI 结论的会话数（**含失败待重试**）；
-  `scan.aiDeferredReason = "budget" | "time" | "daily" | null` 说明未完成原因；
+  `scan.aiDeferredReason = "budget" | "time" | "daily" | "settings" | null` 说明未完成原因；
   `scan.message` 用「剩余 N 个会话下次扫描继续」/「今日 AI 预算已用完…明日继续」解释续跑。
 - `scan.aiCalls` = 成功调用次数；`scan.aiAttempts` = 实际 attempt 次数（含重试）；
   `task.analyze` / `task.polishPrompt` 与扫描互斥，不可用或预算不足时分别规则降级 / 原样返回提示词。
@@ -637,3 +673,32 @@ if (target) ctx.get("sidebarRight").toggleFullscreen(target);
 
 发布前执行 [开发指南](DEVELOPMENT.md) 的自动检查与隔离 DSH 验收。重点覆盖 owner 接口、旧状态加载、实时运行和待交互状态、
 项目编辑、研判和快聊共享模型、无可用模型降级、问答上下文边界，以及断开时取消模型请求。
+
+## 本地工具来源
+
+沿用 owner 鉴权与 `POST /command`。`/state.localSources` 和备份包含已连接工具、目录、范围及忽略清单。旧备份缺省为空。`task.externalRefs[]` 每条保存 `tool, nativeId, directory, title, at`。原生 ID 按工具区分。DSH 的 `sessions` 与 `primarySessionId` 单独维护。界面在当前项目范围内按任一所选工具匹配任务，同一卡片仅显示一次。旧客户端的单工具筛选在读取时转换为多选。
+
+|命令|输入|结果|
+|---|---|---|
+|`source.activity`|`scope, refresh?`|按服务端已保存且启用的连接读近 7 天会话。检查前 10 个连接并合并去重，按活动排序取最近 6 条，返回 `rows[{tool,nativeId,directory,title,at,token}],more,errors`。读取缓存一分钟；刷新可绕过缓存。每条操作句柄仅授权该来源返回的会话，继续使用 `source.apply`。读取不会写入看板。|
+|`source.pause`|`scope,tool,directory,paused`|暂停或恢复项目动态及关联会话自动刷新。暂停会使对应动态的操作句柄失效，保留连接、忽略项和任务记录。|
+|`source.matches`|`targets[{scope,directory}]`|项目列表每批传入最多 50 个已知项目目录。按去重目录检查五个索引，返回 `matches[{scope,directory,tools}], errors`。结果仅含待连接工具。目录匹配缓存五分钟，命中缓存时仍校验归属并排除已连接来源。|
+|`source.suggest`|`scope, directory, refresh?`|限已登记工作区、项目绑定工作区或项目已连接目录。返回 `tools, errors, scope, directory, token, expires`。仅检查近 7 天是否有可见匹配，未安装的工具略过，其他读取失败按工具返回。发现句柄在内存中保留最多 5 分钟，同目录并发复用。|
+|`source.connectSuggested`|`token, tools[]`|一次保存已确认的候选连接，重复确认相同连接去重，返回 `scope, directory, tools`。确认时再次验证目录、项目与容量；断开来源会使同项目同目录的发现句柄和在途发现失效。重置或恢复备份会使全部发现句柄失效。|
+|`source.directories`|`tools[]` 或兼容参数 `tool`|多选返回 `directories[{directory,at,tools}], more, errors[{tool,error}]`。精确目录合并，取最近活动时间排序，最多 50 个。某一来源失败时保留其余结果。旧单工具参数沿用原返回结构和错误码。|
+|`source.preview`|`scope, directory, tools[]`（或 `tool`），可带 `existingOnly`|可传 1–5 个工具，按选择顺序去重。首项在分页前排除已忽略会话，若读取期间忽略清单改变则需重新预览，返回 `rows, more, token` 供当前标签浏览，其他项仅验证索引。所有读取成功后一次写入连接，返回 `scope, directory, tools`。仅刷新已有连接时传 `existingOnly: true`，断开返回 409。范围为 `ws:<id>` 或 `project:<id>`。|
+|`source.list`|`scope, tool, directory, filter?, query?, allTime?, offset?`|以 50 条为一页查询已连接来源。支持索引内历史搜索和忽略清单。若读取期间该页依赖的忽略或关联集合发生变化，返回 409，可重新请求同一页。|
+|`source.restoreIgnored`|`scope, tool, directory, nativeId`|移除忽略标记，会话已从索引消失时仍可操作。|
+|`source.preview` 新项目|`scope="new", name, requestId, tools[], directory`|requestId 为 UUID。项目与连接在成功读取后一起落盘，相同请求重试复用同一项目。|
+|`source.apply`|`token, nativeId, action`，关联时附目标任务 `id`|支持 `create, link, ignore, unignore`。只接受预览中的会话。建卡和关联返回任务。|
+|`source.autoRefresh`|`scope, tool, directory, enabled`|按连接开关。后台按原生 ID 更新活动任务的已有来源，约 5 分钟轮询一次，失败退避 15 分钟。连接的运行态 `sync` 可含 `at, next, error`。|
+|`source.attachFile`|`id, tool, nativeId, name, size, modified, excerpt, expectedUpdatedAt?`|指定已关联会话。返回稳定的文件记录 ID；同一快照重复提交返回原 ID。excerpt 可为空串，最多 1200 字符。|
+|`source.removeFile`|`id, fileId, expectedUpdatedAt?`|从任务移除指定的文件记录。|
+|`source.unlink`|`id, tool, nativeId, expectedUpdatedAt?`|移除指定任务的一条会话关联。已选文件记录保留。|
+|`source.disconnect`|`scope, tool, directory`|忘记连接及忽略项，保留已关联快照。|
+
+三个读取入口共用有效原生 ID、活动时间和目录归属判断。SQLite 在分页前排除无效行；超过本机时钟 5 分钟的时间戳暂不纳入。相同目录的末尾分隔符归一后参与匹配。
+
+每张卡最多关联 32 条外部会话、保存 12 份文件凭据。单个看板最多记住 100 个连接，每个连接保存最近 500 个忽略项。预览句柄在内存保存 10 分钟；断开、恢复备份或重置后需重新预览。读取在独立工作线程进行，单次时限 8 秒。缺失索引返回 404，读取权限、目录、账号或版本不兼容返回 400，预览失效、锁冲突、超时或并发预览返回 409。
+
+备份保存连接、忽略项、`task.externalRefs`、`task.localFiles` 及已经选择的文本摘录。恢复时，仅当前看板和备份中均启用的同一连接继续自动刷新。同步错误、重试时间及预览句柄仅属于本次运行。

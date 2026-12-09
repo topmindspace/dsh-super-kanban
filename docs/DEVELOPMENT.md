@@ -6,16 +6,22 @@
 
 - **Node.js** `>= 22.19.0`（使用内置 `node:zlib` 的 zstd API）。
 - **DeepSeek Harness** 桌面版，或 `dsh` CLI（`dsh web`）。桌面版安装不保证 CLI 在 `PATH` 中；macOS 的 CLI 位于应用包的 `Contents/Resources/app.asar/dsh/`，`dev/` 下的本地脚本演示了如何从应用包启动；没有 CLI 时请用桌面版/插件页操作。
-- **零依赖**：仓库不需要 `npm install`，没有打包步骤；`client.js` 是手写 bundle。
+- **零依赖**：DSH 直接加载已生成的 `client.js`。维护者修改 `client/` 或英文文案后运行 `npm run build:client`。演示页单独构建。
+
+### 编译演示页
+
+运行 `npm run build:demo`。构建从双语章节轨道生成时间导航，更新 Pages 入口 `docs/index.html`，并在 `dist/demo/` 生成可单独分发的页面，包含 MP4、封面、字幕、截图和市场索引。要预览字幕与任意章节跳转，请将 `dist/demo/` 设为静态站点根目录。服务器需支持 HTTP Range，收到视频字节范围请求时返回 206；仅返回 200 的服务器可能从头播放。直接打开 MP4 也能看到完整演示。
+
+更新影片时，一并更新 [中文字幕](media/super-kanban-demo.zh.vtt)、[英文字幕](media/super-kanban-demo.en.vtt) 和 [双语章节](media/super-kanban-demo.zh.chapters.vtt)。章节标题以「中文 / English」书写。核对 MP4 内嵌章节、可选字幕与网页轨道的时间点后，重新构建，再运行 `npm run check:docs` 检查章节时间连续性、字幕范围、已生成的导航及本地资源。影片随介绍页分发，插件安装包仅附带轻量的中英文说明。
 
 ## 2. 目录速览
 
 | 路径 | 说明 |
 | --- | --- |
 | `index.mjs` | Host 入口（路由、鉴权、服务生命周期） |
-| `server/` | Host 实现：扫描 / 规则 / LLM / 本地化 / 存储 / HTTP 服务 |
+| `server/` | Host 实现（25 个 `.mjs` 模块）：服务主协调器、SSE、AI 路由、扫描/规则/LLM、续做模板、合并、本地工具命令与适配器、本地化、存储与 HTTP |
 | `locale/` / `locales/` | 插件元数据中英文（`locale/*.json`）与共享英文文案目录（`locales/en.mjs`） |
-| `client.js` | 浏览器半边（单文件，无 JSX、无构建） |
+| `client/` → `client.js` | 浏览器源码（22 个模块化文件与样式）经零依赖 `scripts/build-client.mjs` 装配为宿主加载的单文件产物 |
 | `cordis.patch.yml` | 把 host 插件插入 DSH profile（无 `config:` 块，设置存看板 `state.json`） |
 | `install.sh` / `uninstall.sh` | 本地链接安装 / 定向卸载（移除依赖与 bundle 条目，不用安装前备份整体覆盖 profile） |
 | `scripts/` | i18n 同步检查、validate、文档检查、版本一致性、隐私扫描、市场索引、发布辅助 |
@@ -42,13 +48,13 @@
 ```bash
 export DSH_HOME="$HOME/.dsh-dev"     # 独立 home
 dsh web --port 56790                 # 或按 DSH CLI 的方式启动 web 实例
-./install.sh -y                      # 把当前 checkout 链接进该 profile
+DSH_PROFILE=web ./install.sh -y      # 另开终端，使用相同 DSH_HOME，安装至 web profile
 ```
 
-打开 `http://127.0.0.1:56790`，刷新窗口后从左侧栏打开「任务看板」。
+使用启动终端输出的本机登录地址打开会话。首次链接宿主模块后重启这个隔离实例，从左侧栏打开「任务看板」。登录地址中的 token 仅供本机使用。
 
 - host 半（`index.mjs` / `server/**`）改动：重启该 DSH 实例（或触发 profile 重新加载）后生效。
-- 浏览器半（`client.js`）改动：刷新窗口即可；如果使用 DSH 的开发模式（HMR），模块会自动重载。
+- 修改 `client/` 后运行 `npm run build:client`，再刷新 DSH 窗口。提交时一并包含源码和生成的 `client.js`。
 - 想验证 AI 引擎，在隔离 DSH 中配置本地测试模型，用看板的「选择模型」切换。分别验证共享路由、无默认模型时的本地规则，以及缺少模型时快聊的提示。
 
 ## 4. 调试
@@ -95,7 +101,7 @@ curl -s -b "<cookie>" http://127.0.0.1:56790/super-kanban/api/state | head -c 40
 3. **保持 digest 预算**：`buildDigest` 输出必须 ≤1.5KB；新增字段时在测试里断言 UTF-8 字节数。
 4. **保持合并幂等**：同一个会话多次扫描不应重复建卡；用户锁定字段不得被覆盖。
 5. **隔离单会话失败**：解析失败只跳过该会话并计数，不能让整次扫描失败。
-6. **文本上限只有一处**：截断值统一用 `server/store.mjs` 的 `TEXT_LIMITS`（客户端 `client.js` 有镜像常量）；新增/调整上限时同步改两处、补 `tests/store.test.mjs`，别在各调用点写魔法数字。
+6. **文本上限只有一处**：截断值统一用 `server/store.mjs` 的 `TEXT_LIMITS`（客户端 `client/main.js` 有镜像常量）；新增/调整上限时同步改两处、补 `tests/store.test.mjs`，别在各调用点写魔法数字。
 7. **状态信任规则**：AI/规则 `done` 在存在未完成手动子任务或锁定子任务清单时会被降级为 `in_progress`（见 `service.mjs` 的 trust rule）；改这块要补 `tests/service.test.mjs`，并确保历史记录里能解释原因。
 8. **`seq` 语义**：引用序号用 `positiveSeqOrNull` 归一化——正整数或 `null`（永不为 0）；新增列表字段时同样处理，UI 只在有效时显示 `#N`。
 9. **每日用量按本地日**：`todayKey` 使用用户本地日历日；改预算/用量逻辑时不要退回 UTC 日。
@@ -109,25 +115,32 @@ curl -s -b "<cookie>" http://127.0.0.1:56790/super-kanban/api/state | head -c 40
 ## 6. 测试与检查
 
 ```bash
-npm run build:i18n    # 将 locales/en.mjs 与共享翻译器同步嵌入 client.js
-npm run check:i18n    # 校验 client.js 内嵌文案与 locales/en.mjs 一致
+npm run build:client  # 将 client/ 源码、样式和共享英文文案组装为 client.js（检测孤儿文件与未展开 include）
+npm run check:client  # 检查工作树中的 client.js 与源码一致
 npm test              # node --test "tests/**/*.test.mjs"
-npm run validate      # 包清单 / Cordis patch / 文件清单 / 市场索引
-npm run check:privacy # 个人路径、凭证、真实会话 id 等敏感内容扫描
-npm run check:docs    # 文档链接 / 锚点 / 截图 / 中英 README 结构 / Pages 落地页
+npm run validate      # 包清单 / Cordis patch / 全部 25 个服务端模块与文件清单 / 市场索引
+npm run check:privacy # 个人路径、凭证、真实会话 id 等敏感内容扫描（含 .vtt 字幕）
+npm run check:docs    # 文档链接 / 同文件锚点 / 双语互链 / 截图 / 中英 README 结构 / Pages 落地页防硬编码版本
+npm run build:demo    # 生成 dist/demo/ 独立演示页并同步 docs/index.html 章节导航（--check 只验不写）
 npm run check:version # package.json、CHANGELOG、市场索引、SECURITY 与兼容范围一致性
-npm run check         # 以上全部检查（CI 的等价入口，提交 PR 前推荐）
+npm run check         # 运行客户端同步、单元测试、演示校验与仓库全量门禁
+node scripts/build-market-index.mjs --check # 校验 docs/index.json 与 docs/icon.svg 无漂移
 npm pack --dry-run    # 查看将发布的 tarball 内容
 ```
 
 CI（`.github/workflows/ci.yml`）在 Linux 和 Windows 上分别用两个 Node 版本（22.19 / 24）执行同样的检查：
-`node --check` 语法检查 → `npm run check:i18n` → `npm test` → `npm run validate` → `npm run check:privacy`
+`node --check` 语法检查 → `npm run check:client` → `npm test` → `npm run validate` → `npm run check:privacy`
 → `npm run check:docs` → `npm run check:version` → `npm pack --dry-run` 内容断言。
 其中 Linux Node 22.19 那条还会输出 **非阻塞** 的覆盖率报告
 （`node --test --experimental-test-coverage`），仅作参考，不设阈值、不因覆盖率下降失败。
 
-CI 之外，`.github/dependabot.yml` 每周检查 GitHub Actions 的版本更新；仓库没有 npm 依赖，
-因此不追踪 npm 生态。
+Linux CI 还在 Chromium 中验证便签转任务、双窗口编辑与清理、任务验收、窄屏会话关联和备份预览冲突。浏览器测试在临时 DSH 目录中运行，使用模拟宿主界面和实际看板服务。本地运行：
+
+```bash
+npm ci --prefix tests/browser
+npm run install:chromium --prefix tests/browser
+npm test --prefix tests/browser
+```
 
 新增行为时：
 
@@ -142,7 +155,7 @@ CI 之外，`.github/dependabot.yml` 每周检查 GitHub Actions 的版本更新
 
 ## 7. UI 开发与截图
 
-- 只改 `client.js`，不引入构建工具与第三方 UI 库；样式只用 DSH 设计 token（见 [DESIGN.md](DESIGN.md)）。
+- 按职责编辑 `client/` 中的源码，在 `client/board.css` 中使用 DSH 设计 token（见 [DESIGN.md](DESIGN.md)）。
 - 打开浅色 / 深色两套主题、1680px 与 1280px 两档宽度、右侧栏 420/756 两档宽度自检。
 - 交互自检覆盖扫描按钮三态、完成卡样式、抽屉重新研判、草稿冲突处理及可展开内容。
 - 在最低支持版和当前桌面版的隔离 DSH 中验证两行页头、长列分页、完成列折叠、菜单键盘焦点、归档成功与失败，以及产物复制和预览。桌面文件操作可用测试替身记录系统打开参数。
@@ -169,10 +182,10 @@ await page.screenshot({ path: "board-light.png" });
   node -p "require(require('os').homedir() + '/.dsh/profiles/desktop/node_modules/dsh-super-kanban/package.json').version"
   ```
 
-- **复现升级陷阱**（隔离环境）：把隔离 profile 的依赖写成 `^0.4.0` 再安装，可观察到 semver 不会跨 minor；改成精确版本 `dsh-super-kanban@0.11.0` 重装后界面才更新。完整命令见 [INSTALL.md 第 8 节](INSTALL.md#8-开发者隔离环境安装与升级验证)。
+- **复现升级陷阱**（隔离环境）：把隔离 profile 的依赖写成 `^0.4.0` 再安装，可观察到 semver 不会跨 minor；改成精确版本 `dsh-super-kanban@0.12.0` 重装后界面才更新。完整命令见 [INSTALL.md 第 8 节](INSTALL.md#8-开发者隔离环境安装与升级验证)。
 - **文档同步**：涉及安装/升级/UI 入口的改动，需同步更新 [INSTALL.md](INSTALL.md)、[TROUBLESHOOTING.md](TROUBLESHOOTING.md)、[MARKET.md](MARKET.md) 以及中英文 README 的截图与描述。
 - **文档检查（CI 强制）**：`npm run check:docs` 会校验公开文档的相对链接与锚点、README 中英结构（章节数 / 表格 / 代码块 / 截图集合）、截图引用、GitHub Pages 落地页与历史 `plugin/` 布局残留；`npm run check:version` 会校验 `package.json`、`CHANGELOG.md`、`docs/index.json`、`SECURITY.md` 与文档中兼容范围的一致性。改文档后必须跑这两项。
-- **发布包与文档版本**：README 不写死当前版本；示例版本号（如 `0.11.0`）只用于演示精确安装，实际以 npm latest / 插件页为准。
+- **发布包与文档版本**：README 的安装示例随发布更新；示例版本号（如 `0.12.0`）只用于演示精确安装，实际以 npm latest / 插件页为准。
 
 ## 8. 代码风格
 
@@ -188,13 +201,16 @@ await page.screenshot({ path: "board-light.png" });
 且新 push 会作废旧审批；禁止 force push 与删除分支。维护者发版时可按发布流程直接向 `main` 提交版本/索引 commit 并打 tag
 （tag 必须与 `package.json` 版本一致）。发布后只保留最近 3 个 GitHub Release 页面（tag/commit 保留）。
 
+维护者可运行 `node dev/demo/local-tools.mjs` 启动隔离 DSH，走通发现、多选导入、建卡、关联、文件凭据、模型选择、设置和工作区扫描，成功后更新截图。加 `--verify-only` 可只验证。演示在扫描前关闭 AI，模型执行和失败恢复由合成服务测试覆盖。随后用 `python3 dev/demo/make-gif.py` 合成演示。
+
+本地来源适配修改后，可先运行 `node --test tests/local-sources.test.mjs tests/service.test.mjs tests/client.test.mjs`。隐私检查包括已跟踪文件和 Git 未忽略的新源码。用临时目录、合成索引和生成的会话 ID 验证目录发现、项目建议、预览与按 ID 刷新，再在隔离 DSH 中试走导入、项目归属和宽窄屏切换。
+
 发布前在隔离 DSH 中检查 npm 打包产物。使用合成会话和本地测试模型覆盖项目编辑、日程、会话状态、三种形态的切换与互斥、悬浮入口的拖动和隐藏、共享模型切换、快聊各模式、追问、放入会话与取消。提交版本代码后运行 `npm run release`，生成索引并执行全量检查。提交索引后原子推送 main 和版本标签，再核对 npm 精确版本、GitHub Release 和线上市场索引。完整步骤见 [MARKET.md](MARKET.md)。
 
 提交 PR 前至少运行：
 
 ```bash
-npm run check:i18n && npm test && npm run validate && npm run check:privacy && npm run check:docs && npm run check:version
-# 或一次跑完：npm run check
+npm run check
 ```
 
 ## 10. 常见开发问题
@@ -202,7 +218,7 @@ npm run check:i18n && npm test && npm run validate && npm run check:privacy && n
 | 现象 | 排查 |
 | --- | --- |
 | 改了 host 代码没生效 | 重启隔离 DSH 实例；确认 profile 的 bundles 中包含本插件 |
-| 改了 `client.js` 没生效 | 强制刷新窗口（必要时清缓存）；确认插件 bundle 从工作区加载 |
+| 修改浏览器源码后没生效 | 运行 `npm run build:client` 并刷新窗口（必要时清缓存）；确认插件 bundle 从工作区加载 |
 | 扫描总是 0 个会话 | 检查 `$DSH_HOME/storages/workspace.json` 与会话目录是否匹配；看扫描消息 |
 | AI 不调用 | 确认设置里 AI 开启、隔离 DSH 已配置模型（默认或第三方 provider + API Key）、预算未用完、门控条件满足 |
 | 截图出现真实信息 | 立即改用虚构演示数据，并在 PR 前跑一遍 `npm run check:privacy` |

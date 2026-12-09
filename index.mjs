@@ -74,12 +74,16 @@ export function apply(ctx) {
               sendJson(res, 400, { ok: false, error: "invalid-input", message: "invalid request URL" });
               return;
             }
+            if (url.pathname !== API_PREFIX && !url.pathname.startsWith(`${API_PREFIX}/`)) {
+              sendJson(res, 404, { ok: false, error: "not-found", message: "not found" });
+              return;
+            }
             const route = url.pathname.slice(API_PREFIX.length) || "/";
             try {
               await service.handle(req, res, { route, url, method: req.method || "GET" });
             } catch (error) {
               ctx.logger?.warn?.(`[super-kanban] request failed: ${String(error?.message || error)}`);
-              sendJson(res, 500, { ok: false, error: "internal", message: String(error?.message || error) });
+              sendJson(res, 500, { ok: false, error: "internal", message: "internal error" });
             }
           },
         }),

@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-09
+
+### 新增
+
+- **多工具项目视图与本地来源预览**：项目卡自动标记同目录近 7 天有主会话的工具（支持 Codex、OpenCode 及实验性的 Claude Code、WorkBuddy、Antigravity，可在项目页关闭）。导入与管理连接支持多选目录合并，项目内可按时间合看已启用外部工具的近期动态，随时逐项暂停、按标题或 ID 搜索全部历史、从「已忽略」恢复，或一键建待办、关联已有任务（大项目超过 50 项时提供任务搜索）并附加文件凭据。
+- **灵感便签**：全局看板与右侧看板支持点击灯泡或按 `I` 打开灵感便签，回车即存、可置顶/完成或一键转为任务（原文填入任务备注）。支持跨窗口并发编辑冲突对比、已删除便签另存新草稿、按清单版本批量清理已完成项，以及原位二次确认删除（不再弹出浏览器原生 `confirm` 弹窗）。
+- **项目概览、历史与重置预览**：全局看板默认进入任务列并记住上次视图；项目卡和项目概览集中显示进展、DSH 实际研判结果与待处理原因；维护页支持「重置自动任务并重扫」前预览将重建的任务，并可浏览与恢复最近的本机恢复点。
+- **独立演示页与 OpenMotion 产品片重制**：新增 `npm run build:demo` 与基于 OpenMotion（Hyperframes + GSAP）原生重制的 64 秒双语动态产品演示（突出初次打开自动研判上板、看板内知情审批、自动刷新落位、人工验收与多工具项目整合，配 120 BPM 卡点配乐、可选中英字幕与 8 章节键盘导航），彻底清理旧版 `super-kanban-launch.mp4` 预告片。
+
+### 改进
+
+- **架构与模块化拆分**：将前端拆分为 22 个职责清晰的子模块（经零依赖 `scripts/build-client.mjs` 装配为 `client.js`），将服务端核心拆出 `sse.mjs`、`ai-route.mjs`、`continue-prompt.mjs`、`task-merge.mjs`、`local-source-commands.mjs`、`scan-task-index.mjs`、`board-response.mjs`、`ideas.mjs`、`source-records.mjs` 等独立模块，保持零第三方运行时依赖。
+- **续做草稿与搜索体验**：续做草稿按用途与放入位置组织；AI 润色先预览再采纳并支持撤销，超限或设置变更时自动中止并保留原稿。搜索支持任务 ID 与子任务并按快照复用搜索文本；空状态支持保留当前搜索与项目直达另一时间范围。
+- **扫描调度与 AI 研判引擎**：扫描使用任务索引加速会话归属查询，保留当前轮次 AI 跳过结论；手动重判按实际读取轮次更新，同名 DSH 待办与手动记录优先于 AI 推断；输出截断时在单次预算内用精简格式重试并保留引文原字；AI 引文自动纠错编号；按每次尝试累计实际报告的 token；派发上下文仅选择一次且最多保留三张相关卡；设置首屏收敛常用项并按需展开额度、扫描范围与入口样式。
+- **无障碍、窄屏布局与响应式加固**：窄屏项目视图不再隐藏视图切换器；看板增加 `overscroll-behavior-x: contain` 与中宽自适应列宽；审批提醒条消除嵌套按钮、弹窗统一使用 `React.useId()` 关联标签与 `inert` 隔离双模态；补齐 `prefers-reduced-motion`、`@media (hover: none)`、`@media (pointer: coarse)` 与 `forced-colors` 适配，并优化低对比度文本与英文翻译细节。
+- **工程质量门禁**：加固 `validate.mjs`、`check-docs.mjs`、`check-version.mjs`、`check-privacy.mjs`、`build-client.mjs` 与 `build-market-index.mjs --check`，覆盖全部 25 个服务端模块、同文件锚点、双语文档互链与 `docs/index.html` 防版本硬编码检查。
+
+### 修复
+
+- **首次使用与筛选**：空看板集中提供扫描、手动建卡和连接本地工具。取消、失败或尚有会话待研判时，界面会显示对应状态。标签下拉列出所有可用标签，并随「含归档」选项更新。
+- **模型切换与会话来源**：切换模型后，旧模型尚未应用的结果留待下一次扫描重新研判。用量统计合并流式响应和结束时返回的计数。暂停或断开本地工具后，在途刷新不能写回看板。Codex 优先按对话活动时间排序并过滤可识别的后台审查和子代理；Claude Code 补齐跨读取边界的日志行并优先采用显式标题。
+- **iOS Safari**：悬浮待验收卡片恢复随内容定高。感谢 FuLuTang 的贡献。[PR #24](https://github.com/topmindspace/dsh-super-kanban/pull/24)
+- **安全与数据一致性**：`POST /command` 与 `POST /backup` 强制校验 `application/json`；手动任务 ID 扩展为 16 位十六进制并判重；`task.delete` 级联清理反向任务关系并在 `task.restore` 时无损还原；`validateRelationGraph` 严格拦截未知关系类型、自引用、悬空目标与环路；`task.move`、抽屉置顶/归档/删除/解锁/子任务操作与关系编辑补齐修订冲突检查（`expectedUpdatedAt` / 409）。
+- **并发与边界竞态**：修复 `TaskDrawer` 首次挂载 `initialEditing` 被误清空、304 条件响应弹回乐观拖拽、`LocalSourcesDialog` 扫描读取旧筛选闭包、SSE 切回可见未重建关闭连接、`openResource` 未拦截 `..` 路径穿越等问题；备份预览切换文件或并发变更时强制清除旧确认并刷新预览；会话轮次「标记已查看」与整卡人工验收相互隔离，未完成子任务阻断提前验收；快聊按用户语言回答并按原语言润色，附带任务参考作为独立内容块发送。
+- **Summary (EN)**: Added multi-tool project previews (Codex, OpenCode, and experimental Claude Code / WorkBuddy / Antigravity adapters), the cross-window conflict-safe idea pad with in-place delete confirmation, workspace scan summaries, backup preview diffs, and the standalone demo builder (`npm run build:demo`). Modularized both client (`client/`) and server (`server/`) without adding runtime dependencies, hardened JSON content-type checks, optimistic locking, relation graph validation, cascade delete/restore, accessibility, narrow-screen layouts, and CI/doc/market-index gates, and removed the legacy launch trailer. A bilingual empty board guides first use, and the tag picker includes all available tags. Model changes discard stale scan results, paused or disconnected sources cannot write back, and iOS Safari floating review cards now size to their content.
+
 ## [0.11.1] - 2026-11-26
 
 ### 修复与改进
@@ -586,7 +612,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.10.8...v0.11.0
 [0.10.8]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.10.7...v0.10.8

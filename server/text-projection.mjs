@@ -22,21 +22,33 @@ export function projectTaskText(task, messages) {
   for (const field of RECORD_FIELDS) if (Array.isArray(task[field])) {
     result[field] = task[field].map((item) => item && typeof item === "object" ? { ...item, text: translate(item.text) } : translate(item));
   }
-  if (Array.isArray(task.history)) result.history = task.history.map((item) => ({ ...item, note: translate(item.note) }));
+  if (Array.isArray(task.history)) {
+    result.history = task.history.map((item) => item && typeof item === "object" ? { ...item, note: translate(item.note) } : item);
+  }
   return result;
 }
 
 /** Read only this plugin's bounded local catalog; invalid replacements fail closed. */
-export function createTextProjection(dshHome, logger) {
+export function createTextProjection(dshHome, logger, { enabled } = {}) {
   const file = path.join(dshHome, "storages", "super-kanban", "translations.en.json");
   let signature = null;
+  let failedSignature = null;
   let messages = Object.create(null);
+  let hasMessages = false;
+  const isEnabled = () => (typeof enabled === "function" ? Boolean(enabled()) : true);
+
   function refresh() {
+    if (!isEnabled()) return false;
+    let key = null;
     try {
       const stat = fs.lstatSync(file);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_BYTES) throw new Error("invalid translation catalog file");
-      const key = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
-      if (key === signature) return;
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_BYTES) {
+        key = `invalid:${stat.mtimeMs}:${stat.size}:${stat.ino}:${stat.isSymbolicLink()}`;
+        throw new Error("invalid translation catalog file");
+      }
+      key = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+      if (key === signature) return true;
+      if (key === failedSignature) return true;
       const value = JSON.parse(fs.readFileSync(file, "utf8"));
       if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length > 20000) throw new Error("invalid translation catalog");
       const next = Object.create(null);
@@ -45,16 +57,40 @@ export function createTextProjection(dshHome, logger) {
         next[source] = target;
       }
       messages = next;
+      hasMessages = Object.keys(next).length > 0;
       signature = key;
+      failedSignature = null;
     } catch (error) {
       messages = Object.create(null);
+      hasMessages = false;
       signature = null;
-      if (error.code !== "ENOENT") logger?.warn?.("[super-kanban] ignored invalid local text translations");
+      if (error.code === "ENOENT") {
+        failedSignature = null;
+      } else if (!key || key !== failedSignature) {
+        failedSignature = key;
+        logger?.warn?.("[super-kanban] ignored invalid local text translations");
+      }
     }
+    return true;
   }
+
+  function view(active, currentSignature, currentMessages, currentHasMessages) {
+    return {
+      revision: () => (active ? currentSignature : null),
+      text: (value) => (active && currentHasMessages && typeof value === "string" && Object.hasOwn(currentMessages, value) ? currentMessages[value] : value),
+      tasks: (tasks) => (active && currentHasMessages ? tasks.map((task) => projectTaskText(task, currentMessages)) : tasks),
+      task: (task) => (active && currentHasMessages ? projectTaskText(task, currentMessages) : task),
+    };
+  }
+
   return {
-    text(value) { refresh(); return typeof value === "string" && Object.hasOwn(messages, value) ? messages[value] : value; },
-    tasks(tasks) { refresh(); return Object.keys(messages).length ? tasks.map((task) => projectTaskText(task, messages)) : tasks; },
-    task(task) { refresh(); return Object.keys(messages).length ? projectTaskText(task, messages) : task; },
+    snapshot() {
+      const active = refresh();
+      return view(active, signature, messages, hasMessages);
+    },
+    revision() { const active = refresh(); return active ? signature : null; },
+    text(value) { const active = refresh(); return active && hasMessages && typeof value === "string" && Object.hasOwn(messages, value) ? messages[value] : value; },
+    tasks(tasks) { const active = refresh(); return active && hasMessages ? tasks.map((task) => projectTaskText(task, messages)) : tasks; },
+    task(task) { const active = refresh(); return active && hasMessages ? projectTaskText(task, messages) : task; },
   };
 }

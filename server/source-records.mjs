@@ -1,0 +1,49 @@
+import path from "node:path";
+
+export const LOCAL_TOOLS = ["codex", "opencode", "claude", "workbuddy", "antigravity"];
+export const SOURCE_LIMIT = 50;
+export const REF_LIMIT = 32;
+export const validDirectory = (value) => typeof value === "string" && value.length <= 4096 &&
+  !value.includes("\0") && path.isAbsolute(value);
+// Historical snapshots from a different desktop OS are still readable in backups.
+const storedDirectory = (v) => validDirectory(v) || (typeof v === "string" && v.length <= 4096 &&
+  !v.includes("\0") && (path.win32.isAbsolute(v) || path.posix.isAbsolute(v)));
+export const validSourceId = (id) => typeof id === "string" && /^[\w.-]{1,160}$/.test(id);
+export const sourceKey = (ref) => ref.tool + ":" + ref.nativeId;
+export function normalizeRefs(value) {
+  const refs = new Map();
+  for (const ref of Array.isArray(value) ? value : []) {
+    if (!ref || !LOCAL_TOOLS.includes(ref.tool) || !validSourceId(ref.nativeId) ||
+        !storedDirectory(ref.directory) || typeof ref.title !== "string" ||
+        !Number.isSafeInteger(ref.at) || ref.at <= 0 || ref.at > 8640000000000000) continue;
+    refs.set(sourceKey(ref), { tool: ref.tool, nativeId: ref.nativeId, directory: ref.directory,
+      title: ref.title.trim().slice(0, 160) || ref.nativeId, at: ref.at });
+  }
+  return [...refs.values()];
+}
+export function normalizeConnections(value) {
+  const result = new Map();
+  for (const item of Array.isArray(value) ? value : []) {
+    if (!item || !LOCAL_TOOLS.includes(item.tool) || !storedDirectory(item.directory) ||
+        typeof item.scope !== "string" || !/^(ws|project):[^\x00-\x1f]{1,220}$/.test(item.scope)) continue;
+    const { tool, scope, directory } = item;
+    const key = JSON.stringify([scope, tool, directory]);
+    if (result.has(key)) continue;
+    result.set(key, { tool, scope, directory, ...(item.autoRefresh === true ? { autoRefresh: true } : {}),
+      ...(item.paused === true ? { paused: true } : {}),
+      ignored: Array.isArray(item.ignored) ? [...new Set(item.ignored.filter(validSourceId))].slice(-500) : [] });
+    if (result.size === 100) break;
+  }
+  return [...result.values()];
+}
+
+export const FILE_LIMIT = 12;
+export function localFileRecord(file) {
+  if (!file || !validSourceId(file.id) || !validSourceId(file.nativeId) || !LOCAL_TOOLS.includes(file.tool) ||
+      typeof file.name !== "string" || !file.name.trim() || file.name.length > 255 || /[\/\\\x00-\x1f]/.test(file.name) ||
+      !Number.isSafeInteger(file.size) || file.size < 0 || !Number.isSafeInteger(file.modified) ||
+      file.modified < 0 || file.modified > 8640000000000000 || typeof file.excerpt !== "string" ||
+      file.excerpt.length > 1200 || file.excerpt.includes("\0") || typeof file.sessionTitle !== "string") return null;
+  return { id: file.id, tool: file.tool, nativeId: file.nativeId, sessionTitle: file.sessionTitle.slice(0,160),
+    name: file.name, size: file.size, modified: file.modified, excerpt: file.excerpt };
+}

@@ -37,19 +37,20 @@ export const TIMEOUT_MS = 60_000;
 export const MAX_OUTPUT_TOKENS = 4096;
 
 /** Include cache reads and writes when DSH omits the aggregate token count. */
-function normalizeUsage(usage) {
-  const input = Number(usage?.inputTokens) || 0;
-  const output = Number(usage?.outputTokens) || 0;
-  const cacheRead = Number(usage?.cacheReadTokens) || 0;
-  const cacheWrite = Number(usage?.cacheWriteTokens) || 0;
-  const total = Number.isFinite(Number(usage?.totalTokens))
-    ? Number(usage.totalTokens)
-    : input + output + cacheRead + cacheWrite;
-  return {
-    promptTokens: input,
-    completionTokens: output,
-    totalTokens: Math.max(0, total),
-  };
+const USAGE_FIELDS = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "totalTokens"];
+
+function mergeUsage(snapshot, usage) {
+  for (const key of USAGE_FIELDS) {
+    const value = usage?.[key];
+    if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) continue;
+    const count = Number(value);
+    if (Number.isSafeInteger(count) && count >= 0) snapshot[key] = count;
+  }
+}
+
+function normalizeUsage({ inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0, totalTokens } = {}) {
+  const sum = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens;
+  return { promptTokens: inputTokens, completionTokens: outputTokens, totalTokens: totalTokens ?? Math.min(Number.MAX_SAFE_INTEGER, sum) };
 }
 
 /**
@@ -75,11 +76,12 @@ async function prepareCall({ llm, provider, model, signal, maxTokens = MAX_OUTPU
  * One provider attempt: accumulate text deltas, capture usage and the terminal
  * finish. Never throws for provider outcomes — they become `{ok:false, code}`.
  */
-async function collectStream({ llm, provider, model, system, messages, maxTokens = MAX_OUTPUT_TOKENS, onText, maxChars = 96_000 }, controller) {
+async function collectStream({ llm, provider, model, system, messages, maxTokens = MAX_OUTPUT_TOKENS, onText, maxChars = 96_000 }, controller, reportUsage) {
   let text = "";
-  let usage = null;
   let finish = null;
   let thrown = null;
+  let truncatedByChars = false;
+  const usage = {};
   try {
     const call = await prepareCall({ llm, provider, model, signal: controller.signal, maxTokens });
     if (controller.signal.aborted) return { ok: false, code: "aborted" };
@@ -89,17 +91,21 @@ async function collectStream({ llm, provider, model, system, messages, maxTokens
     for await (const chunk of iterable) {
       if (controller.signal.aborted) break;
       if (!chunk || typeof chunk !== "object") continue;
+      if ((chunk.type === "usage" || chunk.type === "finish") && chunk.usage) {
+        mergeUsage(usage, chunk.usage);
+        if (Object.keys(usage).length) reportUsage(normalizeUsage(usage));
+      }
       if (chunk.type === "text-delta" && typeof chunk.text === "string" && chunk.text) {
         const delta = chunk.text.slice(0, maxChars - text.length);
         text += delta;
         if (delta) onText?.(delta);
         if (delta.length < chunk.text.length) {
+          truncatedByChars = true;
           finish = { kind: "max-tokens" };
           controller.abort();
           break;
         }
-      } else if (chunk.type === "usage") usage = normalizeUsage(chunk.usage);
-      else if (chunk.type === "finish") {
+      } else if (chunk.type === "finish") {
         finish = chunk.reason;
         break;
       }
@@ -107,6 +113,7 @@ async function collectStream({ llm, provider, model, system, messages, maxTokens
   } catch (error) {
     thrown = error;
   }
+  if (truncatedByChars) return { ok: false, code: "truncated", message: "output truncated by maxChars" };
   if (thrown) return { ok: false, code: "llm-failed", message: String(thrown?.message || thrown) };
   if (!finish) return { ok: false, code: "stream-closed", message: "LLM stream ended without a terminal finish" };
   if (finish.kind === "aborted") return { ok: false, code: "aborted" };
@@ -123,10 +130,10 @@ async function collectStream({ llm, provider, model, system, messages, maxTokens
   if (finish.kind === "max-tokens") return { ok: false, code: "truncated", message: "output truncated by maxTokens" };
   if (finish.kind === "tool-calls") return { ok: false, code: "tool-calls", message: "unexpected tool call" };
   if (!text.trim()) return { ok: false, code: "empty-response", message: "provider returned empty content" };
-  return { ok: true, text, usage: usage || normalizeUsage(null) };
+  return { ok: true, text };
 }
 
-export async function streamOnce({ signal, timeoutMs = TIMEOUT_MS, waitForCleanup = false, ...request }) {
+export async function streamOnce({ signal, timeoutMs = TIMEOUT_MS, waitForCleanup = false, onUsage, ...request }) {
   if (signal?.aborted) return { ok: false, code: "aborted" };
   const controller = new AbortController();
   let cancellation = null;
@@ -141,9 +148,15 @@ export async function streamOnce({ signal, timeoutMs = TIMEOUT_MS, waitForCleanu
   const timer = setTimeout(() => cancel("timeout"), timeoutMs);
   timer.unref?.();
   try {
-    const response = collectStream(request, controller);
+    let usage;
+    const response = collectStream(request, controller, (value) => {
+      usage = value;
+      onUsage?.(value);
+    });
     const outcome = await (waitForCleanup ? response : Promise.race([response, cancelled.promise]));
-    return cancellation || outcome;
+    const result = cancellation || outcome;
+    if (usage) return { ...result, usage };
+    return result.ok ? { ...result, usage: normalizeUsage() } : result;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onOuterAbort);

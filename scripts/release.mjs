@@ -56,7 +56,8 @@ export function checkCleanWorktree(root) {
 
 /** The steps that must pass before tagging. */
 export function runChecks(root) {
-  run("npm", ["run", "check"], { cwd: root });
+  const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+  run(npmCmd, ["run", "check"], { cwd: root });
 }
 
 function readVersion(root) {

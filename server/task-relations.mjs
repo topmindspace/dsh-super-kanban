@@ -20,6 +20,9 @@ export function normalizeRelations(value, taskId) {
 export function editRelation(tasks, task, { type, taskId, remove }) {
   if (!RELATION_TYPES.includes(type) || typeof taskId !== "string" || taskId === task.id) throw badRequest(t("无效的任务关系"));
   const links = normalizeRelations(task.relations, task.id);
+  const existing = links.some((link) => link.type === type && link.taskId === taskId);
+  if (remove !== undefined && typeof remove !== "boolean") throw badRequest(t("无效的任务关系"));
+  if ((remove && !existing) || (!remove && existing)) return task.relations;
   const remaining = links.filter((link) => !(link.type === type && (link.taskId === taskId || (!remove && type === "parent"))));
   if (remove) return remaining;
   const index = new Map(tasks.map((item) => [item.id, item]));
@@ -39,6 +42,41 @@ export function editRelation(tasks, task, { type, taskId, remove }) {
     }
   }
   return [...remaining, { type, taskId }];
+}
+
+export function validateRelationGraph(tasks) {
+  const rawIndex = new Map(tasks.map((task) => [task.id, task]));
+  const index = new Map();
+  for (const task of tasks) {
+    if (task.relations !== undefined && !Array.isArray(task.relations)) {
+      return { ok: false, error: t("无效的任务关系") };
+    }
+    const rawLinks = Array.isArray(task.relations) ? task.relations : [];
+    for (const link of rawLinks) {
+      if (!RELATION_TYPES.includes(link?.type) || typeof link.taskId !== "string" || !link.taskId ||
+          link.taskId.length > 200 || link.taskId === task.id || !rawIndex.has(link.taskId)) {
+        return { ok: false, error: t("无效的任务关系") };
+      }
+    }
+    index.set(task.id, normalizeRelations(rawLinks, task.id));
+  }
+  for (const [id, links] of index) {
+    for (const link of links) {
+      if (link.type === "related") continue;
+      const pending = [link.taskId];
+      const seen = new Set();
+      while (pending.length) {
+        const current = pending.pop();
+        if (current === id) return { ok: false, error: t("该关系会形成循环") };
+        if (seen.has(current)) continue;
+        seen.add(current);
+        for (const next of index.get(current) || []) {
+          if (next.type === link.type) pending.push(next.taskId);
+        }
+      }
+    }
+  }
+  return { ok: true };
 }
 
 export function issueKey(issue) {

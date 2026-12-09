@@ -35,17 +35,17 @@ language and still requires verbatim evidence quotes. The explicit Translate to
 Chinese action remains available. Original session logs, user input, evidence,
 paths, IDs, relations and stored card content are not automatically rewritten.
 
-The browser is a hand-written DSH loader module, not an ESM build. To preserve
-that deployment contract, `scripts/build-i18n.mjs` embeds the catalog and the exact
-shared translator into one marked region of `client.js`. It does not introduce
+DSH loads the generated browser module `client.js`. The Node-only assembler
+`scripts/build-client.mjs` embeds the catalog and shared translator alongside
+the sources and styles in `client/`. The previous build:i18n command remains an alias. It does not introduce
 a bundler, runtime dependency, remote language download or extra request. Both
 the ESM catalog and server module are included in the npm package.
 
 After editing translations:
 
 ```sh
-node scripts/build-i18n.mjs
-node scripts/build-i18n.mjs --check
+node scripts/build-client.mjs
+node scripts/build-client.mjs --check
 node --test 'tests/**/*.test.mjs'
 ```
 

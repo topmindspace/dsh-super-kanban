@@ -51,11 +51,14 @@ const PUBLIC_DOCS = [
   "docs/DEVELOPMENT.md",
   "docs/INSTALL.md",
   "docs/LOCALIZATION.md",
+  "docs/LOCAL-TOOLS.md",
   "docs/MARKET.md",
+  "docs/QUALITY-REVIEW.md",
   "docs/ROADMAP.md",
   "docs/SCREENSHOTS.md",
   "docs/TROUBLESHOOTING.md",
   "docs/WORKFLOWS.md",
+  "docs/WORKFLOWS.en.md",
   "docs/plugin/en.md",
   "docs/plugin/zh.md",
   ".github/PULL_REQUEST_TEMPLATE.md",
@@ -75,6 +78,10 @@ const REQUIRED_FILES = [
   "locale/en.json",
   "locale/zh.json",
   "locales/en.mjs",
+  "client/main.js",
+  "client/board.css",
+  "scripts/build-client.mjs",
+  "scripts/build-demo.mjs",
   "scripts/build-i18n.mjs",
   "scripts/validate.mjs",
   "scripts/check-privacy.mjs",
@@ -250,10 +257,13 @@ function checkMarkdownFile(root, absolute, sink, { optional = false } = {}) {
     // Explicit HTML links in Markdown (docs/index.html is handled separately).
     for (const match of line.matchAll(MARKDOWN_LINK)) {
       const target = match[3].trim();
-      if (!target || target.startsWith("#") || isExternal(target)) {
-        if (isExternal(target)) {
-          checkRepositoryUrl(root, target, report, `${relative}:${String(lineNumber)}`);
-        }
+      if (!target) continue;
+      if (target.startsWith("#")) {
+        checkAnchor(absolute, safeDecode(target.slice(1)), report, `${relative}:${String(lineNumber)}`);
+        continue;
+      }
+      if (isExternal(target)) {
+        checkRepositoryUrl(root, target, report, `${relative}:${String(lineNumber)}`);
         continue;
       }
       const [pathPart, fragment] = target.split("#");
@@ -352,6 +362,19 @@ function checkReadmeParity(root, failures) {
   }
   if (!/\]\([^)]*README\.en\.md\)/u.test(readText(zh))) fail(failures, "README.md does not link to README.en.md");
   if (!/\]\([^)]*README\.md(?:\)|[#?])/u.test(readText(en))) fail(failures, "README.en.md does not link to README.md");
+
+  for (const [leftFile, rightFile] of [
+    ["docs/WORKFLOWS.md", "docs/WORKFLOWS.en.md"],
+    ["docs/plugin/zh.md", "docs/plugin/en.md"],
+  ]) {
+    const leftPath = path.join(root, leftFile);
+    const rightPath = path.join(root, rightFile);
+    if (!fs.existsSync(leftPath) || !fs.existsSync(rightPath)) continue;
+    const leftBase = path.basename(leftFile);
+    const rightBase = path.basename(rightFile);
+    if (!readText(leftPath).includes(rightBase)) fail(failures, `${leftFile} does not link to ${rightBase}`);
+    if (!readText(rightPath).includes(leftBase)) fail(failures, `${rightFile} does not link to ${leftBase}`);
+  }
 }
 
 /** Every screenshot must be referenced at least once and every reference must exist. */
@@ -368,13 +391,12 @@ function checkScreenshots(root, failures, warnings) {
     const absolute = path.join(root, relative);
     if (!fs.existsSync(absolute)) continue;
     const text = readText(absolute);
-    for (const match of text.matchAll(/!\[[^\]]*\]\(([^)\s]+)/gu)) {
-      if (!match[1].includes("docs/screenshots/")) continue;
-      const name = match[1].split("/").pop();
-      if (name) referenced.add(name);
-    }
-    for (const match of text.matchAll(/docs\/screenshots\/([A-Za-z0-9._-]+)/gu)) {
-      referenced.add(match[1]);
+    for (const match of text.matchAll(MARKDOWN_LINK)) {
+      const target = match[3].split(/[?#]/u)[0];
+      const local = target.startsWith(RAW) ? path.resolve(root, target.slice(RAW.length))
+        : target.startsWith(BLOB) ? path.resolve(root, target.slice(BLOB.length))
+        : !isExternal(target) ? path.resolve(path.dirname(absolute), target) : null;
+      if (local && path.dirname(local) === dir) referenced.add(path.basename(local));
     }
   }
   for (const file of files) {
@@ -438,7 +460,12 @@ function checkLandingPage(root, failures) {
   if (staleVersion) {
     fail(failures, `docs/index.html hard-codes a version ("${staleVersion[0]}"); read it from index.json instead`);
   }
-  for (const match of html.matchAll(/(?:href|src)="([^"]+)"/gu)) {
+  const visibleHtml = html.replace(/<script[\s\S]*?<\/script>/giu, "").replace(/<style[\s\S]*?<\/style>/giu, "");
+  const hardcodedBodyVer = visibleHtml.replace(/<[^>]*data-latest-version[^>]*>[^<]*<\/[^>]+>/giu, "").match(/\bv0\.\d+\.\d+\b/gu);
+  if (hardcodedBodyVer) {
+    fail(failures, `docs/index.html hard-codes version(s) in static copy (${[...new Set(hardcodedBodyVer)].join(", ")}); bind to index.json via data-latest-version`);
+  }
+  for (const match of html.matchAll(/(?:href|src|poster)="([^"]+)"/gu)) {
     const target = match[1];
     if (!target || target.startsWith("#") || isExternal(target) || target.startsWith("data:")) continue;
     const resolved = path.resolve(path.dirname(file), target.split("#")[0].split("?")[0]);
@@ -477,18 +504,22 @@ function checkWorkflowYaml(root, failures) {
 }
 
 function checkWorkflowReferences(root, failures) {
-  const readme = readText(path.join(root, "README.md"));
-  for (const match of readme.matchAll(/actions\/workflows\/([A-Za-z0-9._-]+)/gu)) {
-    const file = `.github/workflows/${match[1]}`;
-    if (!fs.existsSync(path.join(root, file))) fail(failures, `README.md references missing workflow: ${file}`);
-  }
   const pkg = JSON.parse(readText(path.join(root, "package.json")));
-  const npmBadge = /img\.shields\.io\/npm\/v\/([^)\s]+)\.svg/u.exec(readme);
-  if (npmBadge && npmBadge[1] !== pkg.name) {
-    fail(failures, `README.md npm badge points at "${npmBadge[1]}" instead of "${pkg.name}"`);
-  }
-  if (/badge\/License-MIT-blue/u.test(readme) && pkg.license !== "MIT") {
-    fail(failures, `README.md license badge says MIT but package.json says ${String(pkg.license)}`);
+  for (const doc of ["README.md", "README.en.md"]) {
+    const file = path.join(root, doc);
+    if (!fs.existsSync(file)) continue;
+    const readme = readText(file);
+    for (const match of readme.matchAll(/actions\/workflows\/([A-Za-z0-9._-]+)/gu)) {
+      const wf = `.github/workflows/${match[1]}`;
+      if (!fs.existsSync(path.join(root, wf))) fail(failures, `${doc} references missing workflow: ${wf}`);
+    }
+    const npmBadge = /img\.shields\.io\/npm\/v\/([^)\s]+)\.svg/u.exec(readme);
+    if (npmBadge && npmBadge[1] !== pkg.name) {
+      fail(failures, `${doc} npm badge points at "${npmBadge[1]}" instead of "${pkg.name}"`);
+    }
+    if (/badge\/License-MIT-blue/u.test(readme) && pkg.license !== "MIT") {
+      fail(failures, `${doc} license badge says MIT but package.json says ${String(pkg.license)}`);
+    }
   }
 }
 

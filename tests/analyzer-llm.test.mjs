@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import {
   createLlmAnalyzer,
   extractJsonObject,
+  selectPromptCandidates,
   buildUserText,
 } from "../server/analyzer-llm.mjs";
 
@@ -105,6 +106,22 @@ test("extractJsonObject repairs the common model JSON mistakes", () => {
   assert.deepEqual(extractJsonObject('{"seq=917"}'), { seq: 917 });
   assert.deepEqual(extractJsonObject('{"tasks":[{"seq":917"}]}'), { tasks: [{ seq: 917 }] });
   assert.deepEqual(extractJsonObject('{"a":1,}'), { a: 1 });
+  assert.deepEqual(
+    extractJsonObject('先看说明 {格式示例}，再给结果：{"tasks":[{"title":"真实任务"}],"ignore":false}'),
+    { tasks: [{ title: "真实任务" }], ignore: false },
+  );
+  assert.deepEqual(
+    extractJsonObject('```text\n{bad}\n```\n```json\n{"tasks":[],"ignore":true}\n```'),
+    { tasks: [], ignore: true },
+  );
+});
+
+test("JSON repair preserves literal evidence and the field before a malformed seq", () => {
+  const text = '{"quote":"seq=44,}","label":"seq=73","seq":917",}';
+  assert.deepEqual(extractJsonObject(text), { quote: "seq=44,}", label: "seq=73", seq: 917 });
+  assert.deepEqual(extractJsonObject('{"labels":["x","seq=73","z"],}'), { labels: ["x", "seq=73", "z"] });
+  assert.equal(extractJsonObject('{"tasks":[{"title":"partial task"}'), null);
+  assert.equal(extractJsonObject('[{"title":"array instead of a verdict"}]'), null);
 });
 
 test("extractJsonObject returns null when no object can be recovered", () => {
@@ -113,6 +130,17 @@ test("extractJsonObject returns null when no object can be recovered", () => {
   assert.equal(extractJsonObject(""), null);
   assert.equal(extractJsonObject("no json here"), null);
   assert.equal(extractJsonObject("{unclosed"), null);
+});
+
+test("prompt candidates keep stable ties and reserve the bound card even when archived", () => {
+  const cards = [15, 20, 20, 20, 30, 40].map((lastActivityAt, id) => ({ id, lastActivityAt, workspaceId: "w" }));
+  cards[4].origin = "manual";
+  cards[5].archived = true;
+  const ids = (bound, workspaceId) => selectPromptCandidates(cards, bound, workspaceId, 16).map(card => card.id);
+  assert.deepEqual(ids(cards[5], "w"), [5, 1, 2]);
+  assert.deepEqual(ids(null, "w"), [1, 2, 3]);
+  assert.deepEqual(ids(cards[5], null), [5]);
+  assert.deepEqual(ids(null, null), []);
 });
 
 test("buildUserText includes the digest and the existing-task hints", () => {
@@ -152,7 +180,7 @@ test("analyze streams through ctx.llm, maps usage and never sends sessionId", as
 test("analyze derives totalTokens from cache-aware usage when total is absent", async () => {
   const host = fakeHost({
     scripts: [
-      okChunks(OK_TASK, { inputTokens: 1000, outputTokens: 100, cacheReadTokens: 500, cacheWriteTokens: 50 }),
+      okChunks(OK_TASK, { inputTokens: 1000, outputTokens: 100, cacheReadTokens: 500, cacheWriteTokens: 50, totalTokens: null }),
       // An explicit total always wins over the derivation.
       okChunks(OK_TASK, { inputTokens: 1000, outputTokens: 100, cacheReadTokens: 500, totalTokens: 999 }),
     ],
@@ -196,10 +224,19 @@ test("analyze repairs malformed JSON by re-asking with a correction message", as
   const result = await analyzer.analyze({ ...ROUTE, digest: "x", existingTasks: [] });
   assert.equal(result.ok, true);
   assert.equal(host.calls.length, 2);
-  assert.equal(host.calls[1].messages.length, 2);
-  assert.match(host.calls[1].messages[1].content[0].text, /合法 JSON/);
+  assert.deepEqual(host.calls[1].messages.map((m) => m.role), ["user", "assistant", "user"]);
+  assert.equal(host.calls[1].messages[1].content[0].text, "not json");
+  assert.match(host.calls[1].messages[2].content[0].text, /研判格式/);
   assert.equal(analyzer.getBudget().calls, 1);
   assert.equal(analyzer.getBudget().attempts, 2);
+});
+
+test("an empty task list requires an explicit ignore verdict", async () => {
+  const host = fakeHost({ scripts: [okChunks({ tasks: [], ignore: false }), okChunks({ tasks: [], ignore: true })] });
+  const result = await analyzerFor(host).analyze({ ...ROUTE, digest: "x" });
+  assert.equal(result.ok, true);
+  assert.equal(result.ignore, true);
+  assert.equal(host.calls.length, 2);
 });
 
 test("analyze retries transient provider failures and then succeeds", async () => {
@@ -210,7 +247,7 @@ test("analyze retries transient provider failures and then succeeds", async () =
   assert.equal(result.ok, true);
   assert.equal(host.calls.length, 2);
   assert.equal(analyzer.getBudget().attempts, 2);
-  assert.equal(analyzer.getBudget().tokens, 1500);
+  assert.equal(analyzer.getBudget().tokens, 1510);
 });
 
 test("analyze does not retry non-retryable auth failures", async () => {
@@ -239,16 +276,36 @@ test("analyze treats a stream without terminal finish as a failure and retries",
   assert.equal(host.calls.length, 3);
 });
 
-test("analyze fails closed on truncated output without retrying", async () => {
-  const host = fakeHost({
-    scripts: [chunkScript({ type: "text-delta", index: 0, text: "{" }, { type: "finish", reason: { kind: "max-tokens" } })],
-  });
+const truncatedChunks = () => chunkScript(
+  { type: "text-delta", index: 0, text: '{"tasks":[{"title":"Incomplete"}' },
+  { type: "usage", usage: { totalTokens: 300 } },
+  { type: "finish", reason: { kind: "max-tokens" } },
+);
+
+test("analyze reissues a truncated result as one compact task within the same budget unit", async () => {
+  const expanded = { ...OK_TASK, tasks: [...OK_TASK.tasks, { title: "Extra card" }] };
+  const host = fakeHost({ scripts: [truncatedChunks(), okChunks(expanded, { totalTokens: 45 })] });
   const analyzer = analyzerFor(host);
-  analyzer.resetBudget(5);
+  analyzer.resetBudget(1);
+  const result = await analyzer.analyze({ ...ROUTE, digest: "x", existingTasks: [] });
+  assert.equal(result.ok, true);
+  assert.equal(result.tasks.length, 1);
+  assert.equal(result.tasks[0].title, OK_TASK.tasks[0].title);
+  assert.equal(host.calls.length, 2);
+  assert.match(host.calls[0].system, /参考资料/);
+  assert.match(host.calls[1].system, /最多一项任务/);
+  assert.deepEqual(host.calls[1].messages, host.calls[0].messages);
+  assert.equal(host.calls[1].maxTokens, host.calls[0].maxTokens);
+  assert.deepEqual(analyzer.getBudget(), { limit: 1, calls: 1, attempts: 2, tokens: 345 });
+});
+
+test("analyze rejects a second truncated result", async () => {
+  const host = fakeHost({ scripts: [truncatedChunks(), truncatedChunks()] });
+  const analyzer = analyzerFor(host);
   const result = await analyzer.analyze({ ...ROUTE, digest: "x", existingTasks: [] });
   assert.equal(result.ok, false);
   assert.equal(result.code, "truncated");
-  assert.equal(host.calls.length, 1);
+  assert.equal(host.calls.length, 2);
 });
 
 test("analyze stops immediately when the scan is aborted", async () => {
@@ -299,4 +356,21 @@ test("polish returns polished text and counts against the same budget", async ()
   const second = await analyzer.polish({ ...ROUTE, prompt: "再润色一次" });
   assert.equal(second.ok, false);
   assert.equal(second.code, "budget");
+});
+
+test("extractJsonObject skips leading unrelated JSON and stray brackets", () => {
+  const raw = 'note: [see {"hint": 1}] final answer:\n{"ignore": false, "tasks": [{"title": "Real"}]}';
+  const picked = extractJsonObject(raw, (obj) => Array.isArray(obj.tasks));
+  assert.deepEqual(picked, { ignore: false, tasks: [{ title: "Real" }] });
+});
+
+test("stream accounting combines partial finish usage with the last counters without billing twice", async () => {
+  const { streamOnce } = await import("../server/native-llm.mjs");
+  const stream = async function* () {
+    yield { type:"text-delta", text:"ready" };
+    yield { type:"usage", usage:{ inputTokens:15, cacheReadTokens:2 } };
+    yield { type:"finish", reason:{kind:"stop"}, usage:{ inputTokens:15, outputTokens:7 } };
+  };
+  const result = await streamOnce({llm:{stream}});
+  assert.deepEqual(result.usage, {promptTokens:15,completionTokens:7,totalTokens:24});
 });

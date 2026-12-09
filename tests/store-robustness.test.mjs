@@ -475,3 +475,37 @@ test("positiveSeqOrNull never invents seq 0", () => {
   assert.equal(positiveSeqOrNull(Number.POSITIVE_INFINITY), null);
   assert.equal(positiveSeqOrNull("nope"), null);
 });
+
+test("readBackup rejects broken and cyclic task relations", (t) => {
+  const home = tempHome(t);
+  const store = createStore({ dshHome: home, logger: { warn() {} } });
+  const now = new Date().toISOString();
+  const baseTask = (id, relations) => ({
+    id, title: id, origin: "manual", status: "todo", progress: 0, priority: "P2",
+    tags: [], sessions: [], lockedFields: [], createdAt: now, updatedAt: now,
+    relations,
+  });
+  const missingTarget = {
+    version: STORE_VERSION,
+    settings: {},
+    tasks: [baseTask("t_a", [{ type: "depends_on", taskId: "t_missing" }])],
+  };
+  assert.throws(() => store.readBackup(missingTarget), /关系|relation|不存在|missing/i);
+
+  const unknownType = {
+    version: STORE_VERSION,
+    settings: {},
+    tasks: [baseTask("t_a", [{ type: "blocks", taskId: "t_b" }]), baseTask("t_b", [])],
+  };
+  assert.throws(() => store.readBackup(unknownType), /关系|relation/i);
+
+  const cyclic = {
+    version: STORE_VERSION,
+    settings: {},
+    tasks: [
+      baseTask("t_a", [{ type: "parent", taskId: "t_b" }]),
+      baseTask("t_b", [{ type: "parent", taskId: "t_a" }]),
+    ],
+  };
+  assert.throws(() => store.readBackup(cyclic), /循环|cycle|关系|relation/i);
+});

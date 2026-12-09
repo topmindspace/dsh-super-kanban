@@ -47,6 +47,7 @@ class MockResponse {
 
 function call(service, { method = "GET", route = "/ai/models", body } = {}) {
   const req = new EventEmitter();
+  req.headers = body !== undefined ? { "content-type": "application/json" } : {};
   req.destroyed = false;
   req.destroy = () => {
     req.destroyed = true;
@@ -155,7 +156,7 @@ async function setup(t, { host = makeHost(), serviceOptions = {} } = {}) {
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
   const service = createKanbanService({ ctx: host.ctx, ...serviceOptions });
-  await command(service, "settings.update", { patch: { autoScan: false } });
+  await command(service, "settings.update", { patch: { autoScan: false, aiEnabled: true } });
   t.after(() => {
     try {
       service.stop();
