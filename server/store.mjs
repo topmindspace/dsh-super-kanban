@@ -16,21 +16,29 @@ import { t } from "./i18n.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { budgetStorageError, createAiBudgetLedger } from "./ai-budget-ledger.mjs";
 import { normalizeRelations, validateRelationGraph } from "./task-relations.mjs";
 import { clipText } from "./http.mjs";
 import { normalizeProjects, normalizeTaskPlanning, NOTES_LIMIT, PROJECT_NAME_LIMIT } from "./projects.mjs";
 
-import { normalizeRefs, normalizeConnections, sourceKey, REF_LIMIT, localFileRecord, FILE_LIMIT } from "./source-records.mjs";
+import { normalizeRefs, normalizeConnections, normalizeSourceScanIssues, sourceKey, REF_LIMIT, localFileRecord, FILE_LIMIT } from "./source-records.mjs";
+
+import { normalizeSessionExclusions } from "./session-exclusions.mjs";
 
 export const STORE_VERSION = 2;
 export const IDEA_LIMIT = 200;
 export const IDEA_TEXT_LIMIT = 1000;
+// A successful maximum-size delete fits alongside 50 older single-card entries.
+export const TASK_BATCH_LIMIT = 200;
+export const RECOVERY_LIMIT = TASK_BATCH_LIMIT + 50;
 
 /** v2 storage caps (contract §E). */
 export const EVIDENCE_LIMIT = 8;
 export const KEYFACT_LIMIT = 6;
 export const SUBTASK_LIMIT = 12;
 export const MANUAL_SUBTASK_LIMIT = 100;
+// An explicit checkbox change controls this item's completion, not its source or siblings.
+export const isUserSubtask = item => item?.source === "manual" || item?.doneByUser === true;
 export const ARTIFACT_LIMIT = 24;
 export const HISTORY_LIMIT = 20;
 export const EVIDENCE_QUOTE_LIMIT = 160;
@@ -179,23 +187,20 @@ export function emptyUsage() {
 
 /** Roll the daily counters over at the user's local midnight. */
 export function rolloverUsage(usage, now = Date.now()) {
-  const base = usage && typeof usage === "object" ? usage : emptyUsage();
   const date = todayKey(now);
-  if (base.date !== date) {
-    return {
-      date,
-      calls: 0,
-      budgetUsed: 0,
-      attempts: 0,
-      tokens: 0,
-      lastScan: { calls: 0, tokens: 0, durationMs: 0, digestBytesAvg: 0 },
-    };
-  }
+  const base = usage?.date === date ? usage : {};
+  const calls = Math.max(0, Number(base.calls) || 0);
+  // An older board (including a placeholder zero) has no independently
+  // established dispatch counter. Seed that floor from successes once. After
+  // migration, a success settled today may have reserved its unit yesterday.
+  const dispatchCounter = base.budgetBasis === "dispatch" &&
+    Number.isSafeInteger(base.budgetUsed) && base.budgetUsed >= 0;
   return {
     date,
-    calls: Math.max(0, Number(base.calls) || 0),
-    budgetUsed: Math.max(0, Number(base.calls) || 0, Number(base.budgetUsed) || 0),
-    attempts: Math.max(0, Number(base.calls) || 0, Number(base.attempts) || 0),
+    budgetBasis: "dispatch",
+    calls,
+    budgetUsed: dispatchCounter ? base.budgetUsed : Math.max(calls, Number(base.budgetUsed) || 0),
+    attempts: Math.max(calls, Number(base.attempts) || 0),
     tokens: Math.max(0, Number(base.tokens) || 0),
     lastScan: {
       calls: Math.max(0, Number(base.lastScan?.calls) || 0),
@@ -230,6 +235,7 @@ export function emptyScanState() {
     cancelling: false,
     cancelled: false,
     discoveryIncomplete: false,
+    externalSourceIssues: [],
     newTasks: 0,
     updatedTasks: 0,
     aiCalls: 0,
@@ -251,6 +257,7 @@ export function emptyScanState() {
 function normalizeScanState(raw) {
   const workspaceId = typeof raw.workspaceId === "string" && raw.workspaceId.length <= 220 ? raw.workspaceId : null;
   return { ...emptyScanState(), ...raw, manual: raw.manual === true, workspaceId,
+    externalSourceIssues: normalizeSourceScanIssues(raw.externalSourceIssues),
     workspaceTitle: workspaceId && typeof raw.workspaceTitle === "string" ? raw.workspaceTitle.slice(0, 220) : null };
 }
 
@@ -430,8 +437,8 @@ export function truncateTask(task, projectIds) {
   if (Array.isArray(task.subtasks)) {
     const items = task.subtasks.filter((item) => item && typeof item === "object");
     task.subtasks = [
-      ...items.filter((item) => item.source === "manual").slice(0, MANUAL_SUBTASK_LIMIT),
-      ...items.filter((item) => item.source !== "manual").slice(0, SUBTASK_LIMIT),
+      ...items.filter(isUserSubtask).slice(0, MANUAL_SUBTASK_LIMIT),
+      ...items.filter((item) => !isUserSubtask(item)).slice(0, SUBTASK_LIMIT),
     ]
       .map((item) => ({ ...item, text: clipText(item.text, SUBTASK_TEXT_LIMIT) }));
   } else {
@@ -558,6 +565,29 @@ function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Recovery and portable backups must agree on which task snapshots can be read. */
+export function canRecoverTask(task) {
+  return isRecord(task) && typeof task.id === "string" && Boolean(task.id) &&
+    typeof task.title === "string" && Boolean(task.title.trim());
+}
+
+const batchIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+function recoveryBatchId(entry) {
+  return entry?.kind === "delete" && typeof entry.batchId === "string" && batchIdPattern.test(entry.batchId)
+    ? entry.batchId : null;
+}
+
+// Batch members are appended together in one transaction. Keep a chronological
+// suffix but never cut through such a group. Legacy entries and merges age out
+// individually. A partial manual restore leaves the remaining members together.
+function retainRecovery(entries) {
+  let start = entries.length - RECOVERY_LIMIT;
+  if (start <= 0) return entries;
+  const previous = recoveryBatchId(entries[start - 1]);
+  if (previous) while (start < entries.length && recoveryBatchId(entries[start]) === previous) start++;
+  return entries.slice(start);
+}
+
 function normalizeIdeas(value) {
   const ideas = [];
   const ids = new Set();
@@ -596,8 +626,8 @@ function migrateStateV1V2(raw) {
       lastScanAt: raw.settings.lastScanAt || null,
     });
   }
-  if (Array.isArray(raw.ignoredSessions)) state.ignoredSessions = stringList(raw.ignoredSessions);
-  if (Array.isArray(raw.suppressedSessions)) state.suppressedSessions = stringList(raw.suppressedSessions);
+  if (Array.isArray(raw.ignoredSessions)) state.ignoredSessions = normalizeSessionExclusions(raw.ignoredSessions);
+  if (Array.isArray(raw.suppressedSessions)) state.suppressedSessions = normalizeSessionExclusions(raw.suppressedSessions);
   if (Array.isArray(raw.deletedLog)) state.deletedLog = raw.deletedLog.filter(isRecord);
   if (Array.isArray(raw.workspaces)) state.workspaces = raw.workspaces.filter(isRecord);
   if (Array.isArray(raw.activity)) state.activity = raw.activity.filter(isRecord);
@@ -658,6 +688,8 @@ export function createStore({ dshHome, logger } = {}) {
   const backupsDir = path.join(dir, "backups");
   const stateFile = path.join(dir, "state.json");
   const cacheFile = path.join(dir, "sessions-cache.json");
+  const budgetFile = path.join(dir, "ai-budget.json");
+  const budgetLedger = createAiBudgetLedger({ file: budgetFile, write: record => writeJson(budgetFile, record, true) });
   const log = logger || console;
   let stateWriteBlocked = false;
 
@@ -723,13 +755,18 @@ export function createStore({ dshHome, logger } = {}) {
 
   let writeSeq = 0;
   /** Atomic write: JSON.stringify → tmp file → rename over the target. */
-  function writeJson(file, data) {
+  function writeJson(file, data, durable = false) {
     ensureDirs();
     writeSeq = (writeSeq + 1) % 1000000;
     const tmp = `${file}.${process.pid}.${Date.now()}.${writeSeq}.tmp`;
     try {
-      fs.writeFileSync(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
+      fs.writeFileSync(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600, flush: durable });
       fs.renameSync(tmp, file);
+      if (durable && process.platform !== "win32") {
+        // Persist the directory entry too before a provider may see the request.
+        const fd = fs.openSync(dir, "r");
+        try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      }
     } catch (error) {
       try {
         fs.unlinkSync(tmp);
@@ -778,6 +815,9 @@ export function createStore({ dshHome, logger } = {}) {
       }
     }
     state.usage = rolloverUsage(state.usage);
+    try { state.usage = budgetLedger.reconcile(state.usage); } catch {
+      diagnostics.push({ kind: "ai-budget", message: t("无法保存或读取 AI 额度记录，本次未调用模型。请检查本地存储后重试。") });
+    }
     for (const task of state.tasks) truncateTask(task);
 
     const cache = createEmptyCache();
@@ -827,8 +867,8 @@ export function createStore({ dshHome, logger } = {}) {
         lastScanAt: raw.settings.lastScanAt || null,
       });
     }
-    if (Array.isArray(raw.ignoredSessions)) target.ignoredSessions = stringList(raw.ignoredSessions);
-    if (Array.isArray(raw.suppressedSessions)) target.suppressedSessions = stringList(raw.suppressedSessions);
+    if (Array.isArray(raw.ignoredSessions)) target.ignoredSessions = normalizeSessionExclusions(raw.ignoredSessions);
+    if (Array.isArray(raw.suppressedSessions)) target.suppressedSessions = normalizeSessionExclusions(raw.suppressedSessions);
     if (isRecord(raw.reviewSeen)) target.reviewSeen = normalizeReviewSeen(raw.reviewSeen);
     if (isRecord(raw.reviewDeferred)) target.reviewDeferred = normalizeReviewDeferred(raw.reviewDeferred);
     if (Array.isArray(raw.deletedLog)) target.deletedLog = raw.deletedLog.filter(isRecord);
@@ -844,35 +884,49 @@ export function createStore({ dshHome, logger } = {}) {
     target.usage = rolloverUsage(raw.usage);
     for (const task of target.tasks) truncateTask(task, projectIds);
     if (Array.isArray(raw.recovery)) {
-      target.recovery = raw.recovery.filter((entry) => isRecord(entry) && recoverableTask(entry.task) &&
-        (entry.kind !== "merge" || (recoverableTask(entry.beforeTarget) && typeof entry.targetUpdatedAt === "string"))).slice(-50);
+      target.recovery = retainRecovery(raw.recovery.filter((entry) => isRecord(entry) && canRecoverTask(entry.task) &&
+        (entry.kind !== "merge" || (canRecoverTask(entry.beforeTarget) && typeof entry.targetUpdatedAt === "string"))));
       for (const entry of target.recovery) {
+        if (Object.hasOwn(entry, "batchId") && !recoveryBatchId(entry)) delete entry.batchId;
         truncateTask(entry.task, projectIds);
+        // Missing or malformed provenance on older/portable recovery entries
+        // never grants permission to share a source. Preserve only exact peers.
+        if (entry.splitSiblings !== undefined) {
+          entry.splitSiblings = entry.kind === "delete" && Array.isArray(entry.splitSiblings)
+            ? entry.splitSiblings.filter((peer) => isRecord(peer) && typeof peer.id === "string" &&
+                peer.id.length > 0 && peer.id.length <= 200 && peer.id !== entry.task.id &&
+                typeof peer.createdAt === "string" && Number.isFinite(Date.parse(peer.createdAt)))
+                .slice(0, RECOVERY_LIMIT).map(({ id, createdAt }) => ({ id, createdAt }))
+            : [];
+        }
         if (entry.kind === "merge") truncateTask(entry.beforeTarget, projectIds);
       }
     }
   }
 
-  function recoverableTask(task) {
-    return isRecord(task) && typeof task.id === "string" && task.id && typeof task.title === "string" && task.title.trim();
-  }
-
-  function saveState(state, { dirtyTaskIds } = {}) {
+  function saveState(state, { dirtyTasks, dirtyTaskIds } = {}) {
     if (stateWriteBlocked) throw Object.assign(new Error("state-file-unavailable"), { code: "storage-unavailable" });
     state.version = STORE_VERSION;
     state.savedAt = new Date(Math.max(Date.now(), (Date.parse(state.savedAt) || 0) + 1)).toISOString();
     state.usage = rolloverUsage(state.usage);
-    if (dirtyTaskIds === undefined) {
+    if (dirtyTasks !== undefined) {
+      // These are the detached draft records themselves (safe even for a
+      // malformed legacy board with duplicate IDs). The disk snapshot stays complete.
+      for (const task of dirtyTasks) truncateTask(task);
+    } else if (dirtyTaskIds === undefined) {
       for (const task of state.tasks) truncateTask(task);
     } else if (dirtyTaskIds.size > 0) {
       for (const task of state.tasks) if (dirtyTaskIds.has(task.id)) truncateTask(task);
     }
-    // Tombstones and ignored lists stay bounded.
+    // Limit recovery history, never the owner’s durable native session exclusions.
     if (state.deletedLog.length > 50) state.deletedLog = state.deletedLog.slice(-50);
-    state.recovery = (state.recovery || []).slice(-50);
-    if (state.ignoredSessions.length > 500) state.ignoredSessions = state.ignoredSessions.slice(-500);
-    if (state.suppressedSessions.length > 500) state.suppressedSessions = state.suppressedSessions.slice(-500);
+    state.recovery = retainRecovery(state.recovery || []);
     writeJson(stateFile, state);
+  }
+
+  function reserveAiBudget(usage, limit, now = Date.now()) {
+    if (stateWriteBlocked) throw budgetStorageError();
+    return budgetLedger.reserve(rolloverUsage(usage, now), limit);
   }
 
   function saveCache(cache) {
@@ -901,7 +955,7 @@ export function createStore({ dshHome, logger } = {}) {
     const ids = new Set();
     const linkedRefs = new Set();
     for (const task of raw.tasks) {
-      if (!recoverableTask(task) || ids.has(task.id)) {
+      if (!canRecoverTask(task) || ids.has(task.id)) {
         throw new TypeError(t("备份中有无效或重复的任务"));
       }
       if (task.projectId != null && task.projectId !== "" && !projectIds.has(task.projectId)) {
@@ -967,7 +1021,9 @@ export function createStore({ dshHome, logger } = {}) {
     dir,
     stateFile,
     cacheFile,
+    budgetFile,
     backupsDir,
+    reserveAiBudget,
     load,
     saveState,
     saveCache,

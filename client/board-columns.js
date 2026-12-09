@@ -43,8 +43,9 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
       style: freshKind === "added" ? { "--sk-enter-i": Math.min(enterIndex, 6) } : undefined,
       "data-task-id": task.id,
       "data-fresh": freshKind || undefined,
-      draggable: true,
+      draggable: !task.archived,
       onDragStart: (event) => {
+        if (task.archived) { event.preventDefault(); return; }
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData(TASK_DRAG_TYPE, task.id);
         onDragStart(task.id);
@@ -114,17 +115,17 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
         : readyToAccept && onAccept
           ? h("div", { className: "sk-card-accept" },
               h("span", { className: "sk-card-accept-text", title: primaryArtifact?.name || t("待验收") },
-                remainingSubtasks > 0 ? t("待验收 · 剩 {0} 项子任务", [remainingSubtasks]) : primaryArtifact?.name ? t("待验收 · {0}", [primaryArtifact.name]) : t("已交付，待验收")),
+                remainingSubtasks > 0 ? t("待验收 · 剩 {0} 项子任务", [remainingSubtasks]) : task.needsAcceptanceReview ? t("验收条件已变更，需重新验收。") : primaryArtifact?.name ? t("待验收 · {0}", [primaryArtifact.name]) : t("已交付，待验收")),
               h("button", {
                 type: "button",
                 className: "sk-btn primary",
                 disabled: remainingSubtasks > 0,
-                "aria-label": t("确认验收：{0}", [task.title]),
+                "aria-label": task.needsAcceptanceReview ? t("重新验收：{0}", [task.title]) : t("确认验收：{0}", [task.title]),
                 onClick: (event) => {
                   event.stopPropagation();
                   onAccept(task);
                 },
-              }, t("确认验收")))
+              }, acceptanceActionLabel(task)))
           : (running || task.dueDate)
             ? h("div", { className: "sk-card-planning" },
                 running && h("span", { className: cx("sk-run-label", task.sessionContext?.estimated && "is-estimated") }, running),
@@ -142,23 +143,17 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
 function ColumnCards({ id, labelledBy, label, className, tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, draggingId, onDragStart, onDragEnd, emptyText }) {
   const [page, setPage] = React.useState(0);
   const scrollRef = React.useRef(null);
-  const pageCount = Math.max(1, Math.ceil(tasks.length / COLUMN_PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount - 1);
-  const start = currentPage * COLUMN_PAGE_SIZE;
+  const pagination = taskCollectionPage(tasks.length, null, page, COLUMN_PAGE_SIZE);
+  const currentPage = pagination.page;
   React.useLayoutEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [currentPage]);
   React.useEffect(() => { if (page !== currentPage) setPage(currentPage); }, [page, currentPage]);
   return h(React.Fragment, null,
     h("div", { id, ref: scrollRef, className, role: labelledBy ? "tabpanel" : "region", "aria-labelledby": labelledBy, "aria-label": labelledBy ? undefined : label },
-      tasks.length ? tasks.slice(start, start + COLUMN_PAGE_SIZE).map((task, idx) => h(TaskCard, {
+      tasks.length ? tasks.slice(pagination.start, pagination.end).map((task, idx) => h(TaskCard, {
         key: task.id, task, signal: signals.get(task.id), freshKind: highlights?.[task.id] || "", enterIndex: idx,
         onOpen, onApprove, onAccept, taskActions, onDragStart, onDragEnd, dragging: draggingId === task.id,
       })) : h("div", { className: labelledBy ? "sk-narrow-empty" : "sk-col-empty" }, emptyText)),
-    pageCount > 1 ? h("nav", { className: "sk-column-pager", "aria-label": t("{0}分页", [label]) },
-      h("button", { type: "button", disabled: currentPage === 0, onClick: () => setPage(currentPage - 1), "aria-label": t("{0}上一页", [label]) },
-        h(Icon, { name: "back", size: 13 })),
-      h("span", { "aria-live": "polite", title: t("第 {0} / {1} 页", [currentPage + 1, pageCount]) }, `${start + 1}–${Math.min(start + COLUMN_PAGE_SIZE, tasks.length)} / ${tasks.length}`),
-      h("button", { type: "button", disabled: currentPage === pageCount - 1, onClick: () => setPage(currentPage + 1), "aria-label": t("{0}下一页", [label]) },
-        h(Icon, { name: "back", size: 13 }))) : null);
+    taskCollectionPager(label, pagination, tasks.length, setPage, false));
 }
 
 function Column({ status, tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, onQuickCreate, onDropTask, draggingId, onDragStart, onDragEnd, pageKey, collapsed, onToggle }) {

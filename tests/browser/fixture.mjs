@@ -15,12 +15,13 @@ const assets = new Map([
 ]);
 
 // The board uses its normal DSH slot and HTTP API; only the host shell and external index are fixtures.
-export async function startFixture({ empty = false } = {}) {
+export async function startFixture({ artifactTasks = 0, empty = false, extraTasks = 54, chatAnswer, externalScan = false, overdueTasks = false, directoryDiscovery = false, gatedPolish = false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "kanban-browser-"));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
   const state = createEmptyState();
   state.settings.autoScan = false;
+  if (gatedPolish) state.settings.aiEnabled = true;
   const projectId = "p_" + crypto.randomUUID();
   state.projects = [{ id: projectId, name: "测试项目", archived: false }];
   state.localSources = [{ scope: "project:" + projectId, tool: "opencode", directory: home, ignored: [] }];
@@ -28,19 +29,73 @@ export async function startFixture({ empty = false } = {}) {
     id: "t_delivery", title: "验证交付", origin: "manual", status: "in_progress", attention: "acceptance",
     projectId, acceptanceCriteria: "核对交付报告", updatedAt: new Date().toISOString(),
     artifacts: [{ kind: "deliverable", name: "report.md", path: "report.md" }],
-  }, ...Array.from({ length: 54 }, (_, i) => ({
+  }, ...Array.from({ length: extraTasks }, (_, i) => ({
     id: "t_extra_" + i, title: "示例待办 " + i, origin: "manual", status: "backlog",
-    projectId, tags: ["tag-" + i], updatedAt: new Date().toISOString(),
+    projectId, tags: ["tag-" + i],
+    ...(overdueTasks ? { dueDate: "2000-01-01" } : extraTasks > 54 ? { dueDate: new Date(Date.now() + 86_400_000 * (1 + i % 10)).toISOString().slice(0, 10) } : {}), updatedAt: new Date().toISOString(),
   }))];
   if (empty) {
     state.projects = [];
     state.localSources = [];
     state.tasks = [];
   }
-  createStore({ dshHome: home }).saveState(state);
+  if (artifactTasks && !empty) {
+    const base = Date.now();
+    state.tasks = Array.from({ length: artifactTasks }, (_, i) => {
+      const n = String(i).padStart(3, "0");
+      return { id: "art-" + n, title: "Artifact sample " + n, origin: "manual", status: "backlog",
+        projectId, priority: "P2", updatedAt: new Date(base).toISOString(),
+        artifacts: Array.from({ length: 12 }, (_, j) => {
+          const name = "sample-" + n + "-" + String(j).padStart(2, "0") + (j % 3 === 0 ? ".md" : ".txt");
+          return { id: "file" + j, name, path: "outputs/" + name, time: base - (i * 12 + j),
+            kind: j === 0 ? "deliverable" : "file" };
+        }) };
+    });
+  }
+  let indexLocked = externalScan;
+  const sourceTime = Date.now();
+  if (externalScan && !empty) {
+    state.localSources = ["opencode", "claude"].map((tool) => ({
+      tool, scope: "project:" + projectId, directory: home, ignored: [],
+    }));
+    state.tasks[0].externalRefs = state.localSources.map(({ tool, directory }) => ({
+      tool, directory, nativeId: tool + "-demo", title: "Old " + tool, at: sourceTime,
+    }));
+  }
+  const store = createStore({ dshHome: home });
+  store.saveState(state);
   const session = { tool: "opencode", directory: home, nativeId: "demo-session", title: "回归会话", at: Date.now() };
-  const service = createKanbanService({ localPreview: async ({ tool }) =>
-    ({ rows: tool === "opencode" ? [session] : [], directories: [], more: false }) });
+  const polishRuns = [];
+  const llm = chatAnswer === undefined && !gatedPolish ? null : {
+    listProviders: () => [{ id: "fixture" }],
+    async *stream({ signal }) {
+      if (gatedPolish) {
+        let finish;
+        const hold = new Promise(resolve => { finish = resolve; });
+        polishRuns.push({ signal, finish });
+        yield { type: "usage", usage: { totalTokens: 7 } };
+        const onAbort = () => finish();
+        signal.addEventListener("abort", onAbort, { once: true });
+        try { if (!signal.aborted) await hold; }
+        finally { signal.removeEventListener("abort", onAbort); }
+        if (signal.aborted) return;
+      }
+      yield { type: "text-delta", text: gatedPolish ? "离线生成的测试润色稿" : chatAnswer };
+      yield { type: "finish", reason: { kind: "stop" } };
+    },
+  };
+  const ctx = llm ? { get: (name) => ({
+    llm,
+    agentDefaultModel: { currentSelection: () => ({ provider: "fixture", model: "offline" }) },
+  })[name] } : undefined;
+  const toolInFolder = (folder) => folder === home ? "claude" : "workbuddy";
+  const service = createKanbanService({ ctx, localPreview: async ({ tool, directory, matchOnly, matchDirectories }) => {
+    if (directoryDiscovery && matchOnly) return { matched: tool === toolInFolder(directory) };
+    if (directoryDiscovery && matchDirectories) return { directories: matchDirectories.filter(dir => tool === toolInFolder(dir)) };
+    if (!externalScan) return { rows: tool === "opencode" ? [session] : [], directories: [], more: false };
+    if (tool === "opencode" && indexLocked) throw new Error("locked");
+    return { rows: [{ tool, directory: home, nativeId: tool + "-demo", title: "Updated " + tool, at: sourceTime + 1 }] };
+  } });
   const server = http.createServer(async (req, res) => {
     const host = "127.0.0.1:" + server.address().port;
     if (req.headers.host !== host || (req.method === "POST" &&
@@ -64,6 +119,7 @@ export async function startFixture({ empty = false } = {}) {
   });
   const close = async () => {
     service.stop();
+    for (const run of polishRuns) run.finish();
     const closed = new Promise((resolve) => server.close(resolve));
     server.closeAllConnections();
     await closed;
@@ -73,7 +129,7 @@ export async function startFixture({ empty = false } = {}) {
   };
   try {
     await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
-    return { url: "http://127.0.0.1:" + server.address().port, close };
+    return { url: "http://127.0.0.1:" + server.address().port, close, polishRuns, unlockIndex: () => { indexLocked = false; }, readState: () => JSON.parse(fs.readFileSync(store.stateFile, "utf8")) };
   } catch (error) {
     await close();
     throw error;

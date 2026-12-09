@@ -26,10 +26,11 @@ function timelineEvents(tasks, range, cutoff, tools = []) {
     for (const ref of task.externalRefs || []) {
       if (tools.length && !tools.includes(ref.tool)) continue;
       const key = JSON.stringify(["local", ref.tool, ref.nativeId]);
-      if (!inRange(ref.at) || seen.has(key)) continue;
+      const at = timeValue(ref.at);
+      if (!inRange(at) || seen.has(key)) continue;
       seen.add(key);
       hasSourceEvent = true;
-      events.push({ key, at: ref.at, label: t("{0} 会话更新", [TOOL_NAMES[ref.tool]]), detail: ref.title, task });
+      events.push({ key, at, label: t("{0} 会话更新", [TOOL_NAMES[ref.tool]]), detail: ref.title, task });
     }
     for (const item of evidence) {
       const at = timeValue(item.time);
@@ -66,8 +67,10 @@ function timelineEvents(tasks, range, cutoff, tools = []) {
 function TimelineView({ tasks, range, cutoff, tools, title, onOpen, onSession, onAllTime, onClearFilters }) {
   const [limit, setLimit] = React.useState(40);
   const events = React.useMemo(() => timelineEvents(tasks, range, cutoff, tools), [tasks, range, cutoff, tools]);
-  const days = new Map();
+  const days = new Map(), taskTrail = new Map();
   for (const item of events.slice(0, limit)) {
+    // First visible event wins. Keep only this rendered window, not the whole timeline.
+    if (!taskTrail.has(item.task.id)) taskTrail.set(item.task.id, item.task.createdAt);
     const day = localDateKey(item.at);
     if (!days.has(day)) days.set(day, []);
     days.get(day).push(item);
@@ -78,13 +81,13 @@ function TimelineView({ tasks, range, cutoff, tools, title, onOpen, onSession, o
       onAllTime ? h("button", { type: "button", className: "sk-text", onClick: onAllTime }, t("查看全部时间")) : null,
       onClearFilters ? h("button", { type: "button", className: "sk-text", onClick: onClearFilters }, t("清空筛选")) : null) : null,
     [...days].map(([day, entries]) => h("section", { key: day, className: "sk-timeline-day" },
-      h("h3", null, day),
+      h("h3", null, h("time", { dateTime: day }, new Date(entries[0].at).toLocaleDateString(displayLocale(), { year: "numeric", month: "long", day: "numeric" }))),
       h("ol", null, entries.map((item) => h("li", { key: item.key },
         h("div", { className: "sk-timeline-meta" },
           h("time", { dateTime: new Date(item.at).toISOString() }, new Date(item.at).toLocaleTimeString(displayLocale(), { hour: "2-digit", minute: "2-digit" })),
           h("span", null, item.label), item.task.workspaceTitle ? h("span", null, item.task.workspaceTitle) : null),
         h("div", { className: "sk-timeline-links" },
-          h("button", { type: "button", className: "sk-text sk-timeline-task", onClick: () => onOpen(item.task.id) }, item.task.title),
+          h("button", { type: "button", className: "sk-text sk-timeline-task", "data-task-id": item.task.id, onClick: () => onOpen(item.task.id, taskTrail) }, item.task.title),
           item.sessionId ? h("button", { type: "button", className: "sk-text",
             title: item.sessionTitle || undefined, "aria-label": item.sessionTitle ? t("打开来源会话：{0}", [item.sessionTitle]) : undefined,
             onClick: () => onSession(item.sessionId) }, t("打开来源会话")) : null),

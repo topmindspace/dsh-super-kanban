@@ -7,10 +7,12 @@ import {
   SOURCE_LIMIT,
   LOCAL_TOOLS,
   validDirectory,
+  validSourceId,
   sourceKey,
   REF_LIMIT,
   FILE_LIMIT,
   localFileRecord,
+  normalizeSourceScanIssues,
 } from "./source-records.mjs";
 
 const PROJECT_NAME_LIMIT = TEXT_LIMITS.projectName;
@@ -88,15 +90,20 @@ export function createLocalSourceController({
     return connection;
   }
 
+  const sourceReadReasons = new WeakMap();
   function sourceError(error) {
-    switch (error.message) {
-      case "missing": return notFound(t("未找到此工具的本机会话索引"));
-      case "accounts": return badRequest(t("此索引含多个账号，无法确认当前账号的会话范围"));
-      case "permission": return badRequest(t("无法读取索引，请检查 DSH 对工具数据目录的读取权限"));
-      case "locked": return conflict(t("工具正在写入索引，请稍后刷新"));
-      case "timeout": return conflict(t("读取超过 8 秒，请重试或直接选择项目目录"));
-      default: return badRequest(t("无法读取此版本的本地索引，请检查版本或访问权限"));
+    let reason = error?.message;
+    let safe;
+    switch (reason) {
+      case "missing": safe = notFound(t("未找到此工具的本机会话索引")); break;
+      case "accounts": safe = badRequest(t("此索引含多个账号，无法确认当前账号的会话范围")); break;
+      case "permission": safe = badRequest(t("无法读取索引，请检查 DSH 对工具数据目录的读取权限")); break;
+      case "locked": safe = conflict(t("工具正在写入索引，请稍后刷新")); break;
+      case "timeout": safe = conflict(t("读取超过 8 秒，请重试或直接选择项目目录")); break;
+      default: reason = "unreadable"; safe = badRequest(t("无法读取此版本的本地索引，请检查版本或访问权限"));
     }
+    sourceReadReasons.set(safe, reason);
+    return safe;
   }
 
   async function readSource(input) {
@@ -144,15 +151,30 @@ export function createLocalSourceController({
     }
   }
 
+  // An automatic board scan and the standalone timer share both consent and
+  // cooldown. Explicit, user-requested scans may refresh unpaused sources now.
+  const nextRefreshAt = (key) => refreshStatus.get(connectionId(key))?.next || 0;
+  const dueForAutoRefresh = (connection, now = Date.now()) =>
+    connection?.autoRefresh === true && !connection.paused && nextRefreshAt(connection) <= now;
+
   // Timer and board scans read the same linked IDs and recheck ownership after I/O.
   async function refreshConnection(key, { generation, signal, automatic }) {
-    const job = pendingAutoSource = { key, cancelled: false };
+    const job = pendingAutoSource = { key, automatic, cancelled: false };
     const id = connectionId(key);
-    const current = () => !isStopped() && !isStateWriteBlocked() && !signal?.aborted && !job.cancelled &&
-      generation === sourceGeneration && getState().localSources.some((c) =>
-        sameConnection(c, key) && !c.paused && (!automatic || c.autoRefresh));
+    const halt = () => {
+      const connection = getState().localSources.find((c) => sameConnection(c, key));
+      // Consent may be revoked, or a manual refresh may have completed while
+      // this read was in flight. This is an intentional skip, not a scan error.
+      if (automatic && !dueForAutoRefresh(connection)) return { status: "skipped", updated: [] };
+      if (isStopped() || isStateWriteBlocked() || signal?.aborted) return { status: "deferred", reason: "unavailable", updated: [] };
+      if (job.cancelled || generation !== sourceGeneration || !connection || connection.paused) {
+        return { status: "deferred", reason: "changed", updated: [] };
+      }
+      return null;
+    };
     try {
-      if (!current()) return [];
+      let halted = halt();
+      if (halted) return halted;
       localScope(key);
       const ids = new Set();
       for (const task of getState().tasks) {
@@ -162,46 +184,60 @@ export function createLocalSourceController({
         }
       }
       const rows = ids.size ? (await readSource({ tool: key.tool, directory: key.directory, ids: [...ids] })).rows : [];
-      if (!current()) return [];
+      halted = halt();
+      if (halted) return halted;
       localScope(key);
       const updates = sourceUpdates(key, rows, true);
       if (updates.size) commitState(() => applySourceUpdates(updates), "task");
       refreshStatus.set(id, { at: Date.now(), next: Date.now() + 300000 });
-      return [...updates.keys()];
+      return { status: "complete", updated: [...updates.keys()] };
     } catch (error) {
-      if (current()) refreshStatus.set(id, { at: refreshStatus.get(id)?.at, error: error.message, next: Date.now() + 900000 });
-      return [];
+      const halted = halt();
+      if (halted) return halted;
+      // Only readSource's localized, whitelisted errors may reach source metadata.
+      const readReason = sourceReadReasons.get(error);
+      refreshStatus.set(id, { at: refreshStatus.get(id)?.at, error: readReason ? error.message : t("任务更新未应用"),
+        next: Date.now() + 900000 });
+      return { status: "failed", reason: readReason || "update-failed", updated: [] };
     } finally { pendingAutoSource = null; }
   }
 
-  async function refreshConnectedForScan(workspaceId = null, signal) {
-    if (isStopped() || isStateWriteBlocked()) return [];
+  async function refreshConnectedForScan(workspaceId = null, signal, { automatic = false } = {}) {
     matchCache.clear();
     const state = getState();
     const projects = new Set(state.projects.filter((p) => !p.archived && (!workspaceId || p.workspaceId === workspaceId))
       .map((p) => "project:" + p.id));
-    const targets = state.localSources.filter((c) => !c.paused &&
+    const now = Date.now();
+    const targets = state.localSources.filter((c) => (automatic ? dueForAutoRefresh(c, now) : !c.paused) &&
       (c.scope.startsWith("project:") ? projects.has(c.scope) : !workspaceId || c.scope === "ws:" + workspaceId));
+    if (!targets.length) return { updated: [], issues: [] };
     for (const key of targets) invalidateActivity(key);
-    if (backgroundBusy || previewBusy) return [];
+    const unavailable = isStopped() || isStateWriteBlocked() || signal?.aborted;
+    if (unavailable || backgroundBusy || previewBusy) {
+      const reason = unavailable ? "unavailable" : "busy";
+      return { updated: [], issues: normalizeSourceScanIssues(targets.map(({ tool }) => ({ tool, status: "deferred", reason }))) };
+    }
     const generation = sourceGeneration;
     const updated = new Set();
+    const issues = [];
     backgroundBusy = true;
     try {
       for (const key of targets) {
-        if (isStopped() || signal?.aborted || generation !== sourceGeneration) break;
-        for (const id of await refreshConnection(key, { generation, signal, automatic: false })) updated.add(id);
+        const result = await refreshConnection(key, { generation, signal, automatic });
+        for (const id of result.updated) updated.add(id);
+        if (result.status === "failed" || result.status === "deferred") {
+          issues.push({ tool: key.tool, status: result.status, reason: result.reason });
+        }
       }
     } finally { backgroundBusy = false; }
-    return [...updated];
+    return { updated: [...updated], issues: normalizeSourceScanIssues(issues) };
   }
 
   async function refreshNextSource() {
     if (backgroundBusy || previewBusy || isStopped() || isStateWriteBlocked()) return;
     const now = Date.now();
-    const eligible = getState().localSources.filter((c) => c.autoRefresh && !c.paused &&
-      (refreshStatus.get(connectionId(c))?.next || 0) <= now);
-    const key = eligible.sort((a, b) => (refreshStatus.get(connectionId(a))?.next || 0) - (refreshStatus.get(connectionId(b))?.next || 0))[0];
+    const eligible = getState().localSources.filter((c) => dueForAutoRefresh(c, now));
+    const key = eligible.sort((a, b) => nextRefreshAt(a) - nextRefreshAt(b))[0];
     if (!key) return;
     backgroundBusy = true;
     try { await refreshConnection(key, { generation: sourceGeneration, automatic: true }); }
@@ -571,6 +607,15 @@ export function createLocalSourceController({
         ? { ...payload, directory: path.resolve(payload.directory) }
         : payload;
       const connection = getConnection(normalized);
+      if (Object.hasOwn(payload, "expectedIgnored")) {
+        const seen = payload.expectedIgnored, current = connection.ignored;
+        if (!Array.isArray(seen) || seen.length > 500 || !seen.every(validSourceId)) {
+          throw badRequest(t("忽略记录无效，请重新核对。"));
+        }
+        if (seen.length !== current.length || seen.some((id, index) => id !== current[index])) {
+          throw Object.assign(new Error(t("此连接的忽略记录已变化，尚未断开。请重新核对。")), { code: "revision-conflict" });
+        }
+      }
       const state = getState();
       state.localSources = state.localSources.filter((c) => c !== connection);
       return { disconnected: true, _key: { scope: connection.scope, tool: connection.tool, directory: connection.directory } };
@@ -666,7 +711,8 @@ export function createLocalSourceController({
 
   function onCommandSettled(op, payload, connKey) {
     if (op === "source.autoRefresh" || op === "source.pause" || op === "source.disconnect") {
-      if (pendingAutoSource && sameConnection(pendingAutoSource.key, connKey)) pendingAutoSource.cancelled = true;
+      if (pendingAutoSource && sameConnection(pendingAutoSource.key, connKey) &&
+          (op !== "source.autoRefresh" || pendingAutoSource.automatic)) pendingAutoSource.cancelled = true;
       refreshStatus.delete(connectionId(connKey));
     }
     if (op === "source.pause") {

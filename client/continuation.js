@@ -72,6 +72,12 @@ function ContinueTaskModal({ task, initialTarget, initialPurpose, initialSession
   const suggestionRef = React.useRef(null);
   const polishAbortRef = React.useRef(null);
   const mountedRef = React.useRef(true);
+  const [confirmClose, setConfirmClose] = React.useState(false);
+  const keepButton = React.useRef(null);
+  const returnToDraft = React.useRef(false);
+  // Synchronous guards also cover a queued key/click before React repaints.
+  const lifecycle = React.useRef({ confirming: false, placing: false, closed: false });
+  const draftMemory = React.useRef({ text: "", template: "", undoEdited: false, proposal: false });
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -88,6 +94,28 @@ function ContinueTaskModal({ task, initialTarget, initialPurpose, initialSession
   // Preserve edits when the template inputs change.
   const dirtyRef = React.useRef(false);
   const promptKeyRef = React.useRef("");
+
+  const writeTemplate = (text) => {
+    draftMemory.current.text = draftMemory.current.template = text;
+    setPrompt(text);
+  };
+  const writeEdit = (text) => {
+    draftMemory.current.text = text;
+    dirtyRef.current = text !== draftMemory.current.template;
+    setPrompt(text);
+  };
+  const rememberForUndo = () => {
+    draftMemory.current.undoEdited = dirtyRef.current;
+    setUndoDraft(draftMemory.current.text);
+  };
+  const forgetUndo = () => { draftMemory.current.undoEdited = false; setUndoDraft(null); };
+  const showSuggestion = (value) => { draftMemory.current.proposal = Boolean(value); setSuggestion(value); };
+  const finishClose = () => {
+    if (lifecycle.current.closed) return;
+    lifecycle.current.closed = true;
+    polishAbortRef.current?.abort();
+    onClose();
+  };
 
   React.useEffect(() => {
     const key = `${task.id}:${task.updatedAt}:${target}:${purpose}:${sessionId}:${templateRevision}`;
@@ -108,13 +136,13 @@ function ContinueTaskModal({ task, initialTarget, initialPurpose, initialSession
         const text = typeof data.prompt === "string" ? data.prompt : "";
         promptKeyRef.current = key;
         if (dirtyRef.current) return;
-        setPrompt(text || localContinuePrompt(task, purpose, sessionId));
+        writeTemplate(text || localContinuePrompt(task, purpose, sessionId));
         if (!text) setNote(t("已用当前任务内容生成草稿。"));
       })
       .catch(() => {
         if (controller.signal.aborted || dirtyRef.current) return;
         promptKeyRef.current = key;
-        setPrompt(localContinuePrompt(task, purpose, sessionId));
+        writeTemplate(localContinuePrompt(task, purpose, sessionId));
         setNote(t("已用当前任务内容生成草稿。"));
       })
       .finally(() => {
@@ -124,17 +152,18 @@ function ContinueTaskModal({ task, initialTarget, initialPurpose, initialSession
   }, [target, purpose, task.id, task.updatedAt, sessionId, templateRevision]);
 
   const restoreTemplate = () => {
-    setUndoDraft(prompt);
-    setSuggestion(null);
+    if (lifecycle.current.confirming || lifecycle.current.placing) return;
+    rememberForUndo();
+    showSuggestion(null);
     dirtyRef.current = false;
     setTemplateRevision((value) => value + 1);
     draftRef.current?.focus();
   };
   const replaceDraft = (text) => {
-    dirtyRef.current = true;
-    setPrompt(text);
+    if (lifecycle.current.confirming || lifecycle.current.placing) return;
+    writeEdit(text);
     setNote("");
-    setSuggestion(null);
+    showSuggestion(null);
     draftRef.current?.focus();
   };
 
@@ -150,20 +179,20 @@ function ContinueTaskModal({ task, initialTarget, initialPurpose, initialSession
   };
 
   const polish = async () => {
-    if (!prompt.trim()) return;
+    if (lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed || !prompt.trim()) return;
     polishAbortRef.current?.abort();
     const controller = new AbortController();
     polishAbortRef.current = controller;
     setBusy("polish");
     setNote("");
-    setSuggestion(null);
+    showSuggestion(null);
     try {
       const res = await command("task.polishPrompt", { id: task.id, prompt }, controller.signal);
       if (controller.signal.aborted || !mountedRef.current) return;
       const data = (res && res.data) || res || {};
       const text = typeof data.prompt === "string" ? data.prompt : "";
       if (data.polished === true && text && text.trim() !== prompt.trim()) {
-        setSuggestion({ text, base: prompt });
+        showSuggestion({ text, base: prompt });
         setNote(t("润色稿已生成，可先查看。"));
       } else if (data.polished === true) {
         setNote(t("润色稿与原稿相同。"));
@@ -180,7 +209,8 @@ function ContinueTaskModal({ task, initialTarget, initialPurpose, initialSession
   };
 
   const place = async () => {
-    if (!prompt.trim()) return;
+    if (lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed || loading || busy || !prompt.trim()) return;
+    lifecycle.current.placing = true;
     setBusy("place");
     try {
       if (target === "newSession") {
@@ -196,7 +226,7 @@ function ContinueTaskModal({ task, initialTarget, initialPurpose, initialSession
           pendingHandoff = { id: task.id, title: task.title, targetId: placement.sessionId, expires: Date.now() + 15 * 60_000 };
           pushToast(t("草稿已放入。打开新会话的看板可重试关联：") + cause.message, "error");
         }
-        onClose();
+        finishClose();
         onDone?.();
         return;
       }
@@ -205,8 +235,8 @@ function ContinueTaskModal({ task, initialTarget, initialPurpose, initialSession
         const state = result.result;
         if (state === "applied") {
           pushToast(t("提示词已放入输入框，确认后发送"), "info");
-          onClose();
-          if (onDone) onDone();
+          finishClose();
+          onDone?.();
         } else if (state === "preserved") {
           await toastCopiedOrManual(t("输入框已有草稿，已保留原草稿"));
         } else {
@@ -218,7 +248,8 @@ function ContinueTaskModal({ task, initialTarget, initialPurpose, initialSession
     } catch (cause) {
       pushToast(t("放入会话失败：") + cause.message, "error");
     } finally {
-      setBusy("");
+      lifecycle.current.placing = false;
+      if (mountedRef.current && !lifecycle.current.closed) setBusy("");
     }
   };
 
@@ -226,17 +257,39 @@ function ContinueTaskModal({ task, initialTarget, initialPurpose, initialSession
   const polishTooLong = prompt.trim().length > PROMPT_POLISH_LIMIT;
   const dialogRef = React.useRef(null);
   const titleId = React.useId();
-  const close = () => {
-    if (busy === "place") return;
-    polishAbortRef.current?.abort();
-    onClose();
+  const keepEditing = () => {
+    if (!lifecycle.current.confirming || lifecycle.current.closed) return;
+    lifecycle.current.confirming = false;
+    returnToDraft.current = true;
+    setConfirmClose(false);
   };
-  useDialogFocus(dialogRef, close, returnFocus);
+  const close = () => {
+    if (lifecycle.current.placing || lifecycle.current.closed || lifecycle.current.confirming) return;
+    // Restoring the template can leave the only copy of an edit in Undo; an
+    // unused AI proposal is also recoverable until the user explicitly exits.
+    if (dirtyRef.current || draftMemory.current.undoEdited || draftMemory.current.proposal) {
+      lifecycle.current.confirming = true;
+      setConfirmClose(true);
+    } else finishClose();
+  };
+  React.useLayoutEffect(() => {
+    if (confirmClose) keepButton.current?.focus({ preventScroll: true });
+    else if (returnToDraft.current) {
+      returnToDraft.current = false;
+      draftRef.current?.focus({ preventScroll: true });
+    }
+  }, [confirmClose]);
+  useDialogFocus(dialogRef, () => lifecycle.current.confirming ? keepEditing() : close(), returnFocus);
   useBodyScrollLock();
 
   return h(
     "div",
-    { className: "sk-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && close() },
+    { className: "sk-modal-mask", onMouseDown: (event) => {
+      if (event.target !== event.currentTarget) return;
+      // Do not let the browser steal focus from Keep editing after the prompt opens.
+      event.preventDefault();
+      close();
+    } },
     h(
       "div",
       {
@@ -245,11 +298,12 @@ function ContinueTaskModal({ task, initialTarget, initialPurpose, initialSession
         role: "dialog",
         "aria-modal": "true",
         "aria-labelledby": titleId,
+        "aria-describedby": confirmClose ? titleId + "-discard" : undefined,
       },
       h("h3", { id: titleId }, h(Icon, { name: "play", size: 15 }), t("继续此任务")),
       h(
         "div",
-        { className: "sk-modal-body" },
+        { className: "sk-modal-body", style: confirmClose ? { display: "none" } : undefined, inert: inertProp(confirmClose) },
         h("p", { className: "sk-continue-task-name" }, task.title),
         h("p", { className: "sub" }, t("草稿会放入会话输入框，由你检查后发送。")),
         h("div", { className: "sk-field" },
@@ -307,16 +361,16 @@ function ContinueTaskModal({ task, initialTarget, initialPurpose, initialSession
                 }
               },
               onChange: (event) => {
-                dirtyRef.current = true;
-                setPrompt(event.target.value);
-                setUndoDraft(null);
+                if (lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed) return;
+                writeEdit(event.target.value);
+                forgetUndo();
               },
             })),
         !loading && (dirtyRef.current || undoDraft !== null) ? h("div", { className: "sk-inline-actions sk-continue-draft-tools" },
           dirtyRef.current ? h("button", { type: "button", className: "sk-text", onClick: restoreTemplate, disabled: !!busy }, t("恢复模板")) : null,
           undoDraft !== null ? h("button", { type: "button", className: "sk-text", disabled: !!busy, onClick: () => {
             replaceDraft(undoDraft);
-            setUndoDraft(null);
+            forgetUndo();
           } }, t("撤销替换")) : null) : null,
         note ? h("div", { className: "sk-note-tiny", role: "status", "aria-live": "polite" }, note) : null,
         suggestion ? h("section", { className: "sk-continue-suggestion", "aria-label": t("AI 润色稿") },
@@ -326,18 +380,24 @@ function ContinueTaskModal({ task, initialTarget, initialPurpose, initialSession
           prompt.trim() !== suggestion.base.trim() ? h("p", { className: "sk-note-tiny" }, t("原稿已有新编辑。请核对两版内容后再替换。")) : null,
           h("div", { className: "sk-inline-actions" },
             h("button", { type: "button", className: "sk-btn", disabled: !!busy, onClick: () => {
-              setUndoDraft(prompt);
+              rememberForUndo();
               replaceDraft(suggestion.text);
             } }, t("使用润色稿")),
             h("button", { type: "button", className: "sk-text", onClick: () => {
-              setSuggestion(null);
+              showSuggestion(null);
               setNote("");
               draftRef.current?.focus();
             } }, t("保留原稿")))) : null,
         feedback ? h("div", { className: "sk-note-tiny", role: "status" }, feedback) : null,
         polishTooLong ? h("div", { className: "sk-note-tiny" }, t("超过 3000 字的草稿可直接放入会话。精简后可使用 AI 润色。")) : null,
       ),
-      h(
+      confirmClose ? h("div", { className: "sk-modal-body", id: titleId + "-discard" },
+        h("p", { role: "status" }, t("续做草稿尚未放入会话，关闭会丢失这次编辑。"))) : null,
+      confirmClose ? h("div", { className: "sk-modal-foot", role: "group", "aria-label": t("放弃草稿并关闭") },
+        h("button", { ref: keepButton, type: "button", className: "sk-btn primary", onClick: keepEditing }, t("继续编辑")),
+        h("button", { type: "button", className: "sk-btn danger", onClick: () => {
+          if (lifecycle.current.confirming && !lifecycle.current.placing) finishClose();
+        } }, t("确认放弃草稿"))) : h(
         "div",
         { className: "sk-modal-foot" },
         h("button", { type: "button", className: "sk-btn ghost", onClick: close, disabled: busy === "place" }, t("取消")),

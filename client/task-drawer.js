@@ -1,4 +1,9 @@
-function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask, prevTaskId, nextTaskId, initialEditing = false, ctxProps, settings, desktopFiles, onClose, onChanged, onAskChat, pushToast }) {
+function taskDraftText(draft) {
+  // Include every editable field, not only the patch. Keep multiline content verbatim.
+  return Object.entries(draft).map(([field, value]) => lockedFieldLabel(field) + "\n" + (value ?? "")).join("\n\n");
+}
+
+function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft, signal, tasks, workspaces, projects = [], onOpenTask, prevTaskId, nextTaskId, initialEditing = false, ctxProps, settings, desktopFiles, onClose, onChanged, onAskChat, pushToast }) {
   const host = (ctxProps && ctxProps.host) || {};
   const goal = goalInfoOf(task);
   const session = sessionContextOf(task);
@@ -27,6 +32,9 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
   const [quickBusy, setQuickBusy] = React.useState("");
   const [planningFocus, setPlanningFocus] = React.useState(null);
   const [saving, setSaving] = React.useState(false);
+  const pendingSave = React.useRef(false);
+  const saveOrigin = React.useRef(null);
+  const editButton = React.useRef(null);
   const [factsExpanded, setFactsExpanded] = React.useState(false);
   const [subtasksExpanded, setSubtasksExpanded] = React.useState(false);
   const [evidenceOpen, setEvidenceOpen] = React.useState(false);
@@ -43,8 +51,15 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
   const [newSubtask, setNewSubtask] = React.useState("");
   const [subtaskBusy, setSubtaskBusy] = React.useState("");
   const [optimisticSubtasks, setOptimisticSubtasks] = React.useState(null);
-  const [confirmDelete, setConfirmDelete] = React.useState(false);
+  const deletion = useTaskDeleteReview(moreAnchor ? task : null, pushToast);
   const editBase = React.useRef(null);
+  const [missingId, setMissingId] = React.useState(null);
+  const missing = missingSource || missingId === task.id;
+  const missingRef = React.useRef(missing);
+  const [confirmDiscard, setConfirmDiscard] = React.useState(false);
+  const recoveryText = React.useRef(null);
+  const discardTrigger = React.useRef(null);
+  const cancelDiscard = React.useRef(null);
   const [analyzeBusy, setAnalyzeBusy] = React.useState(false);
   const dialogRef = React.useRef(null);
   const titleId = React.useId();
@@ -96,7 +111,38 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
 
   const values = currentEditValues();
   const changes = draftChanges(editBase.current?.values || values, draft, values);
+  const dirty = editing && Object.keys(changes.patch).length > 0;
+  React.useLayoutEffect(() => {
+    missingRef.current = missing;
+    onDraftStatus?.(task, dirty, missing);
+  }, [task, dirty, missing, onDraftStatus]);
+  React.useLayoutEffect(() => {
+    if (missing) recoveryText.current?.focus({ preventScroll: true });
+  }, [missing]);
+  React.useLayoutEffect(() => {
+    if (confirmDiscard) cancelDiscard.current?.focus({ preventScroll: true });
+  }, [confirmDiscard]);
+  React.useLayoutEffect(() => {
+    // Disabling a fieldset can put keyboard focus on the document body. On a
+    // failed write, return to the draft; on success return to its edit button.
+    if (saving || !saveOrigin.current) return;
+    const origin = saveOrigin.current;
+    saveOrigin.current = null;
+    const root = dialogRef.current;
+    const doc = root?.ownerDocument;
+    if (missing || !root?.isConnected || !doc ||
+        (doc.activeElement !== doc.body && doc.activeElement !== root && doc.activeElement !== origin)) return;
+    const fallback = () => root.querySelector(".sk-edit-conflict button, .sk-edit-fields input");
+    const target = editing ? (root.contains(origin) && !origin.matches(":disabled") ? origin : fallback()) : editButton.current;
+    target?.focus({ preventScroll: true });
+  }, [saving, editing, missing]);
+  const cancelDraftDiscard = () => {
+    setConfirmDiscard(false);
+    discardTrigger.current?.focus({ preventScroll: true });
+  };
+  const warnDirty = () => pushToast(missing ? t("原任务已移出看板，未保存的草稿仍在这里。") : t("请先保存或点击「取消」退出编辑"), "info");
   const rebaseDraft = (preserveConflicts) => {
+    if (pendingSave.current) return;
     const patch = Object.fromEntries(Object.entries(changes.patch)
       .filter(([field]) => preserveConflicts || !changes.conflicts.includes(field)));
     editBase.current = { values, updatedAt: task.updatedAt };
@@ -111,7 +157,7 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
       prevTaskIdRef.current = task.id;
       setEditing(Boolean(initialEditing));
       setOptimisticSubtasks(null);
-      setConfirmDelete(false);
+      deletion.clear();
       setNewSubtask("");
       setMoreAnchor(null);
       setFooterAnchor(null);
@@ -125,18 +171,23 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
     setOptimisticSubtasks(null);
   }, [task.updatedAt]);
   React.useEffect(() => {
-    if (editing && !saving && editBase.current?.updatedAt !== task.updatedAt && !changes.conflicts.length) rebaseDraft(true);
-  }, [task.updatedAt, draft, editing, saving]);
+    if (!missing && editing && !saving && editBase.current?.updatedAt !== task.updatedAt && !changes.conflicts.length) rebaseDraft(true);
+  }, [task.updatedAt, draft, editing, saving, missing]);
 
   // S10：菜单关闭 / 点别处时复位「确认删除」，避免下次打开菜单直接显示「确认删除任务」。
   const closeMore = () => {
     setMoreAnchor(null);
-    setConfirmDelete(false);
+    deletion.clear();
   };
 
   // Esc 分层：先收起抽屉内浮层 / 退出编辑，最后才关闭抽屉；「继续此任务」弹窗自己处理 Esc。
   const handleEscape = () => {
-    if (saving || continueOpen) return;
+    if (missing) {
+      if (confirmDiscard) cancelDraftDiscard();
+      else warnDirty();
+      return;
+    }
+    if (pendingSave.current || continueOpen) return;
     if (moreAnchor) {
       closeMore();
       return;
@@ -146,35 +197,41 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
       return;
     }
     if (editing) {
+      if (dirty) return warnDirty();
       resetDraft();
       setEditing(false);
       return;
     }
-    if (confirmDelete) {
-      setConfirmDelete(false);
+    if (deletion.confirmed) {
+      deletion.clear();
       return;
     }
     onClose();
   };
   const requestClose = () => {
-    if (saving) return;
-    if (editing && Object.keys(changes.patch).length) {
-      pushToast(t("请先保存或点击「取消」退出编辑"), "info");
-      return;
-    }
+    if (pendingSave.current) return;
+    if (missing || dirty) return warnDirty();
     onClose();
   };
   useDialogFocus(dialogRef, handleEscape);
   useBodyScrollLock();
 
-  const update = (patch) => setDraft((value) => ({ ...value, ...patch }));
+  const update = (patch) => {
+    if (!pendingSave.current) setDraft((value) => ({ ...value, ...patch }));
+  };
 
   const save = async () => {
-    if (saving || changes.conflicts.length) return;
+    if (pendingSave.current || missingRef.current || changes.conflicts.length) return;
     if (Object.hasOwn(changes.patch, "title") && !String(changes.patch.title || "").trim()) {
       pushToast(t("标题不能为空"), "error");
       return;
     }
+    // Lock synchronously: a queued change or second shortcut can precede
+    // React committing the native disabled controls.
+    pendingSave.current = true;
+    const root = dialogRef.current;
+    const focused = root?.ownerDocument?.activeElement;
+    saveOrigin.current = focused && root.contains(focused) ? focused : null;
     setSaving(true);
     try {
       const patch = Object.fromEntries(Object.entries(changes.patch).map(([field, value]) =>
@@ -182,17 +239,52 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
       const changed = Object.keys(patch);
       if (changed.length) await command("task.update", { id: task.id, patch,
         lockFields: changed.filter((field) => EDITABLE_FIELDS.includes(field)), expectedUpdatedAt: task.updatedAt });
+      if (missingRef.current) return; // A newer board refresh already removed this card.
       pushToast(t("已保存"), "info");
       setEditing(false);
       resetDraft();
       await onChanged();
     } catch (cause) {
-      pushToast(t("保存失败：") + cause.message, "error");
-      if (cause.status === 409) await onChanged();
+      if (cause.status === 404 && cause.message === "task-not-found") {
+        // A deletion can win the race before the next board refresh reaches this window.
+        missingRef.current = true;
+        setMissingId(task.id);
+        await onChanged();
+      } else {
+        pushToast(t("保存失败：") + cause.message, "error");
+        if (cause.status === 409) await onChanged();
+      }
     } finally {
+      pendingSave.current = false;
       setSaving(false);
     }
   };
+
+  if (missing) {
+    const text = taskDraftText(draft);
+    const copy = async () => {
+      const ok = await copyToClipboard(text);
+      if (!ok) {
+        recoveryText.current?.focus();
+        recoveryText.current?.select();
+      }
+      pushToast(ok ? t("{0}已复制", [t("未保存的任务草稿")]) : t("浏览器拦截了剪贴板，请手动复制"), ok ? "info" : "error");
+    };
+    return h(React.Fragment, null,
+      h("div", { className: "sk-mask", onClick: requestClose, "aria-hidden": "true" }),
+      h("aside", { className: "sk-drawer sk-drawer-v3", ref: dialogRef, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId },
+        h("header", { className: "sk-drawer-head" }, h("h2", { className: "sk-drawer-title-v3", id: titleId }, t("未保存的任务草稿"))),
+        h("div", { className: "sk-drawer-body" }, h("div", { className: "sk-drawer-sec" },
+          h("p", { role: "alert" }, t("原任务已移出看板，未保存的草稿仍在这里。")),
+          h("textarea", { ref: recoveryText, className: "sk-textarea", "aria-label": t("未保存的任务草稿"), rows: 12, readOnly: true, value: text }))),
+        h("footer", { className: "sk-drawer-foot" },
+          h("button", { type: "button", className: "sk-btn primary", onClick: copy }, t("复制完整草稿")),
+          h("button", { type: "button", className: "sk-btn ghost", ref: discardTrigger, "aria-expanded": confirmDiscard,
+            onClick: () => setConfirmDiscard(!confirmDiscard) }, t("放弃草稿并关闭")),
+          confirmDiscard ? h("div", { role: "group", "aria-label": t("确认放弃草稿") },
+            h("button", { type: "button", className: "sk-btn ghost", ref: cancelDiscard, onClick: cancelDraftDiscard }, t("取消")),
+            h("button", { type: "button", className: "sk-btn danger", onClick: onDiscardDraft || onClose }, t("确认放弃草稿"))) : null)));
+  }
 
   const run = async (label, fn, toastText) => {
     try {
@@ -311,6 +403,7 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
   };
 
   const openSourceSession = (id) => {
+    if (dirty) return warnDirty();
     const fn = ctxProps && ctxProps.openSession;
     if (typeof fn === "function" && fn(id)) {
       onClose();
@@ -346,21 +439,17 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
   };
 
   const removeTask = async () => {
-    if (!confirmDelete) {
-      setConfirmDelete(true);
-      pushToast(t("再次点击「删除任务」确认删除"), "info");
-      return;
-    }
+    const reviewed = deletion.begin(t("再次点击「删除任务」确认删除"));
+    if (!reviewed) return;
     try {
-      await command("task.delete", { id: task.id, expectedUpdatedAt: task.updatedAt });
+      await command("task.delete", reviewed);
       pushToast(t("任务已移到回收站"), "info");
       onClose();
       await onChanged();
     } catch (cause) {
-      setConfirmDelete(false);
       pushToast(t("删除失败：") + cause.message, "error");
       if (cause.status === 409) await onChanged();
-    }
+    } finally { deletion.finish(); }
   };
 
   // 立即对来源会话重跑一次研判（Host 在扫描中会返回冲突错误；AI 不可用时自动降级规则）。
@@ -396,7 +485,7 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
       if (!task.archived) onClose();
     }, task.archived ? t("已恢复") : t("已归档")) },
     // S10：删除二次确认在菜单内原位完成（keepOpen），菜单一关闭就复位，避免下次打开直接显示「确认删除任务」。
-    { id: "delete-task", label: confirmDelete ? t("确认删除任务") : t("删除任务"), icon: "trash", danger: true, keepOpen: true, run: removeTask },
+    { id: "delete-task", label: deletion.busy ? t("处理中…") : deletion.confirmed ? t("确认删除任务") : t("删除任务"), icon: "trash", danger: true, keepOpen: true, disabled: deletion.busy, run: removeTask },
   ];
   const footerMenuItems = [
     { label: t("新会话继续"), icon: "spark", run: () => startContinue("newSession", "continue") },
@@ -447,16 +536,21 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
         "aria-labelledby": titleId,
         onClick: (event) => event.stopPropagation(),
         onKeyDown: (event) => {
-          if (isComposingKey(event)) return;
+          if (event.defaultPrevented || isComposingKey(event)) return;
           if (editing && (event.metaKey || event.ctrlKey) && event.key === "Enter" && !saving && !changes.conflicts.length) {
             event.preventDefault();
             void save();
-          } else if (!editing && event.altKey && event.key === "ArrowUp" && prevTaskId && onOpenTask) {
+          } else if (!editing && onOpenTask && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+              (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+            // Native selects/date pickers and inline editors own their arrows, even outside edit mode.
+            const target = event.target;
+            if (target?.isContentEditable || target?.closest?.(
+              'input, textarea, select, form, [role="textbox"], [role="combobox"], [role="listbox"], [role="menu"], [role="tablist"], [role="slider"], [role="spinbutton"], .sk-pills, .sk-subtask-add'
+            ) || target?.closest?.('[role="dialog"], [role="alertdialog"]') !== event.currentTarget) return;
+            const id = event.key === "ArrowUp" ? prevTaskId : nextTaskId;
+            if (!id) return;
             event.preventDefault();
-            onOpenTask(prevTaskId);
-          } else if (!editing && event.altKey && event.key === "ArrowDown" && nextTaskId && onOpenTask) {
-            event.preventDefault();
-            onOpenTask(nextTaskId);
+            onOpenTask(id);
           }
         },
       },
@@ -498,7 +592,7 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
               "button",
               {
                 type: "button",
-                className: "sk-text",
+                className: "sk-text", ref: editButton, disabled: saving,
                 onClick: () => { resetDraft(); setEditing(true); },
               },
               t("编辑"),
@@ -506,8 +600,8 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
           ),
           editing
             ? h(
-                "div",
-                { className: "sk-edit-fields" },
+                "fieldset",
+                { className: "sk-edit-fields", disabled: saving, "aria-busy": saving, "aria-label": t("编辑任务") },
                 h("div", { className: "sk-edit-row" }, h("span", { className: "sk-edit-label" }, t("标题")), h("input", { className: "sk-input", "aria-label": t("标题"), value: draft.title, maxLength: TEXT_LIMITS.title, onChange: (event) => update({ title: event.target.value }) })),
                 h("div", { className: "sk-edit-row" }, h("span", { className: "sk-edit-label" }, t("目标")), h("textarea", { className: "sk-textarea", "aria-label": t("目标"), value: draft.goal, maxLength: TEXT_LIMITS.goal, rows: 3, onChange: (event) => update({ goal: event.target.value }) })),
                 h("label", { className: "sk-field" }, t("验收条件"),
@@ -522,9 +616,11 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
                     label: t("状态"),
                     value: draft.status,
                     compact: true,
+                    disabled: Boolean(task.archived),
                     onChange: (value) => update({ status: value }),
                     options: STATUS_ORDER.map((status) => ({ value: status, label: STATUS_META[status].label, dot: "is-" + status })),
                   }),
+                  task.archived ? h("span", { className: "sk-note-tiny" }, t("请先恢复归档任务再更改状态")) : null,
                 ),
                 h(
                   "div",
@@ -659,12 +755,14 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
                     h("h3", null, primaryArtifact.kind === "deliverable" ? t("主交付物") : t("最近修改文件")), artifactButton(primaryArtifact),
                     task.sessions?.some((item) => item.id === primaryArtifact.sessionId) ? h("span", { className: "sk-note-tiny" },
                       t("来源 · {0}", [task.sessions.find((item) => item.id === primaryArtifact.sessionId).title || t("关联会话")])) : null) : null,
+                  task.needsAcceptanceReview === true && signal?.kind !== "acceptance" ? h("p", { className: "sk-note-tiny" },
+                    task.archived ? t("验收条件已变更，恢复归档任务后可重新验收。") : t("验收条件已变更，需重新验收。")) : null,
                   canAccept ? h("div", { className: "sk-overview-actions" },
                     !accepted && unfinishedSubtasks(task) > 0 ? h("span", { className: "sk-note-tiny" }, t("还需完成 {0} 个子任务", [unfinishedSubtasks(task)])) : null,
                     h("button", { type: "button", className: cx("sk-btn", accepted ? "is-accepted" : "primary"), onClick: acceptTask, "aria-disabled": accepted || acceptBusy,
                       disabled: !accepted && unfinishedSubtasks(task) > 0, "aria-busy": acceptBusy || undefined },
                       accepted ? h(Icon, { name: "check", size: 13 }) : null,
-                      accepted ? t("已人工验收") : acceptBusy ? t("正在确认…") : t("确认验收"))) : null),
+                      accepted ? t("已人工验收") : acceptBusy ? t("正在确认…") : acceptanceActionLabel(task))) : null),
                 aiInfo
                   ? h(
                       "details",
@@ -685,7 +783,7 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
                     )
                   : null,
               ),
-          editing && changes.conflicts.length
+          editing && !saving && changes.conflicts.length
             ? h(DraftConflict, { fields: changes.conflicts, onResolve: rebaseDraft })
             : null,
         ),
@@ -877,7 +975,7 @@ function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask
               React.Fragment,
               null,
               h("button", { type: "button", className: "sk-btn primary", onClick: save, disabled: saving || changes.conflicts.length > 0 }, saving ? t("保存中…") : t("保存")),
-              h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: () => { resetDraft(); setEditing(false); } }, t("取消")),
+              h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: () => { if (!pendingSave.current) { resetDraft(); setEditing(false); } } }, t("取消")),
             )
           : h(
               React.Fragment,

@@ -30,10 +30,10 @@ export function json(res, status, body) {
  * Rejects with `code: "invalid-input"` for oversized, stalled or malformed bodies.
  *
  * @param {import("node:http").IncomingMessage} req
- * @param {{limit?: number, timeoutMs?: number}} [options]
+ * @param {{limit?: number, timeoutMs?: number, keepSocketOnLimit?: boolean, allowBom?: boolean, onBytes?: (chunk: Buffer) => void}} [options]
  * @returns {Promise<unknown>} parsed JSON ({} for an empty body)
  */
-export function readBody(req, { limit = DEFAULT_BODY_LIMIT, timeoutMs = DEFAULT_BODY_TIMEOUT_MS } = {}) {
+export function readBody(req, { limit = DEFAULT_BODY_LIMIT, timeoutMs = DEFAULT_BODY_TIMEOUT_MS, keepSocketOnLimit = false, allowBom = false, onBytes } = {}) {
   return new Promise((resolve, reject) => {
     let size = 0;
     let settled = false;
@@ -77,15 +77,19 @@ export function readBody(req, { limit = DEFAULT_BODY_LIMIT, timeoutMs = DEFAULT_
       size += buf.length;
       if (size > limit) {
         fail(tooLarge());
-        destroy();
+        // File uploads need the socket alive long enough to return a useful 413.
+        // The settled data listener discards the remainder without retaining it.
+        if (!keepSocketOnLimit) destroy();
         return;
       }
+      onBytes?.(buf);
       chunks.push(buf);
     });
     req.on("end", () => {
       if (settled) return;
       try {
-        succeed(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {});
+        const text = chunks.length ? Buffer.concat(chunks, size).toString("utf8") : "";
+        succeed(chunks.length ? JSON.parse(allowBom && text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) : {});
       } catch {
         fail(invalidJson());
       }
@@ -115,9 +119,10 @@ export function conflict(message) {
 export function classifyError(error) {
   const code = error?.code || "internal";
   if (code === "invalid-input") return 400;
+  if (code === "backup-too-large") return 413;
   if (code === "not-found") return 404;
   if (code === "busy" || code === "revision-conflict") return 409;
-  if (code === "stopped" || code === "storage-unavailable") return 503;
+  if (code === "stopped" || code === "storage-unavailable" || code === "session-read-busy" || code === "session-read-unavailable") return 503;
   return 500;
 }
 

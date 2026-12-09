@@ -4,8 +4,10 @@ function taskSignal(task, index, now) {
   if (pending.length === 1) return { label: pending[0].label, text: pending[0].title, rank: 0 };
   if (pending.length > 1) return { label: t("{0} 个会话待处理", [pending.length]), rank: 0 };
   if (task.writeOverlap) return { label: t("可能同时修改"), text: task.writeOverlap.path, rank: 1 };
-  if (task.status === "done") return null;
   const running = task.runningSessions ?? Number(Boolean(task.sessionContext?.isLive));
+  const revised = task.needsAcceptanceReview === true && !running && !taskRunningLabel(task)
+    ? { kind: "acceptance", label: t("待重新验收"), text: t("验收条件已变更，需重新验收。"), rank: 2 } : null;
+  if (task.status === "done") return revised;
   const dependency = task.relations?.find((link) => link.type === "depends_on" && index.get(link.taskId)?.status !== "done");
   if (dependency) return { label: t("等待依赖"), text: index.get(dependency.taskId)?.title || t("关联任务不可用"), taskId: dependency.taskId, rank: 1 };
   const issue = task.issues?.find((item) => item.severity === "high") || task.issues?.[0];
@@ -15,6 +17,7 @@ function taskSignal(task, index, now) {
     return { label: t("执行失败"), text: failure?.text || task.ai?.reason, sessionId, rank: 1 };
   }
   if (task.status === "blocked" || issue) return { label: t("待处理问题"), text: issue?.text || task.nextSteps?.[0], rank: 1 };
+  if (revised) return revised;
   if (!running && ["review", "acceptance"].includes(task.attention)) {
     const delivery = primaryArtifactOf(artifactsOf(task));
     const deliverable = delivery?.kind === "deliverable" ? delivery : null;

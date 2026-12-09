@@ -1,16 +1,30 @@
 export async function verifyFirstUse(page, url) {
-  const boardState = "**/super-kanban/api/state";
-  let stateAvailable = false;
-  const simulateLoadFailure = (route) => stateAvailable ? route.continue() :
-    route.fulfill({ status: 503, json: { ok: false, error: "offline" } });
+  const boardState = /\/super-kanban\/api\/state(?:\?.*)?$/;
+  const firstResponse = Promise.withResolvers();
+  let phase = "offline";
+  const simulateLoadFailure = async (route) => {
+    if (phase === "ready") return route.continue();
+    if (phase === "incomplete") return route.fulfill({ json: { ok: true } });
+    await firstResponse.promise;
+    return route.fulfill({ status: 503, json: { ok: false, error: "offline" } });
+  };
   await page.route(boardState, simulateLoadFailure);
+  await page.setViewportSize({ width: 320, height: 630 });
   await page.goto(url + "/?lang=en");
+  try {
+    await page.locator(".sk-skeleton-narrow").waitFor();
+    await page.keyboard.press("n");
+  } finally { firstResponse.resolve(); }
   await page.getByText("Could not load board", { exact: true }).waitFor();
-  stateAvailable = true;
+  phase = "incomplete";
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await page.getByRole("alert").filter({ hasText: "The board response is missing its task list. Try again." }).waitFor();
+  phase = "ready";
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await page.unroute(boardState, simulateLoadFailure);
   const start = page.locator(".sk-start-card");
   await start.getByRole("heading", { name: "No tasks yet" }).waitFor();
+  if (await page.getByRole("dialog").count()) throw new Error("A shortcut from the loading screen opened a dialog after recovery");
   const scan = start.getByRole("button", { name: "Scan recent sessions" });
   await scan.waitFor();
   for (const width of [320, 390, 1320]) {
@@ -70,7 +84,11 @@ async function verifyContinuation(page, drawer) {
       const foot = el.querySelector(".sk-modal-foot").getBoundingClientRect();
       return body.scrollWidth <= body.clientWidth + 1 && foot.bottom <= innerHeight;
     })) throw new Error("Continuation dialog overflows the narrow viewport");
+    // Restoring the template leaves the edited prompt in Undo.
     await page.keyboard.press("Escape");
+    const keep = dialog.getByRole("button", { name: "继续编辑", exact: true });
+    if (!await keep.evaluate((el) => el === document.activeElement)) throw new Error("Discard did not default to keeping the editable draft");
+    await dialog.getByRole("button", { name: "确认放弃草稿", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
     if (!await trigger.evaluate((el) => el === document.activeElement)) throw new Error("Continuation dialog lost focus on close");
   } finally {
@@ -226,12 +244,24 @@ export async function verifyBoard(page) {
 
     await pad.getByRole("button", { name: "本窗口草稿", exact: true }).click();
     await edit.fill("重建便签草稿");
+    await edit.press("Escape");
+    const keep = pad.getByRole("button", { name: "继续编辑" });
+    if (!await keep.evaluate((el) => el === document.activeElement)) throw new Error("Discard must default to keeping the idea draft");
+    await page.keyboard.press("Escape");
+    if (await edit.inputValue() !== "重建便签草稿" || !await edit.evaluate(el => el === document.activeElement)) throw new Error("Lost idea draft on Escape");
+    await pad.getByRole("button", { name: "关闭", exact: true }).click();
+    await keep.click();
     const targetRow = other.locator(".sk-idea-row").filter({ hasText: "本窗口草稿" });
     await targetRow.getByRole("button", { name: "删除灵感" }).click();
     await targetRow.getByRole("button", { name: "确认删除" }).click();
     await other.getByRole("button", { name: "本窗口草稿", exact: true }).waitFor({ state: "hidden" });
     if (!await pad.getByRole("button", { name: "存为新便签" }).isVisible()) await edit.press("Enter");
     await pad.getByRole("button", { name: "存为新便签" }).click();
+    await pad.getByRole("button", { name: "重建便签草稿", exact: true }).waitFor();
+    await pad.getByRole("button", { name: "重建便签草稿", exact: true }).click();
+    await edit.fill("放弃这段编辑");
+    await pad.getByRole("button", { name: "取消", exact: true }).click();
+    await pad.getByRole("button", { name: "确认放弃草稿", exact: true }).click();
     await pad.getByRole("button", { name: "重建便签草稿", exact: true }).waitFor();
   } finally { await second.close(); }
   await page.keyboard.press("Escape");
@@ -294,6 +324,13 @@ export async function verifyBoard(page) {
     await search.fill("回归");
     await search.press("Enter");
     await sources.getByRole("alert").getByText("会话列表已变化，请重新查看此页").waitFor();
+    for (const name of ["建为待办", "关联已有任务", "忽略"]) {
+      const oldAction = row.getByRole("button", { name, exact: true });
+      if (await oldAction.count() && await oldAction.isEnabled()) {
+        throw new Error("Old source row remains actionable after a failed search: " + name);
+      }
+    }
+    if (await search.inputValue() !== "回归") throw new Error("Failed search lost its query");
     const retried = page.waitForResponse((response) => response.ok() && response.url().endsWith("/command") &&
       response.request().method() === "POST" && response.request().postDataJSON()?.op === "source.list");
     await sources.getByRole("button", { name: "重试读取" }).click();
@@ -329,7 +366,14 @@ export async function verifyBoard(page) {
   await button("更多看板操作").click();
   await page.getByRole("menuitem", { name: "维护与备份" }).click();
   const input = page.getByLabel("选择备份以预览");
-  const snapshot = await page.evaluate(async () => (await fetch("/super-kanban/api/export")).text());
+  // Exercise the same export users keep, rather than recreating the file from an API response.
+  const downloadReady = page.waitForEvent("download");
+  await button("导出备份").click();
+  const download = await downloadReady;
+  if (!download.suggestedFilename().endsWith(".json")) throw new Error("Board backup is missing its JSON filename");
+  const chunks = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  const snapshot = Buffer.concat(chunks).toString("utf8");
   const upload = (name, contents) => input.setInputFiles({ name, mimeType: "application/json", buffer: Buffer.from(contents) });
   await upload("board-test.json", snapshot);
   const confirm = button("确认恢复");
@@ -351,4 +395,62 @@ export async function verifyBoard(page) {
   await page.getByText("看板已变化，已刷新预览，请再次确认", { exact: true }).waitFor();
   await confirm.click();
   await page.getByText("备份已恢复，已保留恢复前的快照", { exact: true }).waitFor();
+
+  // A real exported document over both old limits (15 MiB picker / 16 MiB command),
+  // without making the test fixture render thousands of cards. Whitespace is valid JSON.
+  const large = JSON.parse(snapshot);
+  const marker = "已核对大文件恢复后的备注";
+  large.state.tasks.find((task) => task.id === "t_delivery").notes = marker;
+  const expectBackupResponse = (op) => page.waitForResponse((response) =>
+    response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/backup/" + op),
+    { timeout: 45000 });
+  const previewed = expectBackupResponse("preview");
+  await upload("board-large.json", " ".repeat(16 * 1024 * 1024) + JSON.stringify(large));
+  const largePreview = await previewed;
+  if (!largePreview.ok()) throw new Error("Large backup preview failed: " + largePreview.status());
+  const restored = expectBackupResponse("restore");
+  await confirm.click();
+  const largeRestore = await restored;
+  if (!largeRestore.ok()) throw new Error("Large backup confirmation failed: " + largeRestore.status());
+  const persistedNotes = await page.evaluate(async () => {
+    const board = await (await fetch("/super-kanban/api/state")).json();
+    return board.tasks.find((task) => task.id === "t_delivery")?.notes;
+  });
+  if (persistedNotes !== marker) throw new Error("Large backup lost the card edit during restore");
+
+  // Prepare a legitimate changed relationship after the old parent was deleted.
+  // The restore itself is the user-visible recovery action in the narrow viewport.
+  const ids = await page.evaluate(async () => {
+    async function command(op, payload) {
+      const response = await fetch("/super-kanban/api/command", { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op, payload }) });
+      const body = await response.json();
+      if (!response.ok) throw new Error(op + ": " + body.message);
+      return body.data;
+    }
+    const old = await command("task.create", { title: "供恢复的旧父卡" });
+    const current = await command("task.create", { title: "保留的新父卡" });
+    const child = await command("task.create", { title: "已重新归属的子卡" });
+    await command("task.relate", { id: child.id, type: "parent", taskId: old.id });
+    await command("task.delete", { id: old.id });
+    await command("task.relate", { id: child.id, type: "parent", taskId: current.id });
+    return { old: old.id, current: current.id, child: child.id };
+  });
+  const restoredCard = page.waitForResponse((response) => response.request().method() === "POST" &&
+    new URL(response.url()).pathname.endsWith("/command") &&
+    response.request().postDataJSON()?.op === "task.restore");
+  const recoveryRow = page.locator(".sk-management-row").filter({ hasText: "供恢复的旧父卡" });
+  await recoveryRow.getByRole("button", { name: "恢复", exact: true }).click();
+  const response = await restoredCard;
+  if (!response.ok() || (await response.json()).data.skippedRelations !== 1) {
+    throw new Error("Recovering the card did not report its superseded relationship");
+  }
+  await page.getByText("已恢复任务，1 条关系因冲突或目标不存在而跳过。", { exact: true }).waitFor();
+  const retained = await page.evaluate(async ({ old, current, child }) => {
+    const { tasks } = await (await fetch("/super-kanban/api/state")).json();
+    const links = tasks.find((task) => task.id === child)?.relations || [];
+    return tasks.some((task) => task.id === old) && links.some((link) => link.type === "parent" && link.taskId === current) &&
+      links.every((link) => link.type !== "parent" || link.taskId !== old);
+  }, ids);
+  if (!retained) throw new Error("Recovering the old parent replaced the child's newer parent");
 }

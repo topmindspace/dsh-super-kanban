@@ -62,7 +62,7 @@ function loadClient(services, { snapshot, view = "attention", filters, prefs, cl
   };
   const script = inspect ? source.replace("return { apply, inject:",
     "return { apply, useBoardData, command, draftChanges, chatContext, floatingSummary, floatingReview, canAcceptTask, canAcceptReview, subscribeBoardRefresh, normalizePrefs, quickCapturePayload, " +
-    "folderGlyph, folderColor, t, STATUS_META, FLOAT_TABS, displayLocale, analyzeErrorToast, " +
+    "folderGlyph, folderColor, t, STATUS_META, FLOAT_TABS, displayLocale, TimelineView, shortTime, analyzeErrorToast, " +
     "markdownBlocks, renderInline, taskChatReference, ArtifactsView, taskTools, timelineEvents, ProjectOverview, suggestedSourceScope, TaskCollection, taskCollectionRows, TaskLinks, taskPickerOptions, MaintenanceView, SettingsModal, settingsChanges, scanProgressInfo, createTaskSearch, " +
     "describePendingInteraction, collectLiveApprovals, settleInteraction, fetchToolCallDetail, PendingInteractionCard, ApprovalModal, ApprovalStrip, TaskCard, TaskDrawer, OptionPills, IdeaPad, NewTaskModal, BoardSkeleton, ContinueTaskModal, ProjectsView, inject:") : source;
   vm.runInNewContext(script, context, { filename: "client.js" });
@@ -83,6 +83,20 @@ function loadClient(services, { snapshot, view = "attention", filters, prefs, cl
   const host = registrations.get("main").render({}).children[0].props.host;
   return { registrations, host, plugin, seedNextState: (value, initial = null, skip = 0) => { nextState = { initial, value, skip }; } };
 }
+
+test("timeline skips invalid dates and localizes day headings without changing their machine-readable dates", () => {
+  const at = new Date(2026, 10, 24, 12).getTime();
+  for (const active of ["zh", "en"]) {
+    const { plugin } = loadClient({ locale: { getSnapshot: () => ({ active }) } }, { inspect: true });
+    const history = [at, 1e20, "bad date"].map(time => ({ kind: "edit", at: time, by: "user" }));
+    const view = plugin.TimelineView({ tasks: [{ id: "a", history }], range: "all", cutoff: 0 });
+    const times = [...elements(view)].filter(node => node.type === "time");
+    assert.deepEqual(times.map(node => node.props.dateTime), ["2026-11-24", new Date(at).toISOString()]);
+    assert.equal(renderedText(times[0]), new Date(at).toLocaleDateString(plugin.displayLocale(), { year: "numeric", month: "long", day: "numeric" }));
+    assert.equal(plugin.shortTime("invalid"), "");
+    assert.equal(plugin.shortTime(String(at)), plugin.shortTime(new Date(at).toISOString()));
+  }
+});
 
 test("acceptance timeline labels survive a language switch and legacy records", () => {
   for (const active of ["zh", "en"]) {
@@ -181,6 +195,28 @@ test("artifact filtering groups mixed-case suffixes, uses the basename and prese
   assert.deepEqual(opened, ["b"]);
   seedNextState(".pdf", "");
   assert.match(renderedText(plugin.ArtifactsView(props)), /当前范围没有此类型的产出/);
+});
+
+test("an artifact page mounts only 50 rows but its totals, extension search and source use the full collection", () => {
+  const { plugin, seedNextState } = loadClient({}, { inspect: true });
+  const opened = [];
+  const tasks = Array.from({ length: 80 }, (_, i) => ({ id: "a-" + i,
+    artifacts: Array.from({ length: 12 }, (_, j) => ({ id: "f-" + j,
+      path: i === 79 && j === 11 ? "only-one.pdf" : "doc-" + j + ".txt",
+      time: 2000 - (i * 12 + j), kind: j === 0 ? "deliverable" : "file" })) }));
+  const props = { tasks, onOpen: id => opened.push(id) };
+  const all = plugin.ArtifactsView(props);
+  const displayed = view => [...elements(view)].filter(n => n.type?.name === "ArtifactEntry");
+  assert.equal(displayed(all).length, 50);
+  assert.ok(displayed(all).every(n => n.props.artifact.kind === "deliverable"));
+  assert.match(renderedText(all), /1–50 \/ 960/);
+  const pills = [...elements(all)].find(n => n.type?.name === "OptionPills");
+  assert.deepEqual(Array.from(pills.props.options, x => x.label), ["全部类型（960）", ".pdf（1）", ".txt（959）"]);
+  seedNextState(".pdf", "");
+  const pdf = plugin.ArtifactsView(props);
+  assert.deepEqual(displayed(pdf).map(n => n.props.artifact.path), ["only-one.pdf"]);
+  [...elements(pdf)].find(n => n.type === "button" && renderedText(n) === "来源任务").props.onClick();
+  assert.deepEqual(opened, ["a-79"]);
 });
 
 test("task search reuses saved fields and picks up live paths, task IDs, and checklist text", () => {
@@ -517,6 +553,38 @@ test("a long column renders one page at a time, clamps a shortened last page, an
   const toggle = [...elements(collapsed)].find((node) => node.props?.className === "sk-col-toggle");
   assert.equal(toggle.props["aria-expanded"], false);
   assert.match(toggle.props["aria-label"], /64 项/);
+});
+
+test("column paging keeps its original layout and only repairs keyboard focus at either edge", () => {
+  const tasks = Array.from({ length: 64 }, (_, i) => ({ id: "pager-" + i, title: "Task " + i, status: "done" }));
+  const document = { body: {}, baseURI: "http://plugin.local/" }, frames = [];
+  const { registrations, seedNextState } = loadClient({}, { snapshot: { tasks }, view: "board",
+    browser: { document, requestAnimationFrame: cb => frames.push(cb) } });
+  const board = registrations.get("main").render({}).children[0];
+  const col = [...elements(board.type(board.props))].find(n => n.type?.name === "Column" && n.props.status === "done");
+  const page = [...elements(col.type(col.props))].find(n => n.type?.name === "ColumnCards");
+  const run = (current, back, detail, shouldSchedule, focusMoved = false) => {
+    seedNextState(current, 0);
+    const nav = [...elements(page.type(page.props))].find(n => n.type === "nav");
+    assert.equal(nav.props.className, "sk-column-pager"); // The column must not inherit sticky collection layout.
+    const buttons = [...elements(nav)].filter(n => n.type === "button");
+    const opposite = { focus() { document.activeElement = this; } };
+    const trigger = { parentElement: { isConnected: true, querySelector: () => opposite } };
+    document.activeElement = trigger;
+    buttons[back ? 0 : 1].props.onClick({ detail, currentTarget: trigger });
+    assert.equal(frames.length, shouldSchedule ? 1 : 0);
+    if (shouldSchedule) {
+      const other = {};
+      document.activeElement = focusMoved ? other : document.body;
+      frames.shift()();
+      assert.equal(document.activeElement, focusMoved ? other : opposite);
+    }
+  };
+  run(0, false, 0, false); // Middle page: continuing forward keeps the same control.
+  run(1, false, 0, true);  // Last page via keyboard: return path is focusable.
+  run(1, true, 0, true);   // Symmetric when returning to page one.
+  run(1, false, 1, false); // Pointer navigation never moves focus to the opposite button.
+  run(1, true, 0, true, true); // A deliberate focus move before paint wins.
 });
 
 test("a collapsed column accepts a task dragged on the board and ignores external text drops", () => {
@@ -905,6 +973,35 @@ test("mounted board surfaces share refresh notifications even for local changes 
   assert.equal(closes, 1);
 });
 
+test("a timeline drill-down captures unique tasks only from the displayed 40-event window", () => {
+  const base = Date.now() - 5000;
+  const tasks = Array.from({ length: 43 }, (_, i) => ({ id: "trace-" + i, title: "Task " + i,
+    priority: i === 0 ? "P2" : "P0", createdAt: new Date(base - i * 3).toISOString(), origin: "manual",
+    history: [{ kind: "edit", by: "user", at: new Date(base - i * 3).toISOString() }] }));
+  // Two leading events on one card must not turn that card into its own neighbor.
+  tasks[0].history.push({ kind: "status", by: "user", at: new Date(base + 2).toISOString() });
+  const { registrations, seedNextState } = loadClient({}, { snapshot: { tasks }, view: "timeline" });
+  const page = registrations.get("main").render({}).children[0];
+  const timeline = [...elements(page.type(page.props))].find(n => n.type?.name === "TimelineView");
+  const capture = (limit, index) => {
+    seedNextState(limit, 40);
+    let received;
+    const content = timeline.type({ ...timeline.props, onOpen: (id, trail) => { received = { id, trail }; } });
+    const buttons = [...elements(content)].filter(n => n.props?.className === "sk-text sk-timeline-task");
+    buttons[index].props.onClick();
+    return { buttons, ...received };
+  };
+  const first = capture(40, 1), ids = [...first.trail.keys()];
+  assert.equal(first.buttons.length, 40);
+  assert.equal(first.id, "trace-0");
+  assert.deepEqual(ids, tasks.slice(0, 39).map(t => t.id));
+  assert.equal(first.trail.get("trace-0"), tasks[0].createdAt);
+  const expanded = capture(80, 43);
+  assert.equal(expanded.id, "trace-42");
+  assert.deepEqual([...expanded.trail.keys()], tasks.map(t => t.id));
+  assert.deepEqual([...first.trail.keys()], ids, "expanding cannot alter an already captured trail");
+});
+
 test("a workspace timeline includes custom project tasks and deduplicates shared source evidence", () => {
   const now = Date.now();
   const source = { time: now - 1000, seq: 8, sessionId: "exact-source", kind: "deliverable", text: "核验报告" };
@@ -1021,8 +1118,9 @@ test("schedule groups open tasks by calendar date and keeps undated work collaps
   assert.match(output, /已逾期1明天以前.*今天1今天交付.*未来 7 天1近期安排.*更晚1未来安排/);
   assert.doesNotMatch(output, /已结束任务/);
   const undated = [...elements(schedule)].find((node) => node.type === "details");
-  assert.equal(undated.props.open, undefined);
-  assert.match(renderedText(undated), /未设到期日1还没排期/);
+  assert.equal(undated.props.open, false);
+  assert.equal(renderedText(undated), "未设到期日1");
+  assert.doesNotMatch(output, /还没排期/);
 });
 
 test("concurrent draft edits only conflict on fields changed to different values", () => {
@@ -1070,6 +1168,22 @@ test("board snapshots reconcile a local model update even after a switch back el
   board.setData((state) => ({ ...state, aiRoute: { ...route, model: "local-choice" } }));
   await board.reload(true);
   assert.deepEqual(updates, ["previous", "previous"]);
+});
+
+test("an incomplete refresh preserves the last usable board and its ETag for retry", async () => {
+  const headers = [], updates = [];
+  const { plugin } = loadClient({}, { inspect: true, onState: value => updates.push(value), fetch: async (_url, options) => {
+    headers.push(options.headers["If-None-Match"]);
+    if (headers.length === 1) return Response.json({ tasks: [{ id: "kept" }] }, { headers: { ETag: '"good"' } });
+    if (headers.length === 2) return Response.json({ tasks: {} }, { headers: { ETag: '"incomplete"' } });
+    return new Response(null, { status: 304 });
+  } });
+  const board = plugin.useBoardData();
+  await board.reload(true);
+  assert.equal(await board.reload(true), null);
+  assert.ok(updates.includes("未收到任务列表，请重试。"));
+  assert.equal((await board.reload(false)).tasks[0].id, "kept");
+  assert.deepEqual(headers, [undefined, '"good"', '"good"']);
 });
 
 test("a state response that stalls shows a retryable timeout and frees the shared request", async () => {
@@ -1485,8 +1599,8 @@ test("attention offers bulk review organization and list supports review filter 
     },
   });
   const tasks = [
-    { id: "r1", title: "Review 1", status: "in_progress", attention: "review", archived: false },
-    { id: "r2", title: "Review 2", status: "in_progress", attention: "acceptance", archived: false },
+    { id: "r1", title: "Review 1", status: "in_progress", attention: "review", archived: false, updatedAt: "review-rev-1" },
+    { id: "r2", title: "Review 2", status: "in_progress", attention: "acceptance", archived: false, updatedAt: "review-rev-2" },
     { id: "d1", title: "Done 1", status: "done", attention: null, archived: false },
   ];
   const signals = new Map([
@@ -1504,13 +1618,16 @@ test("attention offers bulk review organization and list supports review filter 
   organizeBtn.props.onClick();
   assert.equal(organized, true);
 
-  seedNextState(["r1", "r2"], []);
-  const listView = plugin.TaskCollection({
-    mode: "list", tasks, signals, preset: "review",
-    taskActions: { handlers: () => ({}), button: () => null },
-    reload: async () => {},
-    pushToast: () => {},
-  });
+  const notices = [];
+  const selectedList = (rows) => {
+    seedNextState(["r1", "r2"], []);
+    return plugin.TaskCollection({
+      mode: "list", tasks: rows, signals, preset: "review",
+      taskActions: { handlers: () => ({}), button: () => null },
+      reload: async () => {}, pushToast: message => notices.push(message),
+    });
+  };
+  const listView = selectedList(tasks);
   const listText = renderedText(listView);
   assert.match(listText, /仅显示待确认（2）/);
   assert.match(listText, /Review 1/);
@@ -1518,7 +1635,14 @@ test("attention offers bulk review organization and list supports review filter 
   const confirmBtn = [...elements(listView)].find((node) => node.type === "button" && renderedText(node) === "批量验收");
   assert.ok(confirmBtn);
   await confirmBtn.props.onClick();
-  assert.deepEqual(requests[0], ["/super-kanban/api/command", { op: "task.batch", payload: { ids: ["r1", "r2"], accept: true, revisions: {} } }]);
+  assert.deepEqual(requests[0], ["/super-kanban/api/command", { op: "task.batch", payload: {
+    ids: ["r1", "r2"], accept: true, revisions: { r1: tasks[0].updatedAt, r2: tasks[1].updatedAt },
+  } }]);
+  const legacy = selectedList(tasks.map(task => task.id === "r2" ? { ...task, updatedAt: undefined } : task));
+  const legacyConfirm = [...elements(legacy)].find(node => node.type === "button" && renderedText(node) === "批量验收");
+  await legacyConfirm.props.onClick();
+  assert.equal(requests.length, 1, "missing a single selected revision must block the entire acceptance request");
+  assert.match(notices.at(-1), /缺少可核对的版本/);
 });
 
 test("maintenance view confirms and dispatches board.reset with the chosen window, and settings offers 3 days", async () => {
@@ -2199,7 +2323,11 @@ test("list view offers expanded grouping pills, one-click batch status/priority/
   assert.deepEqual(Array.from(groupPills.props.options, (o) => o.label), ["平铺", "按工作区", "按到期日"]);
   const batchStatusPills = [...elements(listView)].find((node) => node.type?.name === "OptionPills" && node.props?.label === "批量状态");
   await batchStatusPills.props.onChange("done");
-  assert.deepEqual(requests[0], ["/super-kanban/api/command", { op: "task.batch", payload: { ids: ["t1"], status: "done" } }]);
+  const revisions = { t1: tasks[0].updatedAt };
+  assert.deepEqual(requests[0], ["/super-kanban/api/command", { op: "task.batch", payload: { ids: ["t1"], status: "done", revisions } }]);
+  const batchPriorityPills = [...elements(listView)].find(node => node.type?.name === "OptionPills" && node.props?.label === "批量优先级");
+  await batchPriorityPills.props.onChange("P0");
+  assert.deepEqual(requests[1], ["/super-kanban/api/command", { op: "task.batch", payload: { ids: ["t1"], priority: "P0", revisions } }]);
 });
 
 test("TaskDrawer allows one-click inline status/priority edits, shows lock badge, and exposes prev/next navigation", async () => {

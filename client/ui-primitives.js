@@ -265,6 +265,49 @@ function useBodyScrollLock() {
   }, []);
 }
 
+// Only a button that actually displayed confirmation for this revision may
+// delete. A rerender, stale callback, or rapid second activation cannot borrow
+// a newer revision. This state belongs to each open menu, not to the board.
+function useTaskDeleteReview(task, pushToast) {
+  const id = task?.id, revision = task?.updatedAt;
+  const [review, setReview] = React.useState(null);
+  const [busy, setBusy] = React.useState(false);
+  const gate = React.useRef({ id, revision, armed: null, sending: false });
+  const confirmed = Boolean(review && review.id === id && review.expectedUpdatedAt === revision);
+  const clear = () => { gate.current.armed = null; setReview(null); };
+  React.useLayoutEffect(() => {
+    gate.current.id = id;
+    gate.current.revision = revision;
+    if (review && !confirmed) {
+      clear();
+      if (review.id === id) pushToast(t("任务已更新，请查看最新状态后再确认。"), "info");
+    }
+  }, [id, revision, review, confirmed, pushToast]);
+
+  const begin = (prompt) => {
+    const live = gate.current;
+    if (live.sending || !id || id !== live.id || revision !== live.revision) return null;
+    if (typeof revision !== "string" || !revision) {
+      pushToast(t("部分任务缺少可核对的版本。请刷新列表；若仍无法删除，请先打开并保存这些任务。"), "error");
+      return null;
+    }
+    if (!confirmed) {
+      const next = { id, expectedUpdatedAt: revision };
+      live.armed = next;
+      setReview(next);
+      pushToast(prompt, "info");
+      return null;
+    }
+    if (live.armed !== review) return null;
+    live.sending = true;
+    setBusy(true);
+    clear();
+    return review;
+  };
+  const finish = () => { gate.current.sending = false; setBusy(false); };
+  return { confirmed, busy, clear, begin, finish };
+}
+
 function useToasts() {
   const [toasts, setToasts] = React.useState([]);
   const timers = React.useRef(new Set());

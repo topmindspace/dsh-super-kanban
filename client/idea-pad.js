@@ -3,8 +3,12 @@ const IDEA_TEXT_LIMIT = 1000; // server/store.mjs
 function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClose, pushToast, blocked = false }) {
   const [showDone, setShowDone] = React.useState(false);
   const [editing, setEditing] = React.useState(null);
+  const [discardTarget, setDiscardTarget] = React.useState(null);
   const [confirmClear, setConfirmClear] = React.useState(null);
-  const [confirmDeleteId, setConfirmDeleteId] = React.useState("");
+  const [deleteReview, setDeleteReview] = React.useState(null);
+  const [deleteChanged, setDeleteChanged] = React.useState(false);
+  const armedDelete = React.useRef(null);
+  const returnAfterDelete = React.useRef(null);
   const [freshIdeaId, setFreshIdeaId] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const pending = React.useRef(false);
@@ -22,13 +26,45 @@ function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClo
   };
   const finishEdit = () => {
     setEditing(null);
+    inputRef.current?.focus();
   };
-  const close = () => { if (!pending.current) onClose(); };
+  const leave = (target) => {
+    if (pending.current || blocked || discardTarget) return;
+    if (editing && (editing.text !== editing.originalText || !ideas.some((idea) => idea.id === editing.id))) {
+      setDiscardTarget(target);
+    } else if (target === "pad") onClose();
+    else finishEdit();
+  };
+  const close = () => leave("pad");
+  const clearDelete = (restoreFocus = false) => {
+    const trigger = armedDelete.current?.trigger;
+    armedDelete.current = null;
+    setDeleteReview(null);
+    if (restoreFocus && (document.activeElement === document.body || trigger?.parentElement?.contains(document.activeElement))) {
+      (trigger?.isConnected ? trigger : inputRef.current)?.focus({ preventScroll: true });
+    }
+  };
+  const reviewedIdea = deleteReview && ideas.find((idea) => idea.id === deleteReview.id);
+  const reviewCurrent = Boolean(reviewedIdea && reviewedIdea.updatedAt === deleteReview.expectedUpdatedAt &&
+    reviewedIdea.createdAt === deleteReview.createdAt);
+  React.useLayoutEffect(() => {
+    if (!deleteReview || reviewCurrent) return;
+    clearDelete(true);
+    setDeleteChanged(true);
+  }, [deleteReview, reviewCurrent]);
+  React.useLayoutEffect(() => {
+    const trigger = returnAfterDelete.current;
+    if (busy || !trigger) return;
+    returnAfterDelete.current = null;
+    if (document.activeElement === document.body) {
+      (trigger.isConnected ? trigger : inputRef.current)?.focus({ preventScroll: true });
+    }
+  }, [busy]);
   useDialogFocus(dialogRef, () => {
     if (pending.current || blocked) return;
-    if (confirmDeleteId) { setConfirmDeleteId(""); return; }
-    if (editing) finishEdit();
-    else close();
+    if (discardTarget) { setDiscardTarget(null); return; }
+    if (deleteReview) { clearDelete(true); return; }
+    leave(editing ? "editor" : "pad");
   }, returnFocus);
   useBodyScrollLock();
   const active = ideas.filter((idea) => !idea.done).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
@@ -42,6 +78,7 @@ function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClo
       onSuccess?.(response);
       await reload(true);
     } catch (cause) {
+      if (op === "idea.delete" && (cause.code === "revision-conflict" || cause.code === "not-found")) setDeleteChanged(true);
       pushToast(cause.message, "error");
       if (cause.code === "revision-conflict" || cause.code === "not-found") await reload(true);
     } finally {
@@ -95,44 +132,73 @@ function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClo
     h("div", { className: "sk-inline-actions" },
       h("button", { className: "sk-btn primary", type: "submit", disabled: busy || Boolean(editConflict) || !editing.text.trim() },
         currentEdit ? t("保存") : t("存为新便签")),
-      h("button", { className: "sk-btn ghost", type: "button", disabled: busy, onClick: finishEdit }, t("取消")))) : null;
+      h("button", { className: "sk-btn ghost", type: "button", disabled: busy, onClick: () => leave("editor") }, t("取消")))) : null;
   const renderRow = (idea) => {
     if (editing?.id === idea.id) return null;
     const revision = { id: idea.id, expectedUpdatedAt: idea.updatedAt };
     const update = (patch, onSuccess) => mutate("idea.update", { ...revision, ...patch }, onSuccess);
     const checkLabel = idea.done ? t("标为未完成") : t("勾选为已完成");
-    const confirmingDelete = confirmDeleteId === idea.id;
+    const confirmingDelete = reviewCurrent && deleteReview.id === idea.id;
+    const deleteLabel = confirmingDelete ? t("确认删除") : t("删除灵感");
+    const reviewOrDelete = (event) => {
+      if (pending.current || !idea.updatedAt) return;
+      if (!confirmingDelete) {
+        const review = { ...revision, createdAt: idea.createdAt };
+        armedDelete.current = { review, trigger: event.currentTarget };
+        setConfirmClear(null);
+        setDeleteChanged(false);
+        setDeleteReview(review);
+        return;
+      }
+      if (armedDelete.current?.review !== deleteReview || event.detail > 1) return;
+      returnAfterDelete.current = event.currentTarget;
+      clearDelete();
+      // Submit the reviewed snapshot; never borrow a later render's revision.
+      void mutate("idea.delete", { id: deleteReview.id, expectedUpdatedAt: deleteReview.expectedUpdatedAt }, () => inputRef.current?.focus());
+    };
     return h("div", { key: idea.id, className: cx("sk-idea-row", idea.done && "is-done", idea.pinned && !idea.done && "is-pinned", freshIdeaId === idea.id && "is-fresh-idea") },
       h("button", { type: "button", className: "sk-iconbtn-v3", disabled: busy || Boolean(editing), "aria-pressed": idea.done,
-        title: checkLabel, "aria-label": checkLabel, onClick: () => { setConfirmDeleteId(""); void update({ done: !idea.done }); } },
+        title: checkLabel, "aria-label": checkLabel, onClick: () => { clearDelete(); void update({ done: !idea.done }); } },
       h("span", { className: "sk-idea-check-mark", "aria-hidden": "true" }, idea.done && h(Icon, { name: "check", size: 11 }))),
       h("div", { className: "sk-idea-content" },
         h("button", { type: "button", className: "sk-idea-text", title: t("编辑灵感"), disabled: busy || Boolean(editing), onClick: () => {
           setConfirmClear(null);
-          setConfirmDeleteId("");
+          clearDelete();
           setEditing({ id: idea.id, text: idea.text, originalText: idea.text });
         } }, idea.text)),
       !editing && !confirmingDelete && !idea.done ? action(idea.pinned ? t("取消置顶") : t("置顶灵感"), "pin",
         () => update({ pinned: !idea.pinned }), { "aria-pressed": idea.pinned }) : null,
-      !editing && !confirmingDelete && !idea.done && onPromote ? action(t("将灵感转为任务"), "plus", () => { setConfirmDeleteId(""); onPromote(idea); }) : null,
-      !editing ? (confirmingDelete
-        ? h("span", { className: "sk-inline-actions sk-idea-delete-confirm" },
-            h("button", { type: "button", className: "sk-btn danger", disabled: busy, onClick: () => {
-              setConfirmDeleteId("");
-              void mutate("idea.delete", revision, () => inputRef.current?.focus());
-            } }, t("确认删除")),
-            h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => setConfirmDeleteId("") }, t("取消")))
-        : action(t("删除灵感"), "trash", () => { setConfirmClear(null); setConfirmDeleteId(idea.id); })) : null);
+      !editing && !confirmingDelete && !idea.done && onPromote ? action(t("将灵感转为任务"), "plus", () => { clearDelete(); onPromote(idea); }) : null,
+      !editing ? h("span", { className: "sk-inline-actions sk-idea-delete-confirm" },
+        // The same button keeps keyboard focus when its label changes in either direction.
+        h("button", { type: "button", className: confirmingDelete ? "sk-btn danger" : "sk-iconbtn-v3",
+          disabled: busy || !idea.updatedAt, title: deleteLabel, "aria-label": deleteLabel,
+          onKeyDown: (event) => {
+            if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+          }, onClick: reviewOrDelete },
+          confirmingDelete ? deleteLabel : h(Icon, { name: "trash", size: 14 })),
+        confirmingDelete ? h("button", { type: "button", className: "sk-text", disabled: busy,
+          onClick: () => clearDelete(true) }, t("取消")) : null) : null);
   };
 
   return h("div", { className: "sk-modal-mask sk-idea-mask", inert: inertProp(blocked), onMouseDown: (event) => !blocked && event.target === event.currentTarget && close() },
     h("section", { ref: dialogRef, className: "sk-modal sk-idea-pad", role: "dialog", "aria-modal": blocked ? undefined : "true", "aria-labelledby": labelId },
+      discardTarget ? h(React.Fragment, null,
+        h("h3", { id: labelId }, t("放弃这次便签修改？")),
+        h("div", { className: "sk-inline-actions" },
+          h("button", { className: "sk-btn primary", type: "button", autoFocus: true, onClick: () => setDiscardTarget(null) }, t("继续编辑")),
+          h("button", { className: "sk-btn danger", type: "button", onClick: () => {
+            if (discardTarget === "pad") onClose();
+            else { setDiscardTarget(null); finishEdit(); }
+          } }, t("确认放弃草稿")))) : h(React.Fragment, null,
       h("div", { className: "sk-idea-head" },
         h("h3", { id: labelId }, h(Icon, { name: "bulb", size: 16 }), t("灵感便签")),
         h("span", { className: "sk-note-tiny" }, t("{0} 条待处理", [active.length])),
         action(t("关闭"), "close", close)),
+      deleteChanged ? h("p", { className: "sk-note-tiny", role: "status" },
+        t("便签已变化，删除确认已取消。请核对最新内容。")) : null,
       h("form", { className: "sk-idea-compose", onSubmit: add },
-        h("textarea", { ref: inputRef, className: "sk-textarea", "data-sk-initial-focus": true, "aria-label": t("记一条灵感"),
+        h("textarea", { ref: inputRef, className: "sk-textarea", "data-sk-initial-focus": true, autoFocus: !editing, "aria-label": t("记一条灵感"),
           placeholder: t("记下灵感，回车保存…"), rows: 1, maxLength: IDEA_TEXT_LIMIT, value: draft, readOnly: busy,
           onKeyDown: submitOnEnter, onChange: (event) => setDraft(event.target.value) }),
         h("button", { type: "submit", className: "sk-btn primary", disabled: busy || !draft.trim() }, t("记下"))),
@@ -145,7 +211,7 @@ function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClo
         h("button", { type: "button", className: "sk-btn ghost", "aria-expanded": showDone, disabled: Boolean(editing), onClick: () => {
           setShowDone(!showDone);
           setConfirmClear(null);
-          setConfirmDeleteId("");
+          clearDelete();
         } }, showDone ? t("隐藏已完成") : t("查看已完成（{0}）", [completed.length])),
         showDone ? h("button", { type: "button", className: cx("sk-btn", confirmClear && "danger"), disabled: busy || Boolean(editing), onClick: () => {
           if (!confirmClear) {
@@ -154,5 +220,5 @@ function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClo
             setConfirmClear(null);
             void mutate("idea.clearDone", { items: confirmClear }, () => inputRef.current?.focus());
           }
-        } }, confirmClear ? t("确认清理（{0}）", [confirmClear.length]) : t("清空已完成灵感")) : null) : null));
+        } }, confirmClear ? t("确认清理（{0}）", [confirmClear.length]) : t("清空已完成灵感")) : null) : null)));
 }

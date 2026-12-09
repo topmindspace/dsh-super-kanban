@@ -26,6 +26,7 @@ export function normalizeProjects(value) {
     projects.set(project.id, {
       id: project.id,
       name,
+      ...(typeof project.createIntent === "string" && /^[0-9a-f]{64}$/.test(project.createIntent) ? { createIntent: project.createIntent } : {}),
       notes: notesText(project.notes),
       dueDate: dateOnly(project.dueDate),
       workspaceId: duplicateBinding ? null : workspaceId,

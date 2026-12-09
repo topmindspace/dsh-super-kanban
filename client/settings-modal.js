@@ -129,57 +129,106 @@ function AiModelBlock({ draft, set, catalog, saving }) {
   );
 }
 
-function ModelModal({ settings, onClose, onSave, returnFocus }) {
-  const [draft, setDraft] = React.useState(() => ({ aiProvider: settings.aiProvider || "", aiModel: settings.aiModel || "" }));
+function ModelModal({ settings, onClose, onSave, onRefresh, returnFocus }) {
+  const current = aiModelValue(aiModelRef(settings));
+  // A pristine picker follows the live route. A deliberate edit owns both
+  // halves and remembers only the route the user actually reviewed.
+  const [edit, setEdit] = React.useState(null);
+  const [rejected, setRejected] = React.useState(null);
   const [saving, setSaving] = React.useState(false);
+  const [refreshing, setRefreshing] = React.useState(false);
   const [error, setError] = React.useState("");
+  const pending = React.useRef(false), reading = React.useRef(false);
+  const live = React.useRef(null);
   const dialogRef = React.useRef(null);
   const titleId = React.useId();
   const catalog = useAiCatalog();
-  const close = () => { if (!saving) onClose(); };
+  const changed = Boolean(edit && edit.choice !== current);
+  const conflict = changed && edit.base !== current;
+  const stale = rejected !== null && rejected === current;
+  const pair = (value) => parseAiModelValue(value) || { provider: "", model: "" };
+  const label = (value) => { const p = pair(value); return p.model ? modelLabel(p.provider, p.model) : t("跟随 DSH 默认"); };
+  const chosen = pair(changed ? edit.choice : current);
+  React.useLayoutEffect(() => {
+    live.current = { current, edit, stale };
+    if (edit && !changed) setEdit(null); // Another window already applied this choice.
+    if (rejected !== null && !stale) setRejected(null);
+  }, [current, edit, changed, rejected, stale]);
+  const close = () => { if (!pending.current) onClose(); };
   useDialogFocus(dialogRef, close, returnFocus);
   useBodyScrollLock();
-  const changed = aiModelValue(aiModelRef(draft)) !== aiModelValue(aiModelRef(settings));
+  const pick = (draft) => {
+    if (pending.current) return;
+    const choice = aiModelValue(aiModelRef(draft));
+    setEdit(choice === current ? null : { base: edit?.base ?? current, choice });
+    setError("");
+  };
+  const refresh = async (explicit = false) => {
+    if (reading.current) return;
+    reading.current = true; setRefreshing(true);
+    try {
+      const snapshot = await onRefresh();
+      // A fresh read can also show an intervening change was reverted. Never
+      // repeat a write here: retry/apply is always a separate user action.
+      if (explicit && snapshot?.settings) setRejected(null);
+    } catch (cause) { setError(cause.message); }
+    finally { reading.current = false; setRefreshing(false); }
+  };
+  const resolve = (keep) => {
+    if (pending.current || stale || !conflict || live.current.current !== current || live.current.edit !== edit) return;
+    dialogRef.current?.querySelector("[data-sk-initial-focus]")?.focus();
+    setEdit(keep ? { base: current, choice: edit.choice } : null);
+    setError("");
+  };
   const save = async (event) => {
     event.preventDefault();
-    if (!changed || saving) return;
-    setSaving(true);
-    setError("");
+    if (!changed || conflict || stale || pending.current || live.current.current !== current ||
+        live.current.edit !== edit || live.current.stale) return;
+    pending.current = true; setSaving(true); setError("");
     try {
-      const { data } = await command("settings.model", { provider: draft.aiProvider, model: draft.aiModel });
+      const { data } = await command("settings.model", { ...chosen, expectedRoute: pair(edit.base) });
       await onSave(data);
     } catch (cause) {
-      setError(cause.message);
-    } finally {
-      setSaving(false);
-    }
+      if (cause.code === "revision-conflict") {
+        setRejected(current);
+        await refresh();
+      } else setError(cause.message);
+    } finally { pending.current = false; setSaving(false); }
   };
   return h("div", { className: "sk-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && close() },
     h("form", { className: "sk-modal sk-model-modal", ref: dialogRef, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, onSubmit: save },
       h("h3", { id: titleId }, h(Icon, { name: "spark", size: 15 }), t("选择模型")),
       h("div", { className: "sk-modal-body" },
-        h(AiModelBlock, { draft, set: setDraft, catalog, saving }),
+        h(AiModelBlock, { draft: { aiProvider: chosen.provider, aiModel: chosen.model }, set: pick, catalog, saving }),
+        stale ? h("div", { className: "sk-edit-conflict", role: "status" },
+          h("span", null, t("模型选择已更新。请先刷新，刚才的修改没有保存。")),
+          h("div", { className: "sk-inline-actions" }, h("button", { type: "button", className: "sk-btn", disabled: refreshing,
+            onClick: () => refresh(true) }, t("刷新模型设置")))) : null,
+        conflict ? h("div", { className: "sk-edit-conflict", role: "status" },
+          h("span", null, t("模型选择已在其他窗口更新。当前：{0}；你的选择：{1}。", [label(current), label(edit.choice)])),
+          h("div", { className: "sk-inline-actions" },
+            h("button", { type: "button", className: "sk-btn", disabled: saving, onClick: () => resolve(false) }, t("采用当前模型")),
+            h("button", { type: "button", className: "sk-btn", disabled: saving, onClick: () => resolve(true) }, t("保留我的选择")))) : null,
         error ? h("p", { role: "alert", className: "sk-error-detail" }, error) : null),
       h("div", { className: "sk-modal-foot" },
         h("button", { className: "sk-btn ghost", type: "button", disabled: saving, onClick: close }, t("取消")),
-        h("button", { className: "sk-btn primary", type: "submit", disabled: !changed || saving }, saving ? t("保存中…") : t("应用模型")))));
+        h("button", { className: "sk-btn primary", type: "submit", disabled: !changed || conflict || stale || saving }, saving ? t("保存中…") : t("应用模型")))));
 }
 
-function settingsChanges(baseline, next) {
+function settingsChanges(baseline, next, latest = baseline) {
   const { excludeWorkspaces: before, ...original } = baseline;
   const { excludeWorkspaces: after, ...draft } = next;
-  const patch = Object.fromEntries(Object.keys(draft).filter((key) => draft[key] !== original[key])
+  const patch = Object.fromEntries(Object.keys(draft).filter((key) => draft[key] !== original[key] && draft[key] !== latest[key])
     .map((key) => [key, draft[key]]));
   const previous = new Set(before);
-  const selected = new Set(after);
+  const selected = new Set(after), applied = new Set(latest.excludeWorkspaces);
   const workspaceChanges = [...new Set([...previous, ...selected])]
-    .filter((id) => selected.has(id) !== previous.has(id))
+    .filter((id) => selected.has(id) !== previous.has(id) && selected.has(id) !== applied.has(id))
     .map((id) => ({ id, excluded: selected.has(id) }));
   return { patch, workspaceChanges };
 }
 
-function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs, usage, onPrefsChange, onClose, onSave, onMaintenance, pushToast }) {
-  const [draft, setDraft] = React.useState(() => {
+function settingsFormValues(settings) {
     return {
       aiEnabled: settings.aiEnabled === true,
       autoScan: settings.autoScan !== false,
@@ -191,7 +240,20 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
       dailyAiCallLimit: settings.dailyAiCallLimit || 150,
       excludeWorkspaces: Array.isArray(settings.excludeWorkspaces) ? settings.excludeWorkspaces.slice() : [],
     };
-  });
+}
+
+function settingsPrefChanges(before, next, latest) {
+  // Summary order is canonicalized by normalizePrefs; rechecking the same
+  // boxes in a different order is not an unsaved preference.
+  const same = (a, b) => Array.isArray(a) && Array.isArray(b)
+    ? a.length === b.length && a.every((id) => b.includes(id)) : Object.is(a, b);
+  return Object.fromEntries(Object.entries(next).filter(([key, value]) =>
+    !same(value, before[key]) && !same(value, latest[key])));
+}
+
+function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs, usage, onPrefsChange, onClose, onSave, onMaintenance, pushToast }) {
+  const liveSettings = settingsFormValues(settings);
+  const [draft, setDraft] = React.useState(() => liveSettings);
   const [saving, setSaving] = React.useState(false);
   const [saveError, setSaveError] = React.useState("");
   const pendingSave = React.useRef(false);
@@ -200,17 +262,45 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
   const [entryDraft, setEntryDraft] = React.useState(() => prefs);
   const dialogRef = React.useRef(null);
   const titleId = React.useId();
-  const close = () => { if (!pendingSave.current) onClose(); };
+  const [exitTo, setExitTo] = React.useState(null);
+  const exitRef = React.useRef(null), keepRef = React.useRef(null), returnTo = React.useRef(null);
+  const changes = settingsChanges(originalSettings.current, draft, liveSettings);
+  const changedPrefs = settingsPrefChanges(originalPrefs.current, entryDraft, prefs);
+  const writeSettings = Object.keys(changes.patch).length > 0 || changes.workspaceChanges.length > 0;
+  const writePrefs = Object.keys(changedPrefs).length > 0;
+  const leave = (to) => to === "maintenance" ? onMaintenance() : onClose();
+  const keepEditing = () => {
+    if (pendingSave.current) return;
+    exitRef.current = null; setExitTo(null);
+  };
+  const requestExit = (to) => {
+    if (pendingSave.current || modelOpen) return;
+    if (exitRef.current) { keepEditing(); return; }
+    if (!writeSettings && !writePrefs) { leave(to); return; }
+    returnTo.current = dialogRef.current?.ownerDocument?.activeElement;
+    exitRef.current = to; setExitTo(to);
+  };
+  React.useLayoutEffect(() => {
+    if (saving) return;
+    if (exitTo) keepRef.current?.focus();
+    else if (returnTo.current) {
+      if (dialogRef.current?.contains(returnTo.current)) returnTo.current.focus({ preventScroll: true });
+      returnTo.current = null;
+    }
+  }, [exitTo, saving]);
+  const close = () => requestExit("close");
   useDialogFocus(dialogRef, close);
   useBodyScrollLock();
-  const set = (patch) => setDraft((value) => ({ ...value, ...patch }));
+  const frozen = () => pendingSave.current || Boolean(exitRef.current);
+  const set = (patch) => { if (!frozen()) setDraft((value) => ({ ...value, ...patch })); };
   const dailyLimit = Number(draft.dailyAiCallLimit) || 150;
   const dailyRemaining = usage ? Math.max(0, dailyLimit - usage.budgetUsed) : 0;
   // S1：禁止 || 回退（0 / 空串会被误判）；Host 钳制 5–150，非法值才用默认。
   const fixedLimitValue = Number(draft.maxAiCallsPerScan);
   const fixedLimit = Number.isFinite(fixedLimitValue) ? fixedLimitValue : AI_MAX_CALLS_DEFAULT;
-  const changeEntry = (patch) => setEntryDraft((current) => ({ ...current, ...patch }));
+  const changeEntry = (patch) => { if (!frozen()) setEntryDraft((current) => ({ ...current, ...patch })); };
   const toggleWorkspace = (id) => {
+    if (frozen()) return;
     setDraft((value) => {
       const set = new Set(value.excludeWorkspaces);
       if (set.has(id)) set.delete(id);
@@ -218,18 +308,21 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
       return { ...value, excludeWorkspaces: [...set] };
     });
   };
-  const save = async () => {
-    if (pendingSave.current) return;
+  const save = async (destination = null) => {
+    if (pendingSave.current || exitRef.current !== destination) return;
     pendingSave.current = true;
     setSaving(true); setSaveError("");
     try {
-      const changes = settingsChanges(originalSettings.current, draft);
-      if (Object.keys(changes.patch).length || changes.workspaceChanges.length) await command("settings.update", changes);
-      const changedPrefs = Object.fromEntries(Object.keys(entryDraft).filter((key) => entryDraft[key] !== originalPrefs.current[key])
-        .map((key) => [key, entryDraft[key]]));
-      if (Object.keys(changedPrefs).length) onPrefsChange(changedPrefs);
+      if (writeSettings) {
+        await command("settings.update", changes);
+        originalSettings.current = draft; // A later preference/transition failure must not replay this write.
+      }
+      if (writePrefs) {
+        await onPrefsChange(changedPrefs);
+        originalPrefs.current = entryDraft;
+      }
       pushToast(t("设置已保存"), "info");
-      await onSave();
+      await onSave(destination);
     } catch (cause) {
       setSaveError(t("保存失败：{0}", [cause.message]));
     } finally {
@@ -239,7 +332,9 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
   };
   return h(
     "div",
-    { className: "sk-modal-mask", inert: inertProp(modelOpen), onMouseDown: (event) => event.target === event.currentTarget && close() },
+    { className: "sk-modal-mask", inert: inertProp(modelOpen), onMouseDown: (event) => {
+      if (event.target === event.currentTarget) { event.preventDefault(); close(); }
+    } },
     h(
       "div",
       {
@@ -249,10 +344,10 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
         "aria-modal": modelOpen ? undefined : "true",
         "aria-labelledby": titleId,
       },
-      h("h3", { id: titleId }, h(Icon, { name: "settings", size: 15 }), t("看板设置")),
+      h("h3", { id: titleId }, h(Icon, { name: "settings", size: 15 }), exitTo ? t("有未保存的设置") : t("看板设置")),
       h(
         "div",
-        { className: "sk-modal-body", inert: inertProp(saving) },
+        { className: "sk-modal-body", inert: inertProp(saving || Boolean(exitTo)), style: exitTo ? { display: "none" } : undefined },
         h("h4", { className: "sk-settings-heading" }, t("AI 与扫描")),
         h(
           "div",
@@ -262,7 +357,7 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
         ),
         h("div", { className: "sk-settings-row" },
           h("div", { className: "label" }, h("b", null, t("模型")), h("span", null, route?.message || selectedModelLabel(route))),
-          h("button", { className: "sk-btn", type: "button", onClick: onModel }, t("切换模型"))),
+          h("button", { className: "sk-btn", type: "button", onClick: (event) => { if (!frozen()) onModel(event); } }, t("切换模型"))),
         h(
           "div",
           { className: "sk-settings-row" },
@@ -464,11 +559,22 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
       ),
       h(
         "div",
-        { className: "sk-modal-foot" },
-        onMaintenance ? h("button", { type: "button", className: "sk-text", disabled: saving, onClick: onMaintenance }, t("查看维护")) : null,
+        { className: "sk-modal-foot", style: exitTo ? { display: "none" } : undefined },
+        onMaintenance ? h("button", { type: "button", className: "sk-text", disabled: saving, onClick: () => requestExit("maintenance") }, t("查看维护")) : null,
         h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: close }, t("取消")),
-        h("button", { type: "button", className: "sk-btn primary", onClick: save, disabled: saving }, saving ? t("保存中…") : t("保存设置")),
+        h("button", { type: "button", className: "sk-btn primary", onClick: () => save(), disabled: saving }, saving ? t("保存中…") : t("保存设置")),
       ),
+      exitTo ? h(React.Fragment, null,
+        h("div", { className: "sk-modal-body" },
+          h("p", null, exitTo === "maintenance" ? t("进入维护前，要保存刚才改动的设置吗？") : t("关闭前，要保存刚才改动的设置吗？")),
+          saveError ? h("p", { role: "alert", className: "sk-error-detail" }, saveError) : null),
+        h("div", { className: "sk-modal-foot", style: { flexWrap: "wrap" } },
+          h("button", { type: "button", className: "sk-btn", ref: keepRef, disabled: saving, onClick: keepEditing }, t("继续编辑")),
+          h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: () => {
+            if (!pendingSave.current && exitRef.current === exitTo) leave(exitTo);
+          } }, exitTo === "maintenance" ? t("放弃修改并前往维护") : t("放弃修改并关闭")),
+          h("button", { type: "button", className: "sk-btn primary", disabled: saving, onClick: () => save(exitTo) },
+            saving ? t("保存中…") : exitTo === "maintenance" ? t("保存并前往维护") : t("保存并关闭")))) : null,
     ),
   );
 }

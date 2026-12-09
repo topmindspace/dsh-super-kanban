@@ -245,7 +245,8 @@ test("saveState/saveCache: atomic writes leave no temp files and round-trip", (t
   const reloaded = store.load();
   assert.equal(reloaded.state.version, STORE_VERSION);
   assert.equal(reloaded.state.tasks[0].id, "t_one");
-  assert.equal(reloaded.state.ignoredSessions.length, 500, "ignored sessions stay bounded");
+  assert.deepEqual(reloaded.state.ignoredSessions, Array.from({ length: 600 }, (_, i) => `sess-${i}`),
+    "atomic state writes must preserve every distinct native exclusion, including the oldest");
   assert.ok(reloaded.cache.sessions["sess-one"]);
   assert.ok(fs.existsSync(path.join(dir, "state.json")));
   assert.ok(fs.existsSync(path.join(dir, "sessions-cache.json")));

@@ -96,6 +96,16 @@ export function createQuickChat({ llmService, resolveAiRoute, cleanupGraceMs = 3
       json(res, 503, { ok: false, error: "chat-unavailable", message: route.message || t("当前 DSH 未提供快聊所需的模型服务") });
       return;
     }
+    // Replays pin the originally authorized recipient, including when the
+    // selector is stale. Reject before composing or streaming any messages.
+    if (Object.hasOwn(body, "expectedRoute")) {
+      const expected = body.expectedRoute;
+      if (typeof expected?.provider !== "string" || !expected.provider || expected.provider.length > 100 ||
+          typeof expected.model !== "string" || !expected.model || expected.model.length > 200 ||
+          expected.provider !== route.provider || expected.model !== route.model) {
+        throw conflict(t("无法确认仍是原模型，未发送。请切回原模型，或作为新问题发送。"));
+      }
+    }
     // A new model or provider starts fresh. Never send earlier turns to it.
     const turns = context?.provider === route.provider && context.model === route.model ? context.turns : [];
     const messages = turns.flatMap(({ input, answer }) => [

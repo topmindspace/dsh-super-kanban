@@ -32,6 +32,7 @@ flowchart TD
 | `server/service.mjs` | 服务主协调器：路由分发、状态编排、扫描生命周期与命令入口 |
 | `server/sse.mjs` | SSE 订阅通道管理与状态变更广播（`GET /events`） |
 | `server/ai-route.mjs` | 共享 AI 模型解析、DSH 模型目录缓存与 `GET /ai/models` 路由 |
+| `server/ai-budget-ledger.mjs` | 仅保存本地日期和已预留的逻辑调用次数，不保存提示词或会话内容 |
 | `server/continue-prompt.mjs` | 续做草稿本地模板构建（目标、验收条件、未完成项与交付物） |
 | `server/task-merge.mjs` | 显式任务合并、历史与验收条件归集、撤销合并与冲突检测 |
 | `server/local-source-commands.mjs` | 本地外部工具的 `source.*` 命令处理器与会话关联/凭据事务 |
@@ -46,9 +47,12 @@ flowchart TD
 | `server/analyzer-llm.mjs` | 可选 LLM 引擎，负责研判提示词、JSON 提取、重试与预算 |
 | `server/quick-chat.mjs` | 快聊模型调用，负责各模式的提示词、参考资料校验、流式 HTTP 响应、并发、断开取消和限时 |
 | `server/projects.mjs` | 项目、日期及任务规划字段的存储格式与文本上限 |
+| `server/backup-file.mjs` | 网页备份 JSON 的字节计量、文件摘要及有界导出；兼容旧版 JSON 文件 |
+| `server/session-reads.mjs` | 限并发会话查询线程、磁盘查询超时与取消、短期共享发现索引 |
+| `server/session-exclusions.mjs` | 原生 DSH 忽略和删除后排除的去重、查找与持久保留；恢复记录仍独立限量 |
 | `server/store.mjs` | 持久化：`state.json` / `sessions-cache.json`，原子写、裁剪、版本迁移、损坏恢复 |
 | `server/auth.mjs` | owner 鉴权决策表：优先校验 DSH `>= 0.2.3` `WebServer` 传入的 `PeerScope`，旧版回退 `connection.admit()`；非 owner / 已中止 / 畸形输入一律 fail-closed |
-| `server/task-relations.mjs` | 任务关系校验与环检测、问题文本标识 |
+| `server/task-relations.mjs` | 任务关系原始校验、按类型线性检测备份关系环、问题文本标识 |
 | `server/http.mjs` | HTTP 公共设施：JSON 响应、受控请求体读取、错误分类、id / 载荷校验 |
 | `server/i18n.mjs` | 无依赖翻译器与请求级语言上下文，供服务端和 `scripts/build-client.mjs` 共用 |
 | `server/locale.mjs` | 从 DSH profile / home 的 `cordis.patch.yml` 读取持久语言偏好与请求头语言解析 |
@@ -122,24 +126,24 @@ sequenceDiagram
   `state.reviewSeen` 记录每个会话已处理到的轮次序号：安装时只播种账本，历史会话不会一次性堆满待审批条；此后每个新轮次只弹一次。验收、手动改状态和忽略会话都会清空 `review` 并记入账本。实时事件可能以 `seq` 为 0 先落，此时若用户已清除，`reviewDeferred` 记下清除时刻，结算扫描只对不晚于该时刻、且本会钉卡的观察补真实序号、不再钉卡（提前扫描到更早序号时保留标记）；其后的新轮次仍会钉一张新卡。
 - **轮次结束触发**：开启自动扫描后，Host 合并 DSH 的 `turn/end` 事件，通常在最新轮次结束至少 2 秒后扫描。连续事件达到 10 秒合并上限时可先扫描已落盘部分，保留仍在等待落盘的更新。事件触发的扫描至少间隔 15 秒，繁忙时顺延。
 - **扫描范围**：会话发现保留全局索引和工作区目录。读取日志和研判之前应用排除清单；用户从项目扫描时只处理指定工作区，保留全局扫描的定时记录。
-- **扫描响应性**：扫描请求先返回，解析和应用阶段按处理时间分段让出事件循环。发送研判和应用结果前检查当前扫描范围，确保并发删除和忽略生效。
+- **扫描响应性**：扫描请求先返回，解析和应用阶段按处理时间分段让出事件循环。扫描队列保留规则结果与必要摘要，不随全部待处理会话保留完整解析日志。 应用阶段核对当前会话文件版本；文件已变化就保留待处理记录，不发布过时结论。发送研判和应用结果前检查当前扫描范围，确保并发删除和忽略生效。 单卡重新研判、从会话导入待办也从有界会话读取通道准备数据，提交前重新核对任务和来源。
 - **模型解析**。每次扫描的 AI 阶段、单卡重判、润色和快聊共用解析逻辑。已保存模型优先，否则实时读取 DSH 默认。模型不可用时，扫描走本地规则。
 - **解析缓存**：`loadParsed` 的有界 LRU(6) 以「文件签名 + 文件 stat + 解析相关 meta 指纹」为键，抽屉轮询/重判/待办导入复用解析结果，文件或元数据变化时重新解析，失败不缓存。
 - **刷新成本**：浏览器每 4s（扫描中 1.2s）轮询 `/state`，但只在轻量 `stateSignature`（任务 id/updatedAt/status/archived + scan/settings/usage/stats/activity/workspaces）变化时才重渲染，避免大 evidence 数组的重复序列化。
-  全局、右侧和悬浮看板在同一窗口共享轮询、SSE 和在途读取。写入成功或收到变更事件后开启新一轮，迟到的旧响应会被丢弃。
+  全局、右侧和悬浮看板在同一窗口共享轮询、SSE 和在途读取。写入成功或收到变更事件后开启新一轮，迟到的旧响应会被丢弃。 项目的「其他工具动态」按当前范围独立轮询：同一时间只保留一个请求或下次刷新计时，隐藏页暂停调度，切换范围时取消旧请求并丢弃旧结果。
 - **活跃周期与历史沉寂去噪** · 新装默认活跃周期为 7 天（可配置 1–365 天，设置含 3 天档位）。增量发现保留轻量会话元数据，跳过周期外未变化的日志、研判和自动关联。扩大窗口或全量扫描纳入超过 7 天无活动的旧会话时，规则引擎与 `trustedAnalysis` 不会再将其标为 `in_progress` + `attention: "review"` / `"interrupted"` / `"waiting_user"`：AI 判定已完成且无验收条件/未完成人工子任务的沉寂正常结束会话归入 `done`（`completionBasis: "history_completed"`），其余沉寂旧会话归入 `backlog` 并清空 `attention`；旧会话一旦恢复活跃或产生新轮次，立即回到正常进行中与待确认流程。升级后的扫描同时静默清理存量未编辑自动卡上的陈旧待处理提示。旧卡和既有摘要仍可查看，手动全量扫描覆盖全部历史，维护页亦支持「重置自动任务并重扫」（自动写入恢复点，保留手动任务、带本地来源或文件凭据的任务、项目与当日 AI 预算）。
 - **研判上下文** · 派发模型请求时，在会话摘要之后单列最多三张相关卡的 ID、短标题与状态。优先保留本会话已绑定的任务，再从本工作区活跃周期内的未归档、非纯手工任务中选最近的两至三张。单次遍历只维护所需名额；预算未轮到的会话无需选取候选。
   显式或默认 provider 不可用时不自动换模型，直接规则降级并在扫描结论说明；无 `ctx.llm` 的旧 DSH 同样规则降级。
   请求不传 `sessionId`、不传 tools / 图片。
 - **预算**：单次预算按 `aiBudgetMode` 解析（`auto` = min(待研判会话, 每日剩余)；`fixed` = min(单次上限 5–150, 每日剩余)）。
-  按本地日历日累计 `usage.budgetUsed`，失败也占用单位。成功次数与 token 用量独立统计，扫描与手动操作均累加各次尝试实际报告的用量。AI 阶段到 10 分钟时取消在途研判；
+  按本地日历日累计 `usage.budgetUsed`，失败也占用单位。 每次发出模型请求前先持久化预留一个逻辑单位，重启时取同日已用量的较高值；额度存储不可写就不派发模型调用。成功次数与 token 用量独立统计，扫描与手动操作均累加各次尝试实际报告的用量。AI 阶段到 10 分钟时取消在途研判；
   超预算 / 到点 / 每日耗尽的剩余会话降级规则引擎并保留到下次扫描继续，失败会话在同一模型下有 5 分钟冷却。改用其他模型可立即重试。修改 AI 开关、模型或预算后，当前扫描结束未完成的模型请求并继续应用本地结论。
   任务优先级：从未 AI 研判的欠账 > 本轮有变化 > 最近活跃 > 会话 id 兜底（确定性）。
 - **模型目录**：`GET /ai/models` 读取 `listProviders()` + 逐 provider `listModels()`，Host 侧 30s 缓存 + 目录事件失效；
   单个 provider 失败只记入 `failures[]`，不影响扫描。
-- **用户工作优先（trust rule）**：AI/规则判定 `done` 但仍有未完成的 `source:"manual"` 子任务、或
+- **用户工作优先（trust rule）**：AI/规则判定 `done` 但仍有未完成的手动子任务、用户更改过完成状态的生成子任务、或
   `lockedFields` 含 `subtasks` 的未完成清单时，状态降级为 `in_progress` 并写历史说明；锁定的 `status` 优先；
-  `done` 时生成类子任务自动勾选，手动子任务不动；用户取消勾选会让卡回到 `in_progress`。
+  `done` 时只自动勾选用户未动过的生成子任务；手动子任务和用户改过的条目保持原值。用户取消勾选会让卡回到 `in_progress`。
 - **隔离失败**：单个会话解析失败只记录日志并跳过，不影响其他会话和看板。
 - **并发保护**：扫描与显式 AI 命令（`task.analyze` / `task.polishPrompt`）共享同一个 analyzer，三者互斥（并发返回 409 busy，
   自动扫描顺延到下一 tick）。扫描进行中再次触发返回 busy，支持取消。结论写入 `scan.message`，供扫描按钮提示和维护视图读取。
@@ -162,16 +166,17 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 - 浏览器用 DSH `useSessionStatus` 读取关联会话的运行和待交互状态，快照里缺失的会话视为空闲。宿主未提供该快照时，依据扫描快照和最近活动显示「可能运行中」。主会话提供任务阶段依据，其他会话可以补充证据、运行和待交互信息。对携带原生 `answer` 通道的待审批、方案审阅与应用授权对象，看板通过同一原生载体直接结算，并经 `GET /session/:id/tool-call` 获取对应 `callId` 的命令与工作目录实现知情审批；旧版宿主自动退回「打开会话」。
 - 用户填写的验收条件随任务保存。主会话提供完成依据时进入待验收，人工确认记录完成依据。续做草稿按用户选择的关联会话生成，保留当前验收条件、已知交付物、未完成项和来源定位。
 - 文件证据按事件发生时的工作目录解析。扫描缓存只保留近 15 分钟、仍未结束轮次的成功写入摘要，按已核验 Git 工作树和实际文件聚合。浏览器再用 DSH 原生运行状态确认是否提示可能同时修改。
-- 用户命令通过同步候选状态提交。原子写成功后发布，失败回滚内存变更。长扫描保留可重试的保存状态。
+- 普通单卡编辑（如改标题、换列、勾子任务）复制目标卡、卡片顺序与看板元数据，复用其他未修改卡；扫描、AI 或延迟保存进行中、存储曾失败，以及批量、任务关系与恢复等跨卡操作，继续使用完整候选状态。两条路径都在整份 JSON 原子替换成功后才发布，写入失败回到旧状态。
 - 编辑器将草稿和打开时的字段值、当前值对比。不同字段自动同步；同一字段出现不同值时，由用户选择草稿或最新值，再用当前版本提交。
-- 任务删除与显式合并保存恢复快照。关系校验集中在领域模块。备份恢复校验预览的文件内容与看板版本，写入恢复点后才替换现有状态。
+- 任务删除与显式合并保存恢复快照。恢复删除卡时逐条核对原出边和反向关系，不覆盖之后改过的父任务；过期的关系可跳过，不影响整张卡恢复。备份恢复校验预览的文件内容与看板版本，写入恢复点后才替换现有状态。
 - 项目归属、到期日和备注通过用户命令提交。项目可绑定一个 DSH 工作区，自动建卡时按精确的工作区 ID 归入项目。工作区列表来自 DSH 注册表和扫描发现结果，关闭自动扫描时仍能从注册表绑定工作区。
 - `quick-chat.mjs` 共用模型解析和 `native-llm.mjs` 的流处理，单独管理在途请求、断开取消和限时。客户端提交有限的问答历史，Host 核对实际模型后再转发。
 
 ### 持久化（`store.mjs`）
 
 - `state.json`：`version`、`projects`、`tasks`、`settings`、`usage`、`ignoredSessions`、`suppressedSessions`、`reviewSeen`、`reviewDeferred`、`deletedLog`、`recovery`、`workspaces`、`activity`、`scan`。旧 v2 数据加载时补齐项目和规划字段。
-- `sessions-cache.json`：`sessions[sessionId] = { sigKey, meta }`，用于跳过未变化会话与 AI 门控。
+- `sessions-cache.json`：`sessions[sessionId] = { sigKey, meta }`，用于跳过未变化会话与 AI 门控。 子代理只缓存交付次数和限长片段，供重启后增量刷新已有父卡的证据；只更新证据，不重跑父任务研判、不创建子卡。
+- 交互式搜索共享最近的完整会话索引。打开会话分页或读取未命中实时缓存的审批详情时，由后台线程读取日志，不在宿主线程解压。每个服务实例同时执行 1 个后台读取作业，最多再排队 8 个；每项作业的 30 秒期限含排队时间。客户端断连可取消；空闲 15 秒后回收读取线程。
 - 写入是原子的（临时文件 + rename）；解析失败的文件会移动到 `backups/` 后以默认值重建。
 - `version` 变化时执行迁移（v1 → v2），迁移失败同样走备份 + 重建路径。
 - 文本与载荷上限统一由 `TEXT_LIMITS` 常量定义（title 80 / goal 280 / acceptanceCriteria 600 / notes 4000 / tags 4×12 / subtasks 生成 12·手动 100×60 /
@@ -188,7 +193,8 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 | `GET /state` | 看板快照（支持 ETag / `If-None-Match` 304）：任务、项目、灵感便签、统计、工作区、本地来源、扫描状态、设置、模型路由、用量与维护状态 |
 | `GET /ai/models` | AI 模型目录（DSH 原生 LLM 服务；只读，30s 缓存，provider 失败隔离） |
 | `POST /command` | 任务 / 便签 / 项目 / 来源 / 设置 / 扫描 / 维护命令（强制 `Content-Type: application/json`） |
-| `POST /backup` | 备份预览与恢复专用入口（支持最大 15 MiB JSON，强制 `Content-Type: application/json`） |
+| `POST /backup/preview`、`POST /backup/restore` | 当前网页：提交原始 JSON 文件，与导出共用 64 MiB 字节上限；确认重传文件并验证摘要及看板修订 |
+| `POST /backup` | 旧版 JSON 命令信封（请求体上限 16 MiB）与本机恢复点 |
 | `POST /chat` | 快聊流式接口（`application/x-ndjson`，支持 7 种模式、追问上下文与任务参考资料） |
 | `GET /sessions` | 搜索可关联的 DSH 会话元数据（支持 `?q=`，最多返回 50 条） |
 | `GET /merge-candidates` | 返回指定任务的同工作区相似合并候选卡片（`?id=<taskId>`） |
@@ -337,6 +343,8 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 - `i18n.test.mjs` / `locale-server.test.mjs` / `text-projection.test.mjs`：中英文文案完整性、占位符一致性、持久语言读取与展示投影；
 - `http.test.mjs` / `auth.test.mjs` / `titles.test.mjs` / `host-entry.test.mjs`：HTTP 设施、Content-Type 与载荷校验 / owner 鉴权 fail-closed / 标题相似度 / Cordis 入口；
 - `install.test.mjs` / `package.test.mjs` / `market-index.test.mjs` / `check-privacy.test.mjs`：安装脚本保护、包清单、市场索引与隐私扫描器；
-- `tests/browser/workflows.mjs`：隔离 Chromium 端到端回归（双窗口便签编辑与原位二次确认删除、拖拽冲突、任务验收、续做润色、405px 窄屏大项目关联与备份恢复）。
+- `recover-relations.test.mjs` / `single-card-write.test.mjs`：恢复时的关系冲突、单卡事务落盘失败与回滚；
+- `session-io-async.test.mjs` / `backup-roundtrip.test.mjs`：会话读取排队与取消、大日志期间的宿主响应、备份字节边界、损坏与大文件往返；
+- `tests/browser/workflows.mjs`：隔离 Chromium 端到端回归，包括窄屏回收站恢复、真实备份下载、超过旧上传上限的恢复和预览过期重确认。
 
-运行：`npm test`（全量门禁：`npm run check`）。
+运行：`npm test`（全量门禁：`npm run check`）。 如需比较单卡写入延迟，运行 `node scripts/bench-single-card.mjs`。该基准创建临时合成看板，不读个人数据；可将另一份源码路径作为首个参数，在相同卡数和轮次下对比。

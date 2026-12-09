@@ -683,7 +683,7 @@ export function buildDigest(
   return pieces.join("\n");
 }
 
-export function createSessionSource({ dshHome } = {}) {
+export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_LIMIT } = {}) {
   if (!dshHome) throw new Error("createSessionSource requires dshHome");
   const home = dshHome;
   const sessionsRoot = path.join(home, "sessions");
@@ -1007,7 +1007,7 @@ export function createSessionSource({ dshHome } = {}) {
   function rememberParsed(file, sigKey, actualSig, metaKey, parsed) {
     parsedCache.delete(file);
     parsedCache.set(file, { sigKey, actualSig, metaKey, parsed });
-    while (parsedCache.size > PARSED_CACHE_LIMIT) {
+    while (parsedCache.size > parsedCacheLimit) {
       // Map preserves insertion order: evict the least recently used entry.
       parsedCache.delete(parsedCache.keys().next().value);
     }
@@ -1652,6 +1652,7 @@ export function createSessionSource({ dshHome } = {}) {
 
   return {
     discover,
+    fileSigKey,
     readWorkspaceRegistry,
     loadParsed,
     sessionLiveness,

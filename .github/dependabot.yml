@@ -28,6 +28,13 @@ updates:
     directory: "/tests/browser"
     schedule:
       interval: "weekly"
+    # The fixture serves the React 18 UMD bundles from disk. A major upgrade
+    # needs a matching change to fixture.mjs before Chromium can start.
+    ignore:
+      - dependency-name: "react"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react-dom"
+        update-types: ["version-update:semver-major"]
     groups:
       browser-tests:
         patterns:

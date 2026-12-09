@@ -1471,3 +1471,27 @@ test("changing route drops completed but unapplied scan verdicts and retries the
   assert.equal(retried.scan.aiCalls, 3);
   assert.ok(retried.tasks.every((task) => task.ai.model === "replacement"));
 });
+
+test("scan batches spanning midnight keep dispatch-day reservations separate from completion-day telemetry", { timeout: 15_000 }, async t => {
+  const late = new Date(2030, 0, 12, 23, 59, 59, 500).getTime(), early = late + 1000;
+  let clock = late, priorDispatches = 0, ledger;
+  t.mock.method(Date, "now", () => clock);
+  const both = Promise.withResolvers();
+  const beforeMidnight = async () => {
+    if (++priorDispatches === 2) {
+      assert.deepEqual(ledger(), { day: todayKey(late), budgetUsed: 2 });
+      clock = early; both.resolve();
+    }
+    await both.promise;
+    return okScript();
+  };
+  const host = makeHost({ scripts: [beforeMidnight, beforeMidnight, () => {
+    assert.deepEqual(ledger(), { day: todayKey(early), budgetUsed: 1 }); return okScript();
+  }] });
+  const { home, service } = await setup(t, { sessionIds: ["day-a", "day-b", "day-c"], state: { settings: { dailyAiCallLimit: 10 } }, host });
+  ledger = () => JSON.parse(fs.readFileSync(path.join(home, "storages", "super-kanban", "ai-budget.json"), "utf8"));
+  const board = await runScan(service);
+  assert.equal(host.streams.length, 3); assert.equal(board.scan.aiCalls, 3);
+  assert.equal(board.usage.date, todayKey(early)); assert.equal(board.usage.budgetUsed, 1);
+  assert.equal(board.usage.calls, 3); assert.equal(board.usage.attempts, 3); assert.equal(board.usage.tokens, 4500);
+});

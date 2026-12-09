@@ -239,6 +239,17 @@ export function createLlmAnalyzer({ ctx, logger, reserveUnit = () => true } = {}
   const log = logger || ctx?.logger || console;
   let budget = { limit: 40, calls: 0, attempts: 0, tokens: 0 };
 
+  function acquireUnit(exhausted) {
+    if (budget.calls < budget.limit) {
+      try {
+        if (reserveUnit()) return null;
+      } catch {
+        return { ok: false, error: "budget-storage", code: "budget-storage" };
+      }
+    }
+    return { ok: false, error: exhausted, code: "budget" };
+  }
+
   /** @returns {boolean} whether the host composition exposes `ctx.llm`. */
   function hasService() {
     return Boolean(llmOf(ctx));
@@ -255,7 +266,8 @@ export function createLlmAnalyzer({ ctx, logger, reserveUnit = () => true } = {}
     const llm = llmOf(ctx);
     if (!llm) return { ok: false, error: "llm service unavailable", code: "llm-unavailable" };
     if (!provider || !model) return { ok: false, error: "provider and model are required", code: "no-route" };
-    if (budget.calls >= budget.limit || !reserveUnit()) return { ok: false, error: "scan-call-budget-exhausted", code: "budget" };
+    const unavailable = acquireUnit("scan-call-budget-exhausted");
+    if (unavailable) return unavailable;
 
     const messages = [{ role: "user", content: [{ type: "text", text: buildUserText(digest, existingTasks) }] }];
     const system = SYSTEM_PROMPT();
@@ -321,7 +333,8 @@ export function createLlmAnalyzer({ ctx, logger, reserveUnit = () => true } = {}
     const llm = llmOf(ctx);
     if (!llm) return { ok: false, error: "llm service unavailable", code: "llm-unavailable" };
     if (!provider || !model) return { ok: false, error: "provider and model are required", code: "no-route" };
-    if (budget.calls >= budget.limit || !reserveUnit()) return { ok: false, error: "call-budget-exhausted", code: "budget" };
+    const unavailable = acquireUnit("call-budget-exhausted");
+    if (unavailable) return unavailable;
     budget.calls += 1;
     const outcome = await streamOnce({
       llm,

@@ -1,13 +1,79 @@
-/** 追踪增量刷新中的任务卡变化（新增 / 跨列 / 进展更新），首屏存量卡不闪烁，仅在后续刷新时突出变化。 */
+// A scan often updates hundreds of cards in one frame. Track expirations by
+// refresh batch, not by card: one timer, one state update per expiry wave.
+function createHighlightExpiry(onExpire, now = () => performance.now(), schedule = setTimeout, cancel = clearTimeout) {
+  const buckets = new Map();
+  const deadlines = new Map();
+  let timer = null;
+  function arm() {
+    if (timer !== null || !buckets.size) return;
+    const first = buckets.keys().next().value;
+    timer = schedule(flush, Math.max(0, Math.ceil(first - now())));
+  }
+  function flush() {
+    timer = null;
+    const time = now();
+    const expired = [];
+    // Monotonic clock + fixed duration keep these buckets in insertion order.
+    for (const [deadline, ids] of buckets) {
+      if (deadline > time) break;
+      for (const id of ids) {
+        deadlines.delete(id);
+        expired.push(id);
+      }
+      buckets.delete(deadline);
+    }
+    if (expired.length) onExpire(expired);
+    arm();
+  }
+  return {
+    mark(ids) {
+      if (!ids.length) return;
+      const deadline = now() + 1800;
+      if (!buckets.has(deadline)) buckets.set(deadline, new Set());
+      const bucket = buckets.get(deadline);
+      for (const id of ids) {
+        const previous = deadlines.get(id);
+        if (previous === deadline) continue;
+        if (previous !== undefined) {
+          const old = buckets.get(previous);
+          old.delete(id);
+          if (!old.size) buckets.delete(previous);
+        }
+        bucket.add(id);
+        deadlines.set(id, deadline);
+      }
+      arm();
+    },
+    clear() {
+      if (timer !== null) cancel(timer);
+      timer = null;
+      buckets.clear();
+      deadlines.clear();
+    },
+  };
+}
+
 function useTaskChangeHighlights(tasks, ready) {
   const prevRef = React.useRef(null);
-  const timersRef = React.useRef(new Map());
+  const expiry = React.useRef(null);
   const [highlights, setHighlights] = React.useState({});
-
-  React.useEffect(() => () => {
-    for (const timer of timersRef.current.values()) clearTimeout(timer);
-    timersRef.current.clear();
-  }, []);
+  React.useEffect(() => {
+    if (!ready) {
+      setHighlights((current) => Object.keys(current).length ? {} : current);
+      return;
+    }
+    const clock = createHighlightExpiry((expired) => setHighlights((current) => {
+      const next = { ...current };
+      for (const id of expired) delete next[id];
+      return next;
+    }));
+    expiry.current = clock;
+    return () => {
+      clock.clear();
+      expiry.current = null;
+      prevRef.current = null;
+    };
+  }, [ready]);
 
   React.useEffect(() => {
     if (!ready) return;
@@ -25,8 +91,7 @@ function useTaskChangeHighlights(tasks, ready) {
     const prevMap = prevRef.current;
     prevRef.current = nextMap;
     if (prevMap === null) return;
-
-    const diff = {};
+    const diff = Object.create(null);
     for (const [id, cur] of nextMap) {
       const prev = prevMap.get(id);
       if (!prev) {
@@ -42,32 +107,112 @@ function useTaskChangeHighlights(tasks, ready) {
         diff[id] = "updated";
       }
     }
-    const changedIds = Object.keys(diff);
-    if (!changedIds.length) return;
-
-    setHighlights((current) => ({ ...current, ...diff }));
-    for (const id of changedIds) {
-      const oldTimer = timersRef.current.get(id);
-      if (oldTimer) clearTimeout(oldTimer);
-      const timer = setTimeout(() => {
-        timersRef.current.delete(id);
-        setHighlights((current) => {
-          if (!Object.hasOwn(current, id)) return current;
-          const next = { ...current };
-          delete next[id];
-          return next;
-        });
-      }, 1800);
-      timersRef.current.set(id, timer);
+    const changed = Object.keys(diff);
+    if (changed.length) {
+      setHighlights((current) => ({ ...current, ...diff }));
+      expiry.current.mark(changed);
     }
   }, [tasks, ready]);
-
   return highlights;
+}
+
+// The board retains a card only while its mounted drawer has unsaved work.
+function useBoardTaskDrawer(pushToast) {
+  const [selection, setSelection] = React.useState(null);
+  const held = React.useRef(null);
+  const rememberDraft = React.useCallback((task, dirty, missing) => {
+    if (dirty || missing) held.current = { task, missing };
+    else if (held.current?.task.id === task.id) held.current = null;
+  }, []);
+  const warn = React.useCallback(() => {
+    pushToast(held.current?.missing ? t("原任务已移出看板，未保存的草稿仍在这里。") : t("请先保存或点击「取消」退出编辑"), "info");
+  }, [pushToast]);
+  const open = React.useCallback((id, edit = false, timelineTrail = null) => {
+    if (held.current) {
+      if (id !== held.current.task.id) warn();
+      return; // Even opening the same ID in a different mode would remount the editor.
+    }
+    setSelection({ id, edit: Boolean(edit), timelineTrail });
+  }, [warn]);
+  const discard = React.useCallback(() => { held.current = null; setSelection(null); }, []);
+  const close = React.useCallback(() => { if (held.current) warn(); else discard(); }, [discard, warn]);
+  const resolve = (index) => {
+    const live = selection && index.get(selection.id);
+    const saved = held.current;
+    if (selection && saved?.task.id === selection.id && (saved.missing || !live ||
+      (saved.task.createdAt != null && live.createdAt != null && saved.task.createdAt !== live.createdAt))) {
+      return { task: saved.task, missing: true };
+    }
+    return { task: live, missing: false };
+  };
+  return { id: selection?.id, edit: Boolean(selection?.edit), timelineTrail: selection?.timelineTrail, rememberDraft, open, close, discard, resolve };
+}
+
+// Both actual rows and archive recovery must honor exactly the same non-archive filters.
+function boardTaskMatcher(filters, sessionId, currentOnly, scanIds, matchesSearch) {
+  const terms = filters.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return (task) => {
+    if (scanIds && !scanIds.has(task.id)) return false;
+    if (sessionId && currentOnly && task.primarySessionId !== sessionId && !task.sessions?.some((item) => item.id === sessionId)) return false;
+    if (filters.workspace && task.workspaceId !== filters.workspace) return false;
+    if (filters.project && (task.projectId || "__none") !== filters.project) return false;
+    if (filters.running && !taskRunningLabel(task)) return false;
+    if (filters.tools.length && !taskTools(task).some((key) => filters.tools.includes(key))) return false;
+    if (filters.priority && task.priority !== filters.priority) return false;
+    if (filters.tag && !(task.tags || []).includes(filters.tag)) return false;
+    if (filters.source === "ai" && task.origin === "manual") return false;
+    if (filters.source === "manual" && task.origin !== "manual") return false;
+    return matchesSearch(task, terms);
+  };
+}
+
+function recoverableArchives(tasks, matches, historicalIds, filters, visibleCount, mode, listGroup, listPreset) {
+  if (visibleCount || filters.showArchived || !(mode === "board" || mode === "hierarchy" ||
+    (mode === "list" && listGroup !== "schedule" && !listPreset))) return 0;
+  let count = 0;
+  for (const task of tasks) {
+    if (task.archived && (filters.activity === "all" || historicalIds.has(task.id) === (filters.activity === "history")) && matches(task)) count++;
+  }
+  return count;
+}
+
+// Two window-local slots, not persistent history. Returning to the originating surface can
+// recover its last write even when the host temporarily unmounted it during the request.
+const createdReceiptStores = { page: null, side: null };
+let createdReceiptSerial = 0;
+function createdReceiptStoreFor(surface) {
+  return createdReceiptStores[surface === "side" ? "side" : "page"] ??= createStore(null);
+}
+function createdReceiptForOwner(receipt, owner) {
+  return receipt?.owner === owner ? receipt : null;
+}
+
+function sameCreatedCard(receipt, task) {
+  return Boolean(task && receipt.id === task.id &&
+    (!receipt.createdAt || !task.createdAt || receipt.createdAt === task.createdAt));
+}
+
+// A receipt is local to the surface which issued the command; a later response must not
+// replace a newer receipt. A write is never repeated just because /state was unavailable.
+function reconcileCreatedRead(current, receipt, payload) {
+  if (current?.key !== receipt.key || !["checking", "waiting"].includes(current.phase)) return current;
+  const phase = !Array.isArray(payload?.tasks) ? "waiting"
+    : payload.tasks.some((task) => sameCreatedCard(receipt, task)) ? "checking" : "gone";
+  return phase === current.phase ? current : { ...current, phase };
+}
+
+function renderedCreatedCard(root, id) {
+  // Only rows in this mounted page/column are stamped; don't confuse same-title tasks or
+  // the drawer with a paginated, closed or filtered-out result. No selector interpolation.
+  return Array.from(root?.querySelectorAll("[data-task-id]") || []).some((node) =>
+    node.getAttribute("data-task-id") === id && node.getClientRects().length > 0);
 }
 
 function BoardPage(props) {
   const ctxProps = props || {};
   const surface = ctxProps.surface === "side" ? "side" : "page";
+  // DSH keeps a collapsed side tab mounted. Keep its local UI, not its background work.
+  const surfaceActive = surface !== "side" || ctxProps.visible !== false;
   const host = ctxProps.host || {};
   const prefs = useUiPrefs();
   const rootRef = React.useRef(null);
@@ -110,9 +255,11 @@ function BoardPage(props) {
   const compactHeader = isNarrow || (rootWidth > 0 && rootWidth < 850);
   const tightHeader = !compactHeader && rootWidth > 0 && rootWidth < 1180;
   const pageClass = cx("sk-page", surface === "side" && "is-side", "sk-tier-" + tier, compactHeader && "sk-compact-header", tightHeader && "sk-tight-header");
+  const pageProps = { ref: attachRoot, className: pageClass, "data-super-kanban": "page", "data-surface": surface, "data-tier": tier, "data-root-width": rootWidth };
 
   const [toasts, pushToast] = useToasts();
-  const { data, error, loading, reload, setData } = useBoardData();
+  const { data, error, loading, reload, setData } = useBoardData(surfaceActive);
+  const shortcutsActive = surfaceActive && Boolean(data);
   const sessionId = surface === "side" ? ctxProps.sessionId : null;
   const [currentOnly, setCurrentOnly] = React.useState(true);
   const [listPreset, setListPreset] = React.useState("");
@@ -146,11 +293,16 @@ function BoardPage(props) {
   const [, setHandoffTick] = React.useState(0);
   const searchRef = React.useRef(null);
   const filterPanelId = React.useId();
-  const [drawerId, setDrawerId] = React.useState(null);
-  const [drawerInitialEdit, setDrawerInitialEdit] = React.useState(false);
+  const drawer = useBoardTaskDrawer(pushToast);
+  const { id: drawerId, edit: drawerInitialEdit, open: openTaskDrawer, close: closeTaskDrawer } = drawer;
   const [quickContinue, setQuickContinue] = React.useState(null);
-  const [confirmMenuDeleteId, setConfirmMenuDeleteId] = React.useState("");
   const [newTaskDraft, setNewTaskDraft] = React.useState(null);
+  const receiptStore = createdReceiptStoreFor(surface);
+  const surfaceReceipt = useStore(receiptStore);
+  const receiptOwner = sessionId || "";
+  const createdReceipt = createdReceiptForOwner(surfaceReceipt, receiptOwner);
+  const setCreatedReceipt = receiptStore.set;
+  const receiptRead = React.useRef(null);
   const openNewTask = (status, title = "", afterCreate) => setNewTaskDraft({ status, title, afterCreate });
   const [ideasOpen, setIdeasOpen] = React.useState(false);
   const [ideaDraft, setIdeaDraft] = React.useState("");
@@ -201,7 +353,7 @@ function BoardPage(props) {
   const closeTab = React.useRef(ctxProps.closeTab);
   closeTab.current = ctxProps.closeTab;
   // DSH 收起右侧栏时标签页内容仍然挂载，所以按「是否可见」而不是「是否挂载」登记。
-  const sideVisible = surface === "side" && ctxProps.visible !== false;
+  const sideVisible = surface === "side" && surfaceActive;
   React.useEffect(() => {
     if (!sideVisible) return undefined;
     const close = () => {
@@ -233,20 +385,22 @@ function BoardPage(props) {
   React.useEffect(() => { setProjectHomeExpanded(null); }, [filters.project, filters.workspace]);
 
   React.useEffect(() => {
+    if (!surfaceActive) return;
     const tick = () => {
       if (typeof document !== "undefined" && document.hidden) return;
       setNowTick(Date.now());
     };
+    tick();
     const timer = setInterval(tick, 30_000);
-    const onVis = () => { if (typeof document !== "undefined" && !document.hidden) setNowTick(Date.now()); };
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", tick);
     return () => {
       clearInterval(timer);
-      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", tick);
     };
-  }, []);
+  }, [surfaceActive]);
 
   React.useEffect(() => {
+    if (!shortcutsActive) return;
     const onKey = (event) => {
       if (event.defaultPrevented || isComposingKey(event)) return;
       const target = event.target;
@@ -286,7 +440,7 @@ function BoardPage(props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [moreAnchor, filterOpen, surface, isNarrow, mode, selectedProject?.archived]);
+  }, [shortcutsActive, moreAnchor, filterOpen, surface, isNarrow, mode, selectedProject?.archived]);
 
   React.useEffect(() => {
     writeFilters(filters, surface);
@@ -345,8 +499,13 @@ function BoardPage(props) {
   const hasTaskFilters = Boolean(filters.query.trim() || filters.running || filters.priority ||
     filters.source || filters.tools.length || filters.tag || filters.showArchived || (filters.project && filters.workspace));
   const clearFilters = () => setFilters(({ project, workspace, activity }) => ({ ...EMPTY_FILTERS, project, workspace: project ? "" : workspace, activity }));
-  const tags = React.useMemo(() => allTags(filters.showArchived ? tasks : tasks.filter((task) => !task.archived)),
-    [tasks, filters.showArchived]);
+  const tags = React.useMemo(() => {
+    const available = allTags(filters.showArchived ? tasks : tasks.filter((task) => !task.archived));
+    // Keep a selected tag when the last card carrying it was just archived. Its recovery action
+    // must not broaden the search; a tag actually removed from every card still expires below.
+    if (filters.tag && !available.includes(filters.tag) && tasks.some((task) => task.archived && task.tags?.includes(filters.tag))) available.push(filters.tag);
+    return available;
+  }, [tasks, filters.showArchived, filters.tag]);
   // I5：筛选下拉的「有效值」范围（与渲染的选项一致）：工作区按「未排除」、标签按当前任务集合。
   const workspaceFilterIds = React.useMemo(
     () => new Set(workspaces.filter((workspace) => workspace.included !== false).map((workspace) => workspace.id)),
@@ -373,26 +532,27 @@ function BoardPage(props) {
   const cutoff = activityCutoff(settings.initialDays, nowTick);
   const matchesSearch = React.useMemo(createTaskSearch, [data?.tasks, projects]);
   const historicalIds = React.useMemo(() => new Set(tasks.filter((task) => isHistoricalTask(task, cutoff)).map((task) => task.id)), [tasks, cutoff]);
-  const filteredTasks = React.useMemo(() => {
-    const terms = filters.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return tasks.filter((task) => {
-      if (mode === "list" && scanTaskIds && !scanTaskIds.has(task.id)) return false;
-      if (!filters.showArchived && task.archived) return false;
-      if (sessionId && currentOnly && task.primarySessionId !== sessionId && !task.sessions?.some((item) => item.id === sessionId)) return false;
-      if (filters.workspace && task.workspaceId !== filters.workspace) return false;
-      if (filters.project && (task.projectId || "__none") !== filters.project) return false;
-      if (filters.running && !taskRunningLabel(task)) return false;
-      if (filters.tools.length && !taskTools(task).some((key) => filters.tools.includes(key))) return false;
-      if (filters.priority && task.priority !== filters.priority) return false;
-      if (filters.tag && !(task.tags || []).includes(filters.tag)) return false;
-      if (filters.source === "ai" && task.origin === "manual") return false;
-      if (filters.source === "manual" && task.origin !== "manual") return false;
-      return matchesSearch(task, terms);
-    });
-  }, [tasks, filters, sessionId, currentOnly, mode, scanTaskIds, matchesSearch]);
+  const matchesBoardTask = React.useMemo(() => boardTaskMatcher(filters, sessionId, currentOnly, mode === "list" ? scanTaskIds : null, matchesSearch),
+    [filters, sessionId, currentOnly, mode, scanTaskIds, matchesSearch]);
+  const filteredTasks = React.useMemo(() => tasks.filter((task) => (filters.showArchived || !task.archived) && matchesBoardTask(task)),
+    [tasks, filters.showArchived, matchesBoardTask]);
   const visible = React.useMemo(() => filteredTasks.filter((task) => filters.activity === "all" ||
     historicalIds.has(task.id) === (filters.activity === "history")), [filteredTasks, filters.activity, historicalIds]);
 
+  const hiddenArchived = React.useMemo(() => recoverableArchives(tasks, matchesBoardTask, historicalIds, filters, visible.length, mode, listGroup, listPreset),
+    [tasks, matchesBoardTask, historicalIds, filters, visible.length, mode, listGroup, listPreset]);
+  const archiveFocus = React.useRef(false);
+  const revealArchived = (event) => {
+    archiveFocus.current = event?.detail === 0;
+    setFilters((value) => ({ ...value, showArchived: true }));
+  };
+  React.useLayoutEffect(() => {
+    if (!archiveFocus.current || !filters.showArchived) return;
+    archiveFocus.current = false;
+    const root = rootRef.current;
+    const target = root?.querySelector(".sk-card-open,.sk-task-row-main") || root?.querySelector("[data-sk-archive-filter]");
+    target?.focus({ preventScroll: true });
+  }, [filters.showArchived]);
   const byStatus = React.useMemo(() => {
     const map = { backlog: [], in_progress: [], blocked: [], done: [] };
     if (mode !== "board") return map;
@@ -409,7 +569,41 @@ function BoardPage(props) {
   const setSideStatus = (status) => setColumnChoice({ key: pageKey, status });
 
   const taskIndex = React.useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
-  const taskHighlights = useTaskChangeHighlights(tasks, Boolean(data));
+  const receiptTask = createdReceipt && taskIndex.get(createdReceipt.id);
+  React.useLayoutEffect(() => {
+    if (!createdReceipt || createdReceipt.phase === "gone" || !surfaceActive || !data) return;
+    const { phase } = createdReceipt;
+    if (!receiptTask && (phase === "checking" || phase === "waiting")) return;
+    let next = "gone";
+    if (sameCreatedCard(createdReceipt, receiptTask)) {
+      const inRange = filters.activity === "all" || historicalIds.has(receiptTask.id) === (filters.activity === "history");
+      const inFilters = (filters.showArchived || !receiptTask.archived) && inRange && matchesBoardTask(receiptTask);
+      next = renderedCreatedCard(rootRef.current, receiptTask.id) ? "shown" : inFilters ? "view" : "filtered";
+    }
+    if (next !== phase) setCreatedReceipt((current) => current !== createdReceipt ? current :
+      next === "shown" ? null : { ...current, phase: next });
+  }, [createdReceipt, receiptTask, surfaceActive, data, filters, historicalIds, matchesBoardTask, mode, listGroup, listPreset, sideStatus, doneCollapsed]);
+  const readCreatedCard = async (receipt) => {
+    if (receiptRead.current === receipt.key) return;
+    receiptRead.current = receipt.key;
+    try {
+      const payload = await reload(true);
+      setCreatedReceipt((current) => reconcileCreatedRead(current, receipt, payload));
+    } catch {
+      setCreatedReceipt((current) => reconcileCreatedRead(current, receipt, null));
+    } finally {
+      if (receiptRead.current === receipt.key) receiptRead.current = null;
+    }
+  };
+  const finishCreatedCard = async (task) => {
+    if (!task?.id) { await reload(true); return; }
+    // Keep even the narrow status tab unchanged; if the card landed in a different
+    // column, its receipt is the route there instead of moving the user's board.
+    const receipt = { id: task.id, createdAt: task.createdAt, title: task.title, owner: receiptOwner, key: ++createdReceiptSerial, phase: "checking" };
+    setCreatedReceipt(receipt);
+    await readCreatedCard(receipt);
+  };
+  const taskHighlights = useTaskChangeHighlights(tasks, Boolean(data) && mode === "board" && (surface !== "side" || sideVisible));
   const liveApprovals = React.useMemo(() => collectLiveApprovals(tasks, ctxProps.sessionStatuses, host), [tasks, ctxProps.sessionStatuses, host]);
   React.useEffect(() => {
     if (approvalKey !== null && !liveApprovals.actionable.length) setApprovalKey(null);
@@ -435,9 +629,20 @@ function BoardPage(props) {
       const columns = isNarrow ? [sideStatus] : STATUS_ORDER;
       return columns.flatMap((status) => byStatus[status].map((task) => task.id));
     }
+    if (mode === "timeline") {
+      // Event time and task recency are different. Keep the order actually opened, but
+      // do not page into a removed/replaced card or one that no longer matches the filters.
+      const ids = [];
+      for (const [id, createdAt] of drawer.timelineTrail || []) {
+        const task = taskIndex.get(id);
+        if (task && (createdAt == null || task.createdAt == null || createdAt === task.createdAt) &&
+            (filters.showArchived || !task.archived) && matchesBoardTask(task)) ids.push(id);
+      }
+      return ids;
+    }
     if (collection) return collection.rows.map((task) => task.id);
     return visible.slice().sort(compareTasks).map((task) => task.id);
-  }, [hasDrawer, mode, byStatus, visible, collection, isNarrow, sideStatus]);
+  }, [hasDrawer, mode, byStatus, visible, collection, isNarrow, sideStatus, drawer.timelineTrail, taskIndex, filters.showArchived, matchesBoardTask]);
   const hasNarrowingTaskFilter = Boolean(
     filters.workspace || filters.project || filters.query.trim() || (filters.tools.length && !filters.tools.includes("dsh")) || filters.priority || filters.source || filters.tag || filters.running || filters.showArchived,
   );
@@ -450,7 +655,7 @@ function BoardPage(props) {
   const attentionCount = visible.filter((task) => signals.has(task.id)).length + scopedUnlinkedPending.length;
   const runningCount = visible.filter(taskRunningLabel).length;
   const emptyProject = selectedProject && !selectedProject.archived &&
-    !tasks.some((task) => task.projectId === selectedProject.id && !task.archived);
+    !tasks.some((task) => task.projectId === selectedProject.id);
   const openScope = (scope, nextMode, activity) => {
     setScanTaskIds(null);
     setFilters({ ...EMPTY_FILTERS, ...scope, activity });
@@ -475,29 +680,21 @@ function BoardPage(props) {
     openScope({ workspace: id }, mode, activity);
   };
   const clearScope = () => setFilters((value) => ({ ...value, workspace: "", project: "" }));
-  const openTaskDrawer = (id, edit = false) => {
-    setDrawerInitialEdit(Boolean(edit));
-    setDrawerId(id);
-  };
-  const closeTaskDrawer = () => {
-    setDrawerInitialEdit(false);
-    setDrawerId(null);
-  };
   const openAttentionSession = (id) => {
     if (!host.openSession?.(id)) pushToast(t("无法打开来源会话"), "error");
   };
-  const drawerTask = drawerId ? taskIndex.get(drawerId) : null;
+  const { task: drawerTask, missing: drawerTaskMissing } = drawer.resolve(taskIndex);
   React.useEffect(() => {
     if (surface !== "page" || !data) return undefined;
     const open = () => {
       if (!requestedPageTask) return;
-      setDrawerId(requestedPageTask);
+      openTaskDrawer(requestedPageTask);
       requestedPageTask = null;
     };
     pageTaskListeners.add(open);
     open();
     return () => pageTaskListeners.delete(open);
-  }, [surface, Boolean(data)]);
+  }, [surface, Boolean(data), openTaskDrawer]);
   const liveHandoff = pendingHandoff?.expires > Date.now() ? pendingHandoff : null;
   const attachHandoff = async () => {
     if (!liveHandoff || !sessionId) return;
@@ -511,10 +708,10 @@ function BoardPage(props) {
       pushToast(cause.message, "error");
     }
   };
-  // S9：任务被删除后 drawerId 残留在 state 里；清理掉，避免后续意外重开或状态陈旧。
+  // Without a draft, forget a removed card so restoring it cannot reopen the drawer.
   React.useEffect(() => {
     if (data && drawerId && !drawerTask) closeTaskDrawer();
-  }, [data, drawerId, drawerTask]);
+  }, [data, drawerId, drawerTask, closeTaskDrawer]);
   const quickContinueTask = quickContinue ? taskIndex.get(quickContinue.id) || null : null;
   React.useEffect(() => {
     if (data && quickContinue && (!quickContinueTask || quickContinueTask.archived)) setQuickContinue(null);
@@ -531,7 +728,8 @@ function BoardPage(props) {
     ? scanProgress.label
     : scan.state === "error"
       ? t("扫描失败：{0}", [scan.error || scan.message || t("未知错误")])
-      : scan.cancelled ? t("扫描已取消（已完成部分保留）") : scan.state === "done"
+      : scan.cancelled ? t("扫描已取消（已完成部分保留）") : scan.resultKind === "partial"
+        ? scan.message : scan.state === "done"
         ? t("扫描完成：新增 {0}，更新 {1}{2}", [scan.newTasks || 0, scan.updatedTasks || 0, scanPending > 0 ? t("，剩余 {0} 个会话下次扫描继续", [scanPending]) : ""])
         : "";
 
@@ -542,7 +740,7 @@ function BoardPage(props) {
     const previous = prevScan.current;
     prevScan.current = { finishedAt: scan.finishedAt };
     if (!previous || previous.finishedAt === scan.finishedAt) return;
-    if (scan.state === "done" && !scan.cancelled) {
+    if (scan.state === "done" && !scan.cancelled && scan.resultKind !== "partial") {
       if (scan.manual && !(scan.newTasks > 0) && !(scan.updatedTasks > 0) && !scan.first && scan.mode !== "full") {
         pushToast(t("扫描完成，暂无新增或更新"), "info");
       } else if (!scan.manual && scan.newTasks > 0) {
@@ -586,6 +784,10 @@ function BoardPage(props) {
 
   const moveTask = async (id, status) => {
     const before = tasks.find((task) => task.id === id);
+    if (before?.archived) {
+      pushToast(t("请先恢复归档任务再更改状态"), "info");
+      return;
+    }
     if (!before || before.status === status || movingTasks.current.has(id)) return;
     movingTasks.current.add(id);
     // 乐观更新：先落到本地，失败再回滚，避免"松手后卡片跳回去再刷新"的闪烁。
@@ -646,12 +848,12 @@ function BoardPage(props) {
   const openTaskMenu = (id, anchor) => {
     setMoreAnchor(null);
     setFilterOpen(false);
-    setConfirmMenuDeleteId("");
+    deletion.clear();
     setQuickTask(anchor ? { id, anchor } : null);
   };
   const taskActions = {
-    handlers: (task) => quickMenuHandlers((anchor) => openTaskMenu(task.id, anchor), (event) =>
-      event.target.closest?.(".sk-card-open,.sk-task-row-main,.sk-quick-trigger") || event.currentTarget.querySelector(".sk-quick-trigger")),
+    handlers: (task) => ({ "data-task-id": task.id, ...quickMenuHandlers((anchor) => openTaskMenu(task.id, anchor), (event) =>
+      event.target.closest?.(".sk-card-open,.sk-task-row-main,.sk-quick-trigger") || event.currentTarget.querySelector(".sk-quick-trigger")) }),
     button: (task) => h(QuickMenuButton, {
       label: t("任务操作：{0}", [task.title]), expanded: quickTask?.id === task.id, onOpen: (anchor) => openTaskMenu(task.id, anchor),
     }),
@@ -660,6 +862,7 @@ function BoardPage(props) {
     if (quickTask && !visible.some((task) => task.id === quickTask.id)) setQuickTask(null);
   }, [quickTask, visible]);
   const menuTask = quickTask && visible.find((task) => task.id === quickTask.id);
+  const deletion = useTaskDeleteReview(menuTask, pushToast);
   const taskMenuItems = (task) => {
     const source = sessionContextOf(task).sessionId;
     const actionable = (task.pendingSessions || []).filter((item) => item?.canAct && item.canAnswer?.());
@@ -677,26 +880,21 @@ function BoardPage(props) {
       }
     };
     const deleteFromMenu = async () => {
-      if (confirmMenuDeleteId !== task.id) {
-        setConfirmMenuDeleteId(task.id);
-        pushToast(t("再次点击「删除任务」确认移入回收站"), "info");
-        return;
-      }
+      const reviewed = deletion.begin(t("再次点击「删除任务」确认移入回收站"));
+      if (!reviewed) return;
       try {
-        await command("task.delete", { id: task.id, expectedUpdatedAt: task.updatedAt });
-        setQuickTask(null);
-        setConfirmMenuDeleteId("");
+        await command("task.delete", reviewed);
+        setQuickTask((current) => current?.id === reviewed.id ? null : current);
         pushToast(t("任务已移到回收站"), "info");
         await reload(true);
       } catch (cause) {
-        setConfirmMenuDeleteId("");
         pushToast(t("删除失败：") + cause.message, "error");
         if (cause.status === 409) await reload(true);
-      }
+      } finally { deletion.finish(); }
     };
     return [
       actionable.length > 0 && { label: t("处理待审批请求"), icon: "alert", run: () => setApprovalKey(actionable[0].key) },
-      ready && { label: t("确认验收"), icon: "check", run: () => acceptTaskQuick(task) },
+      ready && { label: acceptanceActionLabel(task), icon: "check", run: () => acceptTaskQuick(task) },
       { label: t("查看任务详情"), icon: "board", run: () => openTaskDrawer(task.id, false) },
       !task.archived && statusOf(task) !== "done" && { label: t("继续此任务"), icon: "play", run: () => setQuickContinue({ id: task.id, purpose: ready ? "verify" : statusOf(task) === "blocked" ? "unblock" : "continue" }) },
       source && { label: t("打开来源会话"), icon: "chat", run: () => openAttentionSession(source) },
@@ -709,19 +907,14 @@ function BoardPage(props) {
       "divider",
       { label: task.pinned ? t("取消置顶") : t("置顶任务"), icon: "arrow", run: () => changeFlag("pinned", task.pinned ? t("已取消置顶") : t("已置顶")) },
       { label: task.archived ? t("恢复任务") : t("归档任务"), icon: "archive", run: () => changeFlag("archived", task.archived ? t("已恢复") : t("已归档")) },
-      { id: "delete-task", label: confirmMenuDeleteId === task.id ? t("确认删除任务") : t("删除任务"), icon: "trash", danger: true, keepOpen: true, run: deleteFromMenu },
+      { id: "delete-task", label: deletion.busy ? t("处理中…") : deletion.confirmed ? t("确认删除任务") : t("删除任务"), icon: "trash", danger: true, keepOpen: true, disabled: deletion.busy, run: deleteFromMenu },
     ];
   };
 
-  if (loading && !data) {
+  if (loading && !data && !error) {
     return h(
       "div",
-      {
-        className: cx("sk-page", surface === "side" && "is-side", "sk-tier-" + tier),
-        "data-super-kanban": "page",
-        "data-surface": surface,
-        "aria-busy": "true",
-      },
+      { ...pageProps, "aria-busy": "true" },
       h(
         "header",
         { className: "sk-header-v3" },
@@ -734,24 +927,20 @@ function BoardPage(props) {
   if (error && !data) {
     return h(
       "div",
-      { className: cx("sk-page", surface === "side" && "is-side", "sk-tier-" + tier), "data-super-kanban": "page", "data-surface": surface },
+      pageProps,
       h(
         "header",
         { className: "sk-header-v3" },
         h("div", { className: "sk-header-main" }, h("h1", { className: "sk-title-v3" }, t("任务看板"))),
       ),
-      h(
-        "div",
-        { className: "sk-empty-v3", role: "alert" },
-        h("p", { className: "sk-error-title" }, h(Icon, { name: "alert", size: 14 }), t("看板加载失败")),
-        h("p", { className: "sk-error-detail" }, error),
-        h(
-          "div",
-          { className: "sk-inline-actions" },
-          h("button", { type: "button", className: "sk-btn", onClick: () => reload(false) }, h(Icon, { name: "refresh", size: 12 }), t("重试")),
-        ),
-        h("p", { className: "sk-note-tiny" }, t("后台会自动重连，也可以稍等几秒。")),
-      ),
+      h("div", { className: "sk-start" },
+        h("section", { className: "sk-start-card" },
+          h("span", { className: "sk-start-icon", "aria-hidden": "true" }, h(Icon, { name: "alert", size: 20 })),
+          h("h2", null, t("看板加载失败")),
+          h("p", { role: "alert", className: "sk-load-detail" }, error),
+          h("button", { type: "button", className: "sk-btn primary", "aria-disabled": loading, onClick: () => { if (!loading) void reload(false); } },
+            h(Icon, { name: "refresh", size: 14 }), loading ? t("正在加载…") : t("重试")),
+          h("p", null, t("看板会自动重试连接。")))),
     );
   }
 
@@ -813,11 +1002,11 @@ function BoardPage(props) {
 
   const scanFailed = scan.state === "error";
   const scanInterrupted = scan.state === "idle" && Boolean(scan.startedAt);
-  const retryScan = scanFailed || scanInterrupted || scan.cancelled || scan.discoveryIncomplete;
+  const retryScan = scanFailed || scanInterrupted || scan.cancelled || scan.discoveryIncomplete || scan.resultKind === "partial";
   const previousManual = data.lastManualScan;
   const manualStillVisible = Date.parse(previousManual?.finishedAt || "") >= nowTick - 180000;
   const outcome = !scan.manual && scan.state === "done" && !retryScan && manualStillVisible ? previousManual : scan;
-  const retryOutcome = outcome.state === "error" || outcome.cancelled || outcome.discoveryIncomplete ||
+  const retryOutcome = outcome.state === "error" || outcome.cancelled || outcome.discoveryIncomplete || outcome.resultKind === "partial" ||
     (outcome.state === "idle" && Boolean(outcome.startedAt));
   const scanScope = scan.workspaceTitle || t("全部工作区");
   const scanLabel = retryScan ? t("重试扫描") : settings.aiEnabled === false ? t("扫描（仅规则）") : t("扫描会话");
@@ -968,9 +1157,9 @@ function BoardPage(props) {
   }) : null;
   const hiddenByTime = !visible.length && filteredTasks.length > 0 && filters.activity !== "all";
   const historyCount = hiddenByTime && filters.activity === "recent" ? filteredTasks.length : 0;
-  const emptyText = hiddenByTime ? (historyCount ? t("当前范围没有近期任务") : t("当前范围没有历史任务"))
+  const emptyText = hiddenArchived ? t("当前范围内匹配的任务都已归档。") : hiddenByTime ? (historyCount ? t("当前范围没有近期任务") : t("当前范围没有历史任务"))
     : sessionId && currentOnly && !hasTaskFilters ? t("当前会话还没有关联任务") : t("没有匹配的任务");
-  const emptyAction = hiddenByTime ? {
+  const emptyAction = hiddenArchived ? { label: t("显示归档任务（{0}）", [hiddenArchived]), run: revealArchived } : hiddenByTime ? {
     label: historyCount ? t("查看历史任务（{0}）", [historyCount]) : t("查看近期任务（{0}）", [filteredTasks.length]),
     run: () => setFilters((value) => ({ ...value, activity: historyCount ? "history" : "recent" })),
   } : hasTaskFilters ? { label: t("清空筛选"), run: clearFilters }
@@ -989,9 +1178,8 @@ function BoardPage(props) {
         projectId: selectedProject && !selectedProject.archived ? selectedProject.id : "",
         sessionId: currentOnly ? sessionId : undefined,
       });
-      if (isNarrow && task) setSideStatus(statusOf(task));
       pushToast(t("任务已创建"), "info");
-      await reload(true);
+      await finishCreatedCard(task);
       return true;
     } catch (cause) {
       pushToast(t("创建失败：{0}", [cause.message]), "error");
@@ -1045,8 +1233,21 @@ function BoardPage(props) {
 
   return h(
     "div",
-    { ref: attachRoot, className: pageClass, "data-super-kanban": "page", "data-surface": surface, "data-tier": tier, "data-root-width": rootWidth, "data-tick": nowTick },
+    { ...pageProps, "data-tick": nowTick },
     headerNode,
+    createdReceipt && createdReceipt.phase !== "checking" ? h("div", { className: "sk-board-notice sk-create-receipt" },
+      h("span", { role: "status", style: { minWidth: 0, overflowWrap: "anywhere" } },
+        createdReceipt.phase === "gone" ? t("刚创建的任务已不在看板中。") :
+        createdReceipt.phase === "waiting" ? t("已创建「{0}」，等待看板刷新。", [clip(createdReceipt.title, 60)]) :
+        createdReceipt.phase === "filtered" ? t("已创建「{0}」，创建时的筛选没有显示这张卡。", [clip(receiptTask?.title || createdReceipt.title, 60)]) :
+        t("已创建「{0}」，刚才的页面没有显示这张卡。", [clip(receiptTask?.title || createdReceipt.title, 60)])),
+      ["view", "filtered"].includes(createdReceipt.phase) && sameCreatedCard(createdReceipt, receiptTask)
+        ? h("button", { type: "button", className: "sk-btn", onClick: () => openTaskDrawer(createdReceipt.id) }, t("查看刚创建的任务")) : null,
+      createdReceipt.phase === "waiting" ? h("button", { type: "button", className: "sk-btn", onClick: () => readCreatedCard(createdReceipt) }, t("刷新看板")) : null,
+      h("button", { type: "button", className: "sk-text", onClick: (event) => {
+        if (event.detail === 0) rootRef.current?.querySelector(".sk-btn-primary-v3,.sk-header-actions .is-primary,.sk-view-switch button,.sk-view-picker")?.focus({ preventScroll: true });
+        setCreatedReceipt((current) => current?.key === createdReceipt.key ? null : current);
+      } }, t("关闭创建提示"))) : null,
     mode === "list" && scanTaskIds ? h("div", { className: "sk-board-notice" }, t("仅显示本轮变更的任务"),
       h("button", { className: "sk-text", type: "button", onClick: () => setScanTaskIds(null) }, t("清除扫描筛选"))) : null,
     h("div", { className: "sk-sr-only", role: "status", "aria-live": "polite", "aria-atomic": "true" }, scanAnnounce),
@@ -1225,7 +1426,7 @@ function BoardPage(props) {
         options: inlineScopeOptions,
       })) : null,
     activeFilterPills.length > 0 && !["projects", "maintenance"].includes(mode) ? h("div", { className: "sk-active-filters", role: "region", "aria-label": t("已启用筛选") },
-      activeFilterPills.map((pill) => h("button", { key: pill.key, type: "button", className: "sk-filter-pill", onClick: pill.clear, title: t("移除筛选：{0}", [pill.label]) },
+      activeFilterPills.map((pill) => h("button", { key: pill.key, type: "button", className: "sk-filter-pill", "data-sk-archive-filter": pill.key === "archived" ? "" : undefined, onClick: pill.clear, title: t("移除筛选：{0}", [pill.label]) },
         pill.label, h(Icon, { name: "close", size: 11 }))),
       h("button", { type: "button", className: "sk-clear", onClick: clearFilters }, t("清空筛选"))) : null,
     showProjectOverview ? h("details", {
@@ -1261,7 +1462,7 @@ function BoardPage(props) {
           },
           onAttention: () => openScope(selectedProject ? { project:selectedProject.id } : { workspace:selectedWorkspace.id }, "attention", "recent") }),
         visibleConnections.length ? h(ProjectActivity, { key:discoveryScope, scope:discoveryScope, connections:visibleConnections,
-          tasks, onSource:setLocalScope, onTask:setDrawerId, onManage:openLocalSessions, pushToast,
+          tasks, onSource:setLocalScope, onTask:openTaskDrawer, onManage:openLocalSessions, pushToast,
           onCreated: async (task) => {
             await reload(true);
             setFilters((value) => {
@@ -1317,17 +1518,17 @@ function BoardPage(props) {
       ? h(MaintenanceView, { data, reload, pushToast, startScan, onScanDetails: setScanDetailsAt, onBack: () => setMode(previousView.current), backLabel: t("返回{0}", [VIEW_MODES[previousView.current]]) })
       : mode === "timeline"
         ? h(TimelineView, { key: `${scopeValue}:${filters.activity}`, tasks: filteredTasks, range: filters.activity, tools: filters.tools, cutoff,
-            title: selectedProject?.name || selectedWorkspace?.title, onAllTime: filters.activity === "all" ? null : widenTimeRange, onClearFilters: hasTaskFilters ? clearFilters : null, onOpen: (id) => openTaskDrawer(id, false), onSession: openAttentionSession })
+            title: selectedProject?.name || selectedWorkspace?.title, onAllTime: filters.activity === "all" ? null : widenTimeRange, onClearFilters: hasTaskFilters ? clearFilters : null, onOpen: (id, trail) => openTaskDrawer(id, false, trail), onSession: openAttentionSession })
       : mode === "artifacts"
-        ? h(ArtifactsView, { tasks: visible, emptyAction: hasTaskFilters || hiddenByTime ? emptyAction : null, tools: filters.tools, host, desktopFiles, pushToast, onOpen: (id) => openTaskDrawer(id, false) })
+        ? h(ArtifactsView, { tasks: visible, pageKey, emptyAction: hasTaskFilters || hiddenByTime ? emptyAction : null, tools: filters.tools, host, desktopFiles, pushToast, onOpen: (id) => openTaskDrawer(id, false) })
         : mode !== "board"
-          ? h(TaskCollection, { key: mode, mode, listGroup, onListGroup: setListGroup, tasks: visible, collection, projects, signals, unlinkedPending: scopedUnlinkedPending,
+          ? h(TaskCollection, { key: mode, mode, pageKey, listGroup, onListGroup: setListGroup, tasks: visible, collection, projects, signals, unlinkedPending: scopedUnlinkedPending,
               onOpen: (id) => openTaskDrawer(id, false), onAccept: acceptTaskQuick, onContinue: (task, purpose) => setQuickContinue({ id: task.id, purpose }), onPreviewArtifact: previewTaskArtifact, onSetDueDate: setTaskDueDate,
               taskActions, openSession: openAttentionSession, reload, pushToast,
               preset: mode === "list" ? listPreset : "", onPreset: setListPreset,
               onOrganizeReview: () => { setListGroup("flat"); setListPreset("review"); setMode("list"); },
               emptyText, onClear: emptyAction?.run, clearLabel: emptyAction?.label })
-    : !visible.length && openLocalSessions && !(sessionId && currentOnly) && (scopedConnections.length || historyCount)
+    : !visible.length && !hiddenArchived && openLocalSessions && !(sessionId && currentOnly) && (scopedConnections.length || historyCount)
       ? h("div", { className: "sk-board-v3" }, h("div", { className: "sk-empty-v3 sk-project-empty" },
           h("strong", null, filters.activity === "recent" ? t("此项目近期没有匹配的任务") : t("没有匹配的任务")),
           visibleConnections.length ? h("p", null, t("需要跟踪的会话可以从上方动态建为待办。")) : null,
@@ -1412,7 +1613,7 @@ function BoardPage(props) {
                 }),
               ),
             ),
-    menuTask ? h(QuickMenu, { anchor: quickTask.anchor, items: taskMenuItems(menuTask), label: t("任务操作：{0}", [menuTask.title]), onClose: () => { setQuickTask(null); setConfirmMenuDeleteId(""); } }) : null,
+    menuTask ? h(QuickMenu, { anchor: quickTask.anchor, items: taskMenuItems(menuTask), label: t("任务操作：{0}", [menuTask.title]), onClose: () => { setQuickTask(null); deletion.clear(); } }) : null,
     quickContinueTask ? h(ContinueTaskModal, {
       task: quickContinueTask,
       initialTarget: "session",
@@ -1434,14 +1635,17 @@ function BoardPage(props) {
       : null,
     scanDetailsAt ? h(ScanDetails, { key: scanDetailsAt, startedAt: scanDetailsAt, tasks: taskIndex, busy: scan.state === "running",
       onClose: () => setScanDetailsAt(null), onRetry: retryFailedSessions, openSession: openAttentionSession,
+      onRescanSources: (workspaceId) => { setScanDetailsAt(null); return startScan("incremental", workspaceId); },
       onTask: (id) => { setScanDetailsAt(null); openTaskDrawer(id, false); },
       onList: (ids) => { openScope({}, "list", "all"); setFilters((value) => ({ ...value, showArchived: true }));
         setListPreset(""); setScanTaskIds(new Set(ids)); setScanDetailsAt(null); },
     }) : null,
     drawerTask
       ? h(TaskDrawer, { key: `${drawerTask.id}:${drawerInitialEdit ? "edit" : "view"}`, task: drawerTask, signal: signals.get(drawerTask.id), tasks, workspaces, projects,
-          onOpenTask: (id) => openTaskDrawer(id, false), prevTaskId: prevDrawerTaskId, nextTaskId: nextDrawerTaskId, initialEditing: drawerInitialEdit,
+          onOpenTask: (id) => openTaskDrawer(id, false, mode === "timeline" && drawer.timelineTrail?.has(id) ? drawer.timelineTrail : null),
+          prevTaskId: prevDrawerTaskId, nextTaskId: nextDrawerTaskId, initialEditing: drawerInitialEdit,
           ctxProps, settings, desktopFiles,
+          missingSource: drawerTaskMissing, onDraftStatus: drawer.rememberDraft, onDiscardDraft: drawer.discard,
           onClose: closeTaskDrawer, onChanged: () => reload(true),
           onAskChat: (task) => openChat({ reference: taskChatReference(task) }), pushToast })
       : null,
@@ -1449,22 +1653,24 @@ function BoardPage(props) {
       onClose: () => setIdeasOpen(false), onPromote: setPromotionIdea, reload, pushToast }) : null,
     newTaskDraft || promotionIdea
       ? h(NewTaskModal, { defaultStatus: newTaskDraft?.status, defaultTitle: newTaskDraft?.title, workspaces, projects, idea: promotionIdea,
+          latestIdea: promotionIdea ? ideas.find((item) => item.id === promotionIdea.id) || null : undefined,
+          onIdeaRefresh: () => reload(true),
           defaultProjectId: selectedProject && !selectedProject.archived ? selectedProject.id : "",
           defaultWorkspaceId: filters.workspace || scanWorkspace || "",
           sessionId: currentOnly ? sessionId : null,
           onClose: () => { setNewTaskDraft(null); setPromotionIdea(null); }, onCreate: async (task) => {
             newTaskDraft?.afterCreate?.();
-            if (isNarrow && task) setSideStatus(statusOf(task));
             setNewTaskDraft(null);
             setPromotionIdea(null);
-            await reload(true);
+            await finishCreatedCard(task);
           }, pushToast })
       : null,
     localScope ? h(LocalSourcesDialog, { initial: localScope, connections: data?.localSources || [], projects, workspaces, tasks, onChanged: () => reload(true),
       onBoard: (scope) => { setLocalScope(null); if (scope.startsWith("ws:")) openWorkspaceProject(scope.slice(3), "board"); else openProject(scope.slice(8), "board"); },
-      onClose: () => setLocalScope(null), onOpen: (id) => { setLocalScope(null); setDrawerId(id); } }) : null,
+      onClose: () => setLocalScope(null), onOpen: (id) => { setLocalScope(null); openTaskDrawer(id); } }) : null,
     projectEditor && (projectEditor === "new" || projects.some((project) => project.id === projectEditor))
       ? h(ProjectModal, { key: projectEditor, project: projects.find((project) => project.id === projectEditor), workspaces,
+          supportsCreateReceipt: data?.capabilities?.projectCreateReceipts === true,
           onClose: () => setProjectEditor(null),
           onChanged: () => reload(true),
           onSave: async () => { setProjectEditor(null); pushToast(t("项目已保存"), "info"); await reload(true); } })
@@ -1483,12 +1689,16 @@ function BoardPage(props) {
           usage,
           onPrefsChange: updatePrefs,
           onClose: () => setSettingsOpen(false),
-          onSave: async () => { setSettingsOpen(false); await reload(true); },
+          onSave: async (destination) => {
+            setSettingsOpen(false);
+            if (destination === "maintenance") setMode("maintenance");
+            await reload(true);
+          },
           onMaintenance: () => { setSettingsOpen(false); setMode("maintenance"); },
           pushToast,
         })
       : null,
-    modelOpen ? h(ModelModal, { settings, returnFocus: modelTriggerRef, onClose: () => setModelOpen(false),
+    modelOpen ? h(ModelModal, { settings, returnFocus: modelTriggerRef, onRefresh: () => reload(true), onClose: () => setModelOpen(false),
       onSave: ({ settings, aiRoute }) => {
         setData((current) => current ? { ...current, settings, aiRoute } : current);
         setModelOpen(false);

@@ -1,3 +1,69 @@
+function IgnoredSessionList({ maintenance, revision, busy, run }) {
+  const remote = Number.isSafeInteger(maintenance.ignoredSessionCount);
+  const legacy = maintenance.ignoredSessions;
+  const count = remote ? maintenance.ignoredSessionCount : (legacy || []).length;
+  const [query, setQuery] = React.useState("");
+  const [page, setPage] = React.useState(1);
+  const [attempt, setAttempt] = React.useState(0);
+  const [loaded, setLoaded] = React.useState(null);
+  const input = React.useRef(null);
+  const term = query.trim().toLowerCase();
+  const key = JSON.stringify([term, page, count, revision]);
+  const search = value => { setQuery(value); setPage(1); };
+  React.useEffect(() => {
+    if (!remote || !count) return;
+    const controller = new AbortController();
+    let active = true;
+    const read = async () => {
+      try {
+        const params = new URLSearchParams({ page: String(page), q: term });
+        const result = await apiRequest("/maintenance/ignored-sessions?" + params, {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
+        });
+        if (!active) return;
+        setLoaded({ key: JSON.stringify([term, result.page, count, revision]), term, result });
+        if (page !== result.page) setPage(result.page); // last result was restored on another surface
+      } catch (error) {
+        if (active) setLoaded({ key, error: error.message });
+      }
+    };
+    const timer = setTimeout(read, term ? 160 : 0);
+    return () => { active = false; clearTimeout(timer); controller.abort(); };
+  }, [remote, count, revision, term, page, attempt]);
+  // A newer bundle may briefly coexist with an older host during an upgrade.
+  const local = React.useMemo(() => {
+    if (remote || !Array.isArray(legacy)) return null;
+    const rows = legacy.filter(({ id, title }) => !term || id.toLowerCase().includes(term) || (title || id).toLowerCase().includes(term)).reverse();
+    const actual = Math.min(page, Math.max(1, Math.ceil(rows.length / 50)));
+    return { sessions: rows.slice((actual - 1) * 50, actual * 50), total: rows.length, page: actual, pageSize: 50 };
+  }, [remote, legacy, term, page]);
+  const current = loaded?.key === key ? loaded : null;
+  // Keep the pager mounted between pages so keyboard focus isn't discarded.
+  // Rows from an earlier query are never actionable while a new page loads.
+  const result = remote ? current?.result || (loaded?.term === term ? loaded.result : null) : local;
+  const pagePending = remote && !current && Boolean(result);
+  const start = result ? (result.page - 1) * result.pageSize : 0;
+  return h("section", { className: "sk-management-card sk-ignored-sessions", "aria-label": t("忽略的会话"), "aria-busy": pagePending },
+    h("h3", null, t("忽略的会话"), count ? " (" + count + ")" : ""),
+    count ? h("div", { className: "sk-inline-actions" },
+      h("input", { ref: input, className: "sk-input", type: "search", maxLength: 200, value: query,
+        "aria-label": t("搜索会话"), placeholder: t("搜索会话"), onChange: event => search(event.target.value) }),
+      query ? h("button", { type: "button", className: "sk-text", onClick: () => { search(""); input.current?.focus(); } }, t("清除搜索")) : null) : null,
+    !count ? h("p", null, t("暂无忽略会话")) : current?.error && remote
+      ? h("div", { role: "alert" }, h("p", null, current.error),
+        h("button", { type: "button", className: "sk-btn", onClick: () => { setLoaded(null); setAttempt(n => n + 1); } }, t("重试")))
+      : !result ? h("p", { role: "status" }, t("正在加载…")) : !result.total
+        ? h("p", { role: "status" }, t("没有匹配的会话"))
+        : h(React.Fragment, null, result.sessions.map(entry =>
+          h("div", { className: "sk-management-row", key: entry.id },
+            h("div", null, h("span", null, entry.title), entry.title !== entry.id ? h("small", { className: "sub" }, " · ", entry.id) : null),
+            h("button", { className: "sk-btn", type: "button", disabled: busy || pagePending,
+              onClick: () => run(() => command("session.unignore", { sessionId: entry.id }), t("已恢复扫描")),
+            }, t("恢复扫描")))),
+          taskCollectionPager(t("忽略的会话"), { page: result.page - 1, count: Math.ceil(result.total / result.pageSize),
+            start, end: start + result.sessions.length, slots: result.total }, result.total, n => setPage(n + 1), false)));
+}
+
 function MaintenanceView({ data, reload, pushToast, startScan, onScanDetails, onBack, backLabel }) {
   const maintenance = data.maintenance || {};
   const pending = React.useRef(false);
@@ -65,8 +131,22 @@ function MaintenanceView({ data, reload, pushToast, startScan, onScanDetails, on
     setPreview(null);
     setBackupError("");
   };
+  const uploadBackupFile = async (file, confirmation) => {
+    const headers = { "Content-Type": "application/json" };
+    if (confirmation) {
+      headers["X-Super-Kanban-Expected-Saved-At"] = confirmation.expectedSavedAt;
+      headers["X-Super-Kanban-Backup-Hash"] = confirmation.backupHash;
+    }
+    try {
+      // Use the original bytes twice: preview is read-only and confirmation
+      // checks those exact bytes, without holding a parsed board in the browser.
+      return await apiRequest(confirmation ? "/backup/restore" : "/backup/preview", { method: "POST", headers, body: file });
+    } finally {
+      if (confirmation) invalidateBoardState();
+    }
+  };
   const showBackup = async (input, label) => {
-    const result = await command("backup.preview", input);
+    const result = input.file ? await uploadBackupFile(input.file) : await command("backup.preview", input);
     setBackup(input);
     setPreview({ ...result.data, filename: label });
   };
@@ -80,11 +160,10 @@ function MaintenanceView({ data, reload, pushToast, startScan, onScanDetails, on
   }, null, false);
   const previewBackup = (file) => {
     if (!file) return;
-    void prepareBackup(file.name, async () => {
-      if (file.size > 15 * 1024 * 1024) throw new Error(t("备份文件超过 15 MiB，请先缩小备份范围"));
-      const raw = await file.text();
-      try { return { backup: JSON.parse(raw) }; }
-      catch { throw new Error(t("备份文件不是有效的 JSON")); }
+    void prepareBackup(file.name, () => {
+      const limit = maintenance.backupFileMaxBytes;
+      if (limit > 0 && file.size > limit) throw new Error(t("备份超过 {0} MiB，无法通过网页导入或导出。请退出 DSH 后复制原机的整个看板存储目录。", [limit / 1024 ** 2]));
+      return { file };
     });
   };
 
@@ -175,7 +254,8 @@ function MaintenanceView({ data, reload, pushToast, startScan, onScanDetails, on
           h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: clearPreview }, t("取消")),
           h("button", { className: "sk-btn danger", type: "button", disabled: busy || Boolean(restoreBlocked), onClick: () => run(async () => {
             try {
-              await command("backup.restore", { ...backup, expectedSavedAt: preview.expectedSavedAt, backupHash: preview.backupHash });
+              if (backup.file) await uploadBackupFile(backup.file, preview);
+              else await command("backup.restore", { ...backup, expectedSavedAt: preview.expectedSavedAt, backupHash: preview.backupHash });
             } catch (cause) {
               if (cause.code !== "revision-conflict") throw cause;
               clearPreview();
@@ -195,14 +275,13 @@ function MaintenanceView({ data, reload, pushToast, startScan, onScanDetails, on
         h("div", { className: "sk-management-row", key: entry.id },
           h("span", null, entry.title),
           h("button", { type: "button", className: "sk-btn", disabled: busy,
-            onClick: () => run(() => command("task.restore", { id: entry.id }), t("任务已恢复")),
+            onClick: () => run(async () => {
+              const { data: restored } = await command("task.restore", { id: entry.id });
+              const skipped = restored?.skippedRelations || 0;
+              const deferred = restored?.deferredRelations || 0;
+              const outcome = skipped ? t("已恢复任务，{0} 条关系因冲突或目标不存在而跳过。", [skipped]) : t("任务已恢复");
+              pushToast(deferred ? outcome + " " + t("还有 {0} 条关系将在同批任务恢复后重新核对。", [deferred]) : outcome, "info");
+            }, null),
           }, entry.kind === "merge" ? t("撤销合并") : t("恢复")))) : h("p", null, t("暂无可恢复任务"))),
-    h("section", { className: "sk-management-card" },
-      h("h3", null, t("忽略的会话")),
-      (maintenance.ignoredSessions || []).length ? maintenance.ignoredSessions.map((entry) =>
-        h("div", { className: "sk-management-row", key: entry.id },
-          h("span", null, entry.title),
-          h("button", { className: "sk-btn", type: "button", disabled: busy,
-            onClick: () => run(() => command("session.unignore", { sessionId: entry.id }), t("已恢复扫描")),
-          }, t("恢复扫描")))) : h("p", null, t("暂无忽略会话"))));
+    h(IgnoredSessionList, { maintenance, revision: data.storage?.savedAt, busy, run }));
 }

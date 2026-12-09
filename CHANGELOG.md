@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-09
+
+### 修复与改进
+
+- 首次打开时，加载占位随面板宽度切换。连接失败和响应缺少任务列表都会显示重试入口；刷新失败时保留最近一次有效数据。时间线日期随界面语言显示，并跳过无效时间。
+- 编辑灵感便签时，退出前可保留或放弃草稿。任务、设置、续做与 AI 润色的在途操作，以及跨窗口编辑、验收与删除，按用户实际核对的版本处理。
+- 列表、产出、待处理项和维护记录支持分页；在筛选视图创建任务后可定位新卡。已归档任务、项目目录选择、外部来源部分刷新和多任务关系恢复提供相应反馈。
+- 会话读取和扫描减少重复 I/O。网页备份按同一大小上限导入与导出；AI 调用在派发前记录额度，服务重启后可核对用量。
+- 采纳 [PR #25](https://github.com/topmindspace/dsh-super-kanban/pull/25) 中的 Playwright 1.65.2 更新。浏览器测试宿主继续使用 React / React DOM 18 的 UMD 构建。
+
+**English.** The loading layout now follows the panel width. Failed or incomplete board reads can be retried, and a failed refresh keeps the last usable snapshot. Idea edits support explicit discard, timeline dates follow the interface language, and filtered views can locate newly created cards. This release also improves cross-window edits and approvals, paginated navigation, partial scans, backup recovery, and AI usage accounting.
+
 ## [0.12.0] - 2026-12-09
 
 ### 新增
@@ -612,7 +624,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.10.8...v0.11.0

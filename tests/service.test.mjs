@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
 
 import { createKanbanService } from "../server/service.mjs";
 import { SESSION_FILE_NAME } from "../server/sessions.mjs";
@@ -2232,6 +2233,119 @@ test("a conversation accepted once still pins its next turn", async (t) => {
   await waitForScan(service);
   const after = (await request(service, {})).json.tasks[0];
   assert.equal(after.review, null);
+});
+
+// Confirm the same file bytes through the actual upload endpoints used by Maintenance.
+async function restoreReviewFile(service, backup) {
+  const text = JSON.stringify(backup);
+  async function upload(route, headers = {}) {
+    const req = Object.assign(Readable.from([text]), { headers: { "content-type": "application/json", ...headers } });
+    const res = mockRes();
+    await service.handle(req, res, { route, url: new URL(route, "http://test.local"), method: "POST" });
+    assert.equal(res.status, 200, res.body);
+    return JSON.parse(res.body).data;
+  }
+  const preview = await upload("/backup/preview");
+  await upload("/backup/restore", {
+    "x-super-kanban-expected-saved-at": preview.expectedSavedAt, "x-super-kanban-backup-hash": preview.backupHash,
+  });
+}
+
+async function scanReviewFixture(service) {
+  assert.equal((await command(service, "scan.start", { mode: "full" })).status, 200);
+  assert.equal((await waitForScan(service)).state, "done");
+  return (await request(service)).json.tasks[0];
+}
+
+function appendReviewFixtureTurn(fixture, seq, at) {
+  fs.appendFileSync(path.join(fixture.sessionDir, SESSION_FILE_NAME), framesOf([
+    event("user/message", seq - 3, at - 3, { content: [{ type: "text", text: "Verify the updated synthetic report." }] }),
+    event("turn/start", seq - 2, at - 2, { turn: seq }),
+    event("assistant/message", seq - 1, at - 1, { message: { content: [{ type: "text", text: "Updated the report." }] } }),
+    event("turn/end", seq, at, { turn: seq, reason: { kind: "completed" } }),
+  ]));
+}
+
+test("portable restore keeps an acknowledged local turn quiet, honors a file's explicit pending review, and surfaces new turns", async t => {
+  const { service, fixture, home } = await setup(t, { withSessions: true, sessionOptions: { time: Date.now() - 25000 } });
+  const first = await scanReviewFixture(service);
+  assert.equal(first.review.seq, 10);
+  const pending = (await request(service, { route: "/export" })).json;
+  assert.equal((await acknowledgeReview(service, first)).status, 200);
+  const accepted = (await request(service, { route: "/export" })).json;
+  assert.equal(accepted.state.tasks[0].review, null);
+  for (const ledger of ["reviewSeen", "reviewDeferred"]) {
+    assert.ok(!Object.hasOwn(accepted.state, ledger));
+    assert.ok(!Object.hasOwn((await request(service)).json, ledger));
+  }
+  await restoreReviewFile(service, accepted);
+  assert.equal((await scanReviewFixture(service)).review, null, "same log must not ask twice after an exact file round-trip");
+  assert.equal(readStateFile(home).reviewSeen["sess-alpha"], 10);
+
+  await restoreReviewFile(service, pending);
+  assert.equal((await request(service)).json.tasks[0].review.seq, 10, "restore does not erase a pending review explicitly in the file");
+  const stillPending = await scanReviewFixture(service);
+  assert.equal(stillPending.review.seq, 10);
+  assert.equal((await acknowledgeReview(service, stillPending)).status, 200);
+  appendReviewFixtureTurn(fixture, 23, Date.now() - 50);
+  assert.equal((await scanReviewFixture(service)).review.seq, 23);
+});
+
+test("portable restore retains a matching local provisional dismissal through settle, not the next turn", async t => {
+  let observe;
+  const { service, fixture, home } = await setup(t, { withSessions: true, ctx: {
+    on(name, listener) { if (name === "session/event") observe = listener; return () => {}; },
+  } });
+  await scanReviewFixture(service);
+  appendReviewFixtureTurn(fixture, 23, Date.now() - 5000);
+  observe({ id: "sess-alpha" }, { type: "turn/end", data: { reason: { kind: "completed" } } });
+  const provisional = (await request(service)).json.tasks[0];
+  assert.equal(provisional.review.seq, 0);
+  assert.equal((await acknowledgeReview(service, provisional)).status, 200);
+  const dismissedAt = readStateFile(home).reviewDeferred["sess-alpha"];
+  const backup = (await request(service, { route: "/export" })).json;
+  await restoreReviewFile(service, backup);
+  assert.equal(readStateFile(home).reviewDeferred["sess-alpha"], dismissedAt);
+  assert.equal((await scanReviewFixture(service)).review, null);
+  assert.equal(readStateFile(home).reviewSeen["sess-alpha"], 23);
+  assert.equal(readStateFile(home).reviewDeferred["sess-alpha"], undefined);
+  appendReviewFixtureTurn(fixture, 33, Date.now());
+  assert.equal((await scanReviewFixture(service)).review.seq, 33);
+});
+
+test("portable restore does not mistake an outstanding local review for an acknowledgment", async t => {
+  const { service, fixture } = await setup(t, { withSessions: true, sessionOptions: { time: Date.now() - 2 * 3600000 } });
+  assert.equal((await scanReviewFixture(service)).review, null);
+  const earlier = (await request(service, { route: "/export" })).json;
+  // Older than first-sighting freshness, but a known source with a subsequent, still-unacknowledged turn.
+  appendReviewFixtureTurn(fixture, 23, Date.now() - 15 * 60000);
+  assert.equal((await scanReviewFixture(service)).review.seq, 23);
+  await restoreReviewFile(service, earlier);
+  assert.equal((await request(service)).json.tasks[0].review, null, "the file itself is restored verbatim");
+  assert.equal((await scanReviewFixture(service)).review?.seq, 23, "a still-pending newer turn remains eligible");
+});
+
+test("portable restore never borrows a watermark for a different card incarnation or from a foreign file", async t => {
+  const { service, home } = await setup(t, { withSessions: true, sessionOptions: { time: Date.now() - 25000 } });
+  const first = await scanReviewFixture(service);
+  assert.equal((await acknowledgeReview(service, first)).status, 200);
+  const backup = (await request(service, { route: "/export" })).json;
+  backup.state.tasks[0].createdAt = new Date(Date.parse(first.createdAt) - 86400000).toISOString();
+  // An older/full private snapshot may supply host-only fields. These must not
+  // become dismissals on this machine merely because the native ID is the same.
+  backup.state.reviewSeen = { "sess-alpha": 33 };
+  backup.state.reviewDeferred = { "sess-alpha": Date.now() };
+  await restoreReviewFile(service, backup);
+  const restored = readStateFile(home);
+  assert.equal(restored.reviewSeen["sess-alpha"], undefined);
+  assert.equal(restored.reviewDeferred["sess-alpha"], undefined);
+  assert.equal((await scanReviewFixture(service)).review.seq, 10);
+
+  const point = (await command(service, "backup.points")).json.data[0];
+  const preview = (await command(service, "backup.preview", { restorePointId: point.id })).json.data;
+  assert.equal((await command(service, "backup.restore", { ...preview, restorePointId: point.id })).status, 200);
+  assert.equal(readStateFile(home).reviewSeen["sess-alpha"], 10, "a confirmed local restore point keeps its own private history");
+  assert.equal((await scanReviewFixture(service)).review, null);
 });
 
 test("a manual status change dismisses the card and the settle scan does not re-queue it", async (t) => {

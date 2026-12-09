@@ -2,6 +2,32 @@ import path from "node:path";
 
 export const LOCAL_TOOLS = ["codex", "opencode", "claude", "workbuddy", "antigravity"];
 export const SOURCE_LIMIT = 50;
+// Scan history is portable: keep coarse per-tool diagnostics, never a directory,
+// session ID, native error, or editable source label. Bound it by the connection limit.
+const sourceScanReasons = {
+  failed: new Set(["missing", "accounts", "permission", "locked", "timeout", "unreadable", "update-failed"]),
+  deferred: new Set(["busy", "changed", "unavailable"]),
+};
+export function normalizeSourceScanIssues(value) {
+  if (!Array.isArray(value)) return [];
+  const groups = new Map();
+  let remaining = 100;
+  for (const item of value.slice(0, remaining)) {
+    if (typeof item?.status !== "string" || !Object.hasOwn(sourceScanReasons, item.status)) continue;
+    const status = item.status;
+    const tool = LOCAL_TOOLS.includes(item.tool) ? item.tool : null;
+    const reason = sourceScanReasons[status].has(item.reason) ? item.reason :
+      (status === "deferred" ? "unavailable" : "unreadable");
+    const count = Math.min(remaining, Number.isSafeInteger(item.count) && item.count > 0 ? item.count : 1);
+    const key = [tool, status, reason].join(":");
+    const existing = groups.get(key);
+    if (existing) existing.count += count;
+    else groups.set(key, { tool, status, reason, count });
+    remaining -= count;
+    if (!remaining) break;
+  }
+  return [...groups.values()];
+}
 export const REF_LIMIT = 32;
 export const validDirectory = (value) => typeof value === "string" && value.length <= 4096 &&
   !value.includes("\0") && path.isAbsolute(value);

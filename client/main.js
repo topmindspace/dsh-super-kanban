@@ -187,7 +187,11 @@ window.__ModuleLoader__.load({
     }
 
     function isAccepted(task) {
-      return task.status === "done" && task.completionBasis === "user";
+      return task.status === "done" && task.completionBasis === "user" && task.needsAcceptanceReview !== true;
+    }
+
+    function acceptanceActionLabel(task) {
+      return task.needsAcceptanceReview === true ? t("重新验收") : t("确认验收");
     }
 
     /** 任务归属：工作区 › 自建项目。两者都有时一起显示，避免只见项目、不见工作区。 */
@@ -197,7 +201,7 @@ window.__ModuleLoader__.load({
 
     function canAcceptTask(task, artifact = primaryArtifactOf(artifactsOf(task))) {
       return !task.archived && (isAccepted(task) || (!task.pendingSessions?.length && !taskRunningLabel(task) &&
-        Boolean(task.acceptanceCriteria || artifact?.kind === "deliverable" || task.status === "done" || task.review?.sessionId)));
+        Boolean(task.needsAcceptanceReview === true || task.acceptanceCriteria || artifact?.kind === "deliverable" || task.status === "done" || task.review?.sessionId)));
     }
 
     function awaitsAcceptance(task, signal, artifact) {
@@ -299,11 +303,13 @@ window.__ModuleLoader__.load({
 
     async function apiRequest(path, options = {}, cached = null) {
       const url = new URL(`${API}${path}`, document.baseURI);
+      const { responseType, ...requestOptions } = options;
       const response = await fetch(url, {
         credentials: "same-origin",
-        ...options,
+        ...requestOptions,
         headers: localeHeaders(options.headers),
       });
+      if (response.ok && responseType === "blob") return response.blob();
       if (response.status === 304 && cached?.payload) {
         cached.notModified = true;
         return cached.payload;
@@ -400,8 +406,7 @@ window.__ModuleLoader__.load({
 
     /** 下载 /export 的 JSON（设置弹窗与页头菜单共用；失败由调用方 toast）。 */
     async function downloadExport() {
-      const payload = await apiRequest("/export");
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const blob = await apiRequest("/export", { responseType: "blob" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -423,7 +428,8 @@ window.__ModuleLoader__.load({
 
     /** 时间字段兼容 ISO 字符串 / epoch ms（Host 的 task.history[].at 是 ISO）；非法值交给 relTime 显示「—」。 */
     function timeValue(value) {
-      return (typeof value === "number" && Number.isFinite(value) ? value : Date.parse(value)) || 0;
+      if (typeof value === "number") return Math.abs(value) <= 8640000000000000 ? value : 0;
+      return typeof value === "string" ? Date.parse(value) || 0 : 0;
     }
 
     function relTimeValue(value) {
@@ -431,8 +437,9 @@ window.__ModuleLoader__.load({
     }
 
     function shortTime(ms) {
-      if (!ms) return "";
-      const date = new Date(Number(ms));
+      const at = timeValue(typeof ms === "string" && /^\d+$/.test(ms) ? Number(ms) : ms);
+      if (!at) return "";
+      const date = new Date(at);
       const today = new Date();
       const sameDay =
         date.getFullYear() === today.getFullYear() &&
@@ -868,6 +875,25 @@ window.__ModuleLoader__.load({
         opened ? h(TaskLinksBody, { ...props, key: props.task.id }) : null);
     }
 
+    function mergeReceipt(target, source) {
+      if (!target?.id || !source?.id || target.id === source.id ||
+          ![target.updatedAt, source.updatedAt].every(rev => typeof rev === "string" && rev.trim())) return null;
+      return { id: target.id, sourceId: source.id, expectedUpdatedAt: target.updatedAt, expectedSourceUpdatedAt: source.updatedAt };
+    }
+
+    function sameMergeReceipt(a, b) {
+      return Boolean(a && b && a.id === b.id && a.sourceId === b.sourceId &&
+        a.expectedUpdatedAt === b.expectedUpdatedAt && a.expectedSourceUpdatedAt === b.expectedSourceUpdatedAt);
+    }
+
+    function mergePreviewRow(card, label) {
+      return h("details", { className: "sk-relation-editor", key: card.id },
+        h("summary", null, label + ": " + card.title),
+        h("small", null, [card.id, taskScopeLabel(card), STATUS_META[statusOf(card)].label].filter(Boolean).join(" · ")),
+        card.acceptanceCriteria ? h("p", { className: "sk-preserve-lines" }, t("验收条件"), ": ", card.acceptanceCriteria) : null,
+        card.notes ? h("p", { className: "sk-preserve-lines" }, t("备注"), ": ", card.notes) : null);
+    }
+
     function TaskLinksBody({ task, tasks, host, run, onOpenTask, pushToast }) {
       const [type, setType] = React.useState("parent");
       const [other, setOther] = React.useState("");
@@ -878,7 +904,11 @@ window.__ModuleLoader__.load({
       const [mergeId, setMergeId] = React.useState("");
       const [mergeQuery, setMergeQuery] = React.useState("");
       const [busy, setBusy] = React.useState(false);
+      const [reviewedMerge, setReviewedMerge] = React.useState(null);
       const mergeSelect = React.useRef(null);
+      const mergeAction = React.useRef(null);
+      const returnToMergePicker = React.useRef(false);
+      const mergeGate = React.useRef({ armed: null, live: null, pending: false });
       const mountedRef = React.useRef(true);
       const lookupAbort = React.useRef(null);
       const lookupSeq = React.useRef(0);
@@ -905,6 +935,22 @@ window.__ModuleLoader__.load({
         return owners;
       }, [tasks, task.id]);
       const mergeSource = index.get(mergeId);
+      const liveMerge = mergeReceipt(task, mergeSource);
+      const mergeReady = sameMergeReceipt(reviewedMerge, liveMerge);
+      React.useLayoutEffect(() => {
+        mergeGate.current.live = liveMerge;
+        // Changing either side consumes the old review; later ID reuse must not rearm it.
+        if (reviewedMerge && !mergeReady) {
+          mergeGate.current.armed = null;
+          setReviewedMerge(null);
+        }
+      }, [task.id, task.updatedAt, mergeId, mergeSource?.updatedAt, reviewedMerge, mergeReady]);
+      React.useLayoutEffect(() => {
+        if (!returnToMergePicker.current || busy || mergeId) return;
+        returnToMergePicker.current = false;
+        const picker = mergeSelect.current, doc = picker?.ownerDocument;
+        if (doc && doc.activeElement === doc.body) picker.focus({ preventScroll: true });
+      }, [busy, mergeId]);
       const relationOptions = React.useMemo(() => taskPickerOptions(tasks, task.id, relationQuery, index.get(other)),
         [tasks, task.id, relationQuery, index, other]);
       const mergeOptions = React.useMemo(() => taskPickerOptions(tasks, task.id, mergeQuery, mergeSource),
@@ -912,15 +958,39 @@ window.__ModuleLoader__.load({
       const incoming = React.useMemo(() => tasks.flatMap((item) => (item.relations || [])
         .filter((link) => link.taskId === task.id)
         .map((link) => ({ taskId: item.id, type: link.type }))), [tasks, task.id]);
-      const chooseMergeSource = (id) => {
+      const chooseMergeSource = (id, focusPicker = true) => {
+        if (busy || mergeGate.current.pending) return;
+        const receipt = mergeReceipt(task, index.get(id));
+        mergeGate.current.armed = receipt;
+        setReviewedMerge(receipt);
         setMergeId(id);
-        mergeSelect.current?.focus();
+        if (focusPicker) mergeSelect.current?.focus();
+      };
+      const confirmMerge = async () => {
+        const gate = mergeGate.current;
+        if (busy || gate.pending || !mergeReady || gate.armed !== reviewedMerge ||
+            !sameMergeReceipt(reviewedMerge, gate.live)) return;
+        gate.pending = true;
+        setBusy(true);
+        try {
+          await run(t("合并到当前任务"), async () => {
+            await command("task.merge", reviewedMerge);
+            if (mountedRef.current) {
+              returnToMergePicker.current = Boolean(mergeAction.current && mergeAction.current.ownerDocument?.activeElement === mergeAction.current);
+              setMergeId("");
+            }
+          }, t("已合并，可在维护中撤销"));
+        } finally {
+          gate.armed = null;
+          gate.pending = false;
+          if (mountedRef.current) { setReviewedMerge(null); setBusy(false); }
+        }
       };
       const call = async (op, payload, message, onSuccess) => {
         if (busy) return;
         setBusy(true);
         try {
-          await run(op === "task.merge" ? t("合并到当前任务") : t("更新关系"), async () => {
+          await run(t("更新关系"), async () => {
             await command(op, { id: task.id, ...payload });
             onSuccess?.();
           }, message);
@@ -1020,18 +1090,24 @@ window.__ModuleLoader__.load({
             h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: suggest }, t("查找相似任务"))),
           h("label", { className: "sk-field" }, t("合并来源"),
             h("select", { className: "sk-select", ref: mergeSelect, value: mergeSource?.id || "", disabled: busy,
-              onChange: (event) => setMergeId(event.target.value) },
+              onChange: (event) => chooseMergeSource(event.target.value, false) },
               h("option", { value: "" }, t("选择任务")),
               mergeOptions.options.map((item) => h("option", { key: item.id, value: item.id },
                 [item.title, taskScopeLabel(item), item.archived ? t("已归档") : ""].filter(Boolean).join(" · "))))),
           mergeOptions.more ? h("p", { className: "sk-note-tiny" }, t("显示前 50 项，输入关键词可缩小范围")) : null,
           mergeQuery.trim() && mergeOptions.empty ? h("p", { className: "sk-note-tiny" }, t("没有匹配的任务")) : null,
-          mergeSource ? h("div", { className: "sk-batchbar" },
-            h("span", null, t("将「{0}」及其来源会话归入当前任务", [mergeSource.title])),
-            h("button", { className: "sk-btn", type: "button", disabled: busy,
-              onClick: () => call("task.merge", { sourceId: mergeSource.id, expectedUpdatedAt: task.updatedAt,
-                expectedSourceUpdatedAt: mergeSource.updatedAt }, t("已合并，可在维护中撤销")) }, t("确认合并到此任务")),
-            h("button", { className: "sk-text", type: "button", disabled: busy, onClick: () => setMergeId("") }, t("取消"))) : null,
+          mergeId ? h("div", null,
+            mergeSource ? h(React.Fragment, null,
+              h("p", null, t("将「{0}」及其来源会话归入当前任务", [mergeSource.title])),
+              mergePreviewRow(task, t("保留的任务")), mergePreviewRow(mergeSource, t("来源任务"))) : null,
+            !mergeReady ? h("p", { role: "status" }, !mergeSource ? t("来源任务已移出看板，请重新选择。") :
+              !liveMerge ? t("缺少可核对的任务版本。请刷新后再合并。") : t("合并预览已变化。请核对两张任务后再确认。")) : null,
+            h("div", { className: "sk-batchbar" },
+              h("button", { key: "review-merge", type: "button", className: "sk-btn", ref: mergeAction,
+                "aria-disabled": busy || undefined, "aria-busy": mergeGate.current.pending || undefined,
+                onClick: mergeReady ? confirmMerge : liveMerge ? () => chooseMergeSource(mergeId, false) : () => chooseMergeSource("") },
+                mergeReady ? t("确认合并到此任务") : liveMerge ? t("重新核对合并") : t("选择任务")),
+              h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => chooseMergeSource("") }, t("取消")))) : null,
           candidates ? candidates.length ? candidates.map((candidate) => h("div", { className: "sk-management-row", key: candidate.id },
             h("span", null, candidate.title),
             h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => chooseMergeSource(candidate.id) }, t("选为合并来源"))))
@@ -1118,7 +1194,7 @@ window.__ModuleLoader__.load({
 
     /* include:idea-pad.js */
 
-    function NewTaskModal({ defaultStatus, defaultTitle = "", workspaces, projects, defaultProjectId, defaultWorkspaceId, sessionId, onClose, onCreate, pushToast, idea }) {
+    function NewTaskModal({ defaultStatus, defaultTitle = "", workspaces, projects, defaultProjectId, defaultWorkspaceId, sessionId, onClose, onCreate, pushToast, idea, latestIdea = idea, onIdeaRefresh }) {
       const [title, setTitle] = React.useState(() => idea ? idea.text.split(/\r?\n/, 1)[0].slice(0, TEXT_LIMITS.title) : defaultTitle);
       const [goal, setGoal] = React.useState("");
       const [acceptanceCriteria, setAcceptanceCriteria] = React.useState("");
@@ -1127,6 +1203,59 @@ window.__ModuleLoader__.load({
       const [workspaceId, setWorkspaceId] = React.useState(defaultWorkspaceId);
       const [planning, setPlanning] = React.useState({ projectId: defaultProjectId, dueDate: "", notes: idea?.text || "" });
       const [saving, setSaving] = React.useState(false);
+      const [reviewedText, setReviewedText] = React.useState(() => idea?.text || "");
+      const [blocked, setBlocked] = React.useState(null);
+      const [refreshing, setRefreshing] = React.useState(false);
+      const [confirmDiscard, setConfirmDiscard] = React.useState(false);
+      // Compare with what actually opened (column, quick-capture title, project, idea),
+      // not empty defaults. Reverting every edit should restore normal one-step dismissal.
+      const draftFields = [title, goal, acceptanceCriteria, status, priority, workspaceId,
+        planning.projectId, planning.dueDate, planning.notes];
+      const openingFields = React.useRef(draftFields);
+      const dirty = draftFields.some((value, index) => value !== openingFields.current[index]);
+      const confirming = React.useRef(false);
+      const keepButton = React.useRef(null);
+      const lastField = React.useRef(null);
+      const restoreFocus = React.useRef(false);
+      const checking = React.useRef(false);
+      const confirmedWrite = React.useRef(false);
+      const liveRef = React.useRef(latestIdea);
+      const inheritedText = React.useRef(idea?.text || "");
+      const recoveryRef = React.useRef(null);
+      React.useLayoutEffect(() => { liveRef.current = latestIdea; }, [latestIdea]);
+      const unavailable = Boolean(idea && (!latestIdea || latestIdea.done ||
+        (idea.createdAt && latestIdea.createdAt && idea.createdAt !== latestIdea.createdAt) ||
+        (blocked?.missing && blocked.revision === latestIdea.updatedAt)));
+      const stale = Boolean(idea && !unavailable && blocked && blocked.revision === latestIdea?.updatedAt);
+      // Pin changes advance the revision without changing the reviewed content. A revert to
+      // the opening text, on the other hand, is a real edit after a different version was accepted.
+      const needsReview = Boolean(idea && !unavailable && latestIdea.text !== reviewedText);
+      const cannotPromote = unavailable || stale || needsReview;
+      const titleFrom = (text) => text.split(/\r?\n/, 1)[0].slice(0, TEXT_LIMITS.title);
+      const review = (adopt) => {
+        if (!needsReview || stale || savingRef.current || liveRef.current !== latestIdea) return;
+        if (adopt) {
+          const previous = inheritedText.current, text = latestIdea.text;
+          setTitle((value) => value === titleFrom(previous) ? titleFrom(text) : value);
+          setPlanning((value) => value.notes === previous ? { ...value, notes: text } : value);
+          inheritedText.current = text;
+        }
+        setReviewedText(latestIdea.text);
+      };
+      const refreshIdea = async () => {
+        if (!onIdeaRefresh || checking.current) return;
+        checking.current = true; setRefreshing(true);
+        try { await onIdeaRefresh(); }
+        catch (cause) { pushToast(cause.message, "error"); }
+        finally { checking.current = false; setRefreshing(false); }
+      };
+      const fullDraft = unavailable ? taskDraftText({ title, goal, acceptanceCriteria, status, priority, workspaceId,
+        ...planning, ...(sessionId ? { [t("来源会话")]: sessionId } : {}) }) : "";
+      const copy = async () => {
+        const ok = await copyToClipboard(fullDraft);
+        if (!ok) { recoveryRef.current?.focus(); recoveryRef.current?.select(); }
+        pushToast(ok ? t("{0}已复制", [t("未保存的任务草稿")]) : t("浏览器拦截了剪贴板，请手动复制"), ok ? "info" : "error");
+      };
       const inputRef = React.useRef(null);
       const dialogRef = React.useRef(null);
       const savingRef = React.useRef(false);
@@ -1134,26 +1263,64 @@ window.__ModuleLoader__.load({
       const titleId = `${idPrefix}-title`;
       const titleInputId = `${idPrefix}-title-input`;
       const goalInputId = `${idPrefix}-goal-input`;
+      const criteriaInputId = `${idPrefix}-criteria-input`;
       const statusLabelId = `${idPrefix}-status-label`;
       const priorityLabelId = `${idPrefix}-priority-label`;
       const workspaceInputId = `${idPrefix}-workspace`;
       const useWorkspacePills = (workspaces || []).length > 0 && (workspaces || []).length <= 6;
-      const close = () => { if (!savingRef.current) onClose(); };
+      const askToDiscard = () => {
+        if (savingRef.current || confirming.current) return;
+        confirming.current = true;
+        setConfirmDiscard(true);
+      };
+      const keepEditing = () => {
+        if (!confirming.current) return;
+        confirming.current = false;
+        restoreFocus.current = true;
+        setConfirmDiscard(false);
+      };
+      React.useLayoutEffect(() => {
+        if (confirmDiscard) keepButton.current?.focus();
+        else if (restoreFocus.current) {
+          restoreFocus.current = false;
+          const field = lastField.current;
+          (unavailable ? recoveryRef.current :
+            field?.isConnected && field.getClientRects().length ? field : inputRef.current)?.focus({ preventScroll: true });
+        }
+      }, [confirmDiscard, unavailable]);
+      const close = () => {
+        if (savingRef.current) return;
+        if (confirming.current) { keepEditing(); return; }
+        if (unavailable) { recoveryRef.current?.focus(); return; }
+        if (dirty) { askToDiscard(); return; }
+        onClose();
+      };
       useDialogFocus(dialogRef, close);
       useBodyScrollLock();
 
       const create = async () => {
-        if (!title.trim() || savingRef.current) return;
+        if (!title.trim() || savingRef.current || confirmedWrite.current || confirming.current || cannotPromote ||
+          (idea && liveRef.current !== latestIdea)) return;
         savingRef.current = true;
         setSaving(true);
         try {
           const { data: task } = await command(idea ? "idea.promote" : "task.create", { title: title.trim(), goal: goal.trim(), acceptanceCriteria: acceptanceCriteria.trim(), status, priority,
             workspaceId: workspaceId || undefined, sessionId: sessionId || undefined, ...planning,
-            ...(idea ? { id: idea.id, expectedUpdatedAt: idea.updatedAt } : {}) });
+            ...(idea ? { id: idea.id, expectedUpdatedAt: latestIdea.updatedAt } : {}) });
+          confirmedWrite.current = true;
           pushToast(t("任务已创建"), "info");
           await onCreate(task);
         } catch (cause) {
-          pushToast(t("创建失败：{0}", [cause.message]), "error");
+          if (confirmedWrite.current) { pushToast(cause.message, "error"); }
+          else if (idea && (cause.status === 409 || cause.status === 404)) {
+            const missing = cause.code === "not-found" && cause.message === t("找不到该灵感便签");
+            const done = cause.code === "busy" && cause.message === t("请先将便签标为未完成");
+            // A temporarily busy service is retryable even if the idea's revision hasn't changed.
+            if (missing || done || cause.code === "revision-conflict") {
+              setBlocked({ revision: latestIdea.updatedAt, missing: missing || done });
+            } else { pushToast(t("创建失败：{0}", [cause.message]), "error"); }
+            await refreshIdea(); // Never repeat the write automatically.
+          } else { pushToast(t("创建失败：{0}", [cause.message]), "error"); }
         } finally {
           savingRef.current = false;
           setSaving(false);
@@ -1162,7 +1329,11 @@ window.__ModuleLoader__.load({
 
       return h(
         "div",
-        { className: "sk-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && close() },
+        { className: "sk-modal-mask", onMouseDown: (event) => {
+          if (event.target !== event.currentTarget) return;
+          event.preventDefault();
+          if (!confirming.current) close();
+        } },
         h(
           "div",
           {
@@ -1179,10 +1350,28 @@ window.__ModuleLoader__.load({
             },
           },
           h("h3", { id: titleId }, h(Icon, { name: "plus", size: 15 }), idea ? t("将灵感转为任务") : t("新建任务")),
-          h(
-            "div",
-            { className: "sk-modal-body" },
+          // A fieldset's anonymous content box is not a reliable scrollport in Chromium.
+          // Let a normal element scroll while the fieldset still natively locks every control.
+          h("div", { className: "sk-modal-body", style: confirmDiscard ? { display: "none" } : undefined }, h(
+            "fieldset",
+            { disabled: saving || confirmDiscard, "aria-busy": saving || undefined,
+              inert: inertProp(confirmDiscard), onFocusCapture: (event) => { lastField.current = event.target; },
+              style: { border: 0, minWidth: 0, margin: 0, padding: 0, display: "flex", flex: "none", flexDirection: "column", gap: "inherit" } },
             h("p", { className: "sub" }, t("手动任务不会被自动扫描修改，可稍后从来源会话补充上下文。")),
+            unavailable ? h("div", { className: "sk-edit-conflict" },
+              h("p", { role: "alert" }, t("原便签已删除或已完成。草稿仍在，不会再创建任务。")),
+              h("textarea", { className: "sk-textarea", ref: recoveryRef, readOnly: true, rows: 4,
+                "aria-label": t("未保存的任务草稿"), value: fullDraft }),
+              h("button", { type: "button", className: "sk-btn", onClick: copy }, t("复制完整草稿"))) :
+            stale ? h("div", { className: "sk-edit-conflict" },
+              h("p", { role: "alert" }, t("便签版本已变化，请刷新后再创建任务。")),
+              h("button", { type: "button", className: "sk-btn", disabled: refreshing, onClick: refreshIdea }, t("刷新便签"))) :
+            needsReview ? h("div", { className: "sk-edit-conflict" },
+              h("p", { role: "alert" }, t("便签正文已更新，请核对新版后再创建任务。")),
+              h("blockquote", null, latestIdea.text),
+              h("div", { className: "sk-inline-actions" },
+                h("button", { type: "button", className: "sk-btn", onClick: () => review(true) }, t("采用新版便签")),
+                h("button", { type: "button", className: "sk-btn ghost", onClick: () => review(false) }, t("保留当前任务草稿")))) : null,
             h(
               "div",
               { className: "sk-field" },
@@ -1259,18 +1448,28 @@ window.__ModuleLoader__.load({
                 h("label", { htmlFor: goalInputId }, t("目标 / 说明（可选）")),
                 h("textarea", { id: goalInputId, className: "sk-textarea", value: goal, maxLength: TEXT_LIMITS.goal, rows: 2, placeholder: t("这项任务要实现什么？"), onChange: (event) => setGoal(event.target.value) }),
               ),
-              h("label", { className: "sk-field" }, t("验收条件（可选）"),
-                h("textarea", { className: "sk-textarea", value: acceptanceCriteria, maxLength: TEXT_LIMITS.acceptanceCriteria, rows: 2,
+              h("div", { className: "sk-field" },
+                h("label", { htmlFor: criteriaInputId }, t("验收条件（可选）")),
+                h("textarea", { id: criteriaInputId, className: "sk-textarea", value: acceptanceCriteria, maxLength: TEXT_LIMITS.acceptanceCriteria, rows: 2,
                   placeholder: t("写下可检查的结果或验证步骤"), onChange: (event) => setAcceptanceCriteria(event.target.value) }))),
             h("details", { className: "sk-new-planning", open: Boolean(idea || defaultProjectId) || undefined },
               h("summary", null, t("项目、到期日与备注")),
               h(TaskPlanningFields, { values: planning, update: (patch) => setPlanning((value) => ({ ...value, ...patch })), projects })),
-          ),
+          )),
           h(
             "div",
             { className: "sk-modal-foot" },
-            h("button", { type: "button", className: "sk-btn ghost", onClick: close, disabled: saving }, t("取消")),
-            h("button", { type: "button", className: "sk-btn primary", onClick: create, disabled: !title.trim() || saving }, saving ? t("创建中…") : t("创建任务")),
+            confirmDiscard ? h("div", { className: "sk-inline-actions", role: "group", "aria-label": t("放弃草稿并关闭") },
+              h("span", { className: "sk-note-tiny", role: "status" }, t("未保存的任务草稿")),
+              h("button", { ref: keepButton, type: "button", className: "sk-btn primary", onClick: keepEditing }, t("继续编辑")),
+              h("button", { type: "button", className: "sk-btn danger", onClick: () => {
+                if (!confirming.current || savingRef.current) return;
+                confirming.current = false; onClose();
+              } }, t("确认放弃草稿"))) : h(React.Fragment, null,
+              unavailable ? h("button", { type: "button", className: "sk-btn ghost", onClick: askToDiscard }, t("放弃草稿并关闭"))
+                : h("button", { type: "button", className: "sk-btn ghost", onClick: close, disabled: saving }, t("取消")),
+              h("button", { type: "button", className: "sk-btn primary", onClick: create,
+                disabled: !title.trim() || saving || confirmedWrite.current || cannotPromote }, saving ? t("创建中…") : t("创建任务"))),
           ),
         ),
       );
@@ -1604,7 +1803,17 @@ window.__ModuleLoader__.load({
         anchor ? h(QuickMenu, { anchor, items, label: t("看板形态与快捷操作"), onClose: () => setAnchor(false) }) : null);
     }
 
-    function ProjectModal({ project, workspaces, onClose, onSave, onChanged }) {
+    function newProjectIntentId() {
+      if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+      // randomUUID is secure-context-only; getRandomValues also supports a LAN HTTP host.
+      if (!globalThis.crypto?.getRandomValues) throw new Error(t("无法生成安全的项目创建标识，请更换浏览器后再试。"));
+      const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+      bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
+      const hex = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+      return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+    }
+
+    function ProjectModal({ project, workspaces, supportsCreateReceipt = false, onClose, onSave, onChanged }) {
       const values = {
         name: project?.name || "", notes: project?.notes || "", dueDate: project?.dueDate || "",
         workspaceId: project?.workspaceId || "", archived: project?.archived === true,
@@ -1613,12 +1822,28 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = React.useState(values);
       const [error, setError] = React.useState("");
       const [busy, setBusy] = React.useState(false);
+      const [outcome, setOutcome] = React.useState(null);
+      const intent = React.useRef(null), pending = React.useRef(false), committed = React.useRef(false);
+      const outcomeRef = React.useRef(null), outcomeNote = React.useRef(null);
       const dialogRef = React.useRef(null);
       const titleId = React.useId();
-      const closeModal = () => { if (!busy) onClose(); };
+      const closeModal = () => {
+        if (pending.current) return;
+        if (outcomeRef.current) outcomeNote.current?.focus();
+        else onClose();
+      };
+      const leaveUnconfirmed = () => {
+        if (pending.current) return;
+        onClose();
+        void onChanged?.();
+      };
+      React.useLayoutEffect(() => { if (outcome && !busy) outcomeNote.current?.focus(); }, [outcome, busy]);
       useDialogFocus(dialogRef, closeModal);
       useBodyScrollLock();
-      const set = (key) => (event) => setDraft((value) => ({ ...value, [key]: event.target.value }));
+      const change = (key, value) => {
+        if (!pending.current && !outcomeRef.current) setDraft((prev) => ({ ...prev, [key]: value }));
+      };
+      const set = (key) => (event) => change(key, event.target.value);
       const changes = draftChanges(base.current.values, draft, values);
       const reconcile = (preserveConflicts) => {
         const patch = Object.fromEntries(Object.entries(changes.patch)
@@ -1632,26 +1857,43 @@ window.__ModuleLoader__.load({
       }, [project?.updatedAt, draft, busy]);
       const save = async (event) => {
         event.preventDefault();
-        if (busy || changes.conflicts.length || !draft.name.trim()) return;
-        setBusy(true);
-        setError("");
+        if (pending.current || committed.current || outcomeRef.current === "collision" || changes.conflicts.length || !draft.name.trim()) return;
+        pending.current = true; setBusy(true); setError("");
         try {
-          if (!project) await command("project.create", draft);
-          else if (Object.keys(changes.patch).length) await command("project.update", {
+          if (!project) {
+            intent.current ||= { ...draft, ...(supportsCreateReceipt ? { requestId: newProjectIntentId() } : {}) };
+            const { data } = await command("project.create", intent.current);
+            if (!data?.id) throw new Error(t("未能确认项目创建结果。"));
+            if (intent.current.requestId && data.id !== "p_" + intent.current.requestId) {
+              // A host without this receipt contract may already have written
+              // the project. Do not send it another create.
+              outcomeRef.current = "collision"; setOutcome("collision");
+              return;
+            }
+          } else if (Object.keys(changes.patch).length) await command("project.update", {
             id: project.id, patch: changes.patch, expectedUpdatedAt: project.updatedAt,
           });
+          committed.current = true;
           await onSave();
         } catch (cause) {
+          if (!project && intent.current && !committed.current) {
+            const rejected = cause.code === "invalid-input" || (cause.status === 409 && cause.code === "busy");
+            if (rejected && !outcomeRef.current) intent.current = null; // Definitive failure: allow corrections.
+            else {
+              const next = !intent.current.requestId || cause.code === "revision-conflict" ? "collision" : "uncertain";
+              outcomeRef.current = next; setOutcome(next);
+            }
+          }
           setError(cause.message);
-          if (cause.code === "revision-conflict") await onChanged();
-        } finally {
-          setBusy(false);
-        }
+          if (project && cause.code === "revision-conflict") await onChanged();
+        } finally { pending.current = false; setBusy(false); }
       };
       return h("div", { className: "sk-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && closeModal() },
         h("form", { className: "sk-modal", ref: dialogRef, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, onSubmit: save },
           h("h3", { id: titleId }, project ? t("编辑项目") : t("新建项目")),
-          h("div", { className: "sk-modal-body" },
+          h("div", { className: "sk-modal-body" }, h("fieldset", {
+            disabled: busy || Boolean(outcome), "aria-busy": busy || undefined,
+            style: { border: 0, minWidth: 0, margin: 0, padding: 0, display: "flex", flex: "none", flexDirection: "column", gap: "inherit" } },
             h("label", { className: "sk-field" }, t("项目名称"), h("input", { className: "sk-input", required: true,
               value: draft.name, maxLength: TEXT_LIMITS.projectName, onChange: set("name") })),
             h("label", { className: "sk-field" }, t("到期日"), h("input", { className: "sk-input", type: "date", value: draft.dueDate, onChange: set("dueDate") })),
@@ -1661,7 +1903,7 @@ window.__ModuleLoader__.load({
                     label: t("自动归入来源（可选）"),
                     value: draft.workspaceId,
                     compact: true,
-                    onChange: (value) => setDraft((prev) => ({ ...prev, workspaceId: value })),
+                    onChange: (value) => change("workspaceId", value),
                     options: [
                       { value: "", label: t("不自动归入") },
                       ...workspaces.map((workspace) => ({ value: workspace.id, label: workspace.title })),
@@ -1677,12 +1919,18 @@ window.__ModuleLoader__.load({
             h("label", { className: "sk-field" }, t("项目备注"), h("textarea", { className: "sk-textarea", rows: 4,
               maxLength: TEXT_LIMITS.notes, value: draft.notes, onChange: set("notes") })),
             project ? h("label", { className: "sk-inline-actions" }, h("input", { type: "checkbox", checked: draft.archived,
-              onChange: (event) => setDraft((value) => ({ ...value, archived: event.target.checked })) }), t("归档项目（保留任务）")) : null,
-            changes.conflicts.length ? h(DraftConflict, { fields: changes.conflicts, onResolve: reconcile }) : null,
-            error ? h("p", { role: "alert", className: "sk-error-detail" }, error) : null),
-          h("div", { className: "sk-modal-foot" },
-            h("button", { className: "sk-btn ghost", type: "button", disabled: busy, onClick: closeModal }, t("取消")),
-            h("button", { className: "sk-btn primary", type: "submit", disabled: busy || changes.conflicts.length > 0 || !draft.name.trim() }, busy ? t("保存中…") : t("保存项目")))));
+              onChange: (event) => change("archived", event.target.checked) }), t("归档项目（保留任务）")) : null,
+            changes.conflicts.length ? h(DraftConflict, { fields: changes.conflicts, onResolve: reconcile }) : null),
+            outcome ? h("p", { role: "alert", tabIndex: -1, ref: outcomeNote, className: "sk-error-detail" },
+              outcome === "collision" ? t("无法核对这次创建，不会再次提交。请返回项目列表检查。")
+                : t("项目可能已经创建。重试会核对原请求，尚未创建才会补建。离开会结束这份草稿，请先在项目列表检查。")) :
+              error ? h("p", { role: "alert", className: "sk-error-detail" }, error) : null),
+          h("div", { className: "sk-modal-foot", style: { flexWrap: "wrap" } },
+            h("button", { className: "sk-btn ghost", type: "button", disabled: busy, onClick: outcome ? leaveUnconfirmed : closeModal },
+              outcome ? t("返回项目列表核对") : t("取消")),
+            outcome === "collision" ? null : h("button", { className: "sk-btn primary", type: "submit",
+              disabled: busy || changes.conflicts.length > 0 || !draft.name.trim() },
+              busy ? t("保存中…") : outcome ? t("核对并重试创建") : t("保存项目")))));
     }
 
     /* include:quick-chat.js */
@@ -1732,8 +1980,11 @@ window.__ModuleLoader__.load({
         anchor ? h(QuickMenu, { anchor, items, label: t("文件操作：{0}", [artifact.name]), onClose: () => setAnchor(null) }) : null);
     }
 
-    function ArtifactsView({ tasks, host, desktopFiles, pushToast, onOpen, tools = [], emptyAction }) {
+    function ArtifactsView({ tasks, host, desktopFiles, pushToast, onOpen, tools = [], emptyAction, pageKey = "" }) {
       const [fileType, setFileType] = React.useState("");
+      const scope = JSON.stringify([pageKey, fileType]);
+      const [requested, setRequested] = React.useState(() => ({ scope, page: 0 }));
+      const scroller = React.useRef(null);
       const items = React.useMemo(() => tasks.flatMap((task) => {
         const artifacts = !tools.length || tools.includes("dsh") ? artifactsOf(task) : [];
         const snapshots = (task.localFiles || []).filter((file) => !tools.length || tools.includes(file.tool))
@@ -1743,12 +1994,21 @@ window.__ModuleLoader__.load({
         }));
       }).sort((a, b) => Number(b.artifact.kind === "deliverable") - Number(a.artifact.kind === "deliverable") ||
         b.artifact.time - a.artifact.time), [tasks, tools]);
-      const counts = new Map();
-      for (const { type } of items) counts.set(type, (counts.get(type) || 0) + 1);
-      if (fileType && !counts.has(fileType)) counts.set(fileType, 0);
-      const visible = fileType ? items.filter(({ type }) => type === fileType) : items;
-      return h("div", { className: "sk-collection" },
-        counts.size ? h("div", { className: "sk-batchbar" },
+      const counts = React.useMemo(() => {
+        const result = new Map();
+        for (const { type } of items) result.set(type, (result.get(type) || 0) + 1);
+        return result;
+      }, [items]);
+      const types = [...counts.keys()];
+      if (fileType && !counts.has(fileType)) types.push(fileType);
+      const visible = React.useMemo(() => fileType ? items.filter(({ type }) => type === fileType) : items, [fileType, items]);
+      const page = taskCollectionPage(visible.length, null, requested.scope === scope ? requested.page : 0);
+      React.useEffect(() => {
+        if (requested.scope !== scope || requested.page !== page.page) setRequested({ scope, page: page.page });
+      }, [requested, scope, page.page]);
+      React.useLayoutEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [scope, page.page]);
+      return h("div", { ref: scroller, className: "sk-collection" },
+        types.length ? h("div", { className: "sk-batchbar" },
           h("span", { className: "sk-batch-label" }, t("文件类型")),
           h(OptionPills, {
             label: t("文件类型"),
@@ -1757,13 +2017,14 @@ window.__ModuleLoader__.load({
             onChange: setFileType,
             options: [
               { value: "", label: t("全部类型（{0}）", [items.length]) },
-              ...[...counts.keys()].sort().map((type) => ({
+              ...types.sort().map((type) => ({
                 value: type,
-                label: t("{0}（{1}）", [type === "none" ? t("无扩展名") : type, counts.get(type)]),
+                label: t("{0}（{1}）", [type === "none" ? t("无扩展名") : type, counts.get(type) || 0]),
               })),
             ],
           })) : null,
-        visible.length ? h("ul", { className: "sk-task-list" }, visible.map(({ task, artifact }) => {
+        taskCollectionPager(t("产出"), page, visible.length, n => setRequested({ scope, page: n })),
+        visible.length ? h("ul", { className: "sk-task-list" }, visible.slice(page.start, page.end).map(({ task, artifact }) => {
           const scopeLabel = taskScopeLabel(task);
           return h("li", { className: "sk-task-row sk-artifact-row", key: `${task.id}:${artifact.id}` },
             artifact.kind === "snapshot" ? h(FileSnapshot, { file: artifact }) : h(ArtifactEntry, { artifact, task, host, desktopFiles, pushToast, details: true }),
@@ -1803,7 +2064,7 @@ window.__ModuleLoader__.load({
       return { value, total, label: total ? t("读取会话 {0}/{1}", [value, total]) : scan.message || t("正在发现会话…") };
     }
 
-    function ScanDetails({ startedAt, tasks, busy, onClose, onRetry, onTask, onList, openSession }) {
+    function ScanDetails({ startedAt, tasks, busy, onClose, onRetry, onRescanSources, onTask, onList, openSession }) {
       const dialog = React.useRef(null);
       const titleId = React.useId();
       const [detail, setDetail] = React.useState(null);
@@ -1819,10 +2080,19 @@ window.__ModuleLoader__.load({
       }, [startedAt]);
       const ids = detail ? [...new Set([...detail.createdIds, ...detail.updatedIds])] : [];
       const selected = ids.map((id) => tasks.get(id)).filter(Boolean);
-      const reasons = { "session-log-too-large": t("日志超出读取大小上限"), "empty-session-log": t("日志中没有可读取的会话事件"),
+      const reasons = { "session-changed": t("会话日志已更新，请重新扫描"),
+        "session-log-too-large": t("日志超出读取大小上限"), "empty-session-log": t("日志中没有可读取的会话事件"),
         "invalid-session-file": t("会话日志格式无效"), "zstd-decompress-failed": t("会话日志解压失败"),
         unreadable: t("暂时无法读取会话日志"), "apply-failed": t("任务更新未应用") };
-      return h("div", { className: "sk-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && closeModal() },
+      const sourceIssues = detail?.scan.externalSourceIssues || [];
+      const sourceReasons = {
+        missing: t("未找到此工具的本机会话索引"), accounts: t("此索引含多个账号，无法确认当前账号的会话范围"),
+        permission: t("无法读取索引，请检查 DSH 对工具数据目录的读取权限"), locked: t("工具正在写入索引，请稍后刷新"),
+        timeout: t("读取超过 8 秒，请重试或直接选择项目目录"), unreadable: t("无法读取此版本的本地索引，请检查版本或访问权限"),
+        "update-failed": t("任务更新未应用"), busy: t("正在读取本地会话，请稍后重试"),
+        changed: t("来源设置已变化，请重新扫描"), unavailable: t("本次未能刷新，请稍后重试"),
+      };
+      return h("div", { className: "sk-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && onClose() },
         h("section", { className: "sk-modal sk-scan-details", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, ref: dialog },
           h("h3", { id: titleId }, t("扫描明细")),
           h("div", { className: "sk-modal-body" }, error ? h("p", { role: "alert" }, error) : detail ? h(React.Fragment, null,
@@ -1832,12 +2102,23 @@ window.__ModuleLoader__.load({
                 h("span", null, failure.title, h("small", { className: "sk-note-tiny" }, " · ", reasons[failure.reason] || reasons.unreadable)),
                 h("button", { type: "button", className: "sk-text", onClick: () => openSession(failure.id) }, t("打开会话")),
                 h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: () => onRetry(startedAt, failure.id) }, t("重试"))))) : null,
+            sourceIssues.length ? h("section", null, h("h4", null, t("未刷新的外部来源")),
+              sourceIssues.slice(0, limit).map(({ tool, status, reason, count }) => {
+                const name = Object.hasOwn(TOOL_NAMES, tool) ? toolNameOf(tool) : t("外部来源");
+                return h("div", { className: "sk-management-row", key: [tool, status, reason].join(":") },
+                  h("span", null, status === "failed" ? t("{0} · {1} 个连接刷新失败", [name, count]) :
+                    t("{0} · {1} 个连接待重试", [name, count])),
+                  h("small", { className: "sk-note-tiny" }, sourceReasons[reason] || sourceReasons.unavailable));
+              }),
+              h("p", { className: "sk-note-tiny" }, t("重新检查此范围内的 DSH 会话和已连接的外部来源。")),
+              h("button", { type: "button", className: "sk-btn", disabled: busy,
+                onClick: () => onRescanSources(detail.scan.workspaceId) }, t("重新扫描此范围"))) : null,
             ids.length ? h("section", null, h("h4", null, t("本轮变更的任务")), selected.slice(0, limit).map((task) =>
               h("div", { className: "sk-management-row", key: task.id },
                 h("button", { type: "button", className: "sk-text sk-link-text", onClick: () => onTask(task.id) }, task.title),
                 h("small", null, detail.createdIds.includes(task.id) ? t("本轮新增") : t("本轮更新")))),
               ids.length > selected.length ? h("p", { className: "sk-note-tiny" }, t("有 {0} 项任务已从看板移除", [ids.length - selected.length])) : null) : null,
-            Math.max(detail.failures.length, selected.length) > limit ? h("button", { className: "sk-btn", type: "button", onClick: () => setLimit(limit + 30) }, t("显示更多")) : null)
+            Math.max(detail.failures.length, sourceIssues.length, selected.length) > limit ? h("button", { className: "sk-btn", type: "button", onClick: () => setLimit(limit + 30) }, t("显示更多")) : null)
             : h("p", { role: "status" }, t("正在读取扫描明细…"))),
           h("div", { className: "sk-modal-foot" },
             detail?.failures.length > 1 ? h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => onRetry(startedAt) }, t("重试全部失败会话")) : null,

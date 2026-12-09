@@ -49,9 +49,10 @@ function requestBoardState() {
   if (sharedStateRequest?.generation !== stateGeneration || sharedStateRequest.language !== language) {
     const entry = { generation: stateGeneration, language };
     const cached = previousBoardResponse?.language === language ? { ...previousBoardResponse } : { language };
-    entry.promise = apiRequest("/state", { signal: AbortSignal.timeout(12_000),
+    entry.promise = apiRequest("/state?maintenance=summary", { signal: AbortSignal.timeout(12_000),
       ...(cached.etag ? { headers: { "If-None-Match": cached.etag } } : {}) }, cached)
       .then((payload) => {
+        if (!Array.isArray(payload?.tasks)) throw new Error(t("未收到任务列表，请重试。"));
         entry.etag = cached.etag;
         entry.notModified = Boolean(cached.notModified);
         if (entry.generation === stateGeneration && entry.language === activeLanguage()) previousBoardResponse = cached;
@@ -87,7 +88,7 @@ function subscribeBoardRefresh(load) {
       timer = setTimeout(() => { refresh(); schedule(); }, delay);
     };
     const notify = () => {
-      if (document.hidden || eventTimer) return;
+      if (document.hidden || !boardSubscribers.size || eventTimer) return;
       eventTimer = setTimeout(() => { eventTimer = null; refresh(); }, 180);
     };
     let stream = null;
@@ -150,11 +151,17 @@ function subscribeBoardRefresh(load) {
     else {
       boardRefresh.dispose();
       boardRefresh = null;
+      // A reply already in flight predates our next visibility catch-up.
+      // Do not cancel a request another visible surface is still consuming.
+      if (sharedStateRequest) {
+        stateGeneration += 1;
+        sharedStateRequest = null;
+      }
     }
   };
 }
 
-function useBoardData() {
+function useBoardData(active = true) {
   const language = useActiveLanguage();
   const [data, setData] = React.useState(null);
   const [error, setError] = React.useState(null);
@@ -163,6 +170,14 @@ function useBoardData() {
   const mounted = React.useRef(true);
   const signature = React.useRef("");
   const localOptimistic = React.useRef(false);
+  const participating = React.useRef(active);
+
+  // Stay mounted to preserve local drafts. Retire this surface's interest
+  // before passive effects run, even if a previous request resolves late.
+  React.useLayoutEffect(() => {
+    participating.current = active;
+    return () => { participating.current = false; inflight.current = null; };
+  }, [active]);
 
   React.useEffect(() => {
     mounted.current = true;
@@ -172,10 +187,11 @@ function useBoardData() {
   }, []);
 
   const load = React.useCallback(async (silent) => {
+    if (!participating.current) return null;
     const entry = requestBoardState();
     if (inflight.current?.entry === entry) return inflight.current.task;
     if (!silent) setLoading(true);
-    const isCurrent = () => mounted.current && inflight.current?.entry === entry &&
+    const isCurrent = () => mounted.current && participating.current && inflight.current?.entry === entry &&
       entry.generation === stateGeneration && entry.language === activeLanguage();
     const task = entry.promise
       .then((payload) => {
@@ -210,15 +226,16 @@ function useBoardData() {
   }, []);
 
   React.useEffect(() => {
-    load(true);
-  }, [load, language]);
+    if (active && !document.hidden) void load(true);
+  }, [active, load, language]);
 
   const scanning = data?.scan?.state === "running";
-  React.useEffect(() => subscribeBoardRefresh(load), [load]);
+  React.useEffect(() => active ? subscribeBoardRefresh(load) : undefined, [active, load]);
   React.useEffect(() => {
+    if (!active || !boardSubscribers.has(load)) return;
     boardSubscribers.set(load, scanning);
     boardRefresh?.schedule();
-  }, [load, scanning]);
+  }, [active, load, scanning]);
 
   const applyLocalState = React.useCallback((update) => {
     // The next non-304 server snapshot reconciles any local change, while an

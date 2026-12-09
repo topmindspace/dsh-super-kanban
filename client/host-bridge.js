@@ -396,7 +396,13 @@ function apply(ctx) {
   });
   // S3：任何 render 异常都被错误边界接住，只坏插件面板。
   const WithSessionStatus = (props) => {
-    const sessionStatuses = props.useSessionStatus((snapshot) => snapshot);
+    const active = props.surface !== "side" || props.visible !== false;
+    const lastVisible = React.useRef(null);
+    // Host status updates can arrive for every session in the app. A hidden
+    // board keeps its last selection instead of reprojecting all its cards.
+    const select = React.useCallback((snapshot) => active ? snapshot : lastVisible.current, [active]);
+    const sessionStatuses = props.useSessionStatus(select);
+    React.useLayoutEffect(() => { if (active) lastVisible.current = sessionStatuses; }, [active, sessionStatuses]);
     return h(BoardPage, { ...props, sessionStatuses });
   };
   const board = (props) => h(LocaleBoundary, { render: () => h(BoardErrorBoundary, null,

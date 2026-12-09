@@ -12,6 +12,48 @@ window.__ModuleLoader__.load({
     const React = require("react");
     // English strings come from locales/en.mjs.
     const EN_MESSAGES = Object.freeze({
+  "参考任务与原问题不一致，未发送。请恢复原来的参考设置，或作为新问题发送。": "The reference task differs from the original question. Nothing was sent. Restore the original attachment setting or send a new question.",
+  "无法确认仍是原模型，未发送。请切回原模型，或作为新问题发送。": "The original model could not be verified. Nothing was sent. Switch back to the original model or send a new question.",
+  "便签正文已更新，请核对新版后再创建任务。": "The idea text changed. Review the new version before creating a task.",
+  "采用新版便签": "Use the updated idea",
+  "保留当前任务草稿": "Keep the current task draft",
+  "原便签已删除或已完成。草稿仍在，不会再创建任务。": "The original idea was deleted or completed. Your draft is intact; no duplicate task will be created.",
+  "刷新便签": "Refresh idea",
+  "便签版本已变化，请刷新后再创建任务。": "The idea has changed. Refresh before creating the task.",
+  "无法保存或读取 AI 额度记录，本次未调用模型。请检查本地存储后重试。": "Could not save or read the AI budget record. No model was called. Check local storage, then try again.",
+  "无法保存或读取 AI 额度记录，剩余会话使用本地规则。请检查本地存储后重试。": "Could not save or read the AI budget record. The remaining sessions will use local rules. Check local storage, then try again.",
+  "无法保存或读取 AI 额度记录，已使用本地规则重判。请检查本地存储后重试。": "Could not save or read the AI budget record, so the task was re-evaluated using local rules. Check local storage, then try again.",
+  "无法保存或读取 AI 额度记录，已保留原稿。请检查本地存储后重试。": "Could not save or read the AI budget record, so the original draft was kept. Check local storage, then try again.",
+  "会话日志已更新，请重新扫描": "Session log changed. Scan again.",
+  "未刷新的外部来源": "External sources not refreshed",
+  "外部来源": "External source",
+  "{0} · {1} 个连接刷新失败": "{0} · failed connections: {1}",
+  "{0} · {1} 个连接待重试": "{0} · deferred connections: {1}",
+  "来源设置已变化，请重新扫描": "Source settings changed. Scan again.",
+  "本次未能刷新，请稍后重试": "This refresh was skipped. Try again shortly.",
+  "重新扫描此范围": "Rescan this scope",
+  "重新检查此范围内的 DSH 会话和已连接的外部来源。": "Checks DSH sessions and connected external sources in the same scope again.",
+  "原任务已移出看板，未保存的草稿仍在这里。": "The original task is no longer on the board. Your unsaved draft is still here.",
+  "未保存的任务草稿": "Unsaved task draft",
+  "复制完整草稿": "Copy full draft",
+  "放弃草稿并关闭": "Discard draft and close",
+  "请先恢复归档任务再更改状态": "Restore archived tasks before changing their status.",
+  "确认放弃草稿": "Confirm discard",
+  "续做草稿尚未放入会话，关闭会丢失这次编辑。": "This continuation draft hasn't been placed in a session. Closing will discard your edits.",
+  "继续编辑": "Keep editing",
+  "合并后的手动问题超过 {0} 条，请先解决部分问题再合并": "Merging would exceed the limit of {0} manual issues. Resolve some issues before merging.",
+  "所选任务存在无效或重复记录，无法安全删除": "The selection contains invalid or duplicate task records and cannot be deleted safely.",
+  "同源任务过多，无法安全保留恢复记录": "There are too many tasks from the same session to keep safe recovery records.",
+  "本次任务会全部进入回收站。回收站最多保留 250 项，空间不足时会整批移除最早的记录。": "All selected tasks will enter recovery. Recovery keeps up to 250 items; the oldest records are removed in whole batches when space runs out.",
+  "外部来源未全部刷新：{0} 个失败，{1} 个待重试": "External sources not fully refreshed: {0} failed, {1} to retry",
+  "扫描部分完成：{0}/{1} 个会话": "Scan partially complete: {0}/{1} sessions",
+  "任务备注预览": "Task note preview",
+  "这段回答超过任务备注上限（{0}）。只有下方摘录会存入任务，你也可以先复制完整回答。": "This answer exceeds the task-note limit ({0}). Only the excerpt below will be saved to the task. You can copy the full answer first.",
+  "将保存的备注": "Note that will be saved",
+  "仅保存这段摘录": "Save this excerpt only",
+  "复制完整回答": "Copy full answer",
+  "完整回答（可手动复制）": "Full answer (copy manually)",
+  "摘录已存为待办任务「{0}」": "Excerpt saved as a to-do task: “{0}”",
   "目标与验收条件": "Goal and acceptance criteria",
   "查看全部时间": "Show all time",
   "没有匹配的项目或工作区": "No matching projects or workspaces",
@@ -79,6 +121,11 @@ window.__ModuleLoader__.load({
   "待验收 · {0}": "Ready to accept · {0}",
   "已交付，待验收": "Delivered, ready to accept",
   "确认验收：{0}": "Accept task: {0}",
+  "待重新验收": "Awaiting reacceptance",
+  "重新验收": "Accept revised criteria",
+  "重新验收：{0}": "Accept revised criteria: {0}",
+  "验收条件已变更，需重新验收。": "The acceptance criteria changed. Review and accept them again.",
+  "验收条件已变更，恢复归档任务后可重新验收。": "The acceptance criteria changed. Unarchive the task to accept them again.",
   "在「{0}」快速新建": "Quick add in \"{0}\"",
   "输入任务标题，回车保存…": "Task title, press Enter to save…",
   "在「{0}」快速新建任务": "Quick add task in \"{0}\"",
@@ -105,6 +152,10 @@ window.__ModuleLoader__.load({
   "批量操作": "Batch actions",
   "归属项目…": "Assign project…",
   "确认删除 {0} 项": "Confirm delete {0}",
+  "所选任务已变化，未执行删除。请核对最新内容后重新确认。": "The selection changed. Nothing was deleted. Review the latest tasks and confirm again.",
+  "所选任务已变化，未执行批量操作。请核对最新内容后重试。": "The selection changed. No tasks were updated. Review the latest tasks and try again.",
+  "部分任务缺少可核对的版本。请刷新列表；若仍无法操作，请先打开并保存这些任务。": "Some tasks have no revision to verify. Refresh the list. If you still cannot proceed, open and save those tasks first.",
+  "部分任务缺少可核对的版本。请刷新列表；若仍无法删除，请先打开并保存这些任务。": "Some tasks have no revision to verify. Refresh the list. If you still cannot delete them, open and save those tasks first.",
   "删除": "Delete",
   "设今天": "Today",
   "设明天": "Tomorrow",
@@ -224,6 +275,8 @@ window.__ModuleLoader__.load({
   "今日研判额度已用完": "Daily analysis budget reached",
   "研判额度和用量": "Analysis budget and usage",
   "请选择归入的项目": "Choose the destination project",
+  "自动建议：{0}": "Suggested: {0}",
+  "原先的归属已不可用，请重新选择项目。": "The previous destination is unavailable. Choose a project again.",
   "该会话已关联任务，请刷新来源": "This session is already linked. Refresh the source.",
   "已归档：{0}": "Archived: {0}",
   "未忽略": "Not ignored",
@@ -260,6 +313,8 @@ window.__ModuleLoader__.load({
   "来源已变化，请刷新来源": "The source changed. Refresh the source.",
   "在项目中显示": "Show in project",
   "可接入 {0}": "Available: {0}",
+  "接入工具（{0} 个目录）": "Connect tools ({0} folders)",
+  "选择工具来源目录：{0}": "Choose a source folder for {0}",
   "打开项目": "Open project",
   "更多": "More",
   "处理 {0} 个问题": "Manage {0} issues",
@@ -334,6 +389,16 @@ window.__ModuleLoader__.load({
   "仅显示最近 50 条": "Showing the latest 50 sessions",
   "近期会话": "Recent sessions",
   "断开连接": "Disconnect",
+  "断开此来源连接？": "Disconnect this source?",
+  "此连接的忽略记录已变化，尚未断开。请重新核对。": "The ignored sessions for this connection changed. It is still connected. Review again before disconnecting.",
+  "将清除此连接的 {0} 条忽略记录，重新接入不会恢复。已关联的任务和会话快照会保留。": "Ignored entries to remove: {0}. Reconnecting will not restore them. Linked tasks and session snapshots will remain.",
+  "要暂时停用并保留忽略记录，请返回取消勾选「在项目中显示」。": "To pause this source without losing ignored sessions, go back and turn off “Show in project”.",
+  "保留连接": "Keep connection",
+  "返回连接管理": "Back to connections",
+  "确认断开连接": "Confirm disconnect",
+  "重新核对忽略记录": "Review ignored sessions again",
+  "忽略记录无效，请重新核对。": "Invalid ignored-session list. Review it again.",
+  "未能重新核对连接，请刷新后重试。": "Could not verify this connection. Refresh and retry.",
   "已断开，已关联的任务仍可查看": "Disconnected. Linked tasks remain on your board.",
   "连接并预览": "Connect and preview",
   "刷新来源": "Refresh source",
@@ -754,6 +819,13 @@ window.__ModuleLoader__.load({
   "保存": "Save",
   "生成核验草稿": "Prepare verification draft",
   "更多继续操作": "More continuation actions",
+  "刚创建的任务已不在看板中。": "The newly created task is no longer on the board.",
+  "已创建「{0}」，等待看板刷新。": "Created “{0}”. Waiting for the board to refresh.",
+  "已创建「{0}」，创建时的筛选没有显示这张卡。": "Created “{0}”. The filters in effect at creation hid this task.",
+  "已创建「{0}」，刚才的页面没有显示这张卡。": "Created “{0}”. The page you were on did not show this task.",
+  "查看刚创建的任务": "View the task just created",
+  "关闭创建提示": "Dismiss creation notice",
+  "刷新看板": "Refresh board",
   "任务已创建": "Task created",
   "创建失败：{0}": "Could not create task: {0}",
   "手动任务不会被自动扫描修改，可稍后从来源会话补充上下文。": "Automatic scans do not modify manual tasks. Add context from a source session later.",
@@ -777,7 +849,19 @@ window.__ModuleLoader__.load({
   "重试": "Retry",
   "选择模型": "Select model",
   "应用模型": "Apply model",
+  "模型选择已更新。请先刷新，刚才的修改没有保存。": "The model selection changed. Refresh first; your change was not saved.",
+  "刷新模型设置": "Refresh model selection",
+  "模型选择已在其他窗口更新。当前：{0}；你的选择：{1}。": "The model selection changed in another window. Current: {0}; your choice: {1}.",
+  "采用当前模型": "Use current model",
+  "保留我的选择": "Keep my choice",
   "设置已保存": "Settings saved",
+  "有未保存的设置": "Unsaved settings",
+  "进入维护前，要保存刚才改动的设置吗？": "Save your changes before opening Maintenance?",
+  "关闭前，要保存刚才改动的设置吗？": "Save your changes before closing?",
+  "放弃修改并前往维护": "Discard and open Maintenance",
+  "放弃修改并关闭": "Discard and close",
+  "保存并前往维护": "Save and open Maintenance",
+  "保存并关闭": "Save and close",
   "保存失败：{0}": "Save failed: {0}",
   "已导出 JSON": "JSON exported",
   "导出失败：{0}": "Export failed: {0}",
@@ -973,6 +1057,14 @@ window.__ModuleLoader__.load({
   "项目备注": "Project notes",
   "归档项目（保留任务）": "Archive project (keep tasks)",
   "保存项目": "Save project",
+  "项目创建标识无效，请重新打开新建窗口。": "Invalid project creation ID. Reopen the new project dialog.",
+  "这次创建标识已有其他记录，请返回项目列表核对。": "This creation ID belongs to a different record. Check the project list.",
+  "未能确认项目创建结果。": "Could not confirm whether the project was created.",
+  "无法核对这次创建，不会再次提交。请返回项目列表检查。": "This creation could not be verified. Nothing will be resubmitted. Check the project list.",
+  "项目可能已经创建。重试会核对原请求，尚未创建才会补建。离开会结束这份草稿，请先在项目列表检查。": "The project may already exist. A retry checks the original request and creates the project only if missing. Leaving ends this draft; check the project list first.",
+  "无法生成安全的项目创建标识，请更换浏览器后再试。": "A secure project creation ID could not be generated. Try another browser.",
+  "返回项目列表核对": "Return to project list",
+  "核对并重试创建": "Check and retry creation",
   "当前看板版本不支持快聊": "This board version does not support quick chat",
   "快聊连接失败": "Quick chat connection failed",
   "快聊响应格式无效，请检查连接后重试": "Invalid quick chat response. Check the connection and retry.",
@@ -1112,7 +1204,9 @@ window.__ModuleLoader__.load({
   "移至{0}": "Move to {0}",
   "正在加载…": "Loading…",
   "看板加载失败": "Could not load board",
-  "后台会自动重连，也可以稍等几秒。": "Automatic reconnection will run in the background. Try again in a few seconds.",
+  "看板会自动重试连接。": "The board will retry automatically.",
+  "未收到任务列表，请重试。": "The board response is missing its task list. Try again.",
+  "放弃这次便签修改？": "Discard your changes to this idea?",
   "扫描完成：{0}/{1} 个会话": "Scan finished: {0}/{1} sessions",
   "{0} 项": "{0} items",
   "导出失败：": "Export failed: ",
@@ -1159,6 +1253,8 @@ window.__ModuleLoader__.load({
   "标签": "Tags",
   "按标签筛选": "Filter by tag",
   "全部标签": "All tags",
+  "当前范围内匹配的任务都已归档。": "All matching tasks in this scope are archived.",
+  "显示归档任务（{0}）": "Show archived tasks ({0})",
   "含归档": "Include archived",
   "清空筛选": "Clear filters",
   "看板存储暂不可写": "Board storage is temporarily read-only",
@@ -1456,6 +1552,11 @@ window.__ModuleLoader__.load({
   "所属任务：{0}": "Linked task: {0}",
   "选为合并来源": "Select for merge",
   "合并到当前任务": "Merge into this task",
+  "保留的任务": "Task to keep",
+  "重新核对合并": "Review merge again",
+  "合并预览已变化。请核对两张任务后再确认。": "The merge preview changed. Review both tasks before confirming.",
+  "来源任务已移出看板，请重新选择。": "The source task is no longer on the board. Select another task.",
+  "缺少可核对的任务版本。请刷新后再合并。": "A task revision is missing. Refresh before merging.",
   "搜索关系目标": "Search related tasks",
   "搜索合并来源": "Search merge sources",
   "搜索任务、会话或工作区": "Search tasks, sessions, or workspaces",
@@ -1567,6 +1668,7 @@ window.__ModuleLoader__.load({
   "模型凭证无效，请在 DSH 设置 → 模型中检查配置": "Invalid model credentials. Check DSH Settings → Models.",
   "模型调用未成功，已保留原文": "Model call failed; original prompt kept.",
   "此便签已在其他窗口修改。请核对最新内容。": "This idea changed in another window. Review the latest text.",
+  "便签已变化，删除确认已取消。请核对最新内容。": "The idea changed. Deletion was canceled. Review the latest content.",
   "采用最新文本": "Use latest text",
   "原便签已删除。可以把草稿存为新便签。": "The original idea was deleted. You can save the draft as a new idea.",
   "存为新便签": "Save as a new idea",
@@ -1587,7 +1689,13 @@ window.__ModuleLoader__.load({
   "{0}：\n{1}": "{0}:\n{1}",
   "确认删除": "Confirm delete",
   "子任务列表": "Subtasks",
-  "问题列表": "Issues"
+  "问题列表": "Issues",
+  "备份超过 {0} MiB，无法通过网页导入或导出。请退出 DSH 后复制原机的整个看板存储目录。": "This backup exceeds the {0} MiB web import/export limit. Quit DSH, then copy the entire board storage directory from the original computer.",
+  "正在处理另一个备份文件，请稍后重试。": "Another backup file is being processed. Please try again shortly.",
+  "还有 {0} 条关系将在同批任务恢复后重新核对。": "Relationships to recheck after restoring the other tasks in this batch: {0}.",
+  "已恢复任务，{0} 条关系因冲突或目标不存在而跳过。": "Task restored. Skipped {0} relationships because they conflict or point to a missing task.",
+  "会话读取队列已满，请稍后重试。": "The session read queue is full. Try again shortly.",
+  "暂时无法读取会话，请稍后重试。": "Sessions could not be read just now. Try again shortly."
 });
     const createTranslator = function createTranslator(catalog, language = "en") {
   return function translate(source, values = []) {
@@ -2138,8 +2246,10 @@ window.__ModuleLoader__.load({
       if (pending.length === 1) return { label: pending[0].label, text: pending[0].title, rank: 0 };
       if (pending.length > 1) return { label: t("{0} 个会话待处理", [pending.length]), rank: 0 };
       if (task.writeOverlap) return { label: t("可能同时修改"), text: task.writeOverlap.path, rank: 1 };
-      if (task.status === "done") return null;
       const running = task.runningSessions ?? Number(Boolean(task.sessionContext?.isLive));
+      const revised = task.needsAcceptanceReview === true && !running && !taskRunningLabel(task)
+        ? { kind: "acceptance", label: t("待重新验收"), text: t("验收条件已变更，需重新验收。"), rank: 2 } : null;
+      if (task.status === "done") return revised;
       const dependency = task.relations?.find((link) => link.type === "depends_on" && index.get(link.taskId)?.status !== "done");
       if (dependency) return { label: t("等待依赖"), text: index.get(dependency.taskId)?.title || t("关联任务不可用"), taskId: dependency.taskId, rank: 1 };
       const issue = task.issues?.find((item) => item.severity === "high") || task.issues?.[0];
@@ -2149,6 +2259,7 @@ window.__ModuleLoader__.load({
         return { label: t("执行失败"), text: failure?.text || task.ai?.reason, sessionId, rank: 1 };
       }
       if (task.status === "blocked" || issue) return { label: t("待处理问题"), text: issue?.text || task.nextSteps?.[0], rank: 1 };
+      if (revised) return revised;
       if (!running && ["review", "acceptance"].includes(task.attention)) {
         const delivery = primaryArtifactOf(artifactsOf(task));
         const deliverable = delivery?.kind === "deliverable" ? delivery : null;
@@ -2184,7 +2295,11 @@ window.__ModuleLoader__.load({
     }
 
     function isAccepted(task) {
-      return task.status === "done" && task.completionBasis === "user";
+      return task.status === "done" && task.completionBasis === "user" && task.needsAcceptanceReview !== true;
+    }
+
+    function acceptanceActionLabel(task) {
+      return task.needsAcceptanceReview === true ? t("重新验收") : t("确认验收");
     }
 
     /** 任务归属：工作区 › 自建项目。两者都有时一起显示，避免只见项目、不见工作区。 */
@@ -2194,7 +2309,7 @@ window.__ModuleLoader__.load({
 
     function canAcceptTask(task, artifact = primaryArtifactOf(artifactsOf(task))) {
       return !task.archived && (isAccepted(task) || (!task.pendingSessions?.length && !taskRunningLabel(task) &&
-        Boolean(task.acceptanceCriteria || artifact?.kind === "deliverable" || task.status === "done" || task.review?.sessionId)));
+        Boolean(task.needsAcceptanceReview === true || task.acceptanceCriteria || artifact?.kind === "deliverable" || task.status === "done" || task.review?.sessionId)));
     }
 
     function awaitsAcceptance(task, signal, artifact) {
@@ -2296,11 +2411,13 @@ window.__ModuleLoader__.load({
 
     async function apiRequest(path, options = {}, cached = null) {
       const url = new URL(`${API}${path}`, document.baseURI);
+      const { responseType, ...requestOptions } = options;
       const response = await fetch(url, {
         credentials: "same-origin",
-        ...options,
+        ...requestOptions,
         headers: localeHeaders(options.headers),
       });
+      if (response.ok && responseType === "blob") return response.blob();
       if (response.status === 304 && cached?.payload) {
         cached.notModified = true;
         return cached.payload;
@@ -2397,8 +2514,7 @@ window.__ModuleLoader__.load({
 
     /** 下载 /export 的 JSON（设置弹窗与页头菜单共用；失败由调用方 toast）。 */
     async function downloadExport() {
-      const payload = await apiRequest("/export");
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const blob = await apiRequest("/export", { responseType: "blob" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -2420,7 +2536,8 @@ window.__ModuleLoader__.load({
 
     /** 时间字段兼容 ISO 字符串 / epoch ms（Host 的 task.history[].at 是 ISO）；非法值交给 relTime 显示「—」。 */
     function timeValue(value) {
-      return (typeof value === "number" && Number.isFinite(value) ? value : Date.parse(value)) || 0;
+      if (typeof value === "number") return Math.abs(value) <= 8640000000000000 ? value : 0;
+      return typeof value === "string" ? Date.parse(value) || 0 : 0;
     }
 
     function relTimeValue(value) {
@@ -2428,8 +2545,9 @@ window.__ModuleLoader__.load({
     }
 
     function shortTime(ms) {
-      if (!ms) return "";
-      const date = new Date(Number(ms));
+      const at = timeValue(typeof ms === "string" && /^\d+$/.test(ms) ? Number(ms) : ms);
+      if (!at) return "";
+      const date = new Date(at);
       const today = new Date();
       const sameDay =
         date.getFullYear() === today.getFullYear() &&
@@ -3515,7 +3633,8 @@ window.__ModuleLoader__.load({
 .sk-summary-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--sk-ink);min-width:0}
 .sk-summary-line .sk-sep{color:color-mix(in srgb,var(--sk-ink) 30%,transparent)}
 .sk-summary-line .sk-muted{color:color-mix(in srgb,var(--sk-ink) 55%,transparent);font-size:12px}
-.sk-edit-fields{display:flex;flex-direction:column;gap:10px;padding-top:4px}
+.sk-edit-fields{display:flex;flex-direction:column;gap:10px;min-inline-size:0;margin:0;border:0;padding:4px 0 0}
+.sk-edit-fields:disabled{cursor:progress}
 .sk-edit-row{display:flex;align-items:center;gap:8px;min-width:0}
 .sk-edit-label{flex:none;width:56px;font-size:12px;color:color-mix(in srgb,var(--sk-ink) 45%,transparent)}
 .sk-edit-row .sk-input,.sk-edit-row .sk-select{height:32px;font-size:12px;border-color:var(--sk-line);background:var(--sk-surface);border-radius:8px}
@@ -3838,6 +3957,7 @@ body[data-ds-dark-theme] .sk-btn-primary-v3:hover{background:var(--sk-primary-ho
 .sk-board-notice button:first-of-type{margin-inline-start:auto}
 .sk-scan-progress{flex:1 1 140px;max-width:260px;height:8px;accent-color:var(--sk-green)}
 .sk-collection{min-height:0;flex:1;overflow:auto;padding:0 2px 16px}
+.sk-collection-pager{position:sticky;top:0;z-index:1;background:var(--sk-bg);margin-block-end:6px}
 .sk-task-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .sk-task-row{display:flex;align-items:center;gap:8px;padding:5px 8px 5px calc(8px + var(--sk-depth,0) * 13px);border:1px solid var(--sk-line);border-radius:8px;background:var(--sk-surface)}
 .sk-task-row-main{flex:1;min-width:0;display:grid;gap:4px;padding:6px;text-align:start;background:none;border:0;border-radius:6px;color:var(--sk-ink);font:inherit}
@@ -4797,6 +4917,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:border-style .14s,background .14s;
 }
 .sk-detected-pill:hover{border-style:solid;background:color-mix(in srgb,var(--sk-brand-accent) 13%,var(--sk-surface))}
+.sk-project-tools-slot:has(.sk-detected-pill[aria-haspopup]){flex-wrap:wrap}
+.sk-quick-menu:has(.sk-source-match-row){width:min(27rem,calc(100vw - 16px));max-height:min(22rem,calc(100dvh - 16px))}
+.sk-quick-menu .sk-menu-item:has(.sk-source-match-row){height:auto;min-height:44px;padding:6px 10px;text-align:start;white-space:normal}
+.sk-source-match-row{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+.sk-source-match-row small{font-size:11px;color:var(--sk-ink-2)}
 .sk-project-foot{margin-top:auto;padding-top:4px;gap:6px;flex-wrap:nowrap}
 .sk-project-foot .sk-btn{height:30px;padding:0 11px;font-size:12px}
 .sk-project-foot .sk-grow{flex:1}
@@ -4965,7 +5090,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
   background:color-mix(in srgb,var(--sk-accent) 10%,var(--sk-surface));border:1px solid var(--sk-line-soft)
 }
 .sk-start-card h2{margin:0;font-size:18px;font-weight:640;line-height:1.35}
-.sk-start-card p{max-width:34ch;margin:0;color:var(--sk-ink-2);line-height:1.55;font-size:13px}
+.sk-start-card p{max-width:min(100%,40ch);margin:0;color:var(--sk-ink-2);line-height:1.55;font-size:13px;text-wrap:pretty}
+.sk-start-card .sk-load-detail{max-height:7em;overflow:auto;white-space:pre-wrap}
 .sk-start-actions{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;max-width:100%}
 .sk-start-actions:empty{display:none}
 .sk-start-actions .sk-btn{min-height:34px;gap:6px}
@@ -5245,6 +5371,49 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       }, []);
     }
 
+    // Only a button that actually displayed confirmation for this revision may
+    // delete. A rerender, stale callback, or rapid second activation cannot borrow
+    // a newer revision. This state belongs to each open menu, not to the board.
+    function useTaskDeleteReview(task, pushToast) {
+      const id = task?.id, revision = task?.updatedAt;
+      const [review, setReview] = React.useState(null);
+      const [busy, setBusy] = React.useState(false);
+      const gate = React.useRef({ id, revision, armed: null, sending: false });
+      const confirmed = Boolean(review && review.id === id && review.expectedUpdatedAt === revision);
+      const clear = () => { gate.current.armed = null; setReview(null); };
+      React.useLayoutEffect(() => {
+        gate.current.id = id;
+        gate.current.revision = revision;
+        if (review && !confirmed) {
+          clear();
+          if (review.id === id) pushToast(t("任务已更新，请查看最新状态后再确认。"), "info");
+        }
+      }, [id, revision, review, confirmed, pushToast]);
+
+      const begin = (prompt) => {
+        const live = gate.current;
+        if (live.sending || !id || id !== live.id || revision !== live.revision) return null;
+        if (typeof revision !== "string" || !revision) {
+          pushToast(t("部分任务缺少可核对的版本。请刷新列表；若仍无法删除，请先打开并保存这些任务。"), "error");
+          return null;
+        }
+        if (!confirmed) {
+          const next = { id, expectedUpdatedAt: revision };
+          live.armed = next;
+          setReview(next);
+          pushToast(prompt, "info");
+          return null;
+        }
+        if (live.armed !== review) return null;
+        live.sending = true;
+        setBusy(true);
+        clear();
+        return review;
+      };
+      const finish = () => { gate.current.sending = false; setBusy(false); };
+      return { confirmed, busy, clear, begin, finish };
+    }
+
     function useToasts() {
       const [toasts, setToasts] = React.useState([]);
       const timers = React.useRef(new Set());
@@ -5318,9 +5487,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       if (sharedStateRequest?.generation !== stateGeneration || sharedStateRequest.language !== language) {
         const entry = { generation: stateGeneration, language };
         const cached = previousBoardResponse?.language === language ? { ...previousBoardResponse } : { language };
-        entry.promise = apiRequest("/state", { signal: AbortSignal.timeout(12_000),
+        entry.promise = apiRequest("/state?maintenance=summary", { signal: AbortSignal.timeout(12_000),
           ...(cached.etag ? { headers: { "If-None-Match": cached.etag } } : {}) }, cached)
           .then((payload) => {
+            if (!Array.isArray(payload?.tasks)) throw new Error(t("未收到任务列表，请重试。"));
             entry.etag = cached.etag;
             entry.notModified = Boolean(cached.notModified);
             if (entry.generation === stateGeneration && entry.language === activeLanguage()) previousBoardResponse = cached;
@@ -5356,7 +5526,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           timer = setTimeout(() => { refresh(); schedule(); }, delay);
         };
         const notify = () => {
-          if (document.hidden || eventTimer) return;
+          if (document.hidden || !boardSubscribers.size || eventTimer) return;
           eventTimer = setTimeout(() => { eventTimer = null; refresh(); }, 180);
         };
         let stream = null;
@@ -5419,11 +5589,17 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         else {
           boardRefresh.dispose();
           boardRefresh = null;
+          // A reply already in flight predates our next visibility catch-up.
+          // Do not cancel a request another visible surface is still consuming.
+          if (sharedStateRequest) {
+            stateGeneration += 1;
+            sharedStateRequest = null;
+          }
         }
       };
     }
 
-    function useBoardData() {
+    function useBoardData(active = true) {
       const language = useActiveLanguage();
       const [data, setData] = React.useState(null);
       const [error, setError] = React.useState(null);
@@ -5432,6 +5608,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const mounted = React.useRef(true);
       const signature = React.useRef("");
       const localOptimistic = React.useRef(false);
+      const participating = React.useRef(active);
+
+      // Stay mounted to preserve local drafts. Retire this surface's interest
+      // before passive effects run, even if a previous request resolves late.
+      React.useLayoutEffect(() => {
+        participating.current = active;
+        return () => { participating.current = false; inflight.current = null; };
+      }, [active]);
 
       React.useEffect(() => {
         mounted.current = true;
@@ -5441,10 +5625,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       }, []);
 
       const load = React.useCallback(async (silent) => {
+        if (!participating.current) return null;
         const entry = requestBoardState();
         if (inflight.current?.entry === entry) return inflight.current.task;
         if (!silent) setLoading(true);
-        const isCurrent = () => mounted.current && inflight.current?.entry === entry &&
+        const isCurrent = () => mounted.current && participating.current && inflight.current?.entry === entry &&
           entry.generation === stateGeneration && entry.language === activeLanguage();
         const task = entry.promise
           .then((payload) => {
@@ -5479,15 +5664,16 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       }, []);
 
       React.useEffect(() => {
-        load(true);
-      }, [load, language]);
+        if (active && !document.hidden) void load(true);
+      }, [active, load, language]);
 
       const scanning = data?.scan?.state === "running";
-      React.useEffect(() => subscribeBoardRefresh(load), [load]);
+      React.useEffect(() => active ? subscribeBoardRefresh(load) : undefined, [active, load]);
       React.useEffect(() => {
+        if (!active || !boardSubscribers.has(load)) return;
         boardSubscribers.set(load, scanning);
         boardRefresh?.schedule();
-      }, [load, scanning]);
+      }, [active, load, scanning]);
 
       const applyLocalState = React.useCallback((update) => {
         // The next non-304 server snapshot reconciles any local change, while an
@@ -5544,8 +5730,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           style: freshKind === "added" ? { "--sk-enter-i": Math.min(enterIndex, 6) } : undefined,
           "data-task-id": task.id,
           "data-fresh": freshKind || undefined,
-          draggable: true,
+          draggable: !task.archived,
           onDragStart: (event) => {
+            if (task.archived) { event.preventDefault(); return; }
             event.dataTransfer.effectAllowed = "move";
             event.dataTransfer.setData(TASK_DRAG_TYPE, task.id);
             onDragStart(task.id);
@@ -5615,17 +5802,17 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             : readyToAccept && onAccept
               ? h("div", { className: "sk-card-accept" },
                   h("span", { className: "sk-card-accept-text", title: primaryArtifact?.name || t("待验收") },
-                    remainingSubtasks > 0 ? t("待验收 · 剩 {0} 项子任务", [remainingSubtasks]) : primaryArtifact?.name ? t("待验收 · {0}", [primaryArtifact.name]) : t("已交付，待验收")),
+                    remainingSubtasks > 0 ? t("待验收 · 剩 {0} 项子任务", [remainingSubtasks]) : task.needsAcceptanceReview ? t("验收条件已变更，需重新验收。") : primaryArtifact?.name ? t("待验收 · {0}", [primaryArtifact.name]) : t("已交付，待验收")),
                   h("button", {
                     type: "button",
                     className: "sk-btn primary",
                     disabled: remainingSubtasks > 0,
-                    "aria-label": t("确认验收：{0}", [task.title]),
+                    "aria-label": task.needsAcceptanceReview ? t("重新验收：{0}", [task.title]) : t("确认验收：{0}", [task.title]),
                     onClick: (event) => {
                       event.stopPropagation();
                       onAccept(task);
                     },
-                  }, t("确认验收")))
+                  }, acceptanceActionLabel(task)))
               : (running || task.dueDate)
                 ? h("div", { className: "sk-card-planning" },
                     running && h("span", { className: cx("sk-run-label", task.sessionContext?.estimated && "is-estimated") }, running),
@@ -5643,23 +5830,17 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
     function ColumnCards({ id, labelledBy, label, className, tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, draggingId, onDragStart, onDragEnd, emptyText }) {
       const [page, setPage] = React.useState(0);
       const scrollRef = React.useRef(null);
-      const pageCount = Math.max(1, Math.ceil(tasks.length / COLUMN_PAGE_SIZE));
-      const currentPage = Math.min(page, pageCount - 1);
-      const start = currentPage * COLUMN_PAGE_SIZE;
+      const pagination = taskCollectionPage(tasks.length, null, page, COLUMN_PAGE_SIZE);
+      const currentPage = pagination.page;
       React.useLayoutEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [currentPage]);
       React.useEffect(() => { if (page !== currentPage) setPage(currentPage); }, [page, currentPage]);
       return h(React.Fragment, null,
         h("div", { id, ref: scrollRef, className, role: labelledBy ? "tabpanel" : "region", "aria-labelledby": labelledBy, "aria-label": labelledBy ? undefined : label },
-          tasks.length ? tasks.slice(start, start + COLUMN_PAGE_SIZE).map((task, idx) => h(TaskCard, {
+          tasks.length ? tasks.slice(pagination.start, pagination.end).map((task, idx) => h(TaskCard, {
             key: task.id, task, signal: signals.get(task.id), freshKind: highlights?.[task.id] || "", enterIndex: idx,
             onOpen, onApprove, onAccept, taskActions, onDragStart, onDragEnd, dragging: draggingId === task.id,
           })) : h("div", { className: labelledBy ? "sk-narrow-empty" : "sk-col-empty" }, emptyText)),
-        pageCount > 1 ? h("nav", { className: "sk-column-pager", "aria-label": t("{0}分页", [label]) },
-          h("button", { type: "button", disabled: currentPage === 0, onClick: () => setPage(currentPage - 1), "aria-label": t("{0}上一页", [label]) },
-            h(Icon, { name: "back", size: 13 })),
-          h("span", { "aria-live": "polite", title: t("第 {0} / {1} 页", [currentPage + 1, pageCount]) }, `${start + 1}–${Math.min(start + COLUMN_PAGE_SIZE, tasks.length)} / ${tasks.length}`),
-          h("button", { type: "button", disabled: currentPage === pageCount - 1, onClick: () => setPage(currentPage + 1), "aria-label": t("{0}下一页", [label]) },
-            h(Icon, { name: "back", size: 13 }))) : null);
+        taskCollectionPager(label, pagination, tasks.length, setPage, false));
     }
 
     function Column({ status, tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, onQuickCreate, onDropTask, draggingId, onDragStart, onDragEnd, pageKey, collapsed, onToggle }) {
@@ -5972,6 +6153,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const suggestionRef = React.useRef(null);
       const polishAbortRef = React.useRef(null);
       const mountedRef = React.useRef(true);
+      const [confirmClose, setConfirmClose] = React.useState(false);
+      const keepButton = React.useRef(null);
+      const returnToDraft = React.useRef(false);
+      // Synchronous guards also cover a queued key/click before React repaints.
+      const lifecycle = React.useRef({ confirming: false, placing: false, closed: false });
+      const draftMemory = React.useRef({ text: "", template: "", undoEdited: false, proposal: false });
       React.useEffect(() => {
         mountedRef.current = true;
         return () => {
@@ -5988,6 +6175,28 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       // Preserve edits when the template inputs change.
       const dirtyRef = React.useRef(false);
       const promptKeyRef = React.useRef("");
+
+      const writeTemplate = (text) => {
+        draftMemory.current.text = draftMemory.current.template = text;
+        setPrompt(text);
+      };
+      const writeEdit = (text) => {
+        draftMemory.current.text = text;
+        dirtyRef.current = text !== draftMemory.current.template;
+        setPrompt(text);
+      };
+      const rememberForUndo = () => {
+        draftMemory.current.undoEdited = dirtyRef.current;
+        setUndoDraft(draftMemory.current.text);
+      };
+      const forgetUndo = () => { draftMemory.current.undoEdited = false; setUndoDraft(null); };
+      const showSuggestion = (value) => { draftMemory.current.proposal = Boolean(value); setSuggestion(value); };
+      const finishClose = () => {
+        if (lifecycle.current.closed) return;
+        lifecycle.current.closed = true;
+        polishAbortRef.current?.abort();
+        onClose();
+      };
 
       React.useEffect(() => {
         const key = `${task.id}:${task.updatedAt}:${target}:${purpose}:${sessionId}:${templateRevision}`;
@@ -6008,13 +6217,13 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             const text = typeof data.prompt === "string" ? data.prompt : "";
             promptKeyRef.current = key;
             if (dirtyRef.current) return;
-            setPrompt(text || localContinuePrompt(task, purpose, sessionId));
+            writeTemplate(text || localContinuePrompt(task, purpose, sessionId));
             if (!text) setNote(t("已用当前任务内容生成草稿。"));
           })
           .catch(() => {
             if (controller.signal.aborted || dirtyRef.current) return;
             promptKeyRef.current = key;
-            setPrompt(localContinuePrompt(task, purpose, sessionId));
+            writeTemplate(localContinuePrompt(task, purpose, sessionId));
             setNote(t("已用当前任务内容生成草稿。"));
           })
           .finally(() => {
@@ -6024,17 +6233,18 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       }, [target, purpose, task.id, task.updatedAt, sessionId, templateRevision]);
 
       const restoreTemplate = () => {
-        setUndoDraft(prompt);
-        setSuggestion(null);
+        if (lifecycle.current.confirming || lifecycle.current.placing) return;
+        rememberForUndo();
+        showSuggestion(null);
         dirtyRef.current = false;
         setTemplateRevision((value) => value + 1);
         draftRef.current?.focus();
       };
       const replaceDraft = (text) => {
-        dirtyRef.current = true;
-        setPrompt(text);
+        if (lifecycle.current.confirming || lifecycle.current.placing) return;
+        writeEdit(text);
         setNote("");
-        setSuggestion(null);
+        showSuggestion(null);
         draftRef.current?.focus();
       };
 
@@ -6050,20 +6260,20 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
 
       const polish = async () => {
-        if (!prompt.trim()) return;
+        if (lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed || !prompt.trim()) return;
         polishAbortRef.current?.abort();
         const controller = new AbortController();
         polishAbortRef.current = controller;
         setBusy("polish");
         setNote("");
-        setSuggestion(null);
+        showSuggestion(null);
         try {
           const res = await command("task.polishPrompt", { id: task.id, prompt }, controller.signal);
           if (controller.signal.aborted || !mountedRef.current) return;
           const data = (res && res.data) || res || {};
           const text = typeof data.prompt === "string" ? data.prompt : "";
           if (data.polished === true && text && text.trim() !== prompt.trim()) {
-            setSuggestion({ text, base: prompt });
+            showSuggestion({ text, base: prompt });
             setNote(t("润色稿已生成，可先查看。"));
           } else if (data.polished === true) {
             setNote(t("润色稿与原稿相同。"));
@@ -6080,7 +6290,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
 
       const place = async () => {
-        if (!prompt.trim()) return;
+        if (lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed || loading || busy || !prompt.trim()) return;
+        lifecycle.current.placing = true;
         setBusy("place");
         try {
           if (target === "newSession") {
@@ -6096,7 +6307,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               pendingHandoff = { id: task.id, title: task.title, targetId: placement.sessionId, expires: Date.now() + 15 * 60_000 };
               pushToast(t("草稿已放入。打开新会话的看板可重试关联：") + cause.message, "error");
             }
-            onClose();
+            finishClose();
             onDone?.();
             return;
           }
@@ -6105,8 +6316,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             const state = result.result;
             if (state === "applied") {
               pushToast(t("提示词已放入输入框，确认后发送"), "info");
-              onClose();
-              if (onDone) onDone();
+              finishClose();
+              onDone?.();
             } else if (state === "preserved") {
               await toastCopiedOrManual(t("输入框已有草稿，已保留原草稿"));
             } else {
@@ -6118,7 +6329,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         } catch (cause) {
           pushToast(t("放入会话失败：") + cause.message, "error");
         } finally {
-          setBusy("");
+          lifecycle.current.placing = false;
+          if (mountedRef.current && !lifecycle.current.closed) setBusy("");
         }
       };
 
@@ -6126,17 +6338,39 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const polishTooLong = prompt.trim().length > PROMPT_POLISH_LIMIT;
       const dialogRef = React.useRef(null);
       const titleId = React.useId();
-      const close = () => {
-        if (busy === "place") return;
-        polishAbortRef.current?.abort();
-        onClose();
+      const keepEditing = () => {
+        if (!lifecycle.current.confirming || lifecycle.current.closed) return;
+        lifecycle.current.confirming = false;
+        returnToDraft.current = true;
+        setConfirmClose(false);
       };
-      useDialogFocus(dialogRef, close, returnFocus);
+      const close = () => {
+        if (lifecycle.current.placing || lifecycle.current.closed || lifecycle.current.confirming) return;
+        // Restoring the template can leave the only copy of an edit in Undo; an
+        // unused AI proposal is also recoverable until the user explicitly exits.
+        if (dirtyRef.current || draftMemory.current.undoEdited || draftMemory.current.proposal) {
+          lifecycle.current.confirming = true;
+          setConfirmClose(true);
+        } else finishClose();
+      };
+      React.useLayoutEffect(() => {
+        if (confirmClose) keepButton.current?.focus({ preventScroll: true });
+        else if (returnToDraft.current) {
+          returnToDraft.current = false;
+          draftRef.current?.focus({ preventScroll: true });
+        }
+      }, [confirmClose]);
+      useDialogFocus(dialogRef, () => lifecycle.current.confirming ? keepEditing() : close(), returnFocus);
       useBodyScrollLock();
 
       return h(
         "div",
-        { className: "sk-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && close() },
+        { className: "sk-modal-mask", onMouseDown: (event) => {
+          if (event.target !== event.currentTarget) return;
+          // Do not let the browser steal focus from Keep editing after the prompt opens.
+          event.preventDefault();
+          close();
+        } },
         h(
           "div",
           {
@@ -6145,11 +6379,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             role: "dialog",
             "aria-modal": "true",
             "aria-labelledby": titleId,
+            "aria-describedby": confirmClose ? titleId + "-discard" : undefined,
           },
           h("h3", { id: titleId }, h(Icon, { name: "play", size: 15 }), t("继续此任务")),
           h(
             "div",
-            { className: "sk-modal-body" },
+            { className: "sk-modal-body", style: confirmClose ? { display: "none" } : undefined, inert: inertProp(confirmClose) },
             h("p", { className: "sk-continue-task-name" }, task.title),
             h("p", { className: "sub" }, t("草稿会放入会话输入框，由你检查后发送。")),
             h("div", { className: "sk-field" },
@@ -6207,16 +6442,16 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                     }
                   },
                   onChange: (event) => {
-                    dirtyRef.current = true;
-                    setPrompt(event.target.value);
-                    setUndoDraft(null);
+                    if (lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed) return;
+                    writeEdit(event.target.value);
+                    forgetUndo();
                   },
                 })),
             !loading && (dirtyRef.current || undoDraft !== null) ? h("div", { className: "sk-inline-actions sk-continue-draft-tools" },
               dirtyRef.current ? h("button", { type: "button", className: "sk-text", onClick: restoreTemplate, disabled: !!busy }, t("恢复模板")) : null,
               undoDraft !== null ? h("button", { type: "button", className: "sk-text", disabled: !!busy, onClick: () => {
                 replaceDraft(undoDraft);
-                setUndoDraft(null);
+                forgetUndo();
               } }, t("撤销替换")) : null) : null,
             note ? h("div", { className: "sk-note-tiny", role: "status", "aria-live": "polite" }, note) : null,
             suggestion ? h("section", { className: "sk-continue-suggestion", "aria-label": t("AI 润色稿") },
@@ -6226,18 +6461,24 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               prompt.trim() !== suggestion.base.trim() ? h("p", { className: "sk-note-tiny" }, t("原稿已有新编辑。请核对两版内容后再替换。")) : null,
               h("div", { className: "sk-inline-actions" },
                 h("button", { type: "button", className: "sk-btn", disabled: !!busy, onClick: () => {
-                  setUndoDraft(prompt);
+                  rememberForUndo();
                   replaceDraft(suggestion.text);
                 } }, t("使用润色稿")),
                 h("button", { type: "button", className: "sk-text", onClick: () => {
-                  setSuggestion(null);
+                  showSuggestion(null);
                   setNote("");
                   draftRef.current?.focus();
                 } }, t("保留原稿")))) : null,
             feedback ? h("div", { className: "sk-note-tiny", role: "status" }, feedback) : null,
             polishTooLong ? h("div", { className: "sk-note-tiny" }, t("超过 3000 字的草稿可直接放入会话。精简后可使用 AI 润色。")) : null,
           ),
-          h(
+          confirmClose ? h("div", { className: "sk-modal-body", id: titleId + "-discard" },
+            h("p", { role: "status" }, t("续做草稿尚未放入会话，关闭会丢失这次编辑。"))) : null,
+          confirmClose ? h("div", { className: "sk-modal-foot", role: "group", "aria-label": t("放弃草稿并关闭") },
+            h("button", { ref: keepButton, type: "button", className: "sk-btn primary", onClick: keepEditing }, t("继续编辑")),
+            h("button", { type: "button", className: "sk-btn danger", onClick: () => {
+              if (lifecycle.current.confirming && !lifecycle.current.placing) finishClose();
+            } }, t("确认放弃草稿"))) : h(
             "div",
             { className: "sk-modal-foot" },
             h("button", { type: "button", className: "sk-btn ghost", onClick: close, disabled: busy === "place" }, t("取消")),
@@ -6316,6 +6557,25 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         opened ? h(TaskLinksBody, { ...props, key: props.task.id }) : null);
     }
 
+    function mergeReceipt(target, source) {
+      if (!target?.id || !source?.id || target.id === source.id ||
+          ![target.updatedAt, source.updatedAt].every(rev => typeof rev === "string" && rev.trim())) return null;
+      return { id: target.id, sourceId: source.id, expectedUpdatedAt: target.updatedAt, expectedSourceUpdatedAt: source.updatedAt };
+    }
+
+    function sameMergeReceipt(a, b) {
+      return Boolean(a && b && a.id === b.id && a.sourceId === b.sourceId &&
+        a.expectedUpdatedAt === b.expectedUpdatedAt && a.expectedSourceUpdatedAt === b.expectedSourceUpdatedAt);
+    }
+
+    function mergePreviewRow(card, label) {
+      return h("details", { className: "sk-relation-editor", key: card.id },
+        h("summary", null, label + ": " + card.title),
+        h("small", null, [card.id, taskScopeLabel(card), STATUS_META[statusOf(card)].label].filter(Boolean).join(" · ")),
+        card.acceptanceCriteria ? h("p", { className: "sk-preserve-lines" }, t("验收条件"), ": ", card.acceptanceCriteria) : null,
+        card.notes ? h("p", { className: "sk-preserve-lines" }, t("备注"), ": ", card.notes) : null);
+    }
+
     function TaskLinksBody({ task, tasks, host, run, onOpenTask, pushToast }) {
       const [type, setType] = React.useState("parent");
       const [other, setOther] = React.useState("");
@@ -6326,7 +6586,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const [mergeId, setMergeId] = React.useState("");
       const [mergeQuery, setMergeQuery] = React.useState("");
       const [busy, setBusy] = React.useState(false);
+      const [reviewedMerge, setReviewedMerge] = React.useState(null);
       const mergeSelect = React.useRef(null);
+      const mergeAction = React.useRef(null);
+      const returnToMergePicker = React.useRef(false);
+      const mergeGate = React.useRef({ armed: null, live: null, pending: false });
       const mountedRef = React.useRef(true);
       const lookupAbort = React.useRef(null);
       const lookupSeq = React.useRef(0);
@@ -6353,6 +6617,22 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         return owners;
       }, [tasks, task.id]);
       const mergeSource = index.get(mergeId);
+      const liveMerge = mergeReceipt(task, mergeSource);
+      const mergeReady = sameMergeReceipt(reviewedMerge, liveMerge);
+      React.useLayoutEffect(() => {
+        mergeGate.current.live = liveMerge;
+        // Changing either side consumes the old review; later ID reuse must not rearm it.
+        if (reviewedMerge && !mergeReady) {
+          mergeGate.current.armed = null;
+          setReviewedMerge(null);
+        }
+      }, [task.id, task.updatedAt, mergeId, mergeSource?.updatedAt, reviewedMerge, mergeReady]);
+      React.useLayoutEffect(() => {
+        if (!returnToMergePicker.current || busy || mergeId) return;
+        returnToMergePicker.current = false;
+        const picker = mergeSelect.current, doc = picker?.ownerDocument;
+        if (doc && doc.activeElement === doc.body) picker.focus({ preventScroll: true });
+      }, [busy, mergeId]);
       const relationOptions = React.useMemo(() => taskPickerOptions(tasks, task.id, relationQuery, index.get(other)),
         [tasks, task.id, relationQuery, index, other]);
       const mergeOptions = React.useMemo(() => taskPickerOptions(tasks, task.id, mergeQuery, mergeSource),
@@ -6360,15 +6640,39 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const incoming = React.useMemo(() => tasks.flatMap((item) => (item.relations || [])
         .filter((link) => link.taskId === task.id)
         .map((link) => ({ taskId: item.id, type: link.type }))), [tasks, task.id]);
-      const chooseMergeSource = (id) => {
+      const chooseMergeSource = (id, focusPicker = true) => {
+        if (busy || mergeGate.current.pending) return;
+        const receipt = mergeReceipt(task, index.get(id));
+        mergeGate.current.armed = receipt;
+        setReviewedMerge(receipt);
         setMergeId(id);
-        mergeSelect.current?.focus();
+        if (focusPicker) mergeSelect.current?.focus();
+      };
+      const confirmMerge = async () => {
+        const gate = mergeGate.current;
+        if (busy || gate.pending || !mergeReady || gate.armed !== reviewedMerge ||
+            !sameMergeReceipt(reviewedMerge, gate.live)) return;
+        gate.pending = true;
+        setBusy(true);
+        try {
+          await run(t("合并到当前任务"), async () => {
+            await command("task.merge", reviewedMerge);
+            if (mountedRef.current) {
+              returnToMergePicker.current = Boolean(mergeAction.current && mergeAction.current.ownerDocument?.activeElement === mergeAction.current);
+              setMergeId("");
+            }
+          }, t("已合并，可在维护中撤销"));
+        } finally {
+          gate.armed = null;
+          gate.pending = false;
+          if (mountedRef.current) { setReviewedMerge(null); setBusy(false); }
+        }
       };
       const call = async (op, payload, message, onSuccess) => {
         if (busy) return;
         setBusy(true);
         try {
-          await run(op === "task.merge" ? t("合并到当前任务") : t("更新关系"), async () => {
+          await run(t("更新关系"), async () => {
             await command(op, { id: task.id, ...payload });
             onSuccess?.();
           }, message);
@@ -6468,18 +6772,24 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: suggest }, t("查找相似任务"))),
           h("label", { className: "sk-field" }, t("合并来源"),
             h("select", { className: "sk-select", ref: mergeSelect, value: mergeSource?.id || "", disabled: busy,
-              onChange: (event) => setMergeId(event.target.value) },
+              onChange: (event) => chooseMergeSource(event.target.value, false) },
               h("option", { value: "" }, t("选择任务")),
               mergeOptions.options.map((item) => h("option", { key: item.id, value: item.id },
                 [item.title, taskScopeLabel(item), item.archived ? t("已归档") : ""].filter(Boolean).join(" · "))))),
           mergeOptions.more ? h("p", { className: "sk-note-tiny" }, t("显示前 50 项，输入关键词可缩小范围")) : null,
           mergeQuery.trim() && mergeOptions.empty ? h("p", { className: "sk-note-tiny" }, t("没有匹配的任务")) : null,
-          mergeSource ? h("div", { className: "sk-batchbar" },
-            h("span", null, t("将「{0}」及其来源会话归入当前任务", [mergeSource.title])),
-            h("button", { className: "sk-btn", type: "button", disabled: busy,
-              onClick: () => call("task.merge", { sourceId: mergeSource.id, expectedUpdatedAt: task.updatedAt,
-                expectedSourceUpdatedAt: mergeSource.updatedAt }, t("已合并，可在维护中撤销")) }, t("确认合并到此任务")),
-            h("button", { className: "sk-text", type: "button", disabled: busy, onClick: () => setMergeId("") }, t("取消"))) : null,
+          mergeId ? h("div", null,
+            mergeSource ? h(React.Fragment, null,
+              h("p", null, t("将「{0}」及其来源会话归入当前任务", [mergeSource.title])),
+              mergePreviewRow(task, t("保留的任务")), mergePreviewRow(mergeSource, t("来源任务"))) : null,
+            !mergeReady ? h("p", { role: "status" }, !mergeSource ? t("来源任务已移出看板，请重新选择。") :
+              !liveMerge ? t("缺少可核对的任务版本。请刷新后再合并。") : t("合并预览已变化。请核对两张任务后再确认。")) : null,
+            h("div", { className: "sk-batchbar" },
+              h("button", { key: "review-merge", type: "button", className: "sk-btn", ref: mergeAction,
+                "aria-disabled": busy || undefined, "aria-busy": mergeGate.current.pending || undefined,
+                onClick: mergeReady ? confirmMerge : liveMerge ? () => chooseMergeSource(mergeId, false) : () => chooseMergeSource("") },
+                mergeReady ? t("确认合并到此任务") : liveMerge ? t("重新核对合并") : t("选择任务")),
+              h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => chooseMergeSource("") }, t("取消")))) : null,
           candidates ? candidates.length ? candidates.map((candidate) => h("div", { className: "sk-management-row", key: candidate.id },
             h("span", null, candidate.title),
             h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => chooseMergeSource(candidate.id) }, t("选为合并来源"))))
@@ -6807,7 +7117,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => { sequence.current++; setFile(null); } }, t("取消")))) : null);
     }
 
-    function TaskDrawer({ task, signal, tasks, workspaces, projects = [], onOpenTask, prevTaskId, nextTaskId, initialEditing = false, ctxProps, settings, desktopFiles, onClose, onChanged, onAskChat, pushToast }) {
+    function taskDraftText(draft) {
+      // Include every editable field, not only the patch. Keep multiline content verbatim.
+      return Object.entries(draft).map(([field, value]) => lockedFieldLabel(field) + "\n" + (value ?? "")).join("\n\n");
+    }
+
+    function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft, signal, tasks, workspaces, projects = [], onOpenTask, prevTaskId, nextTaskId, initialEditing = false, ctxProps, settings, desktopFiles, onClose, onChanged, onAskChat, pushToast }) {
       const host = (ctxProps && ctxProps.host) || {};
       const goal = goalInfoOf(task);
       const session = sessionContextOf(task);
@@ -6836,6 +7151,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const [quickBusy, setQuickBusy] = React.useState("");
       const [planningFocus, setPlanningFocus] = React.useState(null);
       const [saving, setSaving] = React.useState(false);
+      const pendingSave = React.useRef(false);
+      const saveOrigin = React.useRef(null);
+      const editButton = React.useRef(null);
       const [factsExpanded, setFactsExpanded] = React.useState(false);
       const [subtasksExpanded, setSubtasksExpanded] = React.useState(false);
       const [evidenceOpen, setEvidenceOpen] = React.useState(false);
@@ -6852,8 +7170,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const [newSubtask, setNewSubtask] = React.useState("");
       const [subtaskBusy, setSubtaskBusy] = React.useState("");
       const [optimisticSubtasks, setOptimisticSubtasks] = React.useState(null);
-      const [confirmDelete, setConfirmDelete] = React.useState(false);
+      const deletion = useTaskDeleteReview(moreAnchor ? task : null, pushToast);
       const editBase = React.useRef(null);
+      const [missingId, setMissingId] = React.useState(null);
+      const missing = missingSource || missingId === task.id;
+      const missingRef = React.useRef(missing);
+      const [confirmDiscard, setConfirmDiscard] = React.useState(false);
+      const recoveryText = React.useRef(null);
+      const discardTrigger = React.useRef(null);
+      const cancelDiscard = React.useRef(null);
       const [analyzeBusy, setAnalyzeBusy] = React.useState(false);
       const dialogRef = React.useRef(null);
       const titleId = React.useId();
@@ -6905,7 +7230,38 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 
       const values = currentEditValues();
       const changes = draftChanges(editBase.current?.values || values, draft, values);
+      const dirty = editing && Object.keys(changes.patch).length > 0;
+      React.useLayoutEffect(() => {
+        missingRef.current = missing;
+        onDraftStatus?.(task, dirty, missing);
+      }, [task, dirty, missing, onDraftStatus]);
+      React.useLayoutEffect(() => {
+        if (missing) recoveryText.current?.focus({ preventScroll: true });
+      }, [missing]);
+      React.useLayoutEffect(() => {
+        if (confirmDiscard) cancelDiscard.current?.focus({ preventScroll: true });
+      }, [confirmDiscard]);
+      React.useLayoutEffect(() => {
+        // Disabling a fieldset can put keyboard focus on the document body. On a
+        // failed write, return to the draft; on success return to its edit button.
+        if (saving || !saveOrigin.current) return;
+        const origin = saveOrigin.current;
+        saveOrigin.current = null;
+        const root = dialogRef.current;
+        const doc = root?.ownerDocument;
+        if (missing || !root?.isConnected || !doc ||
+            (doc.activeElement !== doc.body && doc.activeElement !== root && doc.activeElement !== origin)) return;
+        const fallback = () => root.querySelector(".sk-edit-conflict button, .sk-edit-fields input");
+        const target = editing ? (root.contains(origin) && !origin.matches(":disabled") ? origin : fallback()) : editButton.current;
+        target?.focus({ preventScroll: true });
+      }, [saving, editing, missing]);
+      const cancelDraftDiscard = () => {
+        setConfirmDiscard(false);
+        discardTrigger.current?.focus({ preventScroll: true });
+      };
+      const warnDirty = () => pushToast(missing ? t("原任务已移出看板，未保存的草稿仍在这里。") : t("请先保存或点击「取消」退出编辑"), "info");
       const rebaseDraft = (preserveConflicts) => {
+        if (pendingSave.current) return;
         const patch = Object.fromEntries(Object.entries(changes.patch)
           .filter(([field]) => preserveConflicts || !changes.conflicts.includes(field)));
         editBase.current = { values, updatedAt: task.updatedAt };
@@ -6920,7 +7276,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           prevTaskIdRef.current = task.id;
           setEditing(Boolean(initialEditing));
           setOptimisticSubtasks(null);
-          setConfirmDelete(false);
+          deletion.clear();
           setNewSubtask("");
           setMoreAnchor(null);
           setFooterAnchor(null);
@@ -6934,18 +7290,23 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         setOptimisticSubtasks(null);
       }, [task.updatedAt]);
       React.useEffect(() => {
-        if (editing && !saving && editBase.current?.updatedAt !== task.updatedAt && !changes.conflicts.length) rebaseDraft(true);
-      }, [task.updatedAt, draft, editing, saving]);
+        if (!missing && editing && !saving && editBase.current?.updatedAt !== task.updatedAt && !changes.conflicts.length) rebaseDraft(true);
+      }, [task.updatedAt, draft, editing, saving, missing]);
 
       // S10：菜单关闭 / 点别处时复位「确认删除」，避免下次打开菜单直接显示「确认删除任务」。
       const closeMore = () => {
         setMoreAnchor(null);
-        setConfirmDelete(false);
+        deletion.clear();
       };
 
       // Esc 分层：先收起抽屉内浮层 / 退出编辑，最后才关闭抽屉；「继续此任务」弹窗自己处理 Esc。
       const handleEscape = () => {
-        if (saving || continueOpen) return;
+        if (missing) {
+          if (confirmDiscard) cancelDraftDiscard();
+          else warnDirty();
+          return;
+        }
+        if (pendingSave.current || continueOpen) return;
         if (moreAnchor) {
           closeMore();
           return;
@@ -6955,35 +7316,41 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           return;
         }
         if (editing) {
+          if (dirty) return warnDirty();
           resetDraft();
           setEditing(false);
           return;
         }
-        if (confirmDelete) {
-          setConfirmDelete(false);
+        if (deletion.confirmed) {
+          deletion.clear();
           return;
         }
         onClose();
       };
       const requestClose = () => {
-        if (saving) return;
-        if (editing && Object.keys(changes.patch).length) {
-          pushToast(t("请先保存或点击「取消」退出编辑"), "info");
-          return;
-        }
+        if (pendingSave.current) return;
+        if (missing || dirty) return warnDirty();
         onClose();
       };
       useDialogFocus(dialogRef, handleEscape);
       useBodyScrollLock();
 
-      const update = (patch) => setDraft((value) => ({ ...value, ...patch }));
+      const update = (patch) => {
+        if (!pendingSave.current) setDraft((value) => ({ ...value, ...patch }));
+      };
 
       const save = async () => {
-        if (saving || changes.conflicts.length) return;
+        if (pendingSave.current || missingRef.current || changes.conflicts.length) return;
         if (Object.hasOwn(changes.patch, "title") && !String(changes.patch.title || "").trim()) {
           pushToast(t("标题不能为空"), "error");
           return;
         }
+        // Lock synchronously: a queued change or second shortcut can precede
+        // React committing the native disabled controls.
+        pendingSave.current = true;
+        const root = dialogRef.current;
+        const focused = root?.ownerDocument?.activeElement;
+        saveOrigin.current = focused && root.contains(focused) ? focused : null;
         setSaving(true);
         try {
           const patch = Object.fromEntries(Object.entries(changes.patch).map(([field, value]) =>
@@ -6991,17 +7358,52 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           const changed = Object.keys(patch);
           if (changed.length) await command("task.update", { id: task.id, patch,
             lockFields: changed.filter((field) => EDITABLE_FIELDS.includes(field)), expectedUpdatedAt: task.updatedAt });
+          if (missingRef.current) return; // A newer board refresh already removed this card.
           pushToast(t("已保存"), "info");
           setEditing(false);
           resetDraft();
           await onChanged();
         } catch (cause) {
-          pushToast(t("保存失败：") + cause.message, "error");
-          if (cause.status === 409) await onChanged();
+          if (cause.status === 404 && cause.message === "task-not-found") {
+            // A deletion can win the race before the next board refresh reaches this window.
+            missingRef.current = true;
+            setMissingId(task.id);
+            await onChanged();
+          } else {
+            pushToast(t("保存失败：") + cause.message, "error");
+            if (cause.status === 409) await onChanged();
+          }
         } finally {
+          pendingSave.current = false;
           setSaving(false);
         }
       };
+
+      if (missing) {
+        const text = taskDraftText(draft);
+        const copy = async () => {
+          const ok = await copyToClipboard(text);
+          if (!ok) {
+            recoveryText.current?.focus();
+            recoveryText.current?.select();
+          }
+          pushToast(ok ? t("{0}已复制", [t("未保存的任务草稿")]) : t("浏览器拦截了剪贴板，请手动复制"), ok ? "info" : "error");
+        };
+        return h(React.Fragment, null,
+          h("div", { className: "sk-mask", onClick: requestClose, "aria-hidden": "true" }),
+          h("aside", { className: "sk-drawer sk-drawer-v3", ref: dialogRef, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId },
+            h("header", { className: "sk-drawer-head" }, h("h2", { className: "sk-drawer-title-v3", id: titleId }, t("未保存的任务草稿"))),
+            h("div", { className: "sk-drawer-body" }, h("div", { className: "sk-drawer-sec" },
+              h("p", { role: "alert" }, t("原任务已移出看板，未保存的草稿仍在这里。")),
+              h("textarea", { ref: recoveryText, className: "sk-textarea", "aria-label": t("未保存的任务草稿"), rows: 12, readOnly: true, value: text }))),
+            h("footer", { className: "sk-drawer-foot" },
+              h("button", { type: "button", className: "sk-btn primary", onClick: copy }, t("复制完整草稿")),
+              h("button", { type: "button", className: "sk-btn ghost", ref: discardTrigger, "aria-expanded": confirmDiscard,
+                onClick: () => setConfirmDiscard(!confirmDiscard) }, t("放弃草稿并关闭")),
+              confirmDiscard ? h("div", { role: "group", "aria-label": t("确认放弃草稿") },
+                h("button", { type: "button", className: "sk-btn ghost", ref: cancelDiscard, onClick: cancelDraftDiscard }, t("取消")),
+                h("button", { type: "button", className: "sk-btn danger", onClick: onDiscardDraft || onClose }, t("确认放弃草稿"))) : null)));
+      }
 
       const run = async (label, fn, toastText) => {
         try {
@@ -7120,6 +7522,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
 
       const openSourceSession = (id) => {
+        if (dirty) return warnDirty();
         const fn = ctxProps && ctxProps.openSession;
         if (typeof fn === "function" && fn(id)) {
           onClose();
@@ -7155,21 +7558,17 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
 
       const removeTask = async () => {
-        if (!confirmDelete) {
-          setConfirmDelete(true);
-          pushToast(t("再次点击「删除任务」确认删除"), "info");
-          return;
-        }
+        const reviewed = deletion.begin(t("再次点击「删除任务」确认删除"));
+        if (!reviewed) return;
         try {
-          await command("task.delete", { id: task.id, expectedUpdatedAt: task.updatedAt });
+          await command("task.delete", reviewed);
           pushToast(t("任务已移到回收站"), "info");
           onClose();
           await onChanged();
         } catch (cause) {
-          setConfirmDelete(false);
           pushToast(t("删除失败：") + cause.message, "error");
           if (cause.status === 409) await onChanged();
-        }
+        } finally { deletion.finish(); }
       };
 
       // 立即对来源会话重跑一次研判（Host 在扫描中会返回冲突错误；AI 不可用时自动降级规则）。
@@ -7205,7 +7604,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           if (!task.archived) onClose();
         }, task.archived ? t("已恢复") : t("已归档")) },
         // S10：删除二次确认在菜单内原位完成（keepOpen），菜单一关闭就复位，避免下次打开直接显示「确认删除任务」。
-        { id: "delete-task", label: confirmDelete ? t("确认删除任务") : t("删除任务"), icon: "trash", danger: true, keepOpen: true, run: removeTask },
+        { id: "delete-task", label: deletion.busy ? t("处理中…") : deletion.confirmed ? t("确认删除任务") : t("删除任务"), icon: "trash", danger: true, keepOpen: true, disabled: deletion.busy, run: removeTask },
       ];
       const footerMenuItems = [
         { label: t("新会话继续"), icon: "spark", run: () => startContinue("newSession", "continue") },
@@ -7256,16 +7655,21 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             "aria-labelledby": titleId,
             onClick: (event) => event.stopPropagation(),
             onKeyDown: (event) => {
-              if (isComposingKey(event)) return;
+              if (event.defaultPrevented || isComposingKey(event)) return;
               if (editing && (event.metaKey || event.ctrlKey) && event.key === "Enter" && !saving && !changes.conflicts.length) {
                 event.preventDefault();
                 void save();
-              } else if (!editing && event.altKey && event.key === "ArrowUp" && prevTaskId && onOpenTask) {
+              } else if (!editing && onOpenTask && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+                  (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+                // Native selects/date pickers and inline editors own their arrows, even outside edit mode.
+                const target = event.target;
+                if (target?.isContentEditable || target?.closest?.(
+                  'input, textarea, select, form, [role="textbox"], [role="combobox"], [role="listbox"], [role="menu"], [role="tablist"], [role="slider"], [role="spinbutton"], .sk-pills, .sk-subtask-add'
+                ) || target?.closest?.('[role="dialog"], [role="alertdialog"]') !== event.currentTarget) return;
+                const id = event.key === "ArrowUp" ? prevTaskId : nextTaskId;
+                if (!id) return;
                 event.preventDefault();
-                onOpenTask(prevTaskId);
-              } else if (!editing && event.altKey && event.key === "ArrowDown" && nextTaskId && onOpenTask) {
-                event.preventDefault();
-                onOpenTask(nextTaskId);
+                onOpenTask(id);
               }
             },
           },
@@ -7307,7 +7711,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                   "button",
                   {
                     type: "button",
-                    className: "sk-text",
+                    className: "sk-text", ref: editButton, disabled: saving,
                     onClick: () => { resetDraft(); setEditing(true); },
                   },
                   t("编辑"),
@@ -7315,8 +7719,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               ),
               editing
                 ? h(
-                    "div",
-                    { className: "sk-edit-fields" },
+                    "fieldset",
+                    { className: "sk-edit-fields", disabled: saving, "aria-busy": saving, "aria-label": t("编辑任务") },
                     h("div", { className: "sk-edit-row" }, h("span", { className: "sk-edit-label" }, t("标题")), h("input", { className: "sk-input", "aria-label": t("标题"), value: draft.title, maxLength: TEXT_LIMITS.title, onChange: (event) => update({ title: event.target.value }) })),
                     h("div", { className: "sk-edit-row" }, h("span", { className: "sk-edit-label" }, t("目标")), h("textarea", { className: "sk-textarea", "aria-label": t("目标"), value: draft.goal, maxLength: TEXT_LIMITS.goal, rows: 3, onChange: (event) => update({ goal: event.target.value }) })),
                     h("label", { className: "sk-field" }, t("验收条件"),
@@ -7331,9 +7735,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                         label: t("状态"),
                         value: draft.status,
                         compact: true,
+                        disabled: Boolean(task.archived),
                         onChange: (value) => update({ status: value }),
                         options: STATUS_ORDER.map((status) => ({ value: status, label: STATUS_META[status].label, dot: "is-" + status })),
                       }),
+                      task.archived ? h("span", { className: "sk-note-tiny" }, t("请先恢复归档任务再更改状态")) : null,
                     ),
                     h(
                       "div",
@@ -7468,12 +7874,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                         h("h3", null, primaryArtifact.kind === "deliverable" ? t("主交付物") : t("最近修改文件")), artifactButton(primaryArtifact),
                         task.sessions?.some((item) => item.id === primaryArtifact.sessionId) ? h("span", { className: "sk-note-tiny" },
                           t("来源 · {0}", [task.sessions.find((item) => item.id === primaryArtifact.sessionId).title || t("关联会话")])) : null) : null,
+                      task.needsAcceptanceReview === true && signal?.kind !== "acceptance" ? h("p", { className: "sk-note-tiny" },
+                        task.archived ? t("验收条件已变更，恢复归档任务后可重新验收。") : t("验收条件已变更，需重新验收。")) : null,
                       canAccept ? h("div", { className: "sk-overview-actions" },
                         !accepted && unfinishedSubtasks(task) > 0 ? h("span", { className: "sk-note-tiny" }, t("还需完成 {0} 个子任务", [unfinishedSubtasks(task)])) : null,
                         h("button", { type: "button", className: cx("sk-btn", accepted ? "is-accepted" : "primary"), onClick: acceptTask, "aria-disabled": accepted || acceptBusy,
                           disabled: !accepted && unfinishedSubtasks(task) > 0, "aria-busy": acceptBusy || undefined },
                           accepted ? h(Icon, { name: "check", size: 13 }) : null,
-                          accepted ? t("已人工验收") : acceptBusy ? t("正在确认…") : t("确认验收"))) : null),
+                          accepted ? t("已人工验收") : acceptBusy ? t("正在确认…") : acceptanceActionLabel(task))) : null),
                     aiInfo
                       ? h(
                           "details",
@@ -7494,7 +7902,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                         )
                       : null,
                   ),
-              editing && changes.conflicts.length
+              editing && !saving && changes.conflicts.length
                 ? h(DraftConflict, { fields: changes.conflicts, onResolve: rebaseDraft })
                 : null,
             ),
@@ -7686,7 +8094,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                   React.Fragment,
                   null,
                   h("button", { type: "button", className: "sk-btn primary", onClick: save, disabled: saving || changes.conflicts.length > 0 }, saving ? t("保存中…") : t("保存")),
-                  h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: () => { resetDraft(); setEditing(false); } }, t("取消")),
+                  h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: () => { if (!pendingSave.current) { resetDraft(); setEditing(false); } } }, t("取消")),
                 )
               : h(
                   React.Fragment,
@@ -7724,8 +8132,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
     function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClose, pushToast, blocked = false }) {
       const [showDone, setShowDone] = React.useState(false);
       const [editing, setEditing] = React.useState(null);
+      const [discardTarget, setDiscardTarget] = React.useState(null);
       const [confirmClear, setConfirmClear] = React.useState(null);
-      const [confirmDeleteId, setConfirmDeleteId] = React.useState("");
+      const [deleteReview, setDeleteReview] = React.useState(null);
+      const [deleteChanged, setDeleteChanged] = React.useState(false);
+      const armedDelete = React.useRef(null);
+      const returnAfterDelete = React.useRef(null);
       const [freshIdeaId, setFreshIdeaId] = React.useState("");
       const [busy, setBusy] = React.useState(false);
       const pending = React.useRef(false);
@@ -7743,13 +8155,45 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
       const finishEdit = () => {
         setEditing(null);
+        inputRef.current?.focus();
       };
-      const close = () => { if (!pending.current) onClose(); };
+      const leave = (target) => {
+        if (pending.current || blocked || discardTarget) return;
+        if (editing && (editing.text !== editing.originalText || !ideas.some((idea) => idea.id === editing.id))) {
+          setDiscardTarget(target);
+        } else if (target === "pad") onClose();
+        else finishEdit();
+      };
+      const close = () => leave("pad");
+      const clearDelete = (restoreFocus = false) => {
+        const trigger = armedDelete.current?.trigger;
+        armedDelete.current = null;
+        setDeleteReview(null);
+        if (restoreFocus && (document.activeElement === document.body || trigger?.parentElement?.contains(document.activeElement))) {
+          (trigger?.isConnected ? trigger : inputRef.current)?.focus({ preventScroll: true });
+        }
+      };
+      const reviewedIdea = deleteReview && ideas.find((idea) => idea.id === deleteReview.id);
+      const reviewCurrent = Boolean(reviewedIdea && reviewedIdea.updatedAt === deleteReview.expectedUpdatedAt &&
+        reviewedIdea.createdAt === deleteReview.createdAt);
+      React.useLayoutEffect(() => {
+        if (!deleteReview || reviewCurrent) return;
+        clearDelete(true);
+        setDeleteChanged(true);
+      }, [deleteReview, reviewCurrent]);
+      React.useLayoutEffect(() => {
+        const trigger = returnAfterDelete.current;
+        if (busy || !trigger) return;
+        returnAfterDelete.current = null;
+        if (document.activeElement === document.body) {
+          (trigger.isConnected ? trigger : inputRef.current)?.focus({ preventScroll: true });
+        }
+      }, [busy]);
       useDialogFocus(dialogRef, () => {
         if (pending.current || blocked) return;
-        if (confirmDeleteId) { setConfirmDeleteId(""); return; }
-        if (editing) finishEdit();
-        else close();
+        if (discardTarget) { setDiscardTarget(null); return; }
+        if (deleteReview) { clearDelete(true); return; }
+        leave(editing ? "editor" : "pad");
       }, returnFocus);
       useBodyScrollLock();
       const active = ideas.filter((idea) => !idea.done).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
@@ -7763,6 +8207,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           onSuccess?.(response);
           await reload(true);
         } catch (cause) {
+          if (op === "idea.delete" && (cause.code === "revision-conflict" || cause.code === "not-found")) setDeleteChanged(true);
           pushToast(cause.message, "error");
           if (cause.code === "revision-conflict" || cause.code === "not-found") await reload(true);
         } finally {
@@ -7816,44 +8261,73 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         h("div", { className: "sk-inline-actions" },
           h("button", { className: "sk-btn primary", type: "submit", disabled: busy || Boolean(editConflict) || !editing.text.trim() },
             currentEdit ? t("保存") : t("存为新便签")),
-          h("button", { className: "sk-btn ghost", type: "button", disabled: busy, onClick: finishEdit }, t("取消")))) : null;
+          h("button", { className: "sk-btn ghost", type: "button", disabled: busy, onClick: () => leave("editor") }, t("取消")))) : null;
       const renderRow = (idea) => {
         if (editing?.id === idea.id) return null;
         const revision = { id: idea.id, expectedUpdatedAt: idea.updatedAt };
         const update = (patch, onSuccess) => mutate("idea.update", { ...revision, ...patch }, onSuccess);
         const checkLabel = idea.done ? t("标为未完成") : t("勾选为已完成");
-        const confirmingDelete = confirmDeleteId === idea.id;
+        const confirmingDelete = reviewCurrent && deleteReview.id === idea.id;
+        const deleteLabel = confirmingDelete ? t("确认删除") : t("删除灵感");
+        const reviewOrDelete = (event) => {
+          if (pending.current || !idea.updatedAt) return;
+          if (!confirmingDelete) {
+            const review = { ...revision, createdAt: idea.createdAt };
+            armedDelete.current = { review, trigger: event.currentTarget };
+            setConfirmClear(null);
+            setDeleteChanged(false);
+            setDeleteReview(review);
+            return;
+          }
+          if (armedDelete.current?.review !== deleteReview || event.detail > 1) return;
+          returnAfterDelete.current = event.currentTarget;
+          clearDelete();
+          // Submit the reviewed snapshot; never borrow a later render's revision.
+          void mutate("idea.delete", { id: deleteReview.id, expectedUpdatedAt: deleteReview.expectedUpdatedAt }, () => inputRef.current?.focus());
+        };
         return h("div", { key: idea.id, className: cx("sk-idea-row", idea.done && "is-done", idea.pinned && !idea.done && "is-pinned", freshIdeaId === idea.id && "is-fresh-idea") },
           h("button", { type: "button", className: "sk-iconbtn-v3", disabled: busy || Boolean(editing), "aria-pressed": idea.done,
-            title: checkLabel, "aria-label": checkLabel, onClick: () => { setConfirmDeleteId(""); void update({ done: !idea.done }); } },
+            title: checkLabel, "aria-label": checkLabel, onClick: () => { clearDelete(); void update({ done: !idea.done }); } },
           h("span", { className: "sk-idea-check-mark", "aria-hidden": "true" }, idea.done && h(Icon, { name: "check", size: 11 }))),
           h("div", { className: "sk-idea-content" },
             h("button", { type: "button", className: "sk-idea-text", title: t("编辑灵感"), disabled: busy || Boolean(editing), onClick: () => {
               setConfirmClear(null);
-              setConfirmDeleteId("");
+              clearDelete();
               setEditing({ id: idea.id, text: idea.text, originalText: idea.text });
             } }, idea.text)),
           !editing && !confirmingDelete && !idea.done ? action(idea.pinned ? t("取消置顶") : t("置顶灵感"), "pin",
             () => update({ pinned: !idea.pinned }), { "aria-pressed": idea.pinned }) : null,
-          !editing && !confirmingDelete && !idea.done && onPromote ? action(t("将灵感转为任务"), "plus", () => { setConfirmDeleteId(""); onPromote(idea); }) : null,
-          !editing ? (confirmingDelete
-            ? h("span", { className: "sk-inline-actions sk-idea-delete-confirm" },
-                h("button", { type: "button", className: "sk-btn danger", disabled: busy, onClick: () => {
-                  setConfirmDeleteId("");
-                  void mutate("idea.delete", revision, () => inputRef.current?.focus());
-                } }, t("确认删除")),
-                h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => setConfirmDeleteId("") }, t("取消")))
-            : action(t("删除灵感"), "trash", () => { setConfirmClear(null); setConfirmDeleteId(idea.id); })) : null);
+          !editing && !confirmingDelete && !idea.done && onPromote ? action(t("将灵感转为任务"), "plus", () => { clearDelete(); onPromote(idea); }) : null,
+          !editing ? h("span", { className: "sk-inline-actions sk-idea-delete-confirm" },
+            // The same button keeps keyboard focus when its label changes in either direction.
+            h("button", { type: "button", className: confirmingDelete ? "sk-btn danger" : "sk-iconbtn-v3",
+              disabled: busy || !idea.updatedAt, title: deleteLabel, "aria-label": deleteLabel,
+              onKeyDown: (event) => {
+                if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+              }, onClick: reviewOrDelete },
+              confirmingDelete ? deleteLabel : h(Icon, { name: "trash", size: 14 })),
+            confirmingDelete ? h("button", { type: "button", className: "sk-text", disabled: busy,
+              onClick: () => clearDelete(true) }, t("取消")) : null) : null);
       };
 
       return h("div", { className: "sk-modal-mask sk-idea-mask", inert: inertProp(blocked), onMouseDown: (event) => !blocked && event.target === event.currentTarget && close() },
         h("section", { ref: dialogRef, className: "sk-modal sk-idea-pad", role: "dialog", "aria-modal": blocked ? undefined : "true", "aria-labelledby": labelId },
+          discardTarget ? h(React.Fragment, null,
+            h("h3", { id: labelId }, t("放弃这次便签修改？")),
+            h("div", { className: "sk-inline-actions" },
+              h("button", { className: "sk-btn primary", type: "button", autoFocus: true, onClick: () => setDiscardTarget(null) }, t("继续编辑")),
+              h("button", { className: "sk-btn danger", type: "button", onClick: () => {
+                if (discardTarget === "pad") onClose();
+                else { setDiscardTarget(null); finishEdit(); }
+              } }, t("确认放弃草稿")))) : h(React.Fragment, null,
           h("div", { className: "sk-idea-head" },
             h("h3", { id: labelId }, h(Icon, { name: "bulb", size: 16 }), t("灵感便签")),
             h("span", { className: "sk-note-tiny" }, t("{0} 条待处理", [active.length])),
             action(t("关闭"), "close", close)),
+          deleteChanged ? h("p", { className: "sk-note-tiny", role: "status" },
+            t("便签已变化，删除确认已取消。请核对最新内容。")) : null,
           h("form", { className: "sk-idea-compose", onSubmit: add },
-            h("textarea", { ref: inputRef, className: "sk-textarea", "data-sk-initial-focus": true, "aria-label": t("记一条灵感"),
+            h("textarea", { ref: inputRef, className: "sk-textarea", "data-sk-initial-focus": true, autoFocus: !editing, "aria-label": t("记一条灵感"),
               placeholder: t("记下灵感，回车保存…"), rows: 1, maxLength: IDEA_TEXT_LIMIT, value: draft, readOnly: busy,
               onKeyDown: submitOnEnter, onChange: (event) => setDraft(event.target.value) }),
             h("button", { type: "submit", className: "sk-btn primary", disabled: busy || !draft.trim() }, t("记下"))),
@@ -7866,7 +8340,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             h("button", { type: "button", className: "sk-btn ghost", "aria-expanded": showDone, disabled: Boolean(editing), onClick: () => {
               setShowDone(!showDone);
               setConfirmClear(null);
-              setConfirmDeleteId("");
+              clearDelete();
             } }, showDone ? t("隐藏已完成") : t("查看已完成（{0}）", [completed.length])),
             showDone ? h("button", { type: "button", className: cx("sk-btn", confirmClear && "danger"), disabled: busy || Boolean(editing), onClick: () => {
               if (!confirmClear) {
@@ -7875,10 +8349,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 setConfirmClear(null);
                 void mutate("idea.clearDone", { items: confirmClear }, () => inputRef.current?.focus());
               }
-            } }, confirmClear ? t("确认清理（{0}）", [confirmClear.length]) : t("清空已完成灵感")) : null) : null));
+            } }, confirmClear ? t("确认清理（{0}）", [confirmClear.length]) : t("清空已完成灵感")) : null) : null)));
     }
 
-    function NewTaskModal({ defaultStatus, defaultTitle = "", workspaces, projects, defaultProjectId, defaultWorkspaceId, sessionId, onClose, onCreate, pushToast, idea }) {
+    function NewTaskModal({ defaultStatus, defaultTitle = "", workspaces, projects, defaultProjectId, defaultWorkspaceId, sessionId, onClose, onCreate, pushToast, idea, latestIdea = idea, onIdeaRefresh }) {
       const [title, setTitle] = React.useState(() => idea ? idea.text.split(/\r?\n/, 1)[0].slice(0, TEXT_LIMITS.title) : defaultTitle);
       const [goal, setGoal] = React.useState("");
       const [acceptanceCriteria, setAcceptanceCriteria] = React.useState("");
@@ -7887,6 +8361,59 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const [workspaceId, setWorkspaceId] = React.useState(defaultWorkspaceId);
       const [planning, setPlanning] = React.useState({ projectId: defaultProjectId, dueDate: "", notes: idea?.text || "" });
       const [saving, setSaving] = React.useState(false);
+      const [reviewedText, setReviewedText] = React.useState(() => idea?.text || "");
+      const [blocked, setBlocked] = React.useState(null);
+      const [refreshing, setRefreshing] = React.useState(false);
+      const [confirmDiscard, setConfirmDiscard] = React.useState(false);
+      // Compare with what actually opened (column, quick-capture title, project, idea),
+      // not empty defaults. Reverting every edit should restore normal one-step dismissal.
+      const draftFields = [title, goal, acceptanceCriteria, status, priority, workspaceId,
+        planning.projectId, planning.dueDate, planning.notes];
+      const openingFields = React.useRef(draftFields);
+      const dirty = draftFields.some((value, index) => value !== openingFields.current[index]);
+      const confirming = React.useRef(false);
+      const keepButton = React.useRef(null);
+      const lastField = React.useRef(null);
+      const restoreFocus = React.useRef(false);
+      const checking = React.useRef(false);
+      const confirmedWrite = React.useRef(false);
+      const liveRef = React.useRef(latestIdea);
+      const inheritedText = React.useRef(idea?.text || "");
+      const recoveryRef = React.useRef(null);
+      React.useLayoutEffect(() => { liveRef.current = latestIdea; }, [latestIdea]);
+      const unavailable = Boolean(idea && (!latestIdea || latestIdea.done ||
+        (idea.createdAt && latestIdea.createdAt && idea.createdAt !== latestIdea.createdAt) ||
+        (blocked?.missing && blocked.revision === latestIdea.updatedAt)));
+      const stale = Boolean(idea && !unavailable && blocked && blocked.revision === latestIdea?.updatedAt);
+      // Pin changes advance the revision without changing the reviewed content. A revert to
+      // the opening text, on the other hand, is a real edit after a different version was accepted.
+      const needsReview = Boolean(idea && !unavailable && latestIdea.text !== reviewedText);
+      const cannotPromote = unavailable || stale || needsReview;
+      const titleFrom = (text) => text.split(/\r?\n/, 1)[0].slice(0, TEXT_LIMITS.title);
+      const review = (adopt) => {
+        if (!needsReview || stale || savingRef.current || liveRef.current !== latestIdea) return;
+        if (adopt) {
+          const previous = inheritedText.current, text = latestIdea.text;
+          setTitle((value) => value === titleFrom(previous) ? titleFrom(text) : value);
+          setPlanning((value) => value.notes === previous ? { ...value, notes: text } : value);
+          inheritedText.current = text;
+        }
+        setReviewedText(latestIdea.text);
+      };
+      const refreshIdea = async () => {
+        if (!onIdeaRefresh || checking.current) return;
+        checking.current = true; setRefreshing(true);
+        try { await onIdeaRefresh(); }
+        catch (cause) { pushToast(cause.message, "error"); }
+        finally { checking.current = false; setRefreshing(false); }
+      };
+      const fullDraft = unavailable ? taskDraftText({ title, goal, acceptanceCriteria, status, priority, workspaceId,
+        ...planning, ...(sessionId ? { [t("来源会话")]: sessionId } : {}) }) : "";
+      const copy = async () => {
+        const ok = await copyToClipboard(fullDraft);
+        if (!ok) { recoveryRef.current?.focus(); recoveryRef.current?.select(); }
+        pushToast(ok ? t("{0}已复制", [t("未保存的任务草稿")]) : t("浏览器拦截了剪贴板，请手动复制"), ok ? "info" : "error");
+      };
       const inputRef = React.useRef(null);
       const dialogRef = React.useRef(null);
       const savingRef = React.useRef(false);
@@ -7894,26 +8421,64 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const titleId = `${idPrefix}-title`;
       const titleInputId = `${idPrefix}-title-input`;
       const goalInputId = `${idPrefix}-goal-input`;
+      const criteriaInputId = `${idPrefix}-criteria-input`;
       const statusLabelId = `${idPrefix}-status-label`;
       const priorityLabelId = `${idPrefix}-priority-label`;
       const workspaceInputId = `${idPrefix}-workspace`;
       const useWorkspacePills = (workspaces || []).length > 0 && (workspaces || []).length <= 6;
-      const close = () => { if (!savingRef.current) onClose(); };
+      const askToDiscard = () => {
+        if (savingRef.current || confirming.current) return;
+        confirming.current = true;
+        setConfirmDiscard(true);
+      };
+      const keepEditing = () => {
+        if (!confirming.current) return;
+        confirming.current = false;
+        restoreFocus.current = true;
+        setConfirmDiscard(false);
+      };
+      React.useLayoutEffect(() => {
+        if (confirmDiscard) keepButton.current?.focus();
+        else if (restoreFocus.current) {
+          restoreFocus.current = false;
+          const field = lastField.current;
+          (unavailable ? recoveryRef.current :
+            field?.isConnected && field.getClientRects().length ? field : inputRef.current)?.focus({ preventScroll: true });
+        }
+      }, [confirmDiscard, unavailable]);
+      const close = () => {
+        if (savingRef.current) return;
+        if (confirming.current) { keepEditing(); return; }
+        if (unavailable) { recoveryRef.current?.focus(); return; }
+        if (dirty) { askToDiscard(); return; }
+        onClose();
+      };
       useDialogFocus(dialogRef, close);
       useBodyScrollLock();
 
       const create = async () => {
-        if (!title.trim() || savingRef.current) return;
+        if (!title.trim() || savingRef.current || confirmedWrite.current || confirming.current || cannotPromote ||
+          (idea && liveRef.current !== latestIdea)) return;
         savingRef.current = true;
         setSaving(true);
         try {
           const { data: task } = await command(idea ? "idea.promote" : "task.create", { title: title.trim(), goal: goal.trim(), acceptanceCriteria: acceptanceCriteria.trim(), status, priority,
             workspaceId: workspaceId || undefined, sessionId: sessionId || undefined, ...planning,
-            ...(idea ? { id: idea.id, expectedUpdatedAt: idea.updatedAt } : {}) });
+            ...(idea ? { id: idea.id, expectedUpdatedAt: latestIdea.updatedAt } : {}) });
+          confirmedWrite.current = true;
           pushToast(t("任务已创建"), "info");
           await onCreate(task);
         } catch (cause) {
-          pushToast(t("创建失败：{0}", [cause.message]), "error");
+          if (confirmedWrite.current) { pushToast(cause.message, "error"); }
+          else if (idea && (cause.status === 409 || cause.status === 404)) {
+            const missing = cause.code === "not-found" && cause.message === t("找不到该灵感便签");
+            const done = cause.code === "busy" && cause.message === t("请先将便签标为未完成");
+            // A temporarily busy service is retryable even if the idea's revision hasn't changed.
+            if (missing || done || cause.code === "revision-conflict") {
+              setBlocked({ revision: latestIdea.updatedAt, missing: missing || done });
+            } else { pushToast(t("创建失败：{0}", [cause.message]), "error"); }
+            await refreshIdea(); // Never repeat the write automatically.
+          } else { pushToast(t("创建失败：{0}", [cause.message]), "error"); }
         } finally {
           savingRef.current = false;
           setSaving(false);
@@ -7922,7 +8487,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 
       return h(
         "div",
-        { className: "sk-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && close() },
+        { className: "sk-modal-mask", onMouseDown: (event) => {
+          if (event.target !== event.currentTarget) return;
+          event.preventDefault();
+          if (!confirming.current) close();
+        } },
         h(
           "div",
           {
@@ -7939,10 +8508,28 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             },
           },
           h("h3", { id: titleId }, h(Icon, { name: "plus", size: 15 }), idea ? t("将灵感转为任务") : t("新建任务")),
-          h(
-            "div",
-            { className: "sk-modal-body" },
+          // A fieldset's anonymous content box is not a reliable scrollport in Chromium.
+          // Let a normal element scroll while the fieldset still natively locks every control.
+          h("div", { className: "sk-modal-body", style: confirmDiscard ? { display: "none" } : undefined }, h(
+            "fieldset",
+            { disabled: saving || confirmDiscard, "aria-busy": saving || undefined,
+              inert: inertProp(confirmDiscard), onFocusCapture: (event) => { lastField.current = event.target; },
+              style: { border: 0, minWidth: 0, margin: 0, padding: 0, display: "flex", flex: "none", flexDirection: "column", gap: "inherit" } },
             h("p", { className: "sub" }, t("手动任务不会被自动扫描修改，可稍后从来源会话补充上下文。")),
+            unavailable ? h("div", { className: "sk-edit-conflict" },
+              h("p", { role: "alert" }, t("原便签已删除或已完成。草稿仍在，不会再创建任务。")),
+              h("textarea", { className: "sk-textarea", ref: recoveryRef, readOnly: true, rows: 4,
+                "aria-label": t("未保存的任务草稿"), value: fullDraft }),
+              h("button", { type: "button", className: "sk-btn", onClick: copy }, t("复制完整草稿"))) :
+            stale ? h("div", { className: "sk-edit-conflict" },
+              h("p", { role: "alert" }, t("便签版本已变化，请刷新后再创建任务。")),
+              h("button", { type: "button", className: "sk-btn", disabled: refreshing, onClick: refreshIdea }, t("刷新便签"))) :
+            needsReview ? h("div", { className: "sk-edit-conflict" },
+              h("p", { role: "alert" }, t("便签正文已更新，请核对新版后再创建任务。")),
+              h("blockquote", null, latestIdea.text),
+              h("div", { className: "sk-inline-actions" },
+                h("button", { type: "button", className: "sk-btn", onClick: () => review(true) }, t("采用新版便签")),
+                h("button", { type: "button", className: "sk-btn ghost", onClick: () => review(false) }, t("保留当前任务草稿")))) : null,
             h(
               "div",
               { className: "sk-field" },
@@ -8019,18 +8606,28 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 h("label", { htmlFor: goalInputId }, t("目标 / 说明（可选）")),
                 h("textarea", { id: goalInputId, className: "sk-textarea", value: goal, maxLength: TEXT_LIMITS.goal, rows: 2, placeholder: t("这项任务要实现什么？"), onChange: (event) => setGoal(event.target.value) }),
               ),
-              h("label", { className: "sk-field" }, t("验收条件（可选）"),
-                h("textarea", { className: "sk-textarea", value: acceptanceCriteria, maxLength: TEXT_LIMITS.acceptanceCriteria, rows: 2,
+              h("div", { className: "sk-field" },
+                h("label", { htmlFor: criteriaInputId }, t("验收条件（可选）")),
+                h("textarea", { id: criteriaInputId, className: "sk-textarea", value: acceptanceCriteria, maxLength: TEXT_LIMITS.acceptanceCriteria, rows: 2,
                   placeholder: t("写下可检查的结果或验证步骤"), onChange: (event) => setAcceptanceCriteria(event.target.value) }))),
             h("details", { className: "sk-new-planning", open: Boolean(idea || defaultProjectId) || undefined },
               h("summary", null, t("项目、到期日与备注")),
               h(TaskPlanningFields, { values: planning, update: (patch) => setPlanning((value) => ({ ...value, ...patch })), projects })),
-          ),
+          )),
           h(
             "div",
             { className: "sk-modal-foot" },
-            h("button", { type: "button", className: "sk-btn ghost", onClick: close, disabled: saving }, t("取消")),
-            h("button", { type: "button", className: "sk-btn primary", onClick: create, disabled: !title.trim() || saving }, saving ? t("创建中…") : t("创建任务")),
+            confirmDiscard ? h("div", { className: "sk-inline-actions", role: "group", "aria-label": t("放弃草稿并关闭") },
+              h("span", { className: "sk-note-tiny", role: "status" }, t("未保存的任务草稿")),
+              h("button", { ref: keepButton, type: "button", className: "sk-btn primary", onClick: keepEditing }, t("继续编辑")),
+              h("button", { type: "button", className: "sk-btn danger", onClick: () => {
+                if (!confirming.current || savingRef.current) return;
+                confirming.current = false; onClose();
+              } }, t("确认放弃草稿"))) : h(React.Fragment, null,
+              unavailable ? h("button", { type: "button", className: "sk-btn ghost", onClick: askToDiscard }, t("放弃草稿并关闭"))
+                : h("button", { type: "button", className: "sk-btn ghost", onClick: close, disabled: saving }, t("取消")),
+              h("button", { type: "button", className: "sk-btn primary", onClick: create,
+                disabled: !title.trim() || saving || confirmedWrite.current || cannotPromote }, saving ? t("创建中…") : t("创建任务"))),
           ),
         ),
       );
@@ -8167,57 +8764,106 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       );
     }
 
-    function ModelModal({ settings, onClose, onSave, returnFocus }) {
-      const [draft, setDraft] = React.useState(() => ({ aiProvider: settings.aiProvider || "", aiModel: settings.aiModel || "" }));
+    function ModelModal({ settings, onClose, onSave, onRefresh, returnFocus }) {
+      const current = aiModelValue(aiModelRef(settings));
+      // A pristine picker follows the live route. A deliberate edit owns both
+      // halves and remembers only the route the user actually reviewed.
+      const [edit, setEdit] = React.useState(null);
+      const [rejected, setRejected] = React.useState(null);
       const [saving, setSaving] = React.useState(false);
+      const [refreshing, setRefreshing] = React.useState(false);
       const [error, setError] = React.useState("");
+      const pending = React.useRef(false), reading = React.useRef(false);
+      const live = React.useRef(null);
       const dialogRef = React.useRef(null);
       const titleId = React.useId();
       const catalog = useAiCatalog();
-      const close = () => { if (!saving) onClose(); };
+      const changed = Boolean(edit && edit.choice !== current);
+      const conflict = changed && edit.base !== current;
+      const stale = rejected !== null && rejected === current;
+      const pair = (value) => parseAiModelValue(value) || { provider: "", model: "" };
+      const label = (value) => { const p = pair(value); return p.model ? modelLabel(p.provider, p.model) : t("跟随 DSH 默认"); };
+      const chosen = pair(changed ? edit.choice : current);
+      React.useLayoutEffect(() => {
+        live.current = { current, edit, stale };
+        if (edit && !changed) setEdit(null); // Another window already applied this choice.
+        if (rejected !== null && !stale) setRejected(null);
+      }, [current, edit, changed, rejected, stale]);
+      const close = () => { if (!pending.current) onClose(); };
       useDialogFocus(dialogRef, close, returnFocus);
       useBodyScrollLock();
-      const changed = aiModelValue(aiModelRef(draft)) !== aiModelValue(aiModelRef(settings));
+      const pick = (draft) => {
+        if (pending.current) return;
+        const choice = aiModelValue(aiModelRef(draft));
+        setEdit(choice === current ? null : { base: edit?.base ?? current, choice });
+        setError("");
+      };
+      const refresh = async (explicit = false) => {
+        if (reading.current) return;
+        reading.current = true; setRefreshing(true);
+        try {
+          const snapshot = await onRefresh();
+          // A fresh read can also show an intervening change was reverted. Never
+          // repeat a write here: retry/apply is always a separate user action.
+          if (explicit && snapshot?.settings) setRejected(null);
+        } catch (cause) { setError(cause.message); }
+        finally { reading.current = false; setRefreshing(false); }
+      };
+      const resolve = (keep) => {
+        if (pending.current || stale || !conflict || live.current.current !== current || live.current.edit !== edit) return;
+        dialogRef.current?.querySelector("[data-sk-initial-focus]")?.focus();
+        setEdit(keep ? { base: current, choice: edit.choice } : null);
+        setError("");
+      };
       const save = async (event) => {
         event.preventDefault();
-        if (!changed || saving) return;
-        setSaving(true);
-        setError("");
+        if (!changed || conflict || stale || pending.current || live.current.current !== current ||
+            live.current.edit !== edit || live.current.stale) return;
+        pending.current = true; setSaving(true); setError("");
         try {
-          const { data } = await command("settings.model", { provider: draft.aiProvider, model: draft.aiModel });
+          const { data } = await command("settings.model", { ...chosen, expectedRoute: pair(edit.base) });
           await onSave(data);
         } catch (cause) {
-          setError(cause.message);
-        } finally {
-          setSaving(false);
-        }
+          if (cause.code === "revision-conflict") {
+            setRejected(current);
+            await refresh();
+          } else setError(cause.message);
+        } finally { pending.current = false; setSaving(false); }
       };
       return h("div", { className: "sk-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && close() },
         h("form", { className: "sk-modal sk-model-modal", ref: dialogRef, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, onSubmit: save },
           h("h3", { id: titleId }, h(Icon, { name: "spark", size: 15 }), t("选择模型")),
           h("div", { className: "sk-modal-body" },
-            h(AiModelBlock, { draft, set: setDraft, catalog, saving }),
+            h(AiModelBlock, { draft: { aiProvider: chosen.provider, aiModel: chosen.model }, set: pick, catalog, saving }),
+            stale ? h("div", { className: "sk-edit-conflict", role: "status" },
+              h("span", null, t("模型选择已更新。请先刷新，刚才的修改没有保存。")),
+              h("div", { className: "sk-inline-actions" }, h("button", { type: "button", className: "sk-btn", disabled: refreshing,
+                onClick: () => refresh(true) }, t("刷新模型设置")))) : null,
+            conflict ? h("div", { className: "sk-edit-conflict", role: "status" },
+              h("span", null, t("模型选择已在其他窗口更新。当前：{0}；你的选择：{1}。", [label(current), label(edit.choice)])),
+              h("div", { className: "sk-inline-actions" },
+                h("button", { type: "button", className: "sk-btn", disabled: saving, onClick: () => resolve(false) }, t("采用当前模型")),
+                h("button", { type: "button", className: "sk-btn", disabled: saving, onClick: () => resolve(true) }, t("保留我的选择")))) : null,
             error ? h("p", { role: "alert", className: "sk-error-detail" }, error) : null),
           h("div", { className: "sk-modal-foot" },
             h("button", { className: "sk-btn ghost", type: "button", disabled: saving, onClick: close }, t("取消")),
-            h("button", { className: "sk-btn primary", type: "submit", disabled: !changed || saving }, saving ? t("保存中…") : t("应用模型")))));
+            h("button", { className: "sk-btn primary", type: "submit", disabled: !changed || conflict || stale || saving }, saving ? t("保存中…") : t("应用模型")))));
     }
 
-    function settingsChanges(baseline, next) {
+    function settingsChanges(baseline, next, latest = baseline) {
       const { excludeWorkspaces: before, ...original } = baseline;
       const { excludeWorkspaces: after, ...draft } = next;
-      const patch = Object.fromEntries(Object.keys(draft).filter((key) => draft[key] !== original[key])
+      const patch = Object.fromEntries(Object.keys(draft).filter((key) => draft[key] !== original[key] && draft[key] !== latest[key])
         .map((key) => [key, draft[key]]));
       const previous = new Set(before);
-      const selected = new Set(after);
+      const selected = new Set(after), applied = new Set(latest.excludeWorkspaces);
       const workspaceChanges = [...new Set([...previous, ...selected])]
-        .filter((id) => selected.has(id) !== previous.has(id))
+        .filter((id) => selected.has(id) !== previous.has(id) && selected.has(id) !== applied.has(id))
         .map((id) => ({ id, excluded: selected.has(id) }));
       return { patch, workspaceChanges };
     }
 
-    function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs, usage, onPrefsChange, onClose, onSave, onMaintenance, pushToast }) {
-      const [draft, setDraft] = React.useState(() => {
+    function settingsFormValues(settings) {
         return {
           aiEnabled: settings.aiEnabled === true,
           autoScan: settings.autoScan !== false,
@@ -8229,7 +8875,20 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           dailyAiCallLimit: settings.dailyAiCallLimit || 150,
           excludeWorkspaces: Array.isArray(settings.excludeWorkspaces) ? settings.excludeWorkspaces.slice() : [],
         };
-      });
+    }
+
+    function settingsPrefChanges(before, next, latest) {
+      // Summary order is canonicalized by normalizePrefs; rechecking the same
+      // boxes in a different order is not an unsaved preference.
+      const same = (a, b) => Array.isArray(a) && Array.isArray(b)
+        ? a.length === b.length && a.every((id) => b.includes(id)) : Object.is(a, b);
+      return Object.fromEntries(Object.entries(next).filter(([key, value]) =>
+        !same(value, before[key]) && !same(value, latest[key])));
+    }
+
+    function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs, usage, onPrefsChange, onClose, onSave, onMaintenance, pushToast }) {
+      const liveSettings = settingsFormValues(settings);
+      const [draft, setDraft] = React.useState(() => liveSettings);
       const [saving, setSaving] = React.useState(false);
       const [saveError, setSaveError] = React.useState("");
       const pendingSave = React.useRef(false);
@@ -8238,17 +8897,45 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const [entryDraft, setEntryDraft] = React.useState(() => prefs);
       const dialogRef = React.useRef(null);
       const titleId = React.useId();
-      const close = () => { if (!pendingSave.current) onClose(); };
+      const [exitTo, setExitTo] = React.useState(null);
+      const exitRef = React.useRef(null), keepRef = React.useRef(null), returnTo = React.useRef(null);
+      const changes = settingsChanges(originalSettings.current, draft, liveSettings);
+      const changedPrefs = settingsPrefChanges(originalPrefs.current, entryDraft, prefs);
+      const writeSettings = Object.keys(changes.patch).length > 0 || changes.workspaceChanges.length > 0;
+      const writePrefs = Object.keys(changedPrefs).length > 0;
+      const leave = (to) => to === "maintenance" ? onMaintenance() : onClose();
+      const keepEditing = () => {
+        if (pendingSave.current) return;
+        exitRef.current = null; setExitTo(null);
+      };
+      const requestExit = (to) => {
+        if (pendingSave.current || modelOpen) return;
+        if (exitRef.current) { keepEditing(); return; }
+        if (!writeSettings && !writePrefs) { leave(to); return; }
+        returnTo.current = dialogRef.current?.ownerDocument?.activeElement;
+        exitRef.current = to; setExitTo(to);
+      };
+      React.useLayoutEffect(() => {
+        if (saving) return;
+        if (exitTo) keepRef.current?.focus();
+        else if (returnTo.current) {
+          if (dialogRef.current?.contains(returnTo.current)) returnTo.current.focus({ preventScroll: true });
+          returnTo.current = null;
+        }
+      }, [exitTo, saving]);
+      const close = () => requestExit("close");
       useDialogFocus(dialogRef, close);
       useBodyScrollLock();
-      const set = (patch) => setDraft((value) => ({ ...value, ...patch }));
+      const frozen = () => pendingSave.current || Boolean(exitRef.current);
+      const set = (patch) => { if (!frozen()) setDraft((value) => ({ ...value, ...patch })); };
       const dailyLimit = Number(draft.dailyAiCallLimit) || 150;
       const dailyRemaining = usage ? Math.max(0, dailyLimit - usage.budgetUsed) : 0;
       // S1：禁止 || 回退（0 / 空串会被误判）；Host 钳制 5–150，非法值才用默认。
       const fixedLimitValue = Number(draft.maxAiCallsPerScan);
       const fixedLimit = Number.isFinite(fixedLimitValue) ? fixedLimitValue : AI_MAX_CALLS_DEFAULT;
-      const changeEntry = (patch) => setEntryDraft((current) => ({ ...current, ...patch }));
+      const changeEntry = (patch) => { if (!frozen()) setEntryDraft((current) => ({ ...current, ...patch })); };
       const toggleWorkspace = (id) => {
+        if (frozen()) return;
         setDraft((value) => {
           const set = new Set(value.excludeWorkspaces);
           if (set.has(id)) set.delete(id);
@@ -8256,18 +8943,21 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           return { ...value, excludeWorkspaces: [...set] };
         });
       };
-      const save = async () => {
-        if (pendingSave.current) return;
+      const save = async (destination = null) => {
+        if (pendingSave.current || exitRef.current !== destination) return;
         pendingSave.current = true;
         setSaving(true); setSaveError("");
         try {
-          const changes = settingsChanges(originalSettings.current, draft);
-          if (Object.keys(changes.patch).length || changes.workspaceChanges.length) await command("settings.update", changes);
-          const changedPrefs = Object.fromEntries(Object.keys(entryDraft).filter((key) => entryDraft[key] !== originalPrefs.current[key])
-            .map((key) => [key, entryDraft[key]]));
-          if (Object.keys(changedPrefs).length) onPrefsChange(changedPrefs);
+          if (writeSettings) {
+            await command("settings.update", changes);
+            originalSettings.current = draft; // A later preference/transition failure must not replay this write.
+          }
+          if (writePrefs) {
+            await onPrefsChange(changedPrefs);
+            originalPrefs.current = entryDraft;
+          }
           pushToast(t("设置已保存"), "info");
-          await onSave();
+          await onSave(destination);
         } catch (cause) {
           setSaveError(t("保存失败：{0}", [cause.message]));
         } finally {
@@ -8277,7 +8967,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
       return h(
         "div",
-        { className: "sk-modal-mask", inert: inertProp(modelOpen), onMouseDown: (event) => event.target === event.currentTarget && close() },
+        { className: "sk-modal-mask", inert: inertProp(modelOpen), onMouseDown: (event) => {
+          if (event.target === event.currentTarget) { event.preventDefault(); close(); }
+        } },
         h(
           "div",
           {
@@ -8287,10 +8979,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             "aria-modal": modelOpen ? undefined : "true",
             "aria-labelledby": titleId,
           },
-          h("h3", { id: titleId }, h(Icon, { name: "settings", size: 15 }), t("看板设置")),
+          h("h3", { id: titleId }, h(Icon, { name: "settings", size: 15 }), exitTo ? t("有未保存的设置") : t("看板设置")),
           h(
             "div",
-            { className: "sk-modal-body", inert: inertProp(saving) },
+            { className: "sk-modal-body", inert: inertProp(saving || Boolean(exitTo)), style: exitTo ? { display: "none" } : undefined },
             h("h4", { className: "sk-settings-heading" }, t("AI 与扫描")),
             h(
               "div",
@@ -8300,7 +8992,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             ),
             h("div", { className: "sk-settings-row" },
               h("div", { className: "label" }, h("b", null, t("模型")), h("span", null, route?.message || selectedModelLabel(route))),
-              h("button", { className: "sk-btn", type: "button", onClick: onModel }, t("切换模型"))),
+              h("button", { className: "sk-btn", type: "button", onClick: (event) => { if (!frozen()) onModel(event); } }, t("切换模型"))),
             h(
               "div",
               { className: "sk-settings-row" },
@@ -8502,11 +9194,22 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           ),
           h(
             "div",
-            { className: "sk-modal-foot" },
-            onMaintenance ? h("button", { type: "button", className: "sk-text", disabled: saving, onClick: onMaintenance }, t("查看维护")) : null,
+            { className: "sk-modal-foot", style: exitTo ? { display: "none" } : undefined },
+            onMaintenance ? h("button", { type: "button", className: "sk-text", disabled: saving, onClick: () => requestExit("maintenance") }, t("查看维护")) : null,
             h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: close }, t("取消")),
-            h("button", { type: "button", className: "sk-btn primary", onClick: save, disabled: saving }, saving ? t("保存中…") : t("保存设置")),
+            h("button", { type: "button", className: "sk-btn primary", onClick: () => save(), disabled: saving }, saving ? t("保存中…") : t("保存设置")),
           ),
+          exitTo ? h(React.Fragment, null,
+            h("div", { className: "sk-modal-body" },
+              h("p", null, exitTo === "maintenance" ? t("进入维护前，要保存刚才改动的设置吗？") : t("关闭前，要保存刚才改动的设置吗？")),
+              saveError ? h("p", { role: "alert", className: "sk-error-detail" }, saveError) : null),
+            h("div", { className: "sk-modal-foot", style: { flexWrap: "wrap" } },
+              h("button", { type: "button", className: "sk-btn", ref: keepRef, disabled: saving, onClick: keepEditing }, t("继续编辑")),
+              h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: () => {
+                if (!pendingSave.current && exitRef.current === exitTo) leave(exitTo);
+              } }, exitTo === "maintenance" ? t("放弃修改并前往维护") : t("放弃修改并关闭")),
+              h("button", { type: "button", className: "sk-btn primary", disabled: saving, onClick: () => save(exitTo) },
+                saving ? t("保存中…") : exitTo === "maintenance" ? t("保存并前往维护") : t("保存并关闭")))) : null,
         ),
       );
     }
@@ -8697,20 +9400,20 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         if (seen.has(root.id)) continue;
         const workspaceId = root.workspaceId || "";
         if (!groups.has(workspaceId)) groups.set(workspaceId, { title: root.workspaceTitle || t("未分组"), rows: [] });
-        const stack = [[root, 0]];
+        const stack = [[root, 0, null]];
         while (stack.length) {
-          const [task, depth] = stack.pop();
+          const [task, depth, parent] = stack.pop();
           if (seen.has(task.id)) continue;
           seen.add(task.id);
-          groups.get(workspaceId).rows.push({ task, depth });
-          for (const child of (children.get(task.id) || []).slice().reverse()) stack.push([child, depth + 1]);
+          groups.get(workspaceId).rows.push({ task, depth, parent });
+          for (const child of (children.get(task.id) || []).slice().reverse()) stack.push([child, depth + 1, task]);
         }
       }
       return groups;
     }
 
     function isReviewCard(task) {
-      return !task.archived && task.status !== "done" && ["review", "acceptance"].includes(task.attention);
+      return !task.archived && (task.needsAcceptanceReview === true || (task.status !== "done" && ["review", "acceptance"].includes(task.attention)));
     }
 
     function taskCollectionRows(tasks, mode, preset, signals, now) {
@@ -8735,21 +9438,120 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       return { rows: sorted };
     }
 
-    function TaskCollection({ mode, listGroup = "flat", onListGroup, tasks, projects = [], signals, unlinkedPending = [], onOpen, onAccept, onContinue, onPreviewArtifact, onSetDueDate, taskActions, openSession, reload, pushToast, emptyText, onClear, clearLabel, preset = "", onPreset, onOrganizeReview,
+    // One shared window across groups. A closed group consumes one slot (its header),
+    // so collapsing a large workspace never leaves the user paging through empty rows.
+    const COLLECTION_PAGE_SIZE = 50;
+    function taskCollectionPage(total, groups, requestedPage, pageSize = COLLECTION_PAGE_SIZE) {
+      const slots = groups ? groups.reduce((sum, group) => sum + (group.open ? group.items.length : 1), 0) : total;
+      const count = Math.max(1, Math.ceil(slots / pageSize));
+      const page = Math.max(0, Math.min(requestedPage, count - 1));
+      const start = page * pageSize;
+      const end = Math.min(start + pageSize, slots);
+      const sections = [];
+      let offset = 0;
+      for (const group of groups || []) {
+        if (offset >= end) break;
+        const next = offset + (group.open ? group.items.length : 1);
+        if (next > start) sections.push({ ...group, visible: group.open
+          ? group.items.slice(Math.max(start - offset, 0), end - offset) : [] });
+        offset = next;
+      }
+      return { page, count, start, end, slots, sections };
+    }
+
+    // Native buttons, distinct accessible names and full counts for each queue.
+    function taskCollectionPager(label, page, total, onPage, sticky = true) {
+      if (page.count <= 1) return null;
+      const go = (event, target) => {
+        onPage(target);
+        // At either end the activating button becomes disabled. A keyboard user
+        // can reverse immediately instead of losing focus back to the document.
+        const button = event?.currentTarget;
+        if (button && event.detail === 0 && (target === 0 || target === page.count - 1)) {
+          const nav = button.parentElement;
+          requestAnimationFrame(() => {
+            if (nav?.isConnected && (document.activeElement === button || document.activeElement === document.body)) {
+              nav.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
+            }
+          });
+        }
+      };
+      return h("nav", { className: cx("sk-column-pager", sticky && "sk-collection-pager"), "aria-label": t("{0}分页", [label]) },
+        h("button", { type: "button", disabled: page.page === 0, "aria-label": t("{0}上一页", [label]),
+          onClick: (event) => go(event, page.page - 1) }, h(Icon, { name: "back", size: 13 })),
+        h("span", { "aria-live": "polite", title: t("第 {0} / {1} 页", [page.page + 1, page.count]) },
+          page.slots === total ? `${page.start + 1}–${page.end} / ${total}` : t("第 {0} / {1} 页", [page.page + 1, page.count])),
+        h("button", { type: "button", disabled: page.page === page.count - 1, "aria-label": t("{0}下一页", [label]),
+          onClick: (event) => go(event, page.page + 1) }, h(Icon, { name: "back", size: 13 })));
+    }
+
+    const ATTENTION_SESSION_PAGE_SIZE = 5;
+    function AttentionSessionPage({ sessions, openSession, pushToast }) {
+      const [requested, setRequested] = React.useState(0);
+      const page = taskCollectionPage(sessions.length, null, requested, ATTENTION_SESSION_PAGE_SIZE);
+      React.useEffect(() => {
+        if (requested !== page.page) setRequested(page.page);
+      }, [requested, page.page]);
+      return h("div", null,
+        taskCollectionPager(t("待处理会话"), page, sessions.length, setRequested, false),
+        renderPendingInteractions(sessions.slice(page.start, page.end), { openSession, pushToast }));
+    }
+
+    function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, tasks, projects = [], signals, unlinkedPending = [], onOpen, onAccept, onContinue, onPreviewArtifact, onSetDueDate, taskActions, openSession, reload, pushToast, emptyText, onClear, clearLabel, preset = "", onPreset, onOrganizeReview,
       collection = taskCollectionRows(tasks, mode === "list" ? listGroup : mode, preset, signals, Date.now()) }) {
       const [checked, setChecked] = React.useState([]);
       const [busy, setBusy] = React.useState(false);
-      const [confirmBatchDelete, setConfirmBatchDelete] = React.useState(false);
+      const [deleteReview, setDeleteReview] = React.useState(null);
       const lastSelectedId = React.useRef("");
       const effectiveMode = mode === "list" && listGroup !== "flat" ? listGroup : mode;
       const isListMode = mode === "list";
       const sorted = collection.rows;
+      const [disclosures, setDisclosures] = React.useState(() => new Map());
+      const [requested, setRequested] = React.useState({ scope: "", page: 0 });
+      const scroller = React.useRef(null);
+      const scope = JSON.stringify([pageKey, mode, listGroup, preset]);
+      const groups = React.useMemo(() => {
+        if (effectiveMode === "hierarchy") return [...collection.hierarchy].map(([key, group]) => ({
+          key, title: group.title, items: group.rows, open: disclosures.get("workspace:" + key) ?? true,
+        }));
+        if (effectiveMode !== "schedule") return null;
+        const labels = { overdue: t("已逾期"), today: t("今天"), week: t("未来 7 天"), later: t("更晚"), undated: t("未设到期日") };
+        const sections = Object.entries(collection.schedule).filter(([, list]) => list.length);
+        return sections.map(([key, items]) => ({
+          key, title: labels[key], items, open: key !== "undated" || (disclosures.get("schedule:undated") ?? (sections.length === 1 && isListMode)),
+        }));
+      }, [effectiveMode, collection, disclosures, isListMode, activeLanguage()]);
+      const setDisclosure = (key, open) => setDisclosures((last) => {
+        if (last.get(key) === open) return last;
+        const next = new Map(last);
+        next.set(key, open);
+        return next;
+      });
+      const window = taskCollectionPage(sorted.length, groups, requested.scope === scope ? requested.page : 0);
+      React.useEffect(() => {
+        if (requested.scope !== scope || requested.page !== window.page) setRequested({ scope, page: window.page });
+      }, [requested, scope, window.page]);
+      const attentionStart = React.useRef(null);
+      const changedTaskPage = React.useRef(false);
+      React.useLayoutEffect(() => {
+        const container = scroller.current;
+        // Changing the task page should not send the reader back above the
+        // independent approvals queue. Initial entry and scope changes start there.
+        if (container && changedTaskPage.current && attentionStart.current) {
+          container.scrollTop += attentionStart.current.getBoundingClientRect().top - container.getBoundingClientRect().top;
+        } else if (container) container.scrollTop = 0;
+        changedTaskPage.current = false;
+      }, [scope, window.page]);
+      const pager = taskCollectionPager(VIEW_MODES[effectiveMode], window, sorted.length, (page) => {
+        changedTaskPage.current = true;
+        setRequested({ scope, page });
+      });
       const casualCount = isListMode ? tasks.filter((task) => task.casualConversation).length : 0;
       const reviewCount = isListMode || mode === "attention" ? tasks.filter(isReviewCard).length : 0;
       const togglePreset = (name, enabled) => {
         onPreset(enabled ? name : "");
         setChecked([]);
-        setConfirmBatchDelete(false);
+        setDeleteReview(null);
       };
       const casualFilter = casualCount || preset === "casual" ? h("label", { className: "sk-inline-actions" },
         h("input", { type: "checkbox", checked: preset === "casual", disabled: busy,
@@ -8760,13 +9562,24 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const openFilter = preset === "open" ? h("label", { className: "sk-inline-actions" },
         h("input", { type: "checkbox", checked: true, onChange: () => togglePreset("open", false) }), t("仅显示未完成")) : null;
       const checkedIds = new Set(checked);
-      const selected = sorted.filter((task) => checkedIds.has(task.id));
+      const selected = checkedIds.size ? sorted.filter((task) => checkedIds.has(task.id)) : [];
       const active = selected.map((task) => task.id);
+      // An SSE refresh can replace or reorder the list between the two clicks. A
+      // change to another card is fine; a change to a reviewed card is not.
+      const confirmBatchDelete = Boolean(deleteReview && deleteReview.scope === scope &&
+        deleteReview.ids.length === selected.length && selected.every((task) =>
+          Object.hasOwn(deleteReview.revisions, task.id) && deleteReview.revisions[task.id] === task.updatedAt));
+      React.useEffect(() => {
+        if (deleteReview && !confirmBatchDelete && !busy) {
+          setDeleteReview(null);
+          pushToast(t("所选任务已变化，未执行删除。请核对最新内容后重新确认。"), "info");
+        }
+      }, [deleteReview, confirmBatchDelete, busy, pushToast]);
       const hasIncompleteSelection = selected.some((task) => unfinishedSubtasks(task) > 0);
-      const canBatchAccept = selected.length > 0 && selected.every((task) => !task.archived) && !hasIncompleteSelection && selected.some((task) => !isAccepted(task));
+      const canBatchAccept = selected.length > 0 && selected.every((task) => !task.archived && (task.needsAcceptanceReview !== true || canAcceptTask(task))) && !hasIncompleteSelection && selected.some((task) => !isAccepted(task));
       const activeProjects = projects.filter((item) => !item.archived);
       const toggleRowCheck = (task, isChecked, shiftKey) => {
-        setConfirmBatchDelete(false);
+        setDeleteReview(null);
         if (shiftKey && lastSelectedId.current && lastSelectedId.current !== task.id) {
           const from = sorted.findIndex((item) => item.id === lastSelectedId.current);
           const to = sorted.findIndex((item) => item.id === task.id);
@@ -8784,19 +9597,36 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         lastSelectedId.current = task.id;
         setChecked(isChecked ? [...active, task.id] : active.filter((id) => id !== task.id));
       };
+      const selectedRevisions = () => {
+        // Missing timestamps disappear in JSON. Never silently omit a guard for
+        // a legacy or duplicated row, even when every other card has a revision.
+        if (selected.some((task) => typeof task.updatedAt !== "string" || !task.updatedAt.trim())) return null;
+        const revisions = Object.fromEntries(selected.map((task) => [task.id, task.updatedAt]));
+        return Object.keys(revisions).length === active.length ? revisions : null;
+      };
       const batch = async (patch) => {
-        if (!active.length || busy) return;
+        if (!active.length || busy || (patch.delete && !confirmBatchDelete)) return;
+        // Ordinary actions act on the rows as rendered at activation. Deletion
+        // uses the earlier review. The host checks all revisions before any edit.
+        const ids = patch.delete ? deleteReview.ids : active;
+        const revisions = patch.delete ? deleteReview.revisions : selectedRevisions();
+        if (!revisions) {
+          pushToast(t("部分任务缺少可核对的版本。请刷新列表；若仍无法操作，请先打开并保存这些任务。"), "error");
+          return;
+        }
         setBusy(true);
+        setDeleteReview(null);
         try {
-          const result = await command("task.batch", { ids: active, ...patch,
-            ...(patch.accept ? { revisions: Object.fromEntries(selected.map((task) => [task.id, task.updatedAt])) } : {}) });
+          const result = await command("task.batch", { ...patch, ids, revisions });
           pushToast(patch.delete ? t("已将 {0} 项任务移入回收站", [result.data.count]) : t("已更新 {0} 项任务", [result.data.count]), "info");
           setChecked([]);
-          setConfirmBatchDelete(false);
           await reload(true);
         } catch (cause) {
-          pushToast(cause.message, "error");
-          if (cause.status === 409) await reload(true);
+          const staleSelection = cause.code === "revision-conflict" || cause.status === 404;
+          pushToast(staleSelection
+            ? (patch.delete ? t("所选任务已变化，未执行删除。请核对最新内容后重新确认。") : t("所选任务已变化，未执行批量操作。请核对最新内容后重试。"))
+            : cause.message, "error");
+          if (cause.status === 409 || staleSelection) await reload(true);
         } finally {
           setBusy(false);
         }
@@ -8812,7 +9642,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             label: t("列表分组"),
             value: listGroup,
             segmented: true,
-            onChange: (next) => { setChecked([]); setConfirmBatchDelete(false); onListGroup(next); },
+            onChange: (next) => { setChecked([]); setDeleteReview(null); onListGroup(next); },
             options: Object.entries(LIST_GROUP_LABELS).map(([value, label]) => ({ value, label })),
           })) : null,
         h("div", { className: "sk-batchbar", style: { margin: 0 } },
@@ -8820,11 +9650,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           openFilter,
           casualFilter,
           effectiveMode === "list" && sorted.length > 0 ? h("button", { className: "sk-btn", type: "button", disabled: busy || active.length >= Math.min(sorted.length, 200),
-            onClick: () => { setConfirmBatchDelete(false); setChecked(sorted.slice(0, 200).map((task) => task.id)); } },
+            onClick: () => { setDeleteReview(null); setChecked(sorted.slice(0, 200).map((task) => task.id)); } },
             sorted.length > 200 ? t("选择前 200 项") : t("全选")) : null)) : null;
 
+      const statusLockedByArchive = selected.some((task) => task.archived);
       const batchActionBar = isListMode && effectiveMode === "list" && active.length > 0 ? h("div", { className: "sk-batchbar is-active", role: "region", "aria-label": t("批量操作") },
-        h("button", { className: "sk-text", type: "button", disabled: busy, onClick: () => { setChecked([]); setConfirmBatchDelete(false); } }, t("取消选择 {0} 项", [active.length])),
+        h("button", { className: "sk-text", type: "button", disabled: busy, onClick: () => { setChecked([]); setDeleteReview(null); } }, t("取消选择 {0} 项", [active.length])),
         canBatchAccept ? h("button", { className: "sk-btn primary", type: "button", disabled: busy, onClick: () => batch({ accept: true }) }, t("批量验收")) : null,
         hasIncompleteSelection ? h("span", { className: "sk-note-tiny" }, t("所选任务还有未完成的子任务")) : null,
         h("div", { className: "sk-batch-group" },
@@ -8833,10 +9664,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             label: t("批量状态"),
             value: "",
             compact: true,
-            disabled: busy,
+            disabled: busy || statusLockedByArchive,
             onChange: (nextStatus) => { if (nextStatus) void batch({ status: nextStatus }); },
             options: STATUS_ORDER.map((value) => ({ value, label: STATUS_META[value].label, dot: "is-" + value })),
           })),
+        statusLockedByArchive ? h("span", { className: "sk-note-tiny" }, t("请先恢复归档任务再更改状态")) : null,
         h("div", { className: "sk-batch-group" },
           h("span", { className: "sk-batch-label" }, t("优先级")),
           h(OptionPills, {
@@ -8875,12 +9707,19 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           type: "button",
           disabled: busy,
           onClick: () => {
-            if (!confirmBatchDelete) { setConfirmBatchDelete(true); return; }
-            void batch({ delete: true });
+            if (confirmBatchDelete) { void batch({ delete: true }); return; }
+            const revisions = selectedRevisions();
+            if (!revisions) {
+              pushToast(t("部分任务缺少可核对的版本。请刷新列表；若仍无法删除，请先打开并保存这些任务。"), "error");
+              return;
+            }
+            setDeleteReview({ scope, ids: active, revisions });
           },
-        }, confirmBatchDelete ? t("确认删除 {0} 项", [active.length]) : t("删除"))) : null;
+        }, confirmBatchDelete ? t("确认删除 {0} 项", [active.length]) : t("删除")),
+        confirmBatchDelete ? h("span", { className: "sk-note-tiny", role: "status" },
+          t("本次任务会全部进入回收站。回收站最多保留 250 项，空间不足时会整批移除最早的记录。")) : null) : null;
 
-      const row = (task, depth = 0, { allowQuickDate = false } = {}) => {
+      const row = (task, depth = 0, { allowQuickDate = false, offPageParent } = {}) => {
         const signal = signals.get(task.id);
         const pending = mode === "attention" ? task.pendingSessions || [] : [];
         const summary = pending.length ? null : signal
@@ -8904,7 +9743,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             summary ? h("span", { className: "sk-task-row-summary" }, summary) : null,
             h("span", { className: "sk-task-row-meta" },
               taskRunningLabel(task) ? h("span", { className: cx("sk-run-label", task.sessionContext?.estimated && "is-estimated") }, taskRunningLabel(task)) : null,
-              [effectiveMode === "hierarchy" ? task.projectName : taskScopeLabel(task), task.archived ? t("已归档") : STATUS_META[statusOf(task)].label,
+              [offPageParent ? t("父任务") + ": " + offPageParent.title : "", effectiveMode === "hierarchy" ? task.projectName : taskScopeLabel(task), task.archived ? t("已归档") : STATUS_META[statusOf(task)].label,
                 taskProgressLabel(task), task.priority, signal?.kind === "due" ? "" : dueLabel(task),
                 artifactsOf(task).length ? t("{0} 项产出", [artifactsOf(task).length]) : ""].filter(Boolean).join(" · "))),
           allowQuickDate && onSetDueDate && !task.dueDate && statusOf(task) !== "done" ? h("span", { className: "sk-row-due-quick" },
@@ -8915,25 +9754,24 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             sourceSession && openSession ? h("button", { type: "button", className: "sk-btn ghost", onClick: () => openSession(sourceSession) }, t("打开来源")) : null,
             primaryArtifact?.path && onPreviewArtifact ? h("button", { type: "button", className: "sk-btn ghost", onClick: () => onPreviewArtifact(task, primaryArtifact) }, t("查看交付物")) : null,
             onContinue && statusOf(task) !== "done" ? h("button", { type: "button", className: "sk-btn ghost", onClick: () => onContinue(task, ready ? "verify" : statusOf(task) === "blocked" ? "unblock" : "continue") }, t("继续")) : null,
-            ready && onAccept ? h("button", { type: "button", className: "sk-btn primary", disabled: remainingSubtasks > 0, onClick: () => onAccept(task) }, t("确认验收")) : null,
+            ready && onAccept ? h("button", { type: "button", className: "sk-btn primary", disabled: remainingSubtasks > 0, onClick: () => onAccept(task) }, acceptanceActionLabel(task)) : null,
             ready && remainingSubtasks > 0 ? h("span", { className: "sk-note-tiny" }, t("还需完成 {0} 个子任务", [remainingSubtasks])) : null) : null,
           renderPendingInteractions(pending, { openSession, pushToast }));
       };
 
       if (effectiveMode === "schedule") {
-        const groups = collection.schedule;
-        const labels = { overdue: t("已逾期"), today: t("今天"), week: t("未来 7 天"), later: t("更晚"), undated: t("未设到期日") };
-        const sections = Object.entries(groups).filter(([, list]) => list.length);
-        const onlyUndated = sections.length === 1 && sections[0][0] === "undated";
-        if (!sections.length) return h("div", { className: "sk-collection" }, listHeaderBar,
+        if (!groups.length) return h("div", { className: "sk-collection" }, listHeaderBar,
           h("div", { className: "sk-empty-v3" }, tasks.length ? t("当前范围没有未完成的任务") : emptyText,
             !tasks.length && onClear ? h("button", { className: "sk-text", type: "button", onClick: onClear }, clearLabel) : null));
-        return h("div", { className: "sk-collection", "aria-label": t("任务日程") }, listHeaderBar, sections.map(([group, list]) => {
-          const rows = h("ul", { className: "sk-task-list" }, list.map((task) => row(task, 0, { allowQuickDate: group === "undated" })));
-          return group === "undated"
-            ? h("details", { key: group, className: "sk-workspace-group", open: onlyUndated && mode === "list" ? true : undefined }, h("summary", null, labels[group], h("span", null, list.length)), rows)
-            : h("section", { key: group, className: "sk-schedule-group" }, h("h2", null, labels[group], h("span", null, list.length)), rows);
-        }));
+        return h("div", { ref: scroller, className: "sk-collection", "aria-label": t("任务日程") }, listHeaderBar, pager,
+          window.sections.map(({ key, title, items, visible, open }) => {
+            const rows = open ? h("ul", { className: "sk-task-list" }, visible.map((task) => row(task, 0, { allowQuickDate: key === "undated" }))) : null;
+            return key === "undated"
+              ? h("details", { key, className: "sk-workspace-group", open,
+                  onToggle: (event) => { if (event.currentTarget.open !== open) setDisclosure("schedule:undated", event.currentTarget.open); } },
+                h("summary", null, title, h("span", null, items.length)), rows)
+              : h("section", { key, className: "sk-schedule-group" }, h("h2", null, title, h("span", null, items.length)), rows);
+          }));
       }
 
       const attentionUnlinked = mode === "attention" ? unlinkedPending : [];
@@ -8946,21 +9784,26 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         mode === "attention" && tasks.length ? t("当前没有待处理事项") : emptyText,
         onClear && !preset && (mode !== "attention" || !tasks.length) ? h("button", { className: "sk-text", type: "button", onClick: onClear }, clearLabel) : null));
       if (effectiveMode === "hierarchy") {
-        return h("div", { className: "sk-collection" }, listHeaderBar, [...collection.hierarchy].map(([workspaceId, { title, rows }]) =>
-          h("details", { key: workspaceId, className: "sk-workspace-group", open: true },
-            h("summary", null, title, h("span", null, rows.length)),
-            h("ul", { className: "sk-task-list" }, rows.map(({ task, depth }) => row(task, depth))))));
+        const pageIds = new Set(window.sections.flatMap(({ visible }) => visible.map(({ task }) => task.id)));
+        return h("div", { ref: scroller, className: "sk-collection" }, listHeaderBar, pager, window.sections.map(({ key, title, items, visible, open }) =>
+          h("details", { key, className: "sk-workspace-group", open,
+            onToggle: (event) => { if (event.currentTarget.open !== open) setDisclosure("workspace:" + key, event.currentTarget.open); } },
+            h("summary", null, title, h("span", null, items.length)),
+            open ? h("ul", { className: "sk-task-list" }, visible.map(({ task, depth, parent }) =>
+              row(task, depth, { offPageParent: parent && !pageIds.has(parent.id) ? parent : null }))) : null)));
       }
-      return h("div", { className: "sk-collection" },
+      const rows = h("ul", { className: "sk-task-list" }, sorted.slice(window.start, window.end).map((task) => row(task)));
+      return h("div", { ref: scroller, className: "sk-collection" },
         attentionUnlinked.length > 0 ? h("div", { className: "sk-attention-unlinked" },
           h("div", { className: "sk-attention-unlinked-head" }, t("活跃会话待处理（{0}）", [attentionUnlinked.length])),
-          renderPendingInteractions(attentionUnlinked, { openSession, pushToast })) : null,
+          h(AttentionSessionPage, { key: scope, sessions: attentionUnlinked, openSession, pushToast })) : null,
         mode === "attention" && reviewCount >= 2 && onOrganizeReview ? h("div", { className: "sk-batchbar" },
           h("span", null, t("{0} 项待确认进度或待验收", [reviewCount])),
           h("button", { className: "sk-btn", type: "button", onClick: onOrganizeReview }, t("批量整理"))) : null,
         listHeaderBar,
         batchActionBar,
-        h("ul", { className: "sk-task-list" }, sorted.map((task) => row(task))));
+        mode === "attention" ? h("div", { ref: attentionStart }, pager, rows) : pager,
+        mode === "attention" ? null : rows);
     }
 
     const TOOL_NAMES = { dsh: "DSH", codex: "Codex", opencode: "OpenCode", claude: "Claude Code", workbuddy: "WorkBuddy", antigravity: "Antigravity" };
@@ -9081,51 +9924,78 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                     h("span", null, task.title), h("small", null, [signal.label, signal.text].filter(Boolean).join(" · ")))))) : null) : null);
     }
 
-    function ProjectActivity({ scope, connections, tasks, onSource, onTask, onManage, onCreated, pushToast }) {
-      const [activity, setActivity] = React.useState(null);
-      const [expanded, setExpanded] = React.useState(false);
-      const [attempt, setAttempt] = React.useState(0);
-      const [busy, setBusy] = React.useState("");
-      const [unavailable, setUnavailable] = React.useState("");
-      const connectionKey = JSON.stringify(connections.map(({ tool, directory, ignored }) => [tool, directory, ignored]));
+    // One visible scope owns one in-flight read or one retry timer. The command can
+    // abort its fetch; retaining the generation guard also covers late host replies.
+    function useProjectActivity(scope, connections) {
+      const key = JSON.stringify([scope, connections.map(({ tool, directory, ignored }) => [tool, directory, ignored])]);
+      const [snapshot, setSnapshot] = React.useState(null);
+      const feed = React.useRef(null);
       React.useEffect(() => {
-        let active = true, timer, backoff = 60000;
-        const schedule = (delay) => {
-          if (!active) return;
-          timer = setTimeout(() => {
-            if (typeof document !== "undefined" && document.hidden) {
-              schedule(60000);
-              return;
-            }
-            void fetchActivity();
-          }, delay);
+        const controller = new AbortController();
+        const { signal } = controller;
+        const doc = typeof document === "undefined" ? null : document;
+        const interval = 60_000;
+        let timer = null, delay = interval, reading = false, forcing = false, forceNext = false;
+        const clearTimer = () => {
+          if (timer !== null) clearTimeout(timer);
+          timer = null;
         };
-        const fetchActivity = async (refresh = false) => {
+        const read = async () => {
+          if (signal.aborted || doc?.hidden || reading) return;
+          clearTimer();
+          reading = true;
+          forcing = forceNext;
+          forceNext = false;
           try {
-            const { data } = await command("source.activity", { scope, refresh });
-            if (active) { setActivity(data); setUnavailable(""); backoff = 60000; }
+            const { data } = await command("source.activity", { scope, refresh: forcing }, signal);
+            if (!signal.aborted && !forceNext) {
+              setSnapshot({ key, data, error: "" });
+              delay = interval;
+            }
           } catch (error) {
-            if (active) { setUnavailable(error.message); backoff = Math.min(backoff * 2, 300000); }
+            if (!signal.aborted && !forceNext) {
+              setSnapshot((previous) => ({ key, data: previous?.key === key ? previous.data : null, error: error.message }));
+              delay = Math.min(delay * 2, 300_000);
+            }
           } finally {
-            schedule(backoff);
+            reading = false;
+            forcing = false;
+            if (!signal.aborted && !doc?.hidden) {
+              if (forceNext) void read();
+              else timer = setTimeout(() => { timer = null; void read(); }, delay);
+            }
           }
         };
-        const onVis = () => {
-          if (active && typeof document !== "undefined" && !document.hidden) {
-            clearTimeout(timer);
-            void fetchActivity(false);
-          }
+        const onVisibility = () => {
+          clearTimer();
+          if (!doc?.hidden) void read(); // Join an in-flight read instead of starting a second loop.
         };
-        setActivity(null);
-        setUnavailable("");
-        void fetchActivity(attempt > 0);
-        if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis);
+        feed.current = { key, refresh() {
+          if (forcing || signal.aborted) return;
+          forceNext = true; // An explicit retry during a normal read needs exactly one fresh result.
+          void read();
+        } };
+        doc?.addEventListener("visibilitychange", onVisibility);
+        void read();
         return () => {
-          active = false;
-          clearTimeout(timer);
-          if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis);
+          controller.abort();
+          clearTimer();
+          doc?.removeEventListener("visibilitychange", onVisibility);
+          feed.current = null;
         };
-      }, [scope, connectionKey, attempt]);
+      }, [scope, key]);
+      const current = snapshot?.key === key ? snapshot : null;
+      return {
+        activity: current?.data ?? null,
+        unavailable: current?.error || "",
+        refresh: () => { if (feed.current?.key === key) feed.current.refresh(); },
+      };
+    }
+
+    function ProjectActivity({ scope, connections, tasks, onSource, onTask, onManage, onCreated, pushToast }) {
+      const { activity, unavailable, refresh } = useProjectActivity(scope, connections);
+      const [expanded, setExpanded] = React.useState(false);
+      const [busy, setBusy] = React.useState("");
       const canLink = tasks.some((task) => !task.archived && (scope.startsWith("ws:")
         ? scope === "ws:" + task.workspaceId : scope === "project:" + task.projectId));
       const owners = new Map();
@@ -9145,7 +10015,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           pushToast(t("已加入项目看板"), "info");
         } catch (error) {
           pushToast(error.message, "error");
-          if (error.status === 409) setAttempt((value) => value + 1);
+          if (error.status === 409) refresh();
         } finally { setBusy(""); }
       }
       return h("section", { className: "sk-project-activity", "aria-label": t("其他工具动态") },
@@ -9171,85 +10041,111 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         unavailable || activity?.errors?.length ? h("details", null, h("summary", null, t("部分工具未能检查")),
           unavailable ? h("p", null, unavailable) : activity.errors.map((item) =>
             h("p", { key: item.tool + ":" + item.directory }, toolNameOf(item.tool), " · ", item.error)),
-          h("button", { type: "button", className: "sk-btn", onClick: () => setAttempt((value) => value + 1) }, t("刷新来源"))) : null);
+          h("button", { type: "button", className: "sk-btn", onClick: refresh }, t("刷新来源"))) : null);
     }
 
     function ProjectSuggestions({ scope, directories, connections, reload, onManage }) {
       const [open, setOpen] = React.useState(false);
-      const [directory, setDirectory] = React.useState(directories[0]);
+      const [preferred, setDirectory] = React.useState(directories[0]);
+      const directory = directories.find((dir) => dir === preferred) ||
+        directories.find((dir) => sourceDirectoryKey(dir) === sourceDirectoryKey(preferred)) || directories[0];
+      const directoryKey = sourceDirectoryKey(directory);
       const [auto, toggleDiscovery] = useProjectDiscovery();
-      const [result, setResult] = React.useState(null);
-      const [checked, setChecked] = React.useState([]);
       const [autoSyncOnConnect, setAutoSyncOnConnect] = React.useState(true);
-      const [busy, setBusy] = React.useState("");
-      const [error, setError] = React.useState("");
-      const request = React.useRef(0);
-      const connecting = React.useRef(false);
-      const toggling = React.useRef(false);
-      const mounted = React.useRef(true);
-      React.useEffect(() => {
-        mounted.current = true;
-        return () => { mounted.current = false; };
-      }, []);
+      const [snapshot, setSnapshot] = React.useState(null);
+      // Every visit owns its reads, writes and offers, even for A → B → A.
+      // Polling the same scope/folder or adding a different folder preserves it.
+      const visit = React.useMemo(() => ({ live: false, read: null, writing: false, offer: null }), [scope, directoryKey]);
+      const { result = null, checked = [], busy = "", error = "" } = snapshot?.visit === visit ? snapshot : {};
+      const selectorFocused = React.useRef(false), findButton = React.useRef(null);
+      React.useLayoutEffect(() => {
+        if (preferred !== directory) setDirectory(directory);
+        if (directories.length === 1 && selectorFocused.current) {
+          selectorFocused.current = false;
+          const button = findButton.current;
+          if (button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
+        }
+      }, [preferred, directory, directories.length]);
+      React.useLayoutEffect(() => {
+        visit.live = true;
+        return () => {
+          visit.live = false; visit.offer = null;
+          visit.read?.abort(); visit.read = null;
+        };
+      }, [visit]);
+      function update(change) {
+        if (!visit.live) return;
+        setSnapshot((previous) => {
+          if (!visit.live) return previous;
+          const current = previous?.visit === visit ? previous : { visit };
+          return { ...current, ...(typeof change === "function" ? change(current) : change) };
+        });
+      }
       const dismissKey = JSON.stringify(["sk:dismiss-source-suggestions", scope, directory]);
       async function find(refresh) {
-        const id = ++request.current;
-        setBusy("find"); setError(""); setChecked([]); setResult(null);
+        if (!visit.live || visit.writing || !directory) return;
+        visit.read?.abort();
+        const read = visit.read = new AbortController();
+        const current = () => visit.live && visit.read === read && !read.signal.aborted;
+        visit.offer = null;
+        update({ busy: "find", error: "", checked: [], result: null });
         try {
-          const { data } = await command("source.suggest", { scope, directory, refresh });
-          if (id === request.current && (refresh || data.tools.length || data.errors.length)) {
-            setResult(data);
-            setChecked(data.tools || []);
+          const { data } = await command("source.suggest", { scope, directory, refresh }, read.signal);
+          if (current() && (refresh || data.tools.length || data.errors.length)) {
+            visit.offer = data;
+            update({ result: data, checked: data.tools || [] });
           }
-        } catch (cause) { if (id === request.current) setError(cause.message); }
-        finally { if (id === request.current) setBusy(""); }
+        } catch (cause) { if (current()) update({ error: cause.message }); }
+        finally { if (current()) { visit.read = null; update({ busy: "" }); } }
       }
       React.useEffect(() => {
         let dismissed = false;
         try { dismissed = sessionStorage.getItem(dismissKey) === "1"; } catch { /* optional */ }
-        if (auto && !dismissed && !result) void find(false);
-        return () => { request.current++; };
-      }, [scope, directory, auto]);
+        if (auto && !dismissed && !visit.offer) void find(false);
+      }, [visit, auto]);
       const available = (result?.tools || []).filter((tool) => !connections.some((c) =>
-        c.scope === scope && sourceDirectoryKey(c.directory) === sourceDirectoryKey(directory) && c.tool === tool));
+        c.scope === scope && sourceDirectoryKey(c.directory) === directoryKey && c.tool === tool));
       const selected = checked.filter((tool) => available.includes(tool));
       async function connect() {
-        if (!selected.length || connecting.current) return;
-        connecting.current = true;
-        const id = ++request.current;
-        setBusy("connect"); setError("");
+        if (!visit.live || visit.read || visit.writing || !selected.length || !result?.token || visit.offer !== result) return;
+        visit.writing = true;
+        update({ busy: "connect", error: "" });
         try {
           await command("source.connectSuggested", { token: result.token, tools: selected, autoRefresh: autoSyncOnConnect });
-          if (id !== request.current) return;
-          setResult(null); setChecked([]); setOpen(false);
+          if (!visit.live) return;
+          visit.offer = null;
+          update({ result: null, checked: [] }); setOpen(false);
           await reload();
-        } catch (cause) { if (id === request.current) setError(cause.message); }
-        finally { connecting.current = false; if (id === request.current) setBusy(""); }
+        } catch (cause) { update({ error: cause.message }); }
+        finally { visit.writing = false; update({ busy: "" }); }
       }
-      const connectedHere = connections.filter((c) => c.scope === scope && sourceDirectoryKey(c.directory) === sourceDirectoryKey(directory));
+      const connectedHere = connections.filter((c) => c.scope === scope && sourceDirectoryKey(c.directory) === directoryKey);
       async function setVisible(connection, enabled) {
-        if (toggling.current) return;
-        toggling.current = true;
-        setBusy("settings"); setError("");
+        if (!visit.live || visit.read || visit.writing) return;
+        visit.writing = true;
+        update({ busy: "settings", error: "" });
         try {
           await command("source.pause", { scope, tool: connection.tool, directory: connection.directory, paused: !enabled });
-          await reload();
-        } catch (cause) { if (mounted.current) setError(cause.message); }
-        finally { toggling.current = false; if (mounted.current) setBusy(""); }
+          if (visit.live) await reload();
+        } catch (cause) { update({ error: cause.message }); }
+        finally { visit.writing = false; update({ busy: "" }); }
       }
       function dismiss() {
+        if (!visit.live || visit.read || visit.writing) return;
         try { sessionStorage.setItem(dismissKey, "1"); } catch { /* optional */ }
-        setResult(null); setError(""); setChecked([]); setOpen(false);
+        visit.offer = null;
+        update({ result: null, error: "", checked: [] }); setOpen(false);
       }
       return h("details", { open, onToggle: (e) => setOpen(e.currentTarget.open),
         className: "sk-project-discovery", "aria-label": t("同目录工具") },
         h("summary", null, available.length ? t("可接入 {0}", [available.map((tool) => toolNameOf(tool)).join(" · ")]) : t("工具来源设置")),
         h("div", { className: "sk-discovery-head" },
           h("button", { type:"button", className:"sk-btn", onClick: onManage }, t("管理连接")),
-          h("button", { type:"button", className:"sk-btn", disabled:!!busy, onClick:() => find(true) },
+          h("button", { type:"button", className:"sk-btn", ref:findButton, disabled:!!busy, onClick:() => find(true) },
             busy === "find" ? t("正在查找…") : result ? t("重新查找") : t("查找同目录工具")),
           directories.length > 1 ? h("select", { className:"sk-select", value:directory, disabled:!!busy,
-            "aria-label":t("项目目录"), onChange:(e) => { setDirectory(e.target.value); setChecked([]); setError(""); setResult(null); } },
+            "aria-label":t("项目目录"), onFocus:() => { selectorFocused.current = true; }, onBlur:() => { selectorFocused.current = false; },
+            onChange:(e) => setDirectory(e.target.value) },
             directories.map((dir) => h("option",{key:dir,value:dir},dir))) : h("small", { className:"sk-discovery-directory", title:directory },directory),
           h("label", null, h("input", { type:"checkbox", checked:auto, disabled:!!busy, onChange:(e) => {
             const enabled = e.target.checked;
@@ -9265,7 +10161,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         result ? h("div", { className:"sk-discovery-body" },
           available.length ? h("fieldset", null, h("legend", null,t("这些工具在此目录近 7 天有会话")),
             available.map((tool) => h("label", {key:tool},h("input",{type:"checkbox",disabled:!!busy,checked:selected.includes(tool),
-              onChange:() => setChecked((items) => items.includes(tool) ? items.filter((k) => k !== tool) : [...items,tool])}),toolNameOf(tool))),
+              onChange:() => update(({ checked = [] }) => ({ checked: checked.includes(tool) ? checked.filter((k) => k !== tool) : [...checked, tool] }))}),toolNameOf(tool))),
             h("label", { className: "sk-discovery-autosync" },
               h("input", { type: "checkbox", disabled: !!busy, checked: autoSyncOnConnect,
                 onChange: (e) => setAutoSyncOnConnect(e.target.checked) }), t("自动同步已关联会话（每 5 分钟）")),
@@ -9288,13 +10184,19 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const [directory, setDirectory] = React.useState(initial.tools ? initial.directory : first?.directory || initial.directory || "");
       const [preview, setPreview] = React.useState(null);
       const [directories, setDirectories] = React.useState(null);
-      const [destination, setDestination] = React.useState("new");
-      const [projectName, setProjectName] = React.useState("");
+      // null follows suggestions; "" requires an explicit replacement for a lost target.
+      const [destinationChoice, setDestinationChoice] = React.useState(null);
+      const [nameOverride, setNameOverride] = React.useState(null);
       const [query, setQuery] = React.useState("");
       const [filter, setFilter] = React.useState("all");
       const [allTime, setAllTime] = React.useState(false);
       const [submittedQuery, setSubmittedQuery] = React.useState("");
-      const [retryPage, setRetryPage] = React.useState(null);
+      // A view owns one read and one set of row actions. Never expose a previous
+      // token under a new search, filter or page after a read fails.
+      const [readRequest, setReadRequest] = React.useState(null);
+      const livePreview = React.useRef(null);
+      const searchInput = React.useRef(null);
+      const retryButton = React.useRef(null);
       const requestId = React.useRef(null);
       const pending = React.useRef(false);
       const [linkId, setLinkId] = React.useState("");
@@ -9310,31 +10212,73 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const linkOrigin = React.useRef(null);
       const focusPending = React.useRef(false);
       const titleId = React.useId();
-      const close = () => { if (!pending.current) onClose(); };
+      const [review, setReview] = React.useState(null);
+      const reviewRef = React.useRef(null), keepConnection = React.useRef(null), disconnectTrigger = React.useRef(null);
+      const liveSaved = React.useRef(saved), returnTo = React.useRef(null);
+      liveSaved.current = saved;
+      const sameSource = (a, b) => Boolean(a && b && a.scope === b.scope && a.tool === b.tool && a.directory === b.directory);
+      const matchesReview = (r, c) => sameSource(r, c) && r.expectedIgnored.length === (c.ignored || []).length &&
+        r.expectedIgnored.every((id, index) => id === c.ignored[index]);
+      const reviewedSource = review && saved.find(c => sameSource(review, c));
+      const canDisconnect = Boolean(review && !review.rejected && matchesReview(review, reviewedSource));
+      const showReview = (c) => {
+        const next = { scope: c.scope, tool: c.tool, directory: c.directory, expectedIgnored: [...(c.ignored || [])] };
+        returnTo.current = next;
+        reviewRef.current = next; setReview(next); setError(""); setNotice("");
+      };
+      const endReview = () => { reviewRef.current = null; setReview(null); setError(""); };
+      const close = () => {
+        if (pending.current) return;
+        if (reviewRef.current) endReview();
+        else onClose();
+      };
+      React.useLayoutEffect(() => {
+        if (busy) return;
+        if (review) keepConnection.current?.focus();
+        else if (returnTo.current) {
+          (disconnectTrigger.current || dialog.current?.querySelector("button:not(:disabled), input:not(:disabled)"))?.focus();
+          returnTo.current = null;
+        }
+      }, [review, canDisconnect, busy]);
       const topLayer = useTopLayerPopover(mask, true);
       useDialogFocus(dialog, close);
       useBodyScrollLock();
       const connection = saved.find((c) => c.tool === tool && sourceDirectoryKey(c.directory) === sourceDirectoryKey(directory));
+      const activeConnection = React.useRef(null);
+      activeConnection.current = connection;
       const eligible = tasks.filter((task) => !task.archived && (scope.startsWith("ws:") ?
         task.workspaceId === scope.slice(3) : task.projectId === scope.slice(8)));
+      const importDirectory = directory.trim();
+      const projectName = nameOverride ?? (importDirectory.split(/[\\/]/).filter(Boolean).pop()?.slice(0, TEXT_LIMITS.projectName) || "");
       const projectLabel = projects.find((p) => scope === "project:" + p.id)?.name ||
         workspaces.find((w) => scope === "ws:" + w.id)?.title || initial.name || projectName;
-      const matches = matchingSourceWorkspaces(directory, workspaces);
-      const chooseDirectory = (value) => {
-        setDirectory(value);
-        setProjectName(value.split(/[\\/]/).filter(Boolean).pop()?.slice(0, TEXT_LIMITS.projectName) || "");
-        setDestination(suggestedSourceScope(value, checkedTools, connections, projects, workspaces));
-        requestId.current = null;
-      };
+      const destinations = importing ? [
+        { value: "new", label: t("新建独立项目") },
+        ...matchingSourceWorkspaces(importDirectory, workspaces).map(w => ({ value: "ws:" + w.id, label: w.title + " · DSH" })),
+        ...projects.filter(p => !p.archived).map(p => ({ value: "project:" + p.id, label: p.name })),
+      ] : [];
+      const suggested = importing && importDirectory ? suggestedSourceScope(importDirectory, checkedTools, connections, projects, workspaces) : "";
+      const suggestion = suggested ? destinations.find(d => d.value === suggested) : null;
+      const chosen = destinationChoice === null ? suggestion : destinations.find(d => d.value === destinationChoice);
+      const destination = chosen?.value || "";
+      const selectValue = destinationChoice === null && suggestion ? "__suggested" : destination;
+      React.useLayoutEffect(() => {
+        if (importing && destinationChoice && !destination) {
+          // A different folder or board update made the reviewed workspace/project ineligible.
+          // Even if it later returns, do not silently revive it or switch to another project.
+          setDestinationChoice(""); requestId.current = null;
+        }
+      }, [importing, destinationChoice, destination]);
+      const chooseDirectory = (value) => { setDirectory(value); requestId.current = null; };
       const eligibleIds = new Set(eligible.map((task) => task.id));
       const selectedTask = eligible.find((task) => task.id === target);
       const targetOptions = linkId && taskPickerOptions(eligible, null, targetQuery, selectedTask);
       const owners = new Map();
       for (const task of tasks) for (const ref of task.externalRefs || []) if (ref.tool === tool) owners.set(ref.nativeId, task);
-      const reset = () => { setPreview(null); setLinkId(""); setTarget(""); setFilter("all"); setQuery(""); setSubmittedQuery(""); setAllTime(false); setNotice(""); setError(""); };
+      const reset = () => { livePreview.current = null; setPreview(null); setReadRequest(null); setLinkId(""); setTarget(""); setFilter("all"); setQuery(""); setSubmittedQuery(""); setAllTime(false); setNotice(""); setError(""); };
       const run = async (fn) => {
         if (pending.current) return;
-        pending.current = true; setBusy(true); setError(""); setNotice(""); setRetryPage(null);
+        pending.current = true; setBusy(true); setError(""); setNotice("");
         try { await fn(); } catch (cause) { setError(cause.message); }
         finally { pending.current = false; setBusy(false); }
       };
@@ -9342,64 +10286,75 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         const response = await command("source.directories", { tools: checkedTools });
         setDirectories(response.data);
       });
-      const scan = (selected = null, firstLoad = false) => run(async () => {
-        const selection = setupOpen || importing ? checkedTools : [tool];
-        const nextTools = selected ? [selected.tool] : selection;
-        const nextTool = nextTools[0];
-        const nextDirectory = selected?.directory || directory.trim();
-        const dest = importing ? destination : scope;
-        if (dest === "new" && !requestId.current) requestId.current = crypto.randomUUID();
-        const existingOnly = Boolean(selected || (connection && nextTools.length === 1 && nextTool === connection.tool));
-        const result = await command("source.preview", { scope: dest, tools: nextTools, directory: nextDirectory, existingOnly,
-          ...(!existingOnly ? { autoRefresh: autoSyncNew } : {}),
-          ...(dest === "new" ? { name: projectName.trim(), requestId: requestId.current } : {}) });
+      const currentView = () => ({ nextFilter: filter, nextAllTime: allTime, nextQuery: submittedQuery,
+        offset: preview?.offset ?? readRequest?.view?.offset ?? 0, nextScope: scope, nextTool: tool, nextDirectory: directory });
+      const beginRead = (request) => {
+        const active = dialog.current?.ownerDocument?.activeElement;
+        if (active && (active === retryButton.current || active.closest?.(".sk-source-row, .sk-source-results nav"))) {
+          focusPending.current = true;
+          linkOrigin.current = null;
+        }
+        livePreview.current = null;
+        setPreview(null); setReadRequest(request); setLinkId(""); setTarget("");
+      };
+      const acceptRead = (data) => {
+        livePreview.current = data;
+        setReadRequest(null); setPreview(data);
+      };
+      const loadPage = async (overrides = {}) => {
+        const view = { ...currentView(), offset: 0, ...overrides };
+        const { nextScope, nextTool, nextDirectory, nextFilter, nextAllTime, nextQuery, offset } = view;
+        const params = { scope: nextScope, tool: nextTool, directory: nextDirectory, filter: nextFilter, allTime: nextAllTime, query: nextQuery };
+        beginRead({ kind: "list", view });
+        setFilter(nextFilter); setAllTime(nextAllTime); setSubmittedQuery(nextQuery); setQuery(nextQuery);
+        let { data } = await command("source.list", { ...params, offset });
+        // Another window (or the last action) can remove the final row on this page.
+        if (offset > 0 && !data.rows.length) ({ data } = await command("source.list", { ...params, offset: 0 }));
+        acceptRead(data);
+      };
+      const readPreview = async (request) => {
+        const { payload, view, firstLoad } = request;
+        beginRead(request);
+        const result = await command("source.preview", payload);
+        const nextTool = payload.tools[0];
         setTool(nextTool); setCheckedTools([nextTool]); setScope(result.data.scope); setDirectory(result.data.directory); setDirectories(null); setSetupOpen(false);
-        if (!selected && !setupOpen && (submittedQuery || filter !== "all" || allTime || preview?.offset)) {
-          await loadPage({
-            offset: preview?.offset || 0,
-            nextScope: result.data.scope,
-            nextTool,
-            nextDirectory: result.data.directory,
-          });
+        if (view) {
+          await loadPage({ ...view, nextScope: result.data.scope, nextTool, nextDirectory: result.data.directory });
         } else {
-          setPreview(result.data); setQuery(""); setSubmittedQuery(""); setFilter("all"); setAllTime(false);
+          acceptRead(result.data); setQuery(""); setSubmittedQuery(""); setFilter("all"); setAllTime(false);
         }
         if (firstLoad && initial.link) focusPending.current = true;
         setLinkId(firstLoad && initial.link ? initial.nativeId : "");
         setTargetQuery("");
         setTarget("");
         await onChanged();
-      });
-      const loadPage = async ({
-        nextFilter = filter,
-        nextAllTime = allTime,
-        nextQuery = submittedQuery,
-        offset = 0,
-        nextScope = scope,
-        nextTool = tool,
-        nextDirectory = directory,
-      } = {}) => {
-        const params = { scope: nextScope, tool: nextTool, directory: nextDirectory, filter: nextFilter, allTime: nextAllTime, query: nextQuery };
-        try {
-          let { data } = await command("source.list", { ...params, offset });
-          // Another window (or the last action) can remove the final row on this page.
-          if (offset > 0 && !data.rows.length) ({ data } = await command("source.list", { ...params, offset: 0 }));
-          setFilter(nextFilter); setAllTime(nextAllTime); setSubmittedQuery(nextQuery); setPreview(data);
-          setLinkId(""); setTarget("");
-        } catch (error) {
-          setRetryPage({ nextFilter, nextAllTime, nextQuery, offset, nextScope, nextTool, nextDirectory });
-          throw error;
-        }
       };
+      const scan = (selected = null, firstLoad = false) => run(async () => {
+        const selection = setupOpen || importing ? checkedTools : [tool];
+        const nextTools = selected ? [selected.tool] : selection;
+        const nextTool = nextTools[0];
+        const nextDirectory = selected?.directory || directory.trim();
+        const dest = importing ? destination : scope;
+        if (importing && (!dest || !nextDirectory || !nextTools.length || (dest === "new" && !projectName.trim()))) return;
+        if (dest === "new" && !requestId.current) requestId.current = newProjectIntentId();
+        const existingOnly = Boolean(selected || (connection && nextTools.length === 1 && nextTool === connection.tool));
+        const view = currentView();
+        await readPreview({ kind: "preview", firstLoad,
+          view: !selected && !setupOpen && (submittedQuery || filter !== "all" || allTime || view.offset) ? view : null,
+          payload: { scope: dest, tools: nextTools, directory: nextDirectory, existingOnly,
+            ...(!existingOnly ? { autoRefresh: autoSyncNew } : {}),
+            ...(dest === "new" ? { name: projectName.trim(), requestId: requestId.current } : {}) } });
+      });
       React.useEffect(() => {
         if (preview) selectedRow.current?.scrollIntoView({ block: "nearest" });
       }, [preview]);
       React.useLayoutEffect(() => {
         if (busy || !focusPending.current) return;
         focusPending.current = false;
-        if (linkId) linkInput.current?.focus();
-        else linkOrigin.current?.querySelector("[data-sk-link-trigger]")?.focus();
-      }, [busy, linkId]);
+        const linkTarget = linkId ? linkInput.current : linkOrigin.current?.querySelector("[data-sk-link-trigger]");
+        const target = linkTarget?.isConnected === false ? null : linkTarget;
+        (target || retryButton.current || searchInput.current)?.focus();
+      }, [busy, linkId, error]);
       const switchConnection = (selected) => {
         if (!selected || selected === connection || pending.current) return;
         reset(); setTool(selected.tool); setDirectory(selected.directory); void scan(selected);
@@ -9410,36 +10365,93 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         opened.current = true;
         if (first && !initial.tools) void scan(first, true);
       }, []);
-      const apply = (row, action) => run(async () => {
-        if (action === "unignore") await command("source.restoreIgnored", { scope, tool, directory, nativeId: row.nativeId });
-        else await command("source.apply", {
-          token: preview.token,
-          nativeId: row.nativeId,
-          action,
-          id: action === "link" ? target : undefined,
-          ...(action === "link" && selectedTask?.updatedAt ? { expectedUpdatedAt: selectedTask.updatedAt } : {}),
+      const apply = (row, action) => {
+        const current = activeConnection.current;
+        if (!current || current.scope !== scope || current.tool !== tool ||
+            sourceDirectoryKey(current.directory) !== sourceDirectoryKey(directory) || !preview || preview !== livePreview.current) return;
+        if (action === "unignore" && (filter !== "ignored" || !current.ignored?.includes(row.nativeId))) return;
+        return run(async () => {
+          try {
+            if (action === "unignore") {
+              await command("source.restoreIgnored", { scope, tool, directory, nativeId: row.nativeId });
+            } else {
+              if (filter === "ignored" || !preview.token) return;
+              await command("source.apply", { token: preview.token, nativeId: row.nativeId, action,
+                id: action === "link" ? target : undefined,
+                ...(action === "link" && selectedTask?.updatedAt ? { expectedUpdatedAt: selectedTask.updatedAt } : {}) });
+            }
+          } catch (cause) {
+            // A stale token or changed ownership requires a new read, never a replay of a write.
+            if (cause.status === 409) beginRead({ kind: "list", view: currentView() });
+            throw cause;
+          }
+          setLinkId(""); setTarget("");
+          setNotice(action === "ignore" ? t("已忽略") : action === "unignore" ? t("已恢复") : t("已加入项目看板"));
+          await onChanged();
+          if (action === "ignore" || action === "unignore" || filter === "new") {
+            await loadPage({ offset: preview.offset || 0 });
+          }
         });
-        setLinkId(""); setTarget("");
-        setNotice(action === "ignore" ? t("已忽略") : action === "unignore" ? t("已恢复") : t("已加入项目看板"));
-        await onChanged();
-        if (action === "ignore" || action === "unignore" || filter === "new") {
-          await loadPage({ offset: preview.offset || 0 });
-        }
+      };
+      const confirmDisconnect = () => {
+        const current = liveSaved.current.find(c => sameSource(c, review));
+        if (!review || reviewRef.current !== review || review.rejected || !matchesReview(review, current)) return;
+        return run(async () => {
+          try {
+            const { scope, tool, directory, expectedIgnored } = review;
+            await command("source.disconnect", { scope, tool, directory, expectedIgnored });
+          } catch (cause) {
+            if (cause.code !== "revision-conflict") throw cause;
+            const rejected = { ...review, rejected: true };
+            reviewRef.current = rejected; setReview(rejected);
+            await onChanged(); // Read only. A conflict must never replay the removal.
+            return;
+          }
+          if (sameSource(activeConnection.current, review)) reset();
+          endReview();
+          setNotice(t("已断开，已关联的任务仍可查看"));
+          await onChanged();
+        });
+      };
+      const recheck = () => run(async () => {
+        if (reviewRef.current !== review) return;
+        const seen = liveSaved.current.find(c => sameSource(c, review));
+        if (seen && !matchesReview(review, seen)) { showReview(seen); return; }
+        // The write raced ahead of the last board poll, or the list changed back.
+        // An unsuccessful read cannot count as reviewing the same old snapshot.
+        const fresh = await onChanged();
+        const next = fresh?.localSources?.find(c => sameSource(c, review));
+        if (next) showReview(next);
+        else setError(t("未能重新核对连接，请刷新后重试。"));
       });
       const ignored = new Set(connection?.ignored || []);
       const statusOf = (row) => ignored.has(row.nativeId) ? "ignored" : owners.has(row.nativeId) ? "linked" : "new";
-      const rows = (preview?.rows || []).filter((r) => filter === "ignored" || (filter === "all" ? statusOf(r) !== "ignored" : statusOf(r) === filter));
+      const rows = (preview?.rows || []).filter((r) => filter === "all" ? statusOf(r) !== "ignored" : statusOf(r) === filter);
       const selectTool = (value) => {
         const selection = checkedTools.includes(value) ? checkedTools.filter((name) => name !== value) : [...checkedTools, value];
         setNotice(""); setError(""); setDirectories(null); setCheckedTools(selection);
-        if (importing) {
-          setDestination(suggestedSourceScope(directory, selection, connections, projects, workspaces));
-          requestId.current = null;
-        }
+        if (importing) requestId.current = null;
       };
-      return h("div", { ref: mask, popover: topLayer ? "manual" : undefined, className: "sk-modal-mask sk-source-mask",
-        onMouseDown: (event) => { if (event.target === event.currentTarget) close(); } },
-        h("section", { className: "sk-modal sk-source-modal", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, ref: dialog },
+      const maskProps = { ref: mask, popover: topLayer ? "manual" : undefined, className: "sk-modal-mask sk-source-mask",
+        onMouseDown: (event) => { if (event.target === event.currentTarget) { event.preventDefault(); close(); } } };
+      const dialogProps = { className: "sk-modal sk-source-modal", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, ref: dialog };
+      if (review) return h("div", maskProps, h("section", dialogProps,
+        h("h3", { id: titleId }, t("断开此来源连接？")),
+        h("div", { className: "sk-modal-body" },
+          h("strong", null, [toolNameOf(review.tool), projectLabel].filter(Boolean).join(" · ")),
+          h("p", { className: "sk-note-tiny", dir: "auto", style: { overflowWrap: "anywhere" } }, review.directory),
+          h("p", { role: "status" }, !reviewedSource ? t("来源连接已断开") : !canDisconnect
+            ? t("此连接的忽略记录已变化，尚未断开。请重新核对。")
+            : t("将清除此连接的 {0} 条忽略记录，重新接入不会恢复。已关联的任务和会话快照会保留。", [review.expectedIgnored.length])),
+          reviewedSource ? h("p", { className: "sub" }, t("要暂时停用并保留忽略记录，请返回取消勾选「在项目中显示」。")) : null,
+          error ? h("p", { role: "alert", className: "sk-error-detail" }, error) : null),
+        h("div", { className: "sk-modal-foot" },
+          h("button", { type: "button", className: "sk-btn", ref: keepConnection, disabled: busy, onClick: close },
+            reviewedSource ? t("保留连接") : t("返回连接管理")),
+          canDisconnect ? h("button", { type: "button", className: "sk-btn danger", disabled: busy, onClick: confirmDisconnect }, t("确认断开连接"))
+            : reviewedSource ? h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: recheck }, t("重新核对忽略记录")) : null)));
+      return h("div", maskProps,
+        h("section", dialogProps,
           h("header", { className: "sk-source-heading" },
             h("span", { className: "sk-source-icon", "aria-hidden": true }, h(Icon, { name: "folder", size: 21 })),
             h("div", null, h("h3", { id: titleId }, importing ? t("从工具导入项目") : t("本地工具")),
@@ -9488,12 +10500,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                     if (c === connection) void scan(c);
                     else switchConnection(c);
                   } }, t("近期会话")),
-                  h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => run(async () => {
-                    await command("source.disconnect", c);
-                    if (c === connection) reset();
-                    await onChanged();
-                    setNotice(t("已断开，已关联的任务仍可查看"));
-                  }) }, t("断开连接")))))) : null,
+                  h("button", { type: "button", className: "sk-text", disabled: busy,
+                    ref: sameSource(returnTo.current, c) ? disconnectTrigger : undefined,
+                    onClick: () => { if (!pending.current) showReview(c); } }, t("断开连接")))))) : null,
             h("fieldset", { className: "sk-tool-picker", disabled: busy },
               h("legend", null, !importing && saved.length > 0 ? t("添加其他工具") : t("工具 · 可多选")),
               Object.entries(TOOL_NAMES).filter(([key]) => key !== "dsh").map(([key, name]) =>
@@ -9517,13 +10526,17 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 directories.more ? h("small", null, t("仅显示最近 50 条")) : null) : null) : null,
             importing && directory.trim() ? h("div", { className: "sk-source-fields" },
               h("label", { className: "sk-field" }, t("归入项目"), h("select", { className: "sk-select", disabled: busy,
-                value: destination, onChange: (e) => setDestination(e.target.value) },
-                !destination ? h("option", { value: "", disabled: true }, t("请选择归入的项目")) : null,
-                h("option", { value: "new" }, t("新建独立项目")),
-                matches.map((w) => h("option", { key: w.id, value: "ws:" + w.id }, w.title + " · DSH")),
-                projects.filter((p) => !p.archived).map((p) => h("option", { key: p.id, value: "project:" + p.id }, p.name)))),
+                value: selectValue, onChange: (e) => {
+                  setDestinationChoice(e.target.value === "__suggested" ? null : e.target.value); requestId.current = null;
+                } },
+                !selectValue ? h("option", { value: "", disabled: true }, t("请选择归入的项目")) : null,
+                suggestion ? h("option", { value: "__suggested" }, t("自动建议：{0}", [suggestion.label])) : null,
+                destinations.map(d => h("option", { key: d.value, value: d.value }, d.label)))),
+              destinationChoice === "" ? h("small", { className: "sk-note-tiny", role: "status" }, t("原先的归属已不可用，请重新选择项目。")) : null,
               destination === "new" ? h("label", { className: "sk-field" }, t("项目名称"), h("input", { className: "sk-input",
-                disabled: busy, maxLength: TEXT_LIMITS.projectName, value: projectName, onChange: (e) => setProjectName(e.target.value) })) : null) : null,
+                disabled: busy, maxLength: TEXT_LIMITS.projectName, value: projectName, onChange: (e) => {
+                  setNameOverride(e.target.value); setDestinationChoice("new"); requestId.current = null;
+                } })) : null) : null,
             h("label", { className: "sk-source-auto" },
               h("input", { type: "checkbox", checked: autoSyncNew, disabled: busy, onChange: (e) => setAutoSyncNew(e.target.checked) }),
               h("span", null, t("自动同步已关联会话（每 5 分钟）"), h("small", null, t("只读查看此目录最近 7 天的会话标题与活动时间。由你选择加入看板的记录。")))),
@@ -9539,14 +10552,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 : t("约每 5 分钟更新标题和活动时间")))) : null,
             error ? h("div", { className: "sk-inline-actions" },
               h("p", { role: "alert", className: "sk-error-detail" }, error),
-              retryPage ? h("button", { type: "button", className: "sk-btn", disabled: busy,
-                onClick: () => void run(() => loadPage(retryPage)) }, t("重试读取")) : null) : null,
+              connection && !setupOpen && readRequest && (readRequest.kind === "list" || readRequest.payload.existingOnly) ?
+                h("button", { ref: retryButton, type: "button", className: "sk-btn", disabled: busy,
+                  onClick: () => void run(() => readRequest.kind === "list" ? loadPage(readRequest.view) : readPreview(readRequest)) }, t("重试读取")) : null) : null,
             notice ? h("p", { role: "status", className: "sub" }, notice) : null,
             busy && !preview && !setupOpen ? h("p", { role: "status", className: "sub" }, t("正在读取本地会话…")) : null,
             connection && !setupOpen ? h("section", { className: "sk-source-results", "aria-busy": busy, "aria-label": t("本地会话") },
               h("div", { className: "sk-source-results-head" }, h("h4", null, filter === "ignored" ? t("已忽略") : allTime ? t("全部历史") : t("近期会话"))),
               h("form", { className: "sk-source-search", onSubmit: (event) => { event.preventDefault(); void run(() => loadPage({ nextQuery: query.trim() })); } },
-                h("input", { type: "search", className: "sk-input", value: query, placeholder: t("搜索标题或会话 ID"), maxLength: 160,
+                h("input", { ref: searchInput, type: "search", className: "sk-input", value: query, placeholder: t("搜索标题或会话 ID"), maxLength: 160,
                   "aria-label": t("搜索会话"), onChange: (e) => setQuery(e.target.value) }),
                 h(OptionPills, {
                   label: t("本地会话时间范围"),
@@ -9562,7 +10576,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                   h("button", { key, type: "button", "aria-pressed": filter === key, disabled: busy,
                     onClick: () => void run(() => loadPage({ nextFilter: key, nextQuery: query.trim() })) }, label, key === "ignored" ? ` ${ignored.size}` : ""))),
               rows.some((row) => statusOf(row) === "new") && ["all", "new"].includes(filter) ? h("p", { className: "sub" }, t("建为待办或关联已有任务后，会话才会出现在看板。")) : null,
-              !rows.length && (preview || busy) ? h("div", { className: "sk-inline-actions" },
+              !rows.length && preview ? h("div", { className: "sk-inline-actions" },
                 h("p", { className: "sub", role: "status" }, busy ? t("正在读取会话…") :
                   submittedQuery ? t("没有匹配的会话") : t("此范围内暂无可显示的会话")),
                 !busy && submittedQuery ? h("button", { type: "button", className: "sk-text",
@@ -9573,9 +10587,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 const owner = owners.get(row.nativeId);
                 return h("article", { className: "sk-source-row", key: row.nativeId, ref: row.nativeId === initial.nativeId ? selectedRow : null },
                   h("strong", null, row.title || row.nativeId), h("small", null, row.at ? `${toolNameOf(tool)} · ${new Date(row.at).toLocaleString(displayLocale())}` : t("索引中已找不到这条会话")),
-                  filter !== "ignored" && owner ? h("button", { type: "button", className: "sk-text", onClick: () => onOpen(owner.id) }, owner.archived ? t("已归档：{0}", [owner.title]) : eligibleIds.has(owner.id) ? t("查看任务：{0}", [owner.title]) : t("已在其他范围：{0}", [owner.title])) :
-                    ignored.has(row.nativeId) ? h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => apply(row,"unignore") }, t("恢复")) :
-                    linkId === row.nativeId ? h("div", { className: "sk-source-link" },
+                  filter === "ignored" ? h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => apply(row,"unignore") }, t("恢复")) :
+                    owner ? h("button", { type: "button", className: "sk-text", onClick: () => onOpen(owner.id) }, owner.archived ? t("已归档：{0}", [owner.title]) : eligibleIds.has(owner.id) ? t("查看任务：{0}", [owner.title]) : t("已在其他范围：{0}", [owner.title])) :
+                    !preview.token ? null : linkId === row.nativeId ? h("div", { className: "sk-source-link" },
                       eligible.length > 50 ? h("input", { ref: linkInput, className: "sk-input", type: "search", value: targetQuery,
                         "aria-label": t("搜索可关联的任务"), placeholder: t("搜索可关联的任务"), maxLength: 160,
                         disabled: busy, onChange: (e) => setTargetQuery(e.target.value) }) : null,
@@ -9599,6 +10613,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                         } }, t("关联已有任务")) : null,
                       h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => apply(row,"ignore") }, t("忽略"))));
               }),
+              !preview && readRequest?.view?.offset ? h("p", { className: "sk-note-tiny" }, t("第 {0} 页", [Math.floor(readRequest.view.offset / 50) + 1])) : null,
               preview?.more || preview?.offset ? h("nav", { className: "sk-inline-actions", "aria-label": t("本地会话分页") },
                 h("button", { className: "sk-btn", type: "button", disabled: busy || !preview.offset,
                   onClick: () => void run(() => loadPage({ offset: preview.offset - 50 })) }, t("上一页")),
@@ -9626,8 +10641,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         add(byProject, task.projectId, task);
       }
       const [auto, toggleDiscovery] = useProjectDiscovery();
-      const [found, setFound] = React.useState({});
-      const [lookupErrors, setLookupErrors] = React.useState([]);
+      const [lookup, setLookup] = React.useState(null);
+      const liveLookup = React.useRef(null);
       const [cardMenu, setCardMenu] = React.useState(null);
       const targets = [];
       function addDirectories(scope, workspace) {
@@ -9641,20 +10656,45 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const discoveryKey = JSON.stringify([targets, connections.map(({ scope, directory, tool }) => [scope, directory, tool])]);
       React.useEffect(() => {
         let active = true;
-        setFound({}); setLookupErrors([]);
-        if (auto && onSources) void (async () => {
-          const grouped = {}, errors = new Set();
+        if (!auto || !onSources) { setLookup(null); return; }
+        void (async () => {
+          const grouped = new Map(), errors = new Set();
           for (let i = 0; active && i < targets.length; i += 50) {
             try {
               const { data } = await command("source.matches", { targets: targets.slice(i, i + 50) });
-              for (const match of data.matches) (grouped[match.scope] ||= []).push(match);
+              for (const match of data.matches) {
+                if (!grouped.has(match.scope)) grouped.set(match.scope, new Map());
+                grouped.get(match.scope).set(match.directory, match);
+              }
               for (const issue of data.errors) errors.add(toolNameOf(issue.tool) + " · " + issue.error);
             } catch (error) { errors.add(error.message); }
           }
-          if (active) { setFound(grouped); setLookupErrors([...errors]); }
+          if (active) setLookup({ key: discoveryKey, errors: [...errors],
+            matches: new Map([...grouped].map(([scope, folders]) => [scope, [...folders.values()]])) });
         })();
         return () => { active = false; };
       }, [auto, Boolean(onSources), discoveryKey]);
+      // Never open setup with a folder/tool pair from an old project snapshot.
+      const discovery = auto && onSources && lookup?.key === discoveryKey ? lookup : null;
+      const lookupErrors = discovery?.errors || [];
+      React.useLayoutEffect(() => {
+        liveLookup.current = discovery;
+        return () => { liveLookup.current = null; };
+      }, [discovery]);
+      function openMatch(scope, name, match) {
+        if (!liveLookup.current?.matches.get(scope)?.includes(match)) return;
+        onSources({ scope, name, directory: match.directory, tools: [...match.tools] });
+      }
+      const folderMenu = cardMenu?.kind === "folders";
+      const folderChoices = folderMenu && cardMenu.discovery === discovery ? discovery?.matches.get(cardMenu.id) : null;
+      React.useLayoutEffect(() => {
+        if (!folderMenu || (folderChoices?.length > 1 && cardMenu.anchor.trigger.isConnected)) return;
+        setCardMenu(null);
+        const { trigger } = cardMenu.anchor;
+        if (trigger.ownerDocument.activeElement === trigger.ownerDocument.body) {
+          (trigger.isConnected ? trigger : cardMenu.fallback)?.focus({ preventScroll: true });
+        }
+      }, [cardMenu, folderChoices, query]);
       const card = (project, isWorkspace = false) => {
         const group = (isWorkspace ? byWorkspace : byProject).get(project.id) || [];
         const members = group.filter((task) => !historicalIds.has(task.id));
@@ -9668,9 +10708,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         const scope = (isWorkspace ? "ws:" : "project:") + project.id;
         const saved = connections.filter((c) => c.scope === scope);
         const connectedTools = [...new Set(saved.filter((c) => !c.paused).map((c) => toolNameOf(c.tool)))];
-        const detectedList = auto && onSources && !project.archived ? (found[scope] || []) : [];
-        const firstDetected = detectedList[0] || null;
-        const detectedToolsText = [...new Set(detectedList.flatMap((entry) => entry.tools))].map((key) => toolNameOf(key)).join(" · ");
+        const detectedList = !project.archived && discovery?.matches.get(scope);
+        const single = detectedList?.length === 1 ? detectedList[0] : null;
+        const detectedToolsText = single?.tools.map(toolNameOf).join(" · ");
         const aiTooltip = [
           snapshot.llm ? t("AI 研判 {0} 项", [snapshot.llm]) : "",
           snapshot.rules ? t("规则整理 {0} 项", [snapshot.rules]) : "",
@@ -9728,22 +10768,25 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             h("div", { className: "sk-project-tools-slot" },
               connectedTools.slice(0, 3).map((label) => h("span", { key: label, className: "sk-project-tool-tag" }, label)),
               connectedTools.length > 3 ? h("span", { className: "sk-project-tool-tag is-more", title: connectedTools.join(" · ") }, `+${connectedTools.length - 3}`) : null,
-              firstDetected ? h("button", {
-                type: "button",
-                className: "sk-detected-pill",
-                title: `${t("可接入 {0}", [detectedToolsText])} · ${firstDetected.directory}`,
+              detectedList?.length ? h("button", {
+                type: "button", className: "sk-detected-pill",
+                title: single ? t("可接入 {0}", [detectedToolsText]) + " · " + single.directory : t("选择工具来源目录：{0}", [project.name]),
+                "aria-haspopup": single ? undefined : "menu",
+                "aria-expanded": single ? undefined : Boolean(folderMenu && cardMenu.id === scope && folderChoices?.length),
                 onClick: (event) => {
-                  event.stopPropagation();
-                  onSources({ scope, directory: firstDetected.directory, tools: firstDetected.tools, name: project.name });
+                  if (single) { event.stopPropagation(); openMatch(scope, project.name, single); return; }
+                  const anchor = quickMenuAnchor(event, "button");
+                  setCardMenu(folderMenu && cardMenu.id === scope ? null : { kind: "folders", id: scope, name: project.name, anchor, discovery,
+                    fallback: anchor.trigger.closest(".sk-project-card")?.querySelector(".sk-project-foot button") });
                 },
-              }, `+ ${t("接入 {0}", [detectedToolsText])}`) : null)),
+              }, "+ " + (single ? t("接入 {0}", [detectedToolsText]) : t("接入工具（{0} 个目录）", [detectedList.length]))) : null)),
           h("div", { className: "sk-inline-actions sk-project-foot" },
             h("button", { type: "button", className: "sk-btn primary", "aria-label": t("查看项目看板 {0}", [project.name]), onClick: () => open("board") }, t("打开项目")),
             waiting ? h("button", { type: "button", className: "sk-btn", onClick: () => open("attention") }, t("{0} 项待处理", [waiting])) : null,
             h("span", { className: "sk-grow" }),
             h(QuickMenuButton, {
               label: t("更多项目操作：{0}", [project.name]),
-              expanded: cardMenu?.id === scope,
+              expanded: !folderMenu && cardMenu?.id === scope,
               onOpen: (anchor) => setCardMenu(anchor ? { id: scope, name: project.name, anchor, items: menuItems } : null),
             })));
       };
@@ -9778,10 +10821,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           h("summary", null, t("已归档项目（{0}）", [archived.length])), h("div", { className: "sk-project-grid" }, archived.map((project) => card(project)))) : null,
         term && !defaults.length && !custom.length && !archived.length ? h("div", { className: "sk-empty-v3" },
           t("没有匹配的项目或工作区"), h("button", { type: "button", className: "sk-text", onClick: () => { setQuery(""); projectSearch.current?.focus(); } }, t("清除搜索"))) : null,
-        cardMenu ? h(QuickMenu, {
+        cardMenu && (!folderMenu || folderChoices?.length > 1) ? h(QuickMenu, {
           anchor: cardMenu.anchor,
-          label: t("更多项目操作：{0}", [cardMenu.name]),
-          items: cardMenu.items,
+          label: t(folderMenu ? "选择工具来源目录：{0}" : "更多项目操作：{0}", [cardMenu.name]),
+          items: folderMenu ? folderChoices.map((match) => ({
+            id: match.directory,
+            label: h("span", { className: "sk-source-match-row" },
+              h("strong", null, match.tools.map(toolNameOf).join(" · ")), h("small", { dir: "auto" }, match.directory)),
+            run: () => openMatch(cardMenu.id, cardMenu.name, match),
+          })) : cardMenu.items,
           onClose: () => setCardMenu(null),
         }) : null);
     }
@@ -9814,10 +10862,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         for (const ref of task.externalRefs || []) {
           if (tools.length && !tools.includes(ref.tool)) continue;
           const key = JSON.stringify(["local", ref.tool, ref.nativeId]);
-          if (!inRange(ref.at) || seen.has(key)) continue;
+          const at = timeValue(ref.at);
+          if (!inRange(at) || seen.has(key)) continue;
           seen.add(key);
           hasSourceEvent = true;
-          events.push({ key, at: ref.at, label: t("{0} 会话更新", [TOOL_NAMES[ref.tool]]), detail: ref.title, task });
+          events.push({ key, at, label: t("{0} 会话更新", [TOOL_NAMES[ref.tool]]), detail: ref.title, task });
         }
         for (const item of evidence) {
           const at = timeValue(item.time);
@@ -9854,8 +10903,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
     function TimelineView({ tasks, range, cutoff, tools, title, onOpen, onSession, onAllTime, onClearFilters }) {
       const [limit, setLimit] = React.useState(40);
       const events = React.useMemo(() => timelineEvents(tasks, range, cutoff, tools), [tasks, range, cutoff, tools]);
-      const days = new Map();
+      const days = new Map(), taskTrail = new Map();
       for (const item of events.slice(0, limit)) {
+        // First visible event wins. Keep only this rendered window, not the whole timeline.
+        if (!taskTrail.has(item.task.id)) taskTrail.set(item.task.id, item.task.createdAt);
         const day = localDateKey(item.at);
         if (!days.has(day)) days.set(day, []);
         days.get(day).push(item);
@@ -9866,13 +10917,13 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           onAllTime ? h("button", { type: "button", className: "sk-text", onClick: onAllTime }, t("查看全部时间")) : null,
           onClearFilters ? h("button", { type: "button", className: "sk-text", onClick: onClearFilters }, t("清空筛选")) : null) : null,
         [...days].map(([day, entries]) => h("section", { key: day, className: "sk-timeline-day" },
-          h("h3", null, day),
+          h("h3", null, h("time", { dateTime: day }, new Date(entries[0].at).toLocaleDateString(displayLocale(), { year: "numeric", month: "long", day: "numeric" }))),
           h("ol", null, entries.map((item) => h("li", { key: item.key },
             h("div", { className: "sk-timeline-meta" },
               h("time", { dateTime: new Date(item.at).toISOString() }, new Date(item.at).toLocaleTimeString(displayLocale(), { hour: "2-digit", minute: "2-digit" })),
               h("span", null, item.label), item.task.workspaceTitle ? h("span", null, item.task.workspaceTitle) : null),
             h("div", { className: "sk-timeline-links" },
-              h("button", { type: "button", className: "sk-text sk-timeline-task", onClick: () => onOpen(item.task.id) }, item.task.title),
+              h("button", { type: "button", className: "sk-text sk-timeline-task", "data-task-id": item.task.id, onClick: () => onOpen(item.task.id, taskTrail) }, item.task.title),
               item.sessionId ? h("button", { type: "button", className: "sk-text",
                 title: item.sessionTitle || undefined, "aria-label": item.sessionTitle ? t("打开来源会话：{0}", [item.sessionTitle]) : undefined,
                 onClick: () => onSession(item.sessionId) }, t("打开来源会话")) : null),
@@ -10517,7 +11568,17 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         anchor ? h(QuickMenu, { anchor, items, label: t("看板形态与快捷操作"), onClose: () => setAnchor(false) }) : null);
     }
 
-    function ProjectModal({ project, workspaces, onClose, onSave, onChanged }) {
+    function newProjectIntentId() {
+      if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+      // randomUUID is secure-context-only; getRandomValues also supports a LAN HTTP host.
+      if (!globalThis.crypto?.getRandomValues) throw new Error(t("无法生成安全的项目创建标识，请更换浏览器后再试。"));
+      const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+      bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
+      const hex = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+      return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+    }
+
+    function ProjectModal({ project, workspaces, supportsCreateReceipt = false, onClose, onSave, onChanged }) {
       const values = {
         name: project?.name || "", notes: project?.notes || "", dueDate: project?.dueDate || "",
         workspaceId: project?.workspaceId || "", archived: project?.archived === true,
@@ -10526,12 +11587,28 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const [draft, setDraft] = React.useState(values);
       const [error, setError] = React.useState("");
       const [busy, setBusy] = React.useState(false);
+      const [outcome, setOutcome] = React.useState(null);
+      const intent = React.useRef(null), pending = React.useRef(false), committed = React.useRef(false);
+      const outcomeRef = React.useRef(null), outcomeNote = React.useRef(null);
       const dialogRef = React.useRef(null);
       const titleId = React.useId();
-      const closeModal = () => { if (!busy) onClose(); };
+      const closeModal = () => {
+        if (pending.current) return;
+        if (outcomeRef.current) outcomeNote.current?.focus();
+        else onClose();
+      };
+      const leaveUnconfirmed = () => {
+        if (pending.current) return;
+        onClose();
+        void onChanged?.();
+      };
+      React.useLayoutEffect(() => { if (outcome && !busy) outcomeNote.current?.focus(); }, [outcome, busy]);
       useDialogFocus(dialogRef, closeModal);
       useBodyScrollLock();
-      const set = (key) => (event) => setDraft((value) => ({ ...value, [key]: event.target.value }));
+      const change = (key, value) => {
+        if (!pending.current && !outcomeRef.current) setDraft((prev) => ({ ...prev, [key]: value }));
+      };
+      const set = (key) => (event) => change(key, event.target.value);
       const changes = draftChanges(base.current.values, draft, values);
       const reconcile = (preserveConflicts) => {
         const patch = Object.fromEntries(Object.entries(changes.patch)
@@ -10545,26 +11622,43 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       }, [project?.updatedAt, draft, busy]);
       const save = async (event) => {
         event.preventDefault();
-        if (busy || changes.conflicts.length || !draft.name.trim()) return;
-        setBusy(true);
-        setError("");
+        if (pending.current || committed.current || outcomeRef.current === "collision" || changes.conflicts.length || !draft.name.trim()) return;
+        pending.current = true; setBusy(true); setError("");
         try {
-          if (!project) await command("project.create", draft);
-          else if (Object.keys(changes.patch).length) await command("project.update", {
+          if (!project) {
+            intent.current ||= { ...draft, ...(supportsCreateReceipt ? { requestId: newProjectIntentId() } : {}) };
+            const { data } = await command("project.create", intent.current);
+            if (!data?.id) throw new Error(t("未能确认项目创建结果。"));
+            if (intent.current.requestId && data.id !== "p_" + intent.current.requestId) {
+              // A host without this receipt contract may already have written
+              // the project. Do not send it another create.
+              outcomeRef.current = "collision"; setOutcome("collision");
+              return;
+            }
+          } else if (Object.keys(changes.patch).length) await command("project.update", {
             id: project.id, patch: changes.patch, expectedUpdatedAt: project.updatedAt,
           });
+          committed.current = true;
           await onSave();
         } catch (cause) {
+          if (!project && intent.current && !committed.current) {
+            const rejected = cause.code === "invalid-input" || (cause.status === 409 && cause.code === "busy");
+            if (rejected && !outcomeRef.current) intent.current = null; // Definitive failure: allow corrections.
+            else {
+              const next = !intent.current.requestId || cause.code === "revision-conflict" ? "collision" : "uncertain";
+              outcomeRef.current = next; setOutcome(next);
+            }
+          }
           setError(cause.message);
-          if (cause.code === "revision-conflict") await onChanged();
-        } finally {
-          setBusy(false);
-        }
+          if (project && cause.code === "revision-conflict") await onChanged();
+        } finally { pending.current = false; setBusy(false); }
       };
       return h("div", { className: "sk-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && closeModal() },
         h("form", { className: "sk-modal", ref: dialogRef, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, onSubmit: save },
           h("h3", { id: titleId }, project ? t("编辑项目") : t("新建项目")),
-          h("div", { className: "sk-modal-body" },
+          h("div", { className: "sk-modal-body" }, h("fieldset", {
+            disabled: busy || Boolean(outcome), "aria-busy": busy || undefined,
+            style: { border: 0, minWidth: 0, margin: 0, padding: 0, display: "flex", flex: "none", flexDirection: "column", gap: "inherit" } },
             h("label", { className: "sk-field" }, t("项目名称"), h("input", { className: "sk-input", required: true,
               value: draft.name, maxLength: TEXT_LIMITS.projectName, onChange: set("name") })),
             h("label", { className: "sk-field" }, t("到期日"), h("input", { className: "sk-input", type: "date", value: draft.dueDate, onChange: set("dueDate") })),
@@ -10574,7 +11668,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                     label: t("自动归入来源（可选）"),
                     value: draft.workspaceId,
                     compact: true,
-                    onChange: (value) => setDraft((prev) => ({ ...prev, workspaceId: value })),
+                    onChange: (value) => change("workspaceId", value),
                     options: [
                       { value: "", label: t("不自动归入") },
                       ...workspaces.map((workspace) => ({ value: workspace.id, label: workspace.title })),
@@ -10590,18 +11684,24 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             h("label", { className: "sk-field" }, t("项目备注"), h("textarea", { className: "sk-textarea", rows: 4,
               maxLength: TEXT_LIMITS.notes, value: draft.notes, onChange: set("notes") })),
             project ? h("label", { className: "sk-inline-actions" }, h("input", { type: "checkbox", checked: draft.archived,
-              onChange: (event) => setDraft((value) => ({ ...value, archived: event.target.checked })) }), t("归档项目（保留任务）")) : null,
-            changes.conflicts.length ? h(DraftConflict, { fields: changes.conflicts, onResolve: reconcile }) : null,
-            error ? h("p", { role: "alert", className: "sk-error-detail" }, error) : null),
-          h("div", { className: "sk-modal-foot" },
-            h("button", { className: "sk-btn ghost", type: "button", disabled: busy, onClick: closeModal }, t("取消")),
-            h("button", { className: "sk-btn primary", type: "submit", disabled: busy || changes.conflicts.length > 0 || !draft.name.trim() }, busy ? t("保存中…") : t("保存项目")))));
+              onChange: (event) => change("archived", event.target.checked) }), t("归档项目（保留任务）")) : null,
+            changes.conflicts.length ? h(DraftConflict, { fields: changes.conflicts, onResolve: reconcile }) : null),
+            outcome ? h("p", { role: "alert", tabIndex: -1, ref: outcomeNote, className: "sk-error-detail" },
+              outcome === "collision" ? t("无法核对这次创建，不会再次提交。请返回项目列表检查。")
+                : t("项目可能已经创建。重试会核对原请求，尚未创建才会补建。离开会结束这份草稿，请先在项目列表检查。")) :
+              error ? h("p", { role: "alert", className: "sk-error-detail" }, error) : null),
+          h("div", { className: "sk-modal-foot", style: { flexWrap: "wrap" } },
+            h("button", { className: "sk-btn ghost", type: "button", disabled: busy, onClick: outcome ? leaveUnconfirmed : closeModal },
+              outcome ? t("返回项目列表核对") : t("取消")),
+            outcome === "collision" ? null : h("button", { className: "sk-btn primary", type: "submit",
+              disabled: busy || changes.conflicts.length > 0 || !draft.name.trim() },
+              busy ? t("保存中…") : outcome ? t("核对并重试创建") : t("保存项目")))));
     }
 
-    async function readChatReply({ mode, input, context, reference, signal, onEvent }) {
+    async function readChatReply({ mode, input, context, reference, expectedRoute, signal, onEvent }) {
       const response = await fetch(new URL(`${API}/chat`, document.baseURI), {
         method: "POST", credentials: "same-origin", headers: localeHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ mode, input, context, reference }), signal,
+        body: JSON.stringify({ mode, input, context, reference: reference && { title: reference.title, text: reference.text }, expectedRoute }), signal,
       });
       if (!response.ok) {
         const payload = await response.json().catch(() => null);
@@ -10671,6 +11771,52 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
     const CHAT_REFERENCE_LIMIT = 6000;
     const CHAT_TURN_LIMIT = 30;
 
+    // A replay must not borrow the composer's current attachment or silently send
+    // a detached snapshot. Keep only the originally transmitted, bounded fields
+    // in this window; the local task ID never goes to the model endpoint.
+    function chatReferenceSnapshot(ref) {
+      if (ref == null) return null;
+      if (typeof ref.title !== "string" || ref.title.length > 200 || typeof ref.text !== "string" ||
+          !ref.text.trim() || ref.text.length > CHAT_REFERENCE_LIMIT ||
+          (ref.taskId != null && (typeof ref.taskId !== "string" || ref.taskId.length > 200))) return undefined;
+      return { title: ref.title, text: ref.text, taskId: ref.taskId ?? null };
+    }
+
+    function sameChatReference(a, b) {
+      return a !== undefined && b !== undefined && (a === b ||
+        (a != null && b != null && a.taskId === b.taskId && a.title === b.title && a.text === b.text));
+    }
+
+    function chatRouteSnapshot(route) {
+      return typeof route?.provider === "string" && route.provider && route.provider.length <= 100 &&
+        typeof route.model === "string" && route.model && route.model.length <= 200
+        ? { provider: route.provider, model: route.model } : null;
+    }
+
+    function sameChatRoute(a, b) {
+      return Boolean(a && b && a.provider === b.provider && a.model === b.model);
+    }
+    // server/projects.mjs uses UTF-16 code units and trims task notes. A regression
+    // test compares this limit and the preview against the actual persistence helper.
+    const CHAT_TASK_NOTE_LIMIT = 4000;
+
+    function chatTaskNote(answer) {
+      const text = answer.trim();
+      if (text.length <= CHAT_TASK_NOTE_LIMIT) return { notes: text, truncated: false };
+      let end = CHAT_TASK_NOTE_LIMIT;
+      if (typeof Intl.Segmenter === "function") {
+        const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text);
+        end = segments.containing(end).index;
+      } else if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1)) && /[\uDC00-\uDFFF]/.test(text.charAt(end))) {
+        end -= 1;
+      }
+      return { notes: text.slice(0, end).trimEnd(), truncated: true };
+    }
+
+    // Each answer object lives only in window memory. Share its pending/success
+    // receipt across the overlay and board so reopening cannot duplicate a save.
+    const chatTaskSaves = new WeakMap();
+
     /** 快聊记录只放在当前窗口的内存里：关闭弹窗不丢，刷新窗口或点「新对话」即清空，不写入磁盘。 */
     const chatStore = createStore({ turns: [], mode: "ask", input: "", reference: null });
 
@@ -10698,7 +11844,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         list(t("交付物"), artifactsOf(task).slice(0, 6).map((item) => item.path || item.name).filter(Boolean)),
         task.notes ? t("备注：{0}", [task.notes]) : "",
       ].filter(Boolean).join("\n");
-      return { title: clip(task.title, 80), text: text.slice(0, CHAT_REFERENCE_LIMIT) };
+      return { taskId: task.id, title: clip(task.title, 80), text: text.slice(0, CHAT_REFERENCE_LIMIT) };
     }
 
     /* --------------------------- Markdown（精简） --------------------------- */
@@ -10796,12 +11942,44 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 
     /* ------------------------------- 快聊弹窗 ------------------------------- */
 
+    function ChatTaskSavePreview({ notes, answer, pending, onConfirm, onCancel, pushToast }) {
+      const noteRef = React.useRef(null);
+      const fullRef = React.useRef(null);
+      const [manual, setManual] = React.useState(false);
+      React.useEffect(() => { noteRef.current?.focus(); }, []);
+      React.useEffect(() => {
+        if (manual) { fullRef.current?.focus(); fullRef.current?.select(); }
+      }, [manual]);
+      const copyFull = async () => {
+        const copied = await copyToClipboard(answer);
+        if (!copied) {
+          setManual(true);
+          fullRef.current?.focus();
+          fullRef.current?.select();
+        }
+        pushToast(copied ? t("{0}已复制", [t("回答")]) : t("浏览器拦截了剪贴板，请手动复制"), copied ? "info" : "error");
+      };
+      return h("div", { className: "sk-field", role: "group", "aria-label": t("任务备注预览") },
+        h("p", { className: "sub", role: "status" }, t("这段回答超过任务备注上限（{0}）。只有下方摘录会存入任务，你也可以先复制完整回答。", [CHAT_TASK_NOTE_LIMIT])),
+        h("label", { className: "sk-field" }, t("将保存的备注"),
+          h("textarea", { className: "sk-textarea", rows: 4, readOnly: true, ref: noteRef, value: notes })),
+        h("div", { className: "sk-chat-starters" },
+          h("button", { className: "sk-btn", type: "button", onClick: copyFull }, t("复制完整回答")),
+          h("button", { className: "sk-btn", type: "button", disabled: pending, onClick: onCancel }, t("取消")),
+          h("button", { className: "sk-btn primary", type: "button", disabled: pending || !notes, onClick: onConfirm }, t("仅保存这段摘录"))),
+        manual ? h("label", { className: "sk-field" }, t("完整回答（可手动复制）"),
+          h("textarea", { className: "sk-textarea", rows: 4, readOnly: true, ref: fullRef, value: answer })) : null);
+    }
+
     function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessionId, workspaceId, seed }) {
       const session = useStore(chatStore);
       const { turns, mode, input, reference } = session;
       const [attempt, setAttempt] = React.useState(() => null);
+      const [replayWarning, setReplayWarning] = React.useState("");
       const [busy, setBusy] = React.useState(false);
       const [saving, setSaving] = React.useState("");
+      const [taskPreview, setTaskPreview] = React.useState(null);
+      const taskTrigger = React.useRef(null);
       const request = React.useRef(null);
       const dialogRef = React.useRef(null);
       const inputRef = React.useRef(null);
@@ -10809,7 +11987,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const followOutput = React.useRef(true);
       const titleId = React.useId();
       const meta = CHAT_MODES[mode] || CHAT_MODES.ask;
-      useDialogFocus(dialogRef, onClose);
+      useDialogFocus(dialogRef, () => {
+        if (taskPreview && turns.includes(taskPreview.turn) && !chatTaskSaves.has(taskPreview.turn)) cancelPreview();
+        else onClose();
+      });
       useBodyScrollLock();
       React.useEffect(() => {
         if (seed?.reference || seed?.mode || seed?.input) {
@@ -10840,6 +12021,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         request.current = null;
         active?.abort();
         setBusy(false);
+        setTaskPreview(null);
+        setReplayWarning("");
         patchChat({ turns: [], reference: null });
         setAttempt(null);
         focusInput();
@@ -10848,16 +12031,33 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         event?.preventDefault();
         const text = (retry ? retry.input : input).trim();
         const useMode = retry ? retry.mode || "ask" : mode;
-        if (request.current || !text || route?.ok === false) return;
+        if (request.current || !text) return;
+        const liveReference = useMode === "ask" ? chatStore.get().reference : null;
+        const selectedRoute = route?.ok ? chatRouteSnapshot(route) : null;
+        if (retry) {
+          if (!sameChatRoute(retry.scope?.route, selectedRoute)) {
+            setReplayWarning(t("无法确认仍是原模型，未发送。请切回原模型，或作为新问题发送。"));
+            return;
+          }
+          if (!sameChatReference(retry.scope.reference, chatReferenceSnapshot(liveReference))) {
+            setReplayWarning(t("参考任务与原问题不一致，未发送。请恢复原来的参考设置，或作为新问题发送。"));
+            return;
+          }
+        } else if (route?.ok === false) return;
+        setReplayWarning("");
         const controller = new AbortController();
         request.current = controller;
         followOutput.current = true;
         // 重新生成：旧回答不进入上下文，但要等新回答成功后才被替换，失败或停止时原回答保留。
         const replaces = retry?.index;
-        const history = replaces === undefined ? turns : turns.slice(0, replaces);
-        const context = useMode === "ask" ? chatContext(history, route) : undefined;
-        const attached = useMode === "ask" ? reference : null;
-        const again = { input: text, mode: useMode, index: replaces };
+        // Reuse precisely the original bounded history on retries. New questions
+        // retain the normal follow-up behavior and use the currently selected task.
+        let scope = retry ? retry.scope : {
+          reference: chatReferenceSnapshot(liveReference), route: selectedRoute,
+          context: useMode === "ask" ? chatContext(turns, route) : undefined,
+        };
+        const attached = retry ? scope.reference : liveReference;
+        const again = () => ({ input: text, mode: useMode, index: replaces, scope });
         let current = { mode: useMode, input: text, answer: "", status: t("正在连接模型…"), reference: attached?.title, replaces };
         const update = (patch) => {
           current = { ...current, ...patch };
@@ -10866,7 +12066,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         const record = (extra) => {
           const { status: _status, error: _error, retry: _retry, replaces: _replaces, ...turn } = current;
           patchChat((state) => {
-            const next = { ...turn, ...extra };
+            const next = { ...turn, ...extra, replayScope: scope };
             const list = replaces === undefined || replaces >= state.turns.length ? [...state.turns, next]
               : [...state.turns.slice(0, replaces), next, ...state.turns.slice(replaces + 1)];
             // 输入框里仍是刚发出的这段文字时清空，其余情况保留用户正在写的草稿。
@@ -10877,15 +12077,22 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         const stopped = () => {
           if (replaces !== undefined) setAttempt(null);
           else if (current.answer) record({ stopped: true });
-          else update({ status: t("已停止"), retry: again });
+          else update({ status: t("已停止"), retry: again() });
         };
         setAttempt(current);
         setBusy(true);
         focusInput();
         try {
-          await readChatReply({ mode: useMode, input: text, context, reference: attached || undefined, signal: controller.signal, onEvent: (chunk) => {
+          await readChatReply({ mode: useMode, input: text, context: scope.context, reference: attached || undefined,
+            expectedRoute: retry ? scope.route : undefined, signal: controller.signal, onEvent: (chunk) => {
             if (request.current !== controller || controller.signal.aborted) return;
-            if (chunk.type === "start") update({ model: chunk.model, provider: chunk.provider, status: t("正在回答…") });
+            if (chunk.type === "start") {
+              // Host route is authoritative; a first send can start before the
+              // selector loads. The host drops history if its route has changed.
+              const actual = chatRouteSnapshot(chunk);
+              scope = { ...scope, route: actual, context: sameChatRoute(scope.context, actual) ? scope.context : undefined };
+              update({ model: chunk.model, provider: chunk.provider, status: t("正在回答…") });
+            }
             if (chunk.type === "delta") update({ answer: current.answer + chunk.text, status: t("正在回答…") });
           } });
           if (request.current !== controller) return;
@@ -10894,7 +12101,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         } catch (cause) {
           if (request.current !== controller) return;
           if (controller.signal.aborted) stopped();
-          else update({ status: "", error: cause.message, retry: again });
+          else update({ status: "", error: cause.message, retry: again() });
         } finally {
           if (request.current === controller) {
             request.current = null;
@@ -10927,17 +12134,36 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           setSaving("");
         }
       };
-      const toTask = async (turn) => {
+      const saveTask = async (turn, plan) => {
+        if (chatTaskSaves.has(turn) || !chatStore.get().turns.includes(turn) || (plan.truncated && !plan.notes)) return;
+        chatTaskSaves.set(turn, "pending");
+        patchChat({});
         setSaving("task");
         try {
           const title = clip(turn.input.split("\n").find((line) => line.trim())?.trim() || t("快聊记录"), 80);
-          await command("task.create", { title, status: "backlog", notes: turn.answer.slice(0, 4000), ...(workspaceId ? { workspaceId } : {}) });
-          pushToast(t("已存为待办任务「{0}」", [title]), "info");
+          await command("task.create", { title, status: "backlog", notes: plan.notes, ...(workspaceId ? { workspaceId } : {}) });
+          chatTaskSaves.set(turn, "saved");
+          setTaskPreview(null);
+          if (plan.truncated) outputRef.current?.focus({ preventScroll: true });
+          pushToast(plan.truncated ? t("摘录已存为待办任务「{0}」", [title]) : t("已存为待办任务「{0}」", [title]), "info");
         } catch (cause) {
+          chatTaskSaves.delete(turn);
           pushToast(t("保存失败：{0}", [cause.message]), "error");
         } finally {
           setSaving("");
+          patchChat({});
         }
+      };
+      const toTask = (turn, trigger) => {
+        if (chatTaskSaves.has(turn)) return;
+        const plan = chatTaskNote(turn.answer);
+        if (!plan.truncated) return saveTask(turn, plan);
+        taskTrigger.current = trigger;
+        setTaskPreview({ turn, plan });
+      };
+      const cancelPreview = () => {
+        setTaskPreview(null);
+        taskTrigger.current?.focus({ preventScroll: true });
       };
 
       const currentModel = selectedModelLabel(route);
@@ -10958,10 +12184,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             h("button", { className: "sk-text", type: "button", onClick: () => copyWithToast(turn.answer, t("回答"), pushToast) }, t("复制")),
             host?.placeDraft ? h("button", { className: "sk-text", type: "button", disabled: Boolean(saving),
               title: t("把这段内容放入当前会话的输入框，由你确认后发送"), onClick: () => toSession(turn.answer) }, t("放入会话")) : null,
-            h("button", { className: "sk-text", type: "button", disabled: Boolean(saving), title: t("新建一张待办任务，问题作标题，回答存入备注"),
-              onClick: () => toTask(turn) }, t("存为任务")),
+            h("button", { className: "sk-text", type: "button", disabled: Boolean(saving) || chatTaskSaves.has(turn), title: t("新建一张待办任务，问题作标题，回答存入备注"),
+              "aria-expanded": turn.answer.length > CHAT_TASK_NOTE_LIMIT ? taskPreview?.turn === turn && chatTaskSaves.get(turn) !== "saved" : undefined,
+              onClick: (event) => toTask(turn, event.currentTarget) }, chatTaskSaves.get(turn) === "saved" ? t("已保存") : t("存为任务")),
             index === turns.length - 1 && !busy ? h("button", { className: "sk-text", type: "button",
-              onClick: () => send(null, { input: turn.input, mode: turn.mode, index }) }, t("重新生成")) : null)));
+              onClick: () => send(null, { input: turn.input, mode: turn.mode, index, scope: turn.replayScope }) }, t("重新生成")) : null)),
+        taskPreview?.turn === turn && chatTaskSaves.get(turn) !== "saved" ? h(ChatTaskSavePreview, {
+          notes: taskPreview.plan.notes, answer: turn.answer, pending: Boolean(saving) || chatTaskSaves.has(turn), pushToast,
+          onConfirm: () => saveTask(turn, taskPreview.plan), onCancel: cancelPreview,
+        }) : null);
       const empty = !turns.length && !attempt;
       return h("div", { className: "sk-modal-mask", inert: inertProp(modelOpen), onMouseDown: (event) => event.target === event.currentTarget && onClose() },
         h("form", { className: "sk-modal sk-chat-modal", ref: dialogRef, role: "dialog", "aria-modal": modelOpen ? undefined : "true", "aria-labelledby": titleId, onSubmit: send },
@@ -10999,6 +12230,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               attempt.error ? h("p", { role: "alert", className: "sk-error-detail" }, attempt.error) : null,
               attempt.retry && !busy ? h("div", { className: "sk-chat-turn-meta" }, h("span", null, t("输入已保留")),
                 h("button", { className: "sk-text", type: "button", onClick: () => send(null, attempt.retry) }, t("重试"))) : null) : null),
+          replayWarning ? h("p", { className: "sk-error-detail", role: "alert" }, replayWarning) : null,
           newModel ? h("p", { className: "sub" }, t("已换模型：新问题从新一轮开始，之前的回答仍可查看。")) : null,
           reference ? h("div", { className: "sk-chat-reference" },
             h(Icon, { name: "file", size: 12 }),
@@ -11101,8 +12333,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         anchor ? h(QuickMenu, { anchor, items, label: t("文件操作：{0}", [artifact.name]), onClose: () => setAnchor(null) }) : null);
     }
 
-    function ArtifactsView({ tasks, host, desktopFiles, pushToast, onOpen, tools = [], emptyAction }) {
+    function ArtifactsView({ tasks, host, desktopFiles, pushToast, onOpen, tools = [], emptyAction, pageKey = "" }) {
       const [fileType, setFileType] = React.useState("");
+      const scope = JSON.stringify([pageKey, fileType]);
+      const [requested, setRequested] = React.useState(() => ({ scope, page: 0 }));
+      const scroller = React.useRef(null);
       const items = React.useMemo(() => tasks.flatMap((task) => {
         const artifacts = !tools.length || tools.includes("dsh") ? artifactsOf(task) : [];
         const snapshots = (task.localFiles || []).filter((file) => !tools.length || tools.includes(file.tool))
@@ -11112,12 +12347,21 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         }));
       }).sort((a, b) => Number(b.artifact.kind === "deliverable") - Number(a.artifact.kind === "deliverable") ||
         b.artifact.time - a.artifact.time), [tasks, tools]);
-      const counts = new Map();
-      for (const { type } of items) counts.set(type, (counts.get(type) || 0) + 1);
-      if (fileType && !counts.has(fileType)) counts.set(fileType, 0);
-      const visible = fileType ? items.filter(({ type }) => type === fileType) : items;
-      return h("div", { className: "sk-collection" },
-        counts.size ? h("div", { className: "sk-batchbar" },
+      const counts = React.useMemo(() => {
+        const result = new Map();
+        for (const { type } of items) result.set(type, (result.get(type) || 0) + 1);
+        return result;
+      }, [items]);
+      const types = [...counts.keys()];
+      if (fileType && !counts.has(fileType)) types.push(fileType);
+      const visible = React.useMemo(() => fileType ? items.filter(({ type }) => type === fileType) : items, [fileType, items]);
+      const page = taskCollectionPage(visible.length, null, requested.scope === scope ? requested.page : 0);
+      React.useEffect(() => {
+        if (requested.scope !== scope || requested.page !== page.page) setRequested({ scope, page: page.page });
+      }, [requested, scope, page.page]);
+      React.useLayoutEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [scope, page.page]);
+      return h("div", { ref: scroller, className: "sk-collection" },
+        types.length ? h("div", { className: "sk-batchbar" },
           h("span", { className: "sk-batch-label" }, t("文件类型")),
           h(OptionPills, {
             label: t("文件类型"),
@@ -11126,13 +12370,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             onChange: setFileType,
             options: [
               { value: "", label: t("全部类型（{0}）", [items.length]) },
-              ...[...counts.keys()].sort().map((type) => ({
+              ...types.sort().map((type) => ({
                 value: type,
-                label: t("{0}（{1}）", [type === "none" ? t("无扩展名") : type, counts.get(type)]),
+                label: t("{0}（{1}）", [type === "none" ? t("无扩展名") : type, counts.get(type) || 0]),
               })),
             ],
           })) : null,
-        visible.length ? h("ul", { className: "sk-task-list" }, visible.map(({ task, artifact }) => {
+        taskCollectionPager(t("产出"), page, visible.length, n => setRequested({ scope, page: n })),
+        visible.length ? h("ul", { className: "sk-task-list" }, visible.slice(page.start, page.end).map(({ task, artifact }) => {
           const scopeLabel = taskScopeLabel(task);
           return h("li", { className: "sk-task-row sk-artifact-row", key: `${task.id}:${artifact.id}` },
             artifact.kind === "snapshot" ? h(FileSnapshot, { file: artifact }) : h(ArtifactEntry, { artifact, task, host, desktopFiles, pushToast, details: true }),
@@ -11172,7 +12417,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       return { value, total, label: total ? t("读取会话 {0}/{1}", [value, total]) : scan.message || t("正在发现会话…") };
     }
 
-    function ScanDetails({ startedAt, tasks, busy, onClose, onRetry, onTask, onList, openSession }) {
+    function ScanDetails({ startedAt, tasks, busy, onClose, onRetry, onRescanSources, onTask, onList, openSession }) {
       const dialog = React.useRef(null);
       const titleId = React.useId();
       const [detail, setDetail] = React.useState(null);
@@ -11188,10 +12433,19 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       }, [startedAt]);
       const ids = detail ? [...new Set([...detail.createdIds, ...detail.updatedIds])] : [];
       const selected = ids.map((id) => tasks.get(id)).filter(Boolean);
-      const reasons = { "session-log-too-large": t("日志超出读取大小上限"), "empty-session-log": t("日志中没有可读取的会话事件"),
+      const reasons = { "session-changed": t("会话日志已更新，请重新扫描"),
+        "session-log-too-large": t("日志超出读取大小上限"), "empty-session-log": t("日志中没有可读取的会话事件"),
         "invalid-session-file": t("会话日志格式无效"), "zstd-decompress-failed": t("会话日志解压失败"),
         unreadable: t("暂时无法读取会话日志"), "apply-failed": t("任务更新未应用") };
-      return h("div", { className: "sk-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && closeModal() },
+      const sourceIssues = detail?.scan.externalSourceIssues || [];
+      const sourceReasons = {
+        missing: t("未找到此工具的本机会话索引"), accounts: t("此索引含多个账号，无法确认当前账号的会话范围"),
+        permission: t("无法读取索引，请检查 DSH 对工具数据目录的读取权限"), locked: t("工具正在写入索引，请稍后刷新"),
+        timeout: t("读取超过 8 秒，请重试或直接选择项目目录"), unreadable: t("无法读取此版本的本地索引，请检查版本或访问权限"),
+        "update-failed": t("任务更新未应用"), busy: t("正在读取本地会话，请稍后重试"),
+        changed: t("来源设置已变化，请重新扫描"), unavailable: t("本次未能刷新，请稍后重试"),
+      };
+      return h("div", { className: "sk-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && onClose() },
         h("section", { className: "sk-modal sk-scan-details", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, ref: dialog },
           h("h3", { id: titleId }, t("扫描明细")),
           h("div", { className: "sk-modal-body" }, error ? h("p", { role: "alert" }, error) : detail ? h(React.Fragment, null,
@@ -11201,17 +12455,94 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 h("span", null, failure.title, h("small", { className: "sk-note-tiny" }, " · ", reasons[failure.reason] || reasons.unreadable)),
                 h("button", { type: "button", className: "sk-text", onClick: () => openSession(failure.id) }, t("打开会话")),
                 h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: () => onRetry(startedAt, failure.id) }, t("重试"))))) : null,
+            sourceIssues.length ? h("section", null, h("h4", null, t("未刷新的外部来源")),
+              sourceIssues.slice(0, limit).map(({ tool, status, reason, count }) => {
+                const name = Object.hasOwn(TOOL_NAMES, tool) ? toolNameOf(tool) : t("外部来源");
+                return h("div", { className: "sk-management-row", key: [tool, status, reason].join(":") },
+                  h("span", null, status === "failed" ? t("{0} · {1} 个连接刷新失败", [name, count]) :
+                    t("{0} · {1} 个连接待重试", [name, count])),
+                  h("small", { className: "sk-note-tiny" }, sourceReasons[reason] || sourceReasons.unavailable));
+              }),
+              h("p", { className: "sk-note-tiny" }, t("重新检查此范围内的 DSH 会话和已连接的外部来源。")),
+              h("button", { type: "button", className: "sk-btn", disabled: busy,
+                onClick: () => onRescanSources(detail.scan.workspaceId) }, t("重新扫描此范围"))) : null,
             ids.length ? h("section", null, h("h4", null, t("本轮变更的任务")), selected.slice(0, limit).map((task) =>
               h("div", { className: "sk-management-row", key: task.id },
                 h("button", { type: "button", className: "sk-text sk-link-text", onClick: () => onTask(task.id) }, task.title),
                 h("small", null, detail.createdIds.includes(task.id) ? t("本轮新增") : t("本轮更新")))),
               ids.length > selected.length ? h("p", { className: "sk-note-tiny" }, t("有 {0} 项任务已从看板移除", [ids.length - selected.length])) : null) : null,
-            Math.max(detail.failures.length, selected.length) > limit ? h("button", { className: "sk-btn", type: "button", onClick: () => setLimit(limit + 30) }, t("显示更多")) : null)
+            Math.max(detail.failures.length, sourceIssues.length, selected.length) > limit ? h("button", { className: "sk-btn", type: "button", onClick: () => setLimit(limit + 30) }, t("显示更多")) : null)
             : h("p", { role: "status" }, t("正在读取扫描明细…"))),
           h("div", { className: "sk-modal-foot" },
             detail?.failures.length > 1 ? h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => onRetry(startedAt) }, t("重试全部失败会话")) : null,
             selected.length ? h("button", { className: "sk-btn primary", type: "button", onClick: () => onList(selected.map((task) => task.id)) }, t("在列表中整理")) : null,
             h("button", { className: "sk-btn", type: "button", onClick: onClose }, t("关闭")))));
+    }
+
+    function IgnoredSessionList({ maintenance, revision, busy, run }) {
+      const remote = Number.isSafeInteger(maintenance.ignoredSessionCount);
+      const legacy = maintenance.ignoredSessions;
+      const count = remote ? maintenance.ignoredSessionCount : (legacy || []).length;
+      const [query, setQuery] = React.useState("");
+      const [page, setPage] = React.useState(1);
+      const [attempt, setAttempt] = React.useState(0);
+      const [loaded, setLoaded] = React.useState(null);
+      const input = React.useRef(null);
+      const term = query.trim().toLowerCase();
+      const key = JSON.stringify([term, page, count, revision]);
+      const search = value => { setQuery(value); setPage(1); };
+      React.useEffect(() => {
+        if (!remote || !count) return;
+        const controller = new AbortController();
+        let active = true;
+        const read = async () => {
+          try {
+            const params = new URLSearchParams({ page: String(page), q: term });
+            const result = await apiRequest("/maintenance/ignored-sessions?" + params, {
+              signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
+            });
+            if (!active) return;
+            setLoaded({ key: JSON.stringify([term, result.page, count, revision]), term, result });
+            if (page !== result.page) setPage(result.page); // last result was restored on another surface
+          } catch (error) {
+            if (active) setLoaded({ key, error: error.message });
+          }
+        };
+        const timer = setTimeout(read, term ? 160 : 0);
+        return () => { active = false; clearTimeout(timer); controller.abort(); };
+      }, [remote, count, revision, term, page, attempt]);
+      // A newer bundle may briefly coexist with an older host during an upgrade.
+      const local = React.useMemo(() => {
+        if (remote || !Array.isArray(legacy)) return null;
+        const rows = legacy.filter(({ id, title }) => !term || id.toLowerCase().includes(term) || (title || id).toLowerCase().includes(term)).reverse();
+        const actual = Math.min(page, Math.max(1, Math.ceil(rows.length / 50)));
+        return { sessions: rows.slice((actual - 1) * 50, actual * 50), total: rows.length, page: actual, pageSize: 50 };
+      }, [remote, legacy, term, page]);
+      const current = loaded?.key === key ? loaded : null;
+      // Keep the pager mounted between pages so keyboard focus isn't discarded.
+      // Rows from an earlier query are never actionable while a new page loads.
+      const result = remote ? current?.result || (loaded?.term === term ? loaded.result : null) : local;
+      const pagePending = remote && !current && Boolean(result);
+      const start = result ? (result.page - 1) * result.pageSize : 0;
+      return h("section", { className: "sk-management-card sk-ignored-sessions", "aria-label": t("忽略的会话"), "aria-busy": pagePending },
+        h("h3", null, t("忽略的会话"), count ? " (" + count + ")" : ""),
+        count ? h("div", { className: "sk-inline-actions" },
+          h("input", { ref: input, className: "sk-input", type: "search", maxLength: 200, value: query,
+            "aria-label": t("搜索会话"), placeholder: t("搜索会话"), onChange: event => search(event.target.value) }),
+          query ? h("button", { type: "button", className: "sk-text", onClick: () => { search(""); input.current?.focus(); } }, t("清除搜索")) : null) : null,
+        !count ? h("p", null, t("暂无忽略会话")) : current?.error && remote
+          ? h("div", { role: "alert" }, h("p", null, current.error),
+            h("button", { type: "button", className: "sk-btn", onClick: () => { setLoaded(null); setAttempt(n => n + 1); } }, t("重试")))
+          : !result ? h("p", { role: "status" }, t("正在加载…")) : !result.total
+            ? h("p", { role: "status" }, t("没有匹配的会话"))
+            : h(React.Fragment, null, result.sessions.map(entry =>
+              h("div", { className: "sk-management-row", key: entry.id },
+                h("div", null, h("span", null, entry.title), entry.title !== entry.id ? h("small", { className: "sub" }, " · ", entry.id) : null),
+                h("button", { className: "sk-btn", type: "button", disabled: busy || pagePending,
+                  onClick: () => run(() => command("session.unignore", { sessionId: entry.id }), t("已恢复扫描")),
+                }, t("恢复扫描")))),
+              taskCollectionPager(t("忽略的会话"), { page: result.page - 1, count: Math.ceil(result.total / result.pageSize),
+                start, end: start + result.sessions.length, slots: result.total }, result.total, n => setPage(n + 1), false)));
     }
 
     function MaintenanceView({ data, reload, pushToast, startScan, onScanDetails, onBack, backLabel }) {
@@ -11281,8 +12612,22 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         setPreview(null);
         setBackupError("");
       };
+      const uploadBackupFile = async (file, confirmation) => {
+        const headers = { "Content-Type": "application/json" };
+        if (confirmation) {
+          headers["X-Super-Kanban-Expected-Saved-At"] = confirmation.expectedSavedAt;
+          headers["X-Super-Kanban-Backup-Hash"] = confirmation.backupHash;
+        }
+        try {
+          // Use the original bytes twice: preview is read-only and confirmation
+          // checks those exact bytes, without holding a parsed board in the browser.
+          return await apiRequest(confirmation ? "/backup/restore" : "/backup/preview", { method: "POST", headers, body: file });
+        } finally {
+          if (confirmation) invalidateBoardState();
+        }
+      };
       const showBackup = async (input, label) => {
-        const result = await command("backup.preview", input);
+        const result = input.file ? await uploadBackupFile(input.file) : await command("backup.preview", input);
         setBackup(input);
         setPreview({ ...result.data, filename: label });
       };
@@ -11296,11 +12641,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       }, null, false);
       const previewBackup = (file) => {
         if (!file) return;
-        void prepareBackup(file.name, async () => {
-          if (file.size > 15 * 1024 * 1024) throw new Error(t("备份文件超过 15 MiB，请先缩小备份范围"));
-          const raw = await file.text();
-          try { return { backup: JSON.parse(raw) }; }
-          catch { throw new Error(t("备份文件不是有效的 JSON")); }
+        void prepareBackup(file.name, () => {
+          const limit = maintenance.backupFileMaxBytes;
+          if (limit > 0 && file.size > limit) throw new Error(t("备份超过 {0} MiB，无法通过网页导入或导出。请退出 DSH 后复制原机的整个看板存储目录。", [limit / 1024 ** 2]));
+          return { file };
         });
       };
 
@@ -11391,7 +12735,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: clearPreview }, t("取消")),
               h("button", { className: "sk-btn danger", type: "button", disabled: busy || Boolean(restoreBlocked), onClick: () => run(async () => {
                 try {
-                  await command("backup.restore", { ...backup, expectedSavedAt: preview.expectedSavedAt, backupHash: preview.backupHash });
+                  if (backup.file) await uploadBackupFile(backup.file, preview);
+                  else await command("backup.restore", { ...backup, expectedSavedAt: preview.expectedSavedAt, backupHash: preview.backupHash });
                 } catch (cause) {
                   if (cause.code !== "revision-conflict") throw cause;
                   clearPreview();
@@ -11411,16 +12756,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             h("div", { className: "sk-management-row", key: entry.id },
               h("span", null, entry.title),
               h("button", { type: "button", className: "sk-btn", disabled: busy,
-                onClick: () => run(() => command("task.restore", { id: entry.id }), t("任务已恢复")),
+                onClick: () => run(async () => {
+                  const { data: restored } = await command("task.restore", { id: entry.id });
+                  const skipped = restored?.skippedRelations || 0;
+                  const deferred = restored?.deferredRelations || 0;
+                  const outcome = skipped ? t("已恢复任务，{0} 条关系因冲突或目标不存在而跳过。", [skipped]) : t("任务已恢复");
+                  pushToast(deferred ? outcome + " " + t("还有 {0} 条关系将在同批任务恢复后重新核对。", [deferred]) : outcome, "info");
+                }, null),
               }, entry.kind === "merge" ? t("撤销合并") : t("恢复")))) : h("p", null, t("暂无可恢复任务"))),
-        h("section", { className: "sk-management-card" },
-          h("h3", null, t("忽略的会话")),
-          (maintenance.ignoredSessions || []).length ? maintenance.ignoredSessions.map((entry) =>
-            h("div", { className: "sk-management-row", key: entry.id },
-              h("span", null, entry.title),
-              h("button", { className: "sk-btn", type: "button", disabled: busy,
-                onClick: () => run(() => command("session.unignore", { sessionId: entry.id }), t("已恢复扫描")),
-              }, t("恢复扫描")))) : h("p", null, t("暂无忽略会话"))));
+        h(IgnoredSessionList, { maintenance, revision: data.storage?.savedAt, busy, run }));
     }
 
     function taskSearchText(task) {
@@ -11455,16 +12799,82 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         return terms.every((term) => text.includes(term) || livePath.includes(term));
       };
     }
-    /** 追踪增量刷新中的任务卡变化（新增 / 跨列 / 进展更新），首屏存量卡不闪烁，仅在后续刷新时突出变化。 */
+    // A scan often updates hundreds of cards in one frame. Track expirations by
+    // refresh batch, not by card: one timer, one state update per expiry wave.
+    function createHighlightExpiry(onExpire, now = () => performance.now(), schedule = setTimeout, cancel = clearTimeout) {
+      const buckets = new Map();
+      const deadlines = new Map();
+      let timer = null;
+      function arm() {
+        if (timer !== null || !buckets.size) return;
+        const first = buckets.keys().next().value;
+        timer = schedule(flush, Math.max(0, Math.ceil(first - now())));
+      }
+      function flush() {
+        timer = null;
+        const time = now();
+        const expired = [];
+        // Monotonic clock + fixed duration keep these buckets in insertion order.
+        for (const [deadline, ids] of buckets) {
+          if (deadline > time) break;
+          for (const id of ids) {
+            deadlines.delete(id);
+            expired.push(id);
+          }
+          buckets.delete(deadline);
+        }
+        if (expired.length) onExpire(expired);
+        arm();
+      }
+      return {
+        mark(ids) {
+          if (!ids.length) return;
+          const deadline = now() + 1800;
+          if (!buckets.has(deadline)) buckets.set(deadline, new Set());
+          const bucket = buckets.get(deadline);
+          for (const id of ids) {
+            const previous = deadlines.get(id);
+            if (previous === deadline) continue;
+            if (previous !== undefined) {
+              const old = buckets.get(previous);
+              old.delete(id);
+              if (!old.size) buckets.delete(previous);
+            }
+            bucket.add(id);
+            deadlines.set(id, deadline);
+          }
+          arm();
+        },
+        clear() {
+          if (timer !== null) cancel(timer);
+          timer = null;
+          buckets.clear();
+          deadlines.clear();
+        },
+      };
+    }
+
     function useTaskChangeHighlights(tasks, ready) {
       const prevRef = React.useRef(null);
-      const timersRef = React.useRef(new Map());
+      const expiry = React.useRef(null);
       const [highlights, setHighlights] = React.useState({});
-
-      React.useEffect(() => () => {
-        for (const timer of timersRef.current.values()) clearTimeout(timer);
-        timersRef.current.clear();
-      }, []);
+      React.useEffect(() => {
+        if (!ready) {
+          setHighlights((current) => Object.keys(current).length ? {} : current);
+          return;
+        }
+        const clock = createHighlightExpiry((expired) => setHighlights((current) => {
+          const next = { ...current };
+          for (const id of expired) delete next[id];
+          return next;
+        }));
+        expiry.current = clock;
+        return () => {
+          clock.clear();
+          expiry.current = null;
+          prevRef.current = null;
+        };
+      }, [ready]);
 
       React.useEffect(() => {
         if (!ready) return;
@@ -11482,8 +12892,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         const prevMap = prevRef.current;
         prevRef.current = nextMap;
         if (prevMap === null) return;
-
-        const diff = {};
+        const diff = Object.create(null);
         for (const [id, cur] of nextMap) {
           const prev = prevMap.get(id);
           if (!prev) {
@@ -11499,32 +12908,112 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             diff[id] = "updated";
           }
         }
-        const changedIds = Object.keys(diff);
-        if (!changedIds.length) return;
-
-        setHighlights((current) => ({ ...current, ...diff }));
-        for (const id of changedIds) {
-          const oldTimer = timersRef.current.get(id);
-          if (oldTimer) clearTimeout(oldTimer);
-          const timer = setTimeout(() => {
-            timersRef.current.delete(id);
-            setHighlights((current) => {
-              if (!Object.hasOwn(current, id)) return current;
-              const next = { ...current };
-              delete next[id];
-              return next;
-            });
-          }, 1800);
-          timersRef.current.set(id, timer);
+        const changed = Object.keys(diff);
+        if (changed.length) {
+          setHighlights((current) => ({ ...current, ...diff }));
+          expiry.current.mark(changed);
         }
       }, [tasks, ready]);
-
       return highlights;
+    }
+
+    // The board retains a card only while its mounted drawer has unsaved work.
+    function useBoardTaskDrawer(pushToast) {
+      const [selection, setSelection] = React.useState(null);
+      const held = React.useRef(null);
+      const rememberDraft = React.useCallback((task, dirty, missing) => {
+        if (dirty || missing) held.current = { task, missing };
+        else if (held.current?.task.id === task.id) held.current = null;
+      }, []);
+      const warn = React.useCallback(() => {
+        pushToast(held.current?.missing ? t("原任务已移出看板，未保存的草稿仍在这里。") : t("请先保存或点击「取消」退出编辑"), "info");
+      }, [pushToast]);
+      const open = React.useCallback((id, edit = false, timelineTrail = null) => {
+        if (held.current) {
+          if (id !== held.current.task.id) warn();
+          return; // Even opening the same ID in a different mode would remount the editor.
+        }
+        setSelection({ id, edit: Boolean(edit), timelineTrail });
+      }, [warn]);
+      const discard = React.useCallback(() => { held.current = null; setSelection(null); }, []);
+      const close = React.useCallback(() => { if (held.current) warn(); else discard(); }, [discard, warn]);
+      const resolve = (index) => {
+        const live = selection && index.get(selection.id);
+        const saved = held.current;
+        if (selection && saved?.task.id === selection.id && (saved.missing || !live ||
+          (saved.task.createdAt != null && live.createdAt != null && saved.task.createdAt !== live.createdAt))) {
+          return { task: saved.task, missing: true };
+        }
+        return { task: live, missing: false };
+      };
+      return { id: selection?.id, edit: Boolean(selection?.edit), timelineTrail: selection?.timelineTrail, rememberDraft, open, close, discard, resolve };
+    }
+
+    // Both actual rows and archive recovery must honor exactly the same non-archive filters.
+    function boardTaskMatcher(filters, sessionId, currentOnly, scanIds, matchesSearch) {
+      const terms = filters.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      return (task) => {
+        if (scanIds && !scanIds.has(task.id)) return false;
+        if (sessionId && currentOnly && task.primarySessionId !== sessionId && !task.sessions?.some((item) => item.id === sessionId)) return false;
+        if (filters.workspace && task.workspaceId !== filters.workspace) return false;
+        if (filters.project && (task.projectId || "__none") !== filters.project) return false;
+        if (filters.running && !taskRunningLabel(task)) return false;
+        if (filters.tools.length && !taskTools(task).some((key) => filters.tools.includes(key))) return false;
+        if (filters.priority && task.priority !== filters.priority) return false;
+        if (filters.tag && !(task.tags || []).includes(filters.tag)) return false;
+        if (filters.source === "ai" && task.origin === "manual") return false;
+        if (filters.source === "manual" && task.origin !== "manual") return false;
+        return matchesSearch(task, terms);
+      };
+    }
+
+    function recoverableArchives(tasks, matches, historicalIds, filters, visibleCount, mode, listGroup, listPreset) {
+      if (visibleCount || filters.showArchived || !(mode === "board" || mode === "hierarchy" ||
+        (mode === "list" && listGroup !== "schedule" && !listPreset))) return 0;
+      let count = 0;
+      for (const task of tasks) {
+        if (task.archived && (filters.activity === "all" || historicalIds.has(task.id) === (filters.activity === "history")) && matches(task)) count++;
+      }
+      return count;
+    }
+
+    // Two window-local slots, not persistent history. Returning to the originating surface can
+    // recover its last write even when the host temporarily unmounted it during the request.
+    const createdReceiptStores = { page: null, side: null };
+    let createdReceiptSerial = 0;
+    function createdReceiptStoreFor(surface) {
+      return createdReceiptStores[surface === "side" ? "side" : "page"] ??= createStore(null);
+    }
+    function createdReceiptForOwner(receipt, owner) {
+      return receipt?.owner === owner ? receipt : null;
+    }
+
+    function sameCreatedCard(receipt, task) {
+      return Boolean(task && receipt.id === task.id &&
+        (!receipt.createdAt || !task.createdAt || receipt.createdAt === task.createdAt));
+    }
+
+    // A receipt is local to the surface which issued the command; a later response must not
+    // replace a newer receipt. A write is never repeated just because /state was unavailable.
+    function reconcileCreatedRead(current, receipt, payload) {
+      if (current?.key !== receipt.key || !["checking", "waiting"].includes(current.phase)) return current;
+      const phase = !Array.isArray(payload?.tasks) ? "waiting"
+        : payload.tasks.some((task) => sameCreatedCard(receipt, task)) ? "checking" : "gone";
+      return phase === current.phase ? current : { ...current, phase };
+    }
+
+    function renderedCreatedCard(root, id) {
+      // Only rows in this mounted page/column are stamped; don't confuse same-title tasks or
+      // the drawer with a paginated, closed or filtered-out result. No selector interpolation.
+      return Array.from(root?.querySelectorAll("[data-task-id]") || []).some((node) =>
+        node.getAttribute("data-task-id") === id && node.getClientRects().length > 0);
     }
 
     function BoardPage(props) {
       const ctxProps = props || {};
       const surface = ctxProps.surface === "side" ? "side" : "page";
+      // DSH keeps a collapsed side tab mounted. Keep its local UI, not its background work.
+      const surfaceActive = surface !== "side" || ctxProps.visible !== false;
       const host = ctxProps.host || {};
       const prefs = useUiPrefs();
       const rootRef = React.useRef(null);
@@ -11567,9 +13056,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const compactHeader = isNarrow || (rootWidth > 0 && rootWidth < 850);
       const tightHeader = !compactHeader && rootWidth > 0 && rootWidth < 1180;
       const pageClass = cx("sk-page", surface === "side" && "is-side", "sk-tier-" + tier, compactHeader && "sk-compact-header", tightHeader && "sk-tight-header");
+      const pageProps = { ref: attachRoot, className: pageClass, "data-super-kanban": "page", "data-surface": surface, "data-tier": tier, "data-root-width": rootWidth };
 
       const [toasts, pushToast] = useToasts();
-      const { data, error, loading, reload, setData } = useBoardData();
+      const { data, error, loading, reload, setData } = useBoardData(surfaceActive);
+      const shortcutsActive = surfaceActive && Boolean(data);
       const sessionId = surface === "side" ? ctxProps.sessionId : null;
       const [currentOnly, setCurrentOnly] = React.useState(true);
       const [listPreset, setListPreset] = React.useState("");
@@ -11603,11 +13094,16 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const [, setHandoffTick] = React.useState(0);
       const searchRef = React.useRef(null);
       const filterPanelId = React.useId();
-      const [drawerId, setDrawerId] = React.useState(null);
-      const [drawerInitialEdit, setDrawerInitialEdit] = React.useState(false);
+      const drawer = useBoardTaskDrawer(pushToast);
+      const { id: drawerId, edit: drawerInitialEdit, open: openTaskDrawer, close: closeTaskDrawer } = drawer;
       const [quickContinue, setQuickContinue] = React.useState(null);
-      const [confirmMenuDeleteId, setConfirmMenuDeleteId] = React.useState("");
       const [newTaskDraft, setNewTaskDraft] = React.useState(null);
+      const receiptStore = createdReceiptStoreFor(surface);
+      const surfaceReceipt = useStore(receiptStore);
+      const receiptOwner = sessionId || "";
+      const createdReceipt = createdReceiptForOwner(surfaceReceipt, receiptOwner);
+      const setCreatedReceipt = receiptStore.set;
+      const receiptRead = React.useRef(null);
       const openNewTask = (status, title = "", afterCreate) => setNewTaskDraft({ status, title, afterCreate });
       const [ideasOpen, setIdeasOpen] = React.useState(false);
       const [ideaDraft, setIdeaDraft] = React.useState("");
@@ -11658,7 +13154,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const closeTab = React.useRef(ctxProps.closeTab);
       closeTab.current = ctxProps.closeTab;
       // DSH 收起右侧栏时标签页内容仍然挂载，所以按「是否可见」而不是「是否挂载」登记。
-      const sideVisible = surface === "side" && ctxProps.visible !== false;
+      const sideVisible = surface === "side" && surfaceActive;
       React.useEffect(() => {
         if (!sideVisible) return undefined;
         const close = () => {
@@ -11690,20 +13186,22 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       React.useEffect(() => { setProjectHomeExpanded(null); }, [filters.project, filters.workspace]);
 
       React.useEffect(() => {
+        if (!surfaceActive) return;
         const tick = () => {
           if (typeof document !== "undefined" && document.hidden) return;
           setNowTick(Date.now());
         };
+        tick();
         const timer = setInterval(tick, 30_000);
-        const onVis = () => { if (typeof document !== "undefined" && !document.hidden) setNowTick(Date.now()); };
-        if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis);
+        if (typeof document !== "undefined") document.addEventListener("visibilitychange", tick);
         return () => {
           clearInterval(timer);
-          if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis);
+          if (typeof document !== "undefined") document.removeEventListener("visibilitychange", tick);
         };
-      }, []);
+      }, [surfaceActive]);
 
       React.useEffect(() => {
+        if (!shortcutsActive) return;
         const onKey = (event) => {
           if (event.defaultPrevented || isComposingKey(event)) return;
           const target = event.target;
@@ -11743,7 +13241,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         };
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
-      }, [moreAnchor, filterOpen, surface, isNarrow, mode, selectedProject?.archived]);
+      }, [shortcutsActive, moreAnchor, filterOpen, surface, isNarrow, mode, selectedProject?.archived]);
 
       React.useEffect(() => {
         writeFilters(filters, surface);
@@ -11802,8 +13300,13 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const hasTaskFilters = Boolean(filters.query.trim() || filters.running || filters.priority ||
         filters.source || filters.tools.length || filters.tag || filters.showArchived || (filters.project && filters.workspace));
       const clearFilters = () => setFilters(({ project, workspace, activity }) => ({ ...EMPTY_FILTERS, project, workspace: project ? "" : workspace, activity }));
-      const tags = React.useMemo(() => allTags(filters.showArchived ? tasks : tasks.filter((task) => !task.archived)),
-        [tasks, filters.showArchived]);
+      const tags = React.useMemo(() => {
+        const available = allTags(filters.showArchived ? tasks : tasks.filter((task) => !task.archived));
+        // Keep a selected tag when the last card carrying it was just archived. Its recovery action
+        // must not broaden the search; a tag actually removed from every card still expires below.
+        if (filters.tag && !available.includes(filters.tag) && tasks.some((task) => task.archived && task.tags?.includes(filters.tag))) available.push(filters.tag);
+        return available;
+      }, [tasks, filters.showArchived, filters.tag]);
       // I5：筛选下拉的「有效值」范围（与渲染的选项一致）：工作区按「未排除」、标签按当前任务集合。
       const workspaceFilterIds = React.useMemo(
         () => new Set(workspaces.filter((workspace) => workspace.included !== false).map((workspace) => workspace.id)),
@@ -11830,26 +13333,27 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const cutoff = activityCutoff(settings.initialDays, nowTick);
       const matchesSearch = React.useMemo(createTaskSearch, [data?.tasks, projects]);
       const historicalIds = React.useMemo(() => new Set(tasks.filter((task) => isHistoricalTask(task, cutoff)).map((task) => task.id)), [tasks, cutoff]);
-      const filteredTasks = React.useMemo(() => {
-        const terms = filters.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-        return tasks.filter((task) => {
-          if (mode === "list" && scanTaskIds && !scanTaskIds.has(task.id)) return false;
-          if (!filters.showArchived && task.archived) return false;
-          if (sessionId && currentOnly && task.primarySessionId !== sessionId && !task.sessions?.some((item) => item.id === sessionId)) return false;
-          if (filters.workspace && task.workspaceId !== filters.workspace) return false;
-          if (filters.project && (task.projectId || "__none") !== filters.project) return false;
-          if (filters.running && !taskRunningLabel(task)) return false;
-          if (filters.tools.length && !taskTools(task).some((key) => filters.tools.includes(key))) return false;
-          if (filters.priority && task.priority !== filters.priority) return false;
-          if (filters.tag && !(task.tags || []).includes(filters.tag)) return false;
-          if (filters.source === "ai" && task.origin === "manual") return false;
-          if (filters.source === "manual" && task.origin !== "manual") return false;
-          return matchesSearch(task, terms);
-        });
-      }, [tasks, filters, sessionId, currentOnly, mode, scanTaskIds, matchesSearch]);
+      const matchesBoardTask = React.useMemo(() => boardTaskMatcher(filters, sessionId, currentOnly, mode === "list" ? scanTaskIds : null, matchesSearch),
+        [filters, sessionId, currentOnly, mode, scanTaskIds, matchesSearch]);
+      const filteredTasks = React.useMemo(() => tasks.filter((task) => (filters.showArchived || !task.archived) && matchesBoardTask(task)),
+        [tasks, filters.showArchived, matchesBoardTask]);
       const visible = React.useMemo(() => filteredTasks.filter((task) => filters.activity === "all" ||
         historicalIds.has(task.id) === (filters.activity === "history")), [filteredTasks, filters.activity, historicalIds]);
 
+      const hiddenArchived = React.useMemo(() => recoverableArchives(tasks, matchesBoardTask, historicalIds, filters, visible.length, mode, listGroup, listPreset),
+        [tasks, matchesBoardTask, historicalIds, filters, visible.length, mode, listGroup, listPreset]);
+      const archiveFocus = React.useRef(false);
+      const revealArchived = (event) => {
+        archiveFocus.current = event?.detail === 0;
+        setFilters((value) => ({ ...value, showArchived: true }));
+      };
+      React.useLayoutEffect(() => {
+        if (!archiveFocus.current || !filters.showArchived) return;
+        archiveFocus.current = false;
+        const root = rootRef.current;
+        const target = root?.querySelector(".sk-card-open,.sk-task-row-main") || root?.querySelector("[data-sk-archive-filter]");
+        target?.focus({ preventScroll: true });
+      }, [filters.showArchived]);
       const byStatus = React.useMemo(() => {
         const map = { backlog: [], in_progress: [], blocked: [], done: [] };
         if (mode !== "board") return map;
@@ -11866,7 +13370,41 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const setSideStatus = (status) => setColumnChoice({ key: pageKey, status });
 
       const taskIndex = React.useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
-      const taskHighlights = useTaskChangeHighlights(tasks, Boolean(data));
+      const receiptTask = createdReceipt && taskIndex.get(createdReceipt.id);
+      React.useLayoutEffect(() => {
+        if (!createdReceipt || createdReceipt.phase === "gone" || !surfaceActive || !data) return;
+        const { phase } = createdReceipt;
+        if (!receiptTask && (phase === "checking" || phase === "waiting")) return;
+        let next = "gone";
+        if (sameCreatedCard(createdReceipt, receiptTask)) {
+          const inRange = filters.activity === "all" || historicalIds.has(receiptTask.id) === (filters.activity === "history");
+          const inFilters = (filters.showArchived || !receiptTask.archived) && inRange && matchesBoardTask(receiptTask);
+          next = renderedCreatedCard(rootRef.current, receiptTask.id) ? "shown" : inFilters ? "view" : "filtered";
+        }
+        if (next !== phase) setCreatedReceipt((current) => current !== createdReceipt ? current :
+          next === "shown" ? null : { ...current, phase: next });
+      }, [createdReceipt, receiptTask, surfaceActive, data, filters, historicalIds, matchesBoardTask, mode, listGroup, listPreset, sideStatus, doneCollapsed]);
+      const readCreatedCard = async (receipt) => {
+        if (receiptRead.current === receipt.key) return;
+        receiptRead.current = receipt.key;
+        try {
+          const payload = await reload(true);
+          setCreatedReceipt((current) => reconcileCreatedRead(current, receipt, payload));
+        } catch {
+          setCreatedReceipt((current) => reconcileCreatedRead(current, receipt, null));
+        } finally {
+          if (receiptRead.current === receipt.key) receiptRead.current = null;
+        }
+      };
+      const finishCreatedCard = async (task) => {
+        if (!task?.id) { await reload(true); return; }
+        // Keep even the narrow status tab unchanged; if the card landed in a different
+        // column, its receipt is the route there instead of moving the user's board.
+        const receipt = { id: task.id, createdAt: task.createdAt, title: task.title, owner: receiptOwner, key: ++createdReceiptSerial, phase: "checking" };
+        setCreatedReceipt(receipt);
+        await readCreatedCard(receipt);
+      };
+      const taskHighlights = useTaskChangeHighlights(tasks, Boolean(data) && mode === "board" && (surface !== "side" || sideVisible));
       const liveApprovals = React.useMemo(() => collectLiveApprovals(tasks, ctxProps.sessionStatuses, host), [tasks, ctxProps.sessionStatuses, host]);
       React.useEffect(() => {
         if (approvalKey !== null && !liveApprovals.actionable.length) setApprovalKey(null);
@@ -11892,9 +13430,20 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           const columns = isNarrow ? [sideStatus] : STATUS_ORDER;
           return columns.flatMap((status) => byStatus[status].map((task) => task.id));
         }
+        if (mode === "timeline") {
+          // Event time and task recency are different. Keep the order actually opened, but
+          // do not page into a removed/replaced card or one that no longer matches the filters.
+          const ids = [];
+          for (const [id, createdAt] of drawer.timelineTrail || []) {
+            const task = taskIndex.get(id);
+            if (task && (createdAt == null || task.createdAt == null || createdAt === task.createdAt) &&
+                (filters.showArchived || !task.archived) && matchesBoardTask(task)) ids.push(id);
+          }
+          return ids;
+        }
         if (collection) return collection.rows.map((task) => task.id);
         return visible.slice().sort(compareTasks).map((task) => task.id);
-      }, [hasDrawer, mode, byStatus, visible, collection, isNarrow, sideStatus]);
+      }, [hasDrawer, mode, byStatus, visible, collection, isNarrow, sideStatus, drawer.timelineTrail, taskIndex, filters.showArchived, matchesBoardTask]);
       const hasNarrowingTaskFilter = Boolean(
         filters.workspace || filters.project || filters.query.trim() || (filters.tools.length && !filters.tools.includes("dsh")) || filters.priority || filters.source || filters.tag || filters.running || filters.showArchived,
       );
@@ -11907,7 +13456,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const attentionCount = visible.filter((task) => signals.has(task.id)).length + scopedUnlinkedPending.length;
       const runningCount = visible.filter(taskRunningLabel).length;
       const emptyProject = selectedProject && !selectedProject.archived &&
-        !tasks.some((task) => task.projectId === selectedProject.id && !task.archived);
+        !tasks.some((task) => task.projectId === selectedProject.id);
       const openScope = (scope, nextMode, activity) => {
         setScanTaskIds(null);
         setFilters({ ...EMPTY_FILTERS, ...scope, activity });
@@ -11932,29 +13481,21 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         openScope({ workspace: id }, mode, activity);
       };
       const clearScope = () => setFilters((value) => ({ ...value, workspace: "", project: "" }));
-      const openTaskDrawer = (id, edit = false) => {
-        setDrawerInitialEdit(Boolean(edit));
-        setDrawerId(id);
-      };
-      const closeTaskDrawer = () => {
-        setDrawerInitialEdit(false);
-        setDrawerId(null);
-      };
       const openAttentionSession = (id) => {
         if (!host.openSession?.(id)) pushToast(t("无法打开来源会话"), "error");
       };
-      const drawerTask = drawerId ? taskIndex.get(drawerId) : null;
+      const { task: drawerTask, missing: drawerTaskMissing } = drawer.resolve(taskIndex);
       React.useEffect(() => {
         if (surface !== "page" || !data) return undefined;
         const open = () => {
           if (!requestedPageTask) return;
-          setDrawerId(requestedPageTask);
+          openTaskDrawer(requestedPageTask);
           requestedPageTask = null;
         };
         pageTaskListeners.add(open);
         open();
         return () => pageTaskListeners.delete(open);
-      }, [surface, Boolean(data)]);
+      }, [surface, Boolean(data), openTaskDrawer]);
       const liveHandoff = pendingHandoff?.expires > Date.now() ? pendingHandoff : null;
       const attachHandoff = async () => {
         if (!liveHandoff || !sessionId) return;
@@ -11968,10 +13509,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           pushToast(cause.message, "error");
         }
       };
-      // S9：任务被删除后 drawerId 残留在 state 里；清理掉，避免后续意外重开或状态陈旧。
+      // Without a draft, forget a removed card so restoring it cannot reopen the drawer.
       React.useEffect(() => {
         if (data && drawerId && !drawerTask) closeTaskDrawer();
-      }, [data, drawerId, drawerTask]);
+      }, [data, drawerId, drawerTask, closeTaskDrawer]);
       const quickContinueTask = quickContinue ? taskIndex.get(quickContinue.id) || null : null;
       React.useEffect(() => {
         if (data && quickContinue && (!quickContinueTask || quickContinueTask.archived)) setQuickContinue(null);
@@ -11988,7 +13529,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         ? scanProgress.label
         : scan.state === "error"
           ? t("扫描失败：{0}", [scan.error || scan.message || t("未知错误")])
-          : scan.cancelled ? t("扫描已取消（已完成部分保留）") : scan.state === "done"
+          : scan.cancelled ? t("扫描已取消（已完成部分保留）") : scan.resultKind === "partial"
+            ? scan.message : scan.state === "done"
             ? t("扫描完成：新增 {0}，更新 {1}{2}", [scan.newTasks || 0, scan.updatedTasks || 0, scanPending > 0 ? t("，剩余 {0} 个会话下次扫描继续", [scanPending]) : ""])
             : "";
 
@@ -11999,7 +13541,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         const previous = prevScan.current;
         prevScan.current = { finishedAt: scan.finishedAt };
         if (!previous || previous.finishedAt === scan.finishedAt) return;
-        if (scan.state === "done" && !scan.cancelled) {
+        if (scan.state === "done" && !scan.cancelled && scan.resultKind !== "partial") {
           if (scan.manual && !(scan.newTasks > 0) && !(scan.updatedTasks > 0) && !scan.first && scan.mode !== "full") {
             pushToast(t("扫描完成，暂无新增或更新"), "info");
           } else if (!scan.manual && scan.newTasks > 0) {
@@ -12043,6 +13585,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 
       const moveTask = async (id, status) => {
         const before = tasks.find((task) => task.id === id);
+        if (before?.archived) {
+          pushToast(t("请先恢复归档任务再更改状态"), "info");
+          return;
+        }
         if (!before || before.status === status || movingTasks.current.has(id)) return;
         movingTasks.current.add(id);
         // 乐观更新：先落到本地，失败再回滚，避免"松手后卡片跳回去再刷新"的闪烁。
@@ -12103,12 +13649,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const openTaskMenu = (id, anchor) => {
         setMoreAnchor(null);
         setFilterOpen(false);
-        setConfirmMenuDeleteId("");
+        deletion.clear();
         setQuickTask(anchor ? { id, anchor } : null);
       };
       const taskActions = {
-        handlers: (task) => quickMenuHandlers((anchor) => openTaskMenu(task.id, anchor), (event) =>
-          event.target.closest?.(".sk-card-open,.sk-task-row-main,.sk-quick-trigger") || event.currentTarget.querySelector(".sk-quick-trigger")),
+        handlers: (task) => ({ "data-task-id": task.id, ...quickMenuHandlers((anchor) => openTaskMenu(task.id, anchor), (event) =>
+          event.target.closest?.(".sk-card-open,.sk-task-row-main,.sk-quick-trigger") || event.currentTarget.querySelector(".sk-quick-trigger")) }),
         button: (task) => h(QuickMenuButton, {
           label: t("任务操作：{0}", [task.title]), expanded: quickTask?.id === task.id, onOpen: (anchor) => openTaskMenu(task.id, anchor),
         }),
@@ -12117,6 +13663,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         if (quickTask && !visible.some((task) => task.id === quickTask.id)) setQuickTask(null);
       }, [quickTask, visible]);
       const menuTask = quickTask && visible.find((task) => task.id === quickTask.id);
+      const deletion = useTaskDeleteReview(menuTask, pushToast);
       const taskMenuItems = (task) => {
         const source = sessionContextOf(task).sessionId;
         const actionable = (task.pendingSessions || []).filter((item) => item?.canAct && item.canAnswer?.());
@@ -12134,26 +13681,21 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           }
         };
         const deleteFromMenu = async () => {
-          if (confirmMenuDeleteId !== task.id) {
-            setConfirmMenuDeleteId(task.id);
-            pushToast(t("再次点击「删除任务」确认移入回收站"), "info");
-            return;
-          }
+          const reviewed = deletion.begin(t("再次点击「删除任务」确认移入回收站"));
+          if (!reviewed) return;
           try {
-            await command("task.delete", { id: task.id, expectedUpdatedAt: task.updatedAt });
-            setQuickTask(null);
-            setConfirmMenuDeleteId("");
+            await command("task.delete", reviewed);
+            setQuickTask((current) => current?.id === reviewed.id ? null : current);
             pushToast(t("任务已移到回收站"), "info");
             await reload(true);
           } catch (cause) {
-            setConfirmMenuDeleteId("");
             pushToast(t("删除失败：") + cause.message, "error");
             if (cause.status === 409) await reload(true);
-          }
+          } finally { deletion.finish(); }
         };
         return [
           actionable.length > 0 && { label: t("处理待审批请求"), icon: "alert", run: () => setApprovalKey(actionable[0].key) },
-          ready && { label: t("确认验收"), icon: "check", run: () => acceptTaskQuick(task) },
+          ready && { label: acceptanceActionLabel(task), icon: "check", run: () => acceptTaskQuick(task) },
           { label: t("查看任务详情"), icon: "board", run: () => openTaskDrawer(task.id, false) },
           !task.archived && statusOf(task) !== "done" && { label: t("继续此任务"), icon: "play", run: () => setQuickContinue({ id: task.id, purpose: ready ? "verify" : statusOf(task) === "blocked" ? "unblock" : "continue" }) },
           source && { label: t("打开来源会话"), icon: "chat", run: () => openAttentionSession(source) },
@@ -12166,19 +13708,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           "divider",
           { label: task.pinned ? t("取消置顶") : t("置顶任务"), icon: "arrow", run: () => changeFlag("pinned", task.pinned ? t("已取消置顶") : t("已置顶")) },
           { label: task.archived ? t("恢复任务") : t("归档任务"), icon: "archive", run: () => changeFlag("archived", task.archived ? t("已恢复") : t("已归档")) },
-          { id: "delete-task", label: confirmMenuDeleteId === task.id ? t("确认删除任务") : t("删除任务"), icon: "trash", danger: true, keepOpen: true, run: deleteFromMenu },
+          { id: "delete-task", label: deletion.busy ? t("处理中…") : deletion.confirmed ? t("确认删除任务") : t("删除任务"), icon: "trash", danger: true, keepOpen: true, disabled: deletion.busy, run: deleteFromMenu },
         ];
       };
 
-      if (loading && !data) {
+      if (loading && !data && !error) {
         return h(
           "div",
-          {
-            className: cx("sk-page", surface === "side" && "is-side", "sk-tier-" + tier),
-            "data-super-kanban": "page",
-            "data-surface": surface,
-            "aria-busy": "true",
-          },
+          { ...pageProps, "aria-busy": "true" },
           h(
             "header",
             { className: "sk-header-v3" },
@@ -12191,24 +13728,20 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       if (error && !data) {
         return h(
           "div",
-          { className: cx("sk-page", surface === "side" && "is-side", "sk-tier-" + tier), "data-super-kanban": "page", "data-surface": surface },
+          pageProps,
           h(
             "header",
             { className: "sk-header-v3" },
             h("div", { className: "sk-header-main" }, h("h1", { className: "sk-title-v3" }, t("任务看板"))),
           ),
-          h(
-            "div",
-            { className: "sk-empty-v3", role: "alert" },
-            h("p", { className: "sk-error-title" }, h(Icon, { name: "alert", size: 14 }), t("看板加载失败")),
-            h("p", { className: "sk-error-detail" }, error),
-            h(
-              "div",
-              { className: "sk-inline-actions" },
-              h("button", { type: "button", className: "sk-btn", onClick: () => reload(false) }, h(Icon, { name: "refresh", size: 12 }), t("重试")),
-            ),
-            h("p", { className: "sk-note-tiny" }, t("后台会自动重连，也可以稍等几秒。")),
-          ),
+          h("div", { className: "sk-start" },
+            h("section", { className: "sk-start-card" },
+              h("span", { className: "sk-start-icon", "aria-hidden": "true" }, h(Icon, { name: "alert", size: 20 })),
+              h("h2", null, t("看板加载失败")),
+              h("p", { role: "alert", className: "sk-load-detail" }, error),
+              h("button", { type: "button", className: "sk-btn primary", "aria-disabled": loading, onClick: () => { if (!loading) void reload(false); } },
+                h(Icon, { name: "refresh", size: 14 }), loading ? t("正在加载…") : t("重试")),
+              h("p", null, t("看板会自动重试连接。")))),
         );
       }
 
@@ -12270,11 +13803,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 
       const scanFailed = scan.state === "error";
       const scanInterrupted = scan.state === "idle" && Boolean(scan.startedAt);
-      const retryScan = scanFailed || scanInterrupted || scan.cancelled || scan.discoveryIncomplete;
+      const retryScan = scanFailed || scanInterrupted || scan.cancelled || scan.discoveryIncomplete || scan.resultKind === "partial";
       const previousManual = data.lastManualScan;
       const manualStillVisible = Date.parse(previousManual?.finishedAt || "") >= nowTick - 180000;
       const outcome = !scan.manual && scan.state === "done" && !retryScan && manualStillVisible ? previousManual : scan;
-      const retryOutcome = outcome.state === "error" || outcome.cancelled || outcome.discoveryIncomplete ||
+      const retryOutcome = outcome.state === "error" || outcome.cancelled || outcome.discoveryIncomplete || outcome.resultKind === "partial" ||
         (outcome.state === "idle" && Boolean(outcome.startedAt));
       const scanScope = scan.workspaceTitle || t("全部工作区");
       const scanLabel = retryScan ? t("重试扫描") : settings.aiEnabled === false ? t("扫描（仅规则）") : t("扫描会话");
@@ -12425,9 +13958,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       }) : null;
       const hiddenByTime = !visible.length && filteredTasks.length > 0 && filters.activity !== "all";
       const historyCount = hiddenByTime && filters.activity === "recent" ? filteredTasks.length : 0;
-      const emptyText = hiddenByTime ? (historyCount ? t("当前范围没有近期任务") : t("当前范围没有历史任务"))
+      const emptyText = hiddenArchived ? t("当前范围内匹配的任务都已归档。") : hiddenByTime ? (historyCount ? t("当前范围没有近期任务") : t("当前范围没有历史任务"))
         : sessionId && currentOnly && !hasTaskFilters ? t("当前会话还没有关联任务") : t("没有匹配的任务");
-      const emptyAction = hiddenByTime ? {
+      const emptyAction = hiddenArchived ? { label: t("显示归档任务（{0}）", [hiddenArchived]), run: revealArchived } : hiddenByTime ? {
         label: historyCount ? t("查看历史任务（{0}）", [historyCount]) : t("查看近期任务（{0}）", [filteredTasks.length]),
         run: () => setFilters((value) => ({ ...value, activity: historyCount ? "history" : "recent" })),
       } : hasTaskFilters ? { label: t("清空筛选"), run: clearFilters }
@@ -12446,9 +13979,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             projectId: selectedProject && !selectedProject.archived ? selectedProject.id : "",
             sessionId: currentOnly ? sessionId : undefined,
           });
-          if (isNarrow && task) setSideStatus(statusOf(task));
           pushToast(t("任务已创建"), "info");
-          await reload(true);
+          await finishCreatedCard(task);
           return true;
         } catch (cause) {
           pushToast(t("创建失败：{0}", [cause.message]), "error");
@@ -12502,8 +14034,21 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 
       return h(
         "div",
-        { ref: attachRoot, className: pageClass, "data-super-kanban": "page", "data-surface": surface, "data-tier": tier, "data-root-width": rootWidth, "data-tick": nowTick },
+        { ...pageProps, "data-tick": nowTick },
         headerNode,
+        createdReceipt && createdReceipt.phase !== "checking" ? h("div", { className: "sk-board-notice sk-create-receipt" },
+          h("span", { role: "status", style: { minWidth: 0, overflowWrap: "anywhere" } },
+            createdReceipt.phase === "gone" ? t("刚创建的任务已不在看板中。") :
+            createdReceipt.phase === "waiting" ? t("已创建「{0}」，等待看板刷新。", [clip(createdReceipt.title, 60)]) :
+            createdReceipt.phase === "filtered" ? t("已创建「{0}」，创建时的筛选没有显示这张卡。", [clip(receiptTask?.title || createdReceipt.title, 60)]) :
+            t("已创建「{0}」，刚才的页面没有显示这张卡。", [clip(receiptTask?.title || createdReceipt.title, 60)])),
+          ["view", "filtered"].includes(createdReceipt.phase) && sameCreatedCard(createdReceipt, receiptTask)
+            ? h("button", { type: "button", className: "sk-btn", onClick: () => openTaskDrawer(createdReceipt.id) }, t("查看刚创建的任务")) : null,
+          createdReceipt.phase === "waiting" ? h("button", { type: "button", className: "sk-btn", onClick: () => readCreatedCard(createdReceipt) }, t("刷新看板")) : null,
+          h("button", { type: "button", className: "sk-text", onClick: (event) => {
+            if (event.detail === 0) rootRef.current?.querySelector(".sk-btn-primary-v3,.sk-header-actions .is-primary,.sk-view-switch button,.sk-view-picker")?.focus({ preventScroll: true });
+            setCreatedReceipt((current) => current?.key === createdReceipt.key ? null : current);
+          } }, t("关闭创建提示"))) : null,
         mode === "list" && scanTaskIds ? h("div", { className: "sk-board-notice" }, t("仅显示本轮变更的任务"),
           h("button", { className: "sk-text", type: "button", onClick: () => setScanTaskIds(null) }, t("清除扫描筛选"))) : null,
         h("div", { className: "sk-sr-only", role: "status", "aria-live": "polite", "aria-atomic": "true" }, scanAnnounce),
@@ -12682,7 +14227,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             options: inlineScopeOptions,
           })) : null,
         activeFilterPills.length > 0 && !["projects", "maintenance"].includes(mode) ? h("div", { className: "sk-active-filters", role: "region", "aria-label": t("已启用筛选") },
-          activeFilterPills.map((pill) => h("button", { key: pill.key, type: "button", className: "sk-filter-pill", onClick: pill.clear, title: t("移除筛选：{0}", [pill.label]) },
+          activeFilterPills.map((pill) => h("button", { key: pill.key, type: "button", className: "sk-filter-pill", "data-sk-archive-filter": pill.key === "archived" ? "" : undefined, onClick: pill.clear, title: t("移除筛选：{0}", [pill.label]) },
             pill.label, h(Icon, { name: "close", size: 11 }))),
           h("button", { type: "button", className: "sk-clear", onClick: clearFilters }, t("清空筛选"))) : null,
         showProjectOverview ? h("details", {
@@ -12718,7 +14263,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               },
               onAttention: () => openScope(selectedProject ? { project:selectedProject.id } : { workspace:selectedWorkspace.id }, "attention", "recent") }),
             visibleConnections.length ? h(ProjectActivity, { key:discoveryScope, scope:discoveryScope, connections:visibleConnections,
-              tasks, onSource:setLocalScope, onTask:setDrawerId, onManage:openLocalSessions, pushToast,
+              tasks, onSource:setLocalScope, onTask:openTaskDrawer, onManage:openLocalSessions, pushToast,
               onCreated: async (task) => {
                 await reload(true);
                 setFilters((value) => {
@@ -12774,17 +14319,17 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           ? h(MaintenanceView, { data, reload, pushToast, startScan, onScanDetails: setScanDetailsAt, onBack: () => setMode(previousView.current), backLabel: t("返回{0}", [VIEW_MODES[previousView.current]]) })
           : mode === "timeline"
             ? h(TimelineView, { key: `${scopeValue}:${filters.activity}`, tasks: filteredTasks, range: filters.activity, tools: filters.tools, cutoff,
-                title: selectedProject?.name || selectedWorkspace?.title, onAllTime: filters.activity === "all" ? null : widenTimeRange, onClearFilters: hasTaskFilters ? clearFilters : null, onOpen: (id) => openTaskDrawer(id, false), onSession: openAttentionSession })
+                title: selectedProject?.name || selectedWorkspace?.title, onAllTime: filters.activity === "all" ? null : widenTimeRange, onClearFilters: hasTaskFilters ? clearFilters : null, onOpen: (id, trail) => openTaskDrawer(id, false, trail), onSession: openAttentionSession })
           : mode === "artifacts"
-            ? h(ArtifactsView, { tasks: visible, emptyAction: hasTaskFilters || hiddenByTime ? emptyAction : null, tools: filters.tools, host, desktopFiles, pushToast, onOpen: (id) => openTaskDrawer(id, false) })
+            ? h(ArtifactsView, { tasks: visible, pageKey, emptyAction: hasTaskFilters || hiddenByTime ? emptyAction : null, tools: filters.tools, host, desktopFiles, pushToast, onOpen: (id) => openTaskDrawer(id, false) })
             : mode !== "board"
-              ? h(TaskCollection, { key: mode, mode, listGroup, onListGroup: setListGroup, tasks: visible, collection, projects, signals, unlinkedPending: scopedUnlinkedPending,
+              ? h(TaskCollection, { key: mode, mode, pageKey, listGroup, onListGroup: setListGroup, tasks: visible, collection, projects, signals, unlinkedPending: scopedUnlinkedPending,
                   onOpen: (id) => openTaskDrawer(id, false), onAccept: acceptTaskQuick, onContinue: (task, purpose) => setQuickContinue({ id: task.id, purpose }), onPreviewArtifact: previewTaskArtifact, onSetDueDate: setTaskDueDate,
                   taskActions, openSession: openAttentionSession, reload, pushToast,
                   preset: mode === "list" ? listPreset : "", onPreset: setListPreset,
                   onOrganizeReview: () => { setListGroup("flat"); setListPreset("review"); setMode("list"); },
                   emptyText, onClear: emptyAction?.run, clearLabel: emptyAction?.label })
-        : !visible.length && openLocalSessions && !(sessionId && currentOnly) && (scopedConnections.length || historyCount)
+        : !visible.length && !hiddenArchived && openLocalSessions && !(sessionId && currentOnly) && (scopedConnections.length || historyCount)
           ? h("div", { className: "sk-board-v3" }, h("div", { className: "sk-empty-v3 sk-project-empty" },
               h("strong", null, filters.activity === "recent" ? t("此项目近期没有匹配的任务") : t("没有匹配的任务")),
               visibleConnections.length ? h("p", null, t("需要跟踪的会话可以从上方动态建为待办。")) : null,
@@ -12869,7 +14414,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                     }),
                   ),
                 ),
-        menuTask ? h(QuickMenu, { anchor: quickTask.anchor, items: taskMenuItems(menuTask), label: t("任务操作：{0}", [menuTask.title]), onClose: () => { setQuickTask(null); setConfirmMenuDeleteId(""); } }) : null,
+        menuTask ? h(QuickMenu, { anchor: quickTask.anchor, items: taskMenuItems(menuTask), label: t("任务操作：{0}", [menuTask.title]), onClose: () => { setQuickTask(null); deletion.clear(); } }) : null,
         quickContinueTask ? h(ContinueTaskModal, {
           task: quickContinueTask,
           initialTarget: "session",
@@ -12891,14 +14436,17 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           : null,
         scanDetailsAt ? h(ScanDetails, { key: scanDetailsAt, startedAt: scanDetailsAt, tasks: taskIndex, busy: scan.state === "running",
           onClose: () => setScanDetailsAt(null), onRetry: retryFailedSessions, openSession: openAttentionSession,
+          onRescanSources: (workspaceId) => { setScanDetailsAt(null); return startScan("incremental", workspaceId); },
           onTask: (id) => { setScanDetailsAt(null); openTaskDrawer(id, false); },
           onList: (ids) => { openScope({}, "list", "all"); setFilters((value) => ({ ...value, showArchived: true }));
             setListPreset(""); setScanTaskIds(new Set(ids)); setScanDetailsAt(null); },
         }) : null,
         drawerTask
           ? h(TaskDrawer, { key: `${drawerTask.id}:${drawerInitialEdit ? "edit" : "view"}`, task: drawerTask, signal: signals.get(drawerTask.id), tasks, workspaces, projects,
-              onOpenTask: (id) => openTaskDrawer(id, false), prevTaskId: prevDrawerTaskId, nextTaskId: nextDrawerTaskId, initialEditing: drawerInitialEdit,
+              onOpenTask: (id) => openTaskDrawer(id, false, mode === "timeline" && drawer.timelineTrail?.has(id) ? drawer.timelineTrail : null),
+              prevTaskId: prevDrawerTaskId, nextTaskId: nextDrawerTaskId, initialEditing: drawerInitialEdit,
               ctxProps, settings, desktopFiles,
+              missingSource: drawerTaskMissing, onDraftStatus: drawer.rememberDraft, onDiscardDraft: drawer.discard,
               onClose: closeTaskDrawer, onChanged: () => reload(true),
               onAskChat: (task) => openChat({ reference: taskChatReference(task) }), pushToast })
           : null,
@@ -12906,22 +14454,24 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           onClose: () => setIdeasOpen(false), onPromote: setPromotionIdea, reload, pushToast }) : null,
         newTaskDraft || promotionIdea
           ? h(NewTaskModal, { defaultStatus: newTaskDraft?.status, defaultTitle: newTaskDraft?.title, workspaces, projects, idea: promotionIdea,
+              latestIdea: promotionIdea ? ideas.find((item) => item.id === promotionIdea.id) || null : undefined,
+              onIdeaRefresh: () => reload(true),
               defaultProjectId: selectedProject && !selectedProject.archived ? selectedProject.id : "",
               defaultWorkspaceId: filters.workspace || scanWorkspace || "",
               sessionId: currentOnly ? sessionId : null,
               onClose: () => { setNewTaskDraft(null); setPromotionIdea(null); }, onCreate: async (task) => {
                 newTaskDraft?.afterCreate?.();
-                if (isNarrow && task) setSideStatus(statusOf(task));
                 setNewTaskDraft(null);
                 setPromotionIdea(null);
-                await reload(true);
+                await finishCreatedCard(task);
               }, pushToast })
           : null,
         localScope ? h(LocalSourcesDialog, { initial: localScope, connections: data?.localSources || [], projects, workspaces, tasks, onChanged: () => reload(true),
           onBoard: (scope) => { setLocalScope(null); if (scope.startsWith("ws:")) openWorkspaceProject(scope.slice(3), "board"); else openProject(scope.slice(8), "board"); },
-          onClose: () => setLocalScope(null), onOpen: (id) => { setLocalScope(null); setDrawerId(id); } }) : null,
+          onClose: () => setLocalScope(null), onOpen: (id) => { setLocalScope(null); openTaskDrawer(id); } }) : null,
         projectEditor && (projectEditor === "new" || projects.some((project) => project.id === projectEditor))
           ? h(ProjectModal, { key: projectEditor, project: projects.find((project) => project.id === projectEditor), workspaces,
+              supportsCreateReceipt: data?.capabilities?.projectCreateReceipts === true,
               onClose: () => setProjectEditor(null),
               onChanged: () => reload(true),
               onSave: async () => { setProjectEditor(null); pushToast(t("项目已保存"), "info"); await reload(true); } })
@@ -12940,12 +14490,16 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               usage,
               onPrefsChange: updatePrefs,
               onClose: () => setSettingsOpen(false),
-              onSave: async () => { setSettingsOpen(false); await reload(true); },
+              onSave: async (destination) => {
+                setSettingsOpen(false);
+                if (destination === "maintenance") setMode("maintenance");
+                await reload(true);
+              },
               onMaintenance: () => { setSettingsOpen(false); setMode("maintenance"); },
               pushToast,
             })
           : null,
-        modelOpen ? h(ModelModal, { settings, returnFocus: modelTriggerRef, onClose: () => setModelOpen(false),
+        modelOpen ? h(ModelModal, { settings, returnFocus: modelTriggerRef, onRefresh: () => reload(true), onClose: () => setModelOpen(false),
           onSave: ({ settings, aiRoute }) => {
             setData((current) => current ? { ...current, settings, aiRoute } : current);
             setModelOpen(false);
@@ -13358,7 +14912,13 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       });
       // S3：任何 render 异常都被错误边界接住，只坏插件面板。
       const WithSessionStatus = (props) => {
-        const sessionStatuses = props.useSessionStatus((snapshot) => snapshot);
+        const active = props.surface !== "side" || props.visible !== false;
+        const lastVisible = React.useRef(null);
+        // Host status updates can arrive for every session in the app. A hidden
+        // board keeps its last selection instead of reprojecting all its cards.
+        const select = React.useCallback((snapshot) => active ? snapshot : lastVisible.current, [active]);
+        const sessionStatuses = props.useSessionStatus(select);
+        React.useLayoutEffect(() => { if (active) lastVisible.current = sessionStatuses; }, [active, sessionStatuses]);
         return h(BoardPage, { ...props, sessionStatuses });
       };
       const board = (props) => h(LocaleBoundary, { render: () => h(BoardErrorBoundary, null,

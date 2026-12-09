@@ -12,6 +12,7 @@ import {
   NEXTSTEP_LIMIT,
   MILESTONE_LIMIT,
   TAG_LIMIT,
+  isUserSubtask,
   positiveSeqOrNull,
   pushHistory,
   shortId,
@@ -53,6 +54,32 @@ export function dedupeByText(items, limit) {
   return result;
 }
 
+// Manual records reserve slots and explicitly reopen matching resolutions. Use
+// the same issue identity as task.issue for merges and later re-judgements.
+export function mergeTaskIssues(primary, secondary, resolvedIssues) {
+  const manual = new Map(), inferred = new Map();
+  for (const list of [primary, secondary]) {
+    for (const issue of list || []) {
+      const key = issueKey(issue);
+      if (!key) continue;
+      const records = issue.source === "manual" ? manual : inferred;
+      if (!records.has(key)) records.set(key, issue);
+    }
+  }
+  if (manual.size > ISSUE_LIMIT) {
+    throw badRequest(t("合并后的手动问题超过 {0} 条，请先解决部分问题再合并", [ISSUE_LIMIT]));
+  }
+
+  const resolved = new Set((resolvedIssues || []).map(text => issueKey({ text })).filter(Boolean));
+  for (const key of manual.keys()) resolved.delete(key);
+  const issues = [...manual.values()];
+  for (const [key, issue] of inferred) {
+    if (issues.length >= ISSUE_LIMIT) break;
+    if (!manual.has(key) && !resolved.has(key)) issues.push(issue);
+  }
+  return { issues, resolvedIssues: [...resolved].slice(-50) };
+}
+
 export function mergeKeyFacts(primary = [], secondary = []) {
   const merged = dedupeByText([...(primary || []), ...(secondary || [])], KEYFACT_LIMIT);
   return merged.map((fact, index) => {
@@ -82,8 +109,9 @@ export function mergeSubtasks(...sources) {
         done: subtask.done === true,
         source: ["ai", "todo", "manual"].includes(subtask.source) ? subtask.source : "ai",
         seq: positiveSeqOrNull(subtask.seq),
+        ...(subtask.doneByUser === true ? { doneByUser: true } : {}),
       };
-      if (item.source === "manual") manual.push(item);
+      if (isUserSubtask(item)) manual.push(item);
       else if (item.source === "todo") todos.push(item);
       else inferred.push(item);
     }
@@ -91,7 +119,22 @@ export function mergeSubtasks(...sources) {
   // Owner changes take precedence, followed by the latest DSH todo snapshot.
   const userItems = dedupeByText(manual, MANUAL_SUBTASK_LIMIT);
   const userTexts = new Set(userItems.map((item) => item.text));
-  return [...userItems, ...dedupeByText([...todos, ...inferred].filter((item) => !userTexts.has(item.text)), SUBTASK_LIMIT)];
+  const result = [...userItems, ...dedupeByText([...todos, ...inferred].filter((item) => !userTexts.has(item.text)), SUBTASK_LIMIT)];
+  // A model may reuse slot 0 for a completely different item next time. Keep
+  // the reviewed ID; give the newcomer a stable, distinct command target.
+  const reserved = new Set(result.map(item => item.id));
+  if (reserved.size === result.length) return result;
+  const used = new Set();
+  for (const item of result) {
+    if (used.has(item.id)) {
+      const base = shortId("s", JSON.stringify([item.id, item.source, item.text]));
+      let next = base;
+      for (let i = 1; reserved.has(next) || used.has(next); i++) next = base + "_" + i;
+      item.id = next;
+    }
+    used.add(item.id);
+  }
+  return result;
 }
 
 export function mergeArtifacts(primary = [], secondary = []) {
@@ -159,7 +202,7 @@ export function progressFromSubtasks(subtasks) {
 export function trustedUnfinishedSubtasks(task) {
   if (!task || !Array.isArray(task.subtasks)) return [];
   const subtasksLocked = (task.lockedFields || []).includes("subtasks");
-  return task.subtasks.filter((subtask) => !subtask.done && (subtask.source === "manual" || subtasksLocked));
+  return task.subtasks.filter((subtask) => !subtask.done && (isUserSubtask(subtask) || subtasksLocked));
 }
 
 export function keepInProgressForUnfinishedUserWork(task, engine) {
@@ -167,7 +210,7 @@ export function keepInProgressForUnfinishedUserWork(task, engine) {
   if ((task.lockedFields || []).includes("status")) return false;
   const unfinished = trustedUnfinishedSubtasks(task);
   if (unfinished.length === 0) return false;
-  const manual = unfinished.filter((subtask) => subtask.source === "manual").length;
+  const manual = unfinished.filter(isUserSubtask).length;
   const reason = manual > 0 ? t("{0} 个手动子任务", [manual]) : t("{0} 个锁定的子任务", [unfinished.length]);
   const label = engine === "llm" ? "AI" : t("规则引擎");
   task.status = "in_progress";
@@ -184,10 +227,10 @@ export function keepInProgressForUnfinishedUserWork(task, engine) {
 export function closeSubtasksForDoneTask(task) {
   if (!task || task.status !== "done" || !Array.isArray(task.subtasks) || task.subtasks.length === 0) return false;
   if ((task.lockedFields || []).includes("subtasks")) return false;
-  const closable = task.subtasks.filter((subtask) => !subtask.done && subtask.source !== "manual");
+  const closable = task.subtasks.filter((subtask) => !subtask.done && !isUserSubtask(subtask));
   if (closable.length === 0) return false;
   task.subtasks = task.subtasks.map((subtask) =>
-    !subtask.done && subtask.source !== "manual" ? { ...subtask, done: true } : subtask,
+    !subtask.done && !isUserSubtask(subtask) ? { ...subtask, done: true } : subtask,
   );
   return true;
 }
@@ -298,6 +341,20 @@ export function syncTaskTitleFromSession(task, meta) {
   return true;
 }
 
+// Acceptance certifies the criteria at the time, not all future revisions.
+// Keep the owner's column, locks, progress and prior history intact.
+export function setTaskAcceptanceCriteria(task, value) {
+  const previous = typeof task.acceptanceCriteria === "string" ? task.acceptanceCriteria.trim() : "";
+  if (value === previous) return false;
+  if (task.status === "done" && task.completionBasis === "user") {
+    task.needsAcceptanceReview = true;
+    task.completionBasis = null;
+  }
+  task.acceptanceCriteria = value;
+  if (!value && task.attention === "acceptance") task.attention = "review";
+  return true;
+}
+
 export function mergeTaskInto(target, source, { state, touchTask }) {
   const beforeTarget = structuredClone(target);
   const sessions = new Map((target.sessions || []).map((session) => [session.id, session]));
@@ -306,9 +363,13 @@ export function mergeTaskInto(target, source, { state, touchTask }) {
   }
   if (sessions.size > MAX_SESSIONS_PER_TASK) throw badRequest(t("合并后关联会话过多"));
   const subtasks = mergeSubtasks(target.subtasks || [], source.subtasks || []);
-  const manualTexts = new Set([...(target.subtasks || []), ...(source.subtasks || [])].filter((item) => item.source === "manual").map((item) => item.text));
+  const manualTexts = new Set([...(target.subtasks || []), ...(source.subtasks || [])].filter(isUserSubtask)
+    .map(item => clipText(typeof item.text === "string" ? item.text.trim() : "", SUBTASK_TEXT_LIMIT)).filter(Boolean));
   if (manualTexts.size > MANUAL_SUBTASK_LIMIT) throw badRequest(t("合并后手动子任务过多"));
-  const acceptanceCriteria = [...new Set([target.acceptanceCriteria, source.acceptanceCriteria].filter(Boolean))].join("\n\n");
+  const mergedIssues = mergeTaskIssues(target.issues, source.issues, [
+    ...(target.resolvedIssues || []), ...(source.resolvedIssues || []),
+  ]);
+  const acceptanceCriteria = [...new Set([target.acceptanceCriteria, source.acceptanceCriteria].map(text => text?.trim()).filter(Boolean))].join("\n\n");
   if (acceptanceCriteria.length > ACCEPTANCE_TEXT_LIMIT) throw badRequest(t("合并后验收条件过长，请先精简验收条件"));
   if (target.projectId && source.projectId && target.projectId !== source.projectId) {
     throw badRequest(t("两张任务属于不同项目，请先调整项目归属"));
@@ -328,7 +389,7 @@ export function mergeTaskInto(target, source, { state, touchTask }) {
   }
   target.notes = notes;
   target.dueDate = [target.dueDate, source.dueDate].filter(Boolean).sort()[0] || null;
-  target.acceptanceCriteria = acceptanceCriteria;
+  setTaskAcceptanceCriteria(target, acceptanceCriteria);
   target.sessions = [...sessions.values()].map((entry) => ({ ...entry, linkedByUser: true }));
   target.primarySessionId ||= source.primarySessionId;
   target.sessionContext ||= source.sessionContext;
@@ -337,12 +398,10 @@ export function mergeTaskInto(target, source, { state, touchTask }) {
   target.keyFacts = mergeKeyFacts(target.keyFacts, source.keyFacts);
   target.subtasks = subtasks;
   target.artifacts = mergeArtifacts(target.artifacts, source.artifacts);
-  target.resolvedIssues = [...new Set([...(target.resolvedIssues || []), ...(source.resolvedIssues || [])])].slice(-50);
-  const resolved = new Set(target.resolvedIssues);
+  target.issues = mergedIssues.issues;
+  target.resolvedIssues = mergedIssues.resolvedIssues;
   target.tags = [...new Set([...(target.tags || []), ...(source.tags || [])])].slice(0, TAG_LIMIT);
   target.lockedFields = [...new Set([...(target.lockedFields || []), ...(source.lockedFields || [])])];
-  target.issues = dedupeByText([...(target.issues || []), ...(source.issues || [])].filter((issue) =>
-    issue.source === "manual" || !resolved.has(issueKey(issue))), ISSUE_LIMIT);
   target.nextSteps = [...new Set([...(target.nextSteps || []), ...(source.nextSteps || [])])].slice(0, NEXTSTEP_LIMIT);
   target.milestones = dedupeByText([...(target.milestones || []), ...(source.milestones || [])], MILESTONE_LIMIT);
   target.lastActivityAt = Math.max(target.lastActivityAt || 0, source.lastActivityAt || 0);
