@@ -9,13 +9,14 @@ const browser = await engine.launch(process.env.KANBAN_CHROMIUM_CHANNEL && engin
 try {
   const run = async (options, verify) => {
     const fixture = await startFixture(options);
-    const page = await browser.newPage({ viewport: { width: 1320, height: 900 } });
-    page.setDefaultTimeout(10000);
-    try { await verify(page, fixture.url); }
-    finally {
-      await page.context().close();
-      await fixture.close();
-    }
+    try {
+      const context = await browser.newContext({ viewport: { width: 1320, height: 900 } });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(10000);
+        await verify(page, fixture.url);
+      } finally { await context.close(); }
+    } finally { await fixture.close(); }
   };
   if (engine === chromium) await run({}, async (page, url) => {
     await page.goto(url);

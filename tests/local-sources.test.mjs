@@ -132,17 +132,20 @@ test("Codex excludes delegated threads with no role, reads named titles and pres
   const cfg = fixture(t);
   const db = database(cfg.home, ".codex/state_5.sqlite",
     "CREATE TABLE threads(id,title,name,cwd,archived,agent_role,source,updated_at INTEGER,updated_at_ms INTEGER,creator_account_id)");
-  t.after(() => db.close());
-  const insert = db.prepare("INSERT INTO threads VALUES(?,?,?,?,0,NULL,?,?,?,?)");
-  const now = Math.floor(cfg.now / 1000);
-  insert.run("root","Original"," Named ",directory,"cli",now,cfg.now,"a");
-  insert.run("legacy","Legacy"," ",directory,"cli",now-1,null,"a");
-  insert.run("child","Child","",directory,JSON.stringify({subagent:{thread_spawn:{}}}),now,cfg.now,"a");
-  const rows = (await readLocalIndex({tool:"codex",directory},cfg)).rows;
-  assert.deepEqual(rows.map((r) => [r.nativeId,r.title,r.at]), [["root","Named",cfg.now],["legacy","Legacy",(now-1)*1000]]);
-  assert.deepEqual((await readLocalIndex({tool:"codex",directory,ids:["child"]},cfg)).rows,[]);
-  insert.run("other","Other","",directory,"cli",now,cfg.now,"b");
-  await assert.rejects(readLocalIndex({tool:"codex",discover:true},cfg), /accounts/);
+  try {
+    const insert = db.prepare("INSERT INTO threads VALUES(?,?,?,?,0,NULL,?,?,?,?)");
+    const now = Math.floor(cfg.now / 1000);
+    insert.run("root", "Original", " Named ", directory, "cli", now, cfg.now, "a");
+    insert.run("legacy", "Legacy", " ", directory, "cli", now - 1, null, "a");
+    insert.run("child", "Child", "", directory, JSON.stringify({ subagent: { thread_spawn: {} } }), now, cfg.now, "a");
+    const rows = (await readLocalIndex({ tool: "codex", directory }, cfg)).rows;
+    assert.deepEqual(rows.map((r) => [r.nativeId, r.title, r.at]), [["root", "Named", cfg.now], ["legacy", "Legacy", (now - 1) * 1000]]);
+    assert.deepEqual((await readLocalIndex({ tool: "codex", directory, ids: ["child"] }, cfg)).rows, []);
+    insert.run("other", "Other", "", directory, "cli", now, cfg.now, "b");
+    await assert.rejects(readLocalIndex({ tool: "codex", discover: true }, cfg), /accounts/);
+  } finally {
+    db.close();
+  }
 });
 
 test("Antigravity normalizes equivalent folder URIs and preserves fractional seconds", async (t) => {
