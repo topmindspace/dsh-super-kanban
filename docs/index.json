@@ -71,6 +71,18 @@
       },
       "versions": [
         {
+          "version": "0.12.2",
+          "publishTimestamp": 1796888858,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/topmindspace/dsh-super-kanban",
+            "commit": "6f5eb1bae518b896eaa90ae5bc1e76c564e2f9cc"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.5 <0.3.0-0"
+          }
+        },
+        {
           "version": "0.12.1",
           "publishTimestamp": 1796797766,
           "source": {
