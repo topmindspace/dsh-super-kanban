@@ -176,7 +176,7 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 
 - `state.json`：`version`、`projects`、`tasks`、`settings`、`usage`、`ignoredSessions`、`suppressedSessions`、`reviewSeen`、`reviewDeferred`、`deletedLog`、`recovery`、`workspaces`、`activity`、`scan`。旧 v2 数据加载时补齐项目和规划字段。
 - `sessions-cache.json`：`sessions[sessionId] = { sigKey, meta }`，用于跳过未变化会话与 AI 门控。 子代理只缓存交付次数和限长片段，供重启后增量刷新已有父卡的证据；只更新证据，不重跑父任务研判、不创建子卡。
-- 交互式搜索共享最近的完整会话索引。打开会话分页或读取未命中实时缓存的审批详情时，由后台线程读取日志，不在宿主线程解压。每个服务实例同时执行 1 个后台读取作业，最多再排队 8 个；每项作业的 30 秒期限含排队时间。客户端断连可取消；空闲 15 秒后回收读取线程。
+- 交互式搜索共享最近的完整会话索引。会话分页和未命中缓存的审批详情由后台线程读取。每条读取通道同时执行 1 个作业，最多排队 8 个，每项请求的 30 秒期限包含排队。取消或超时立即结束请求。正在解压的线程返回后才回收，结果会被丢弃。空闲线程在 15 秒后回收。
 - 写入是原子的（临时文件 + rename）；解析失败的文件会移动到 `backups/` 后以默认值重建。
 - `version` 变化时执行迁移（v1 → v2），迁移失败同样走备份 + 重建路径。
 - 文本与载荷上限统一由 `TEXT_LIMITS` 常量定义（title 80 / goal 280 / acceptanceCriteria 600 / notes 4000 / tags 4×12 / subtasks 生成 12·手动 100×60 /

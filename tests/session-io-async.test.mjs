@@ -80,6 +80,8 @@ test("read lane caps admission and discards an aborted or failed worker before s
   await assert.rejects(lane.read({ kind: 99 }, controllers.at(-1).signal), { code: "session-read-busy" });
   controllers[2].abort(); await assert.rejects(inFlight[2], { name: "AbortError" });
   controllers[0].abort(); await assert.rejects(inFlight[0], { name: "AbortError" });
+  assert.equal(workers.length, 1); assert.ok(!workers[0].terminated);
+  workers[0].success("discarded");
   await nextTurn();
   assert.equal(workers.length, 2); assert.equal(workers[0].terminated, true);
   workers[0].success("late"); // an old worker can no longer resolve the next client's promise
@@ -95,18 +97,24 @@ test("read lane caps admission and discards an aborted or failed worker before s
   await assert.rejects(lane.read({}, controllers.at(-1).signal), { code: "stopped" });
 });
 
-test("stalled reads have a finite deadline; a retry gets a fresh worker and stop releases all waiters", async () => {
+test("stalled reads have a finite deadline; retry waits for decode to finish and stop releases all waiters", async () => {
   const workers = [];
   const lane = createSessionReadLane("unused", { timeoutMs: 40, makeWorker: () => {
     const worker = new ControlledWorker(); workers.push(worker); return worker;
   } });
   const signal = new AbortController().signal;
   await assert.rejects(lane.read({ kind: "held" }, signal), { code: "session-read-unavailable" });
-  await nextTurn();
   const retry = lane.read({ kind: "retry" }, signal);
+  assert.equal(workers.length, 1); assert.ok(!workers[0].terminated);
+  assert.equal(workers[0].pending.kind, "held");
+  workers[0].success("discarded");
+  await nextTurn();
   workers.at(-1).success("ok"); assert.equal(await retry, "ok"); assert.equal(workers.length, 2);
   const a = lane.read({}, signal), b = lane.read({}, signal); lane.stop();
   await Promise.all([a, b].map((p) => assert.rejects(p, { code: "stopped" })));
+  assert.ok(!workers[1].terminated);
+  workers[1].success("discarded");
+  assert.equal(workers[1].terminated, true);
 });
 
 function get(service, route, search = "") {

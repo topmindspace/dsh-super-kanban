@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 置顶交付物和验收条件，收起续做草稿已有的用途与位置选项。项目概览展示优先任务和外部会话，可从关联结果打开任务。
 - 新建任务、项目和便签重试时复用保存结果。跨窗口改动会挡住过期的拖动、批量编辑和归档确认。AI 扫描失败时可查看原因并重试，草稿与已完成结果会保留。
 - 改善共享看板的存储冲突处理和本地安装脚本。插件继续支持 DSH 0.2，版本范围排除 0.3 的预发布版。
+- 扫描取消后丢弃在途解压结果，等解压退出后回收线程，避免 Node 22 偶发崩溃。
 
 **English.** Archive a task and its primary DSH session from one review, or restore and open an archived conversation from its card. This patch also improves narrow navigation, first-load recovery, delivery review, draft recovery, and concurrent edits. The host range excludes DSH 0.3 prereleases.
 

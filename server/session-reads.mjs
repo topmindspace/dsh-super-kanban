@@ -91,8 +91,10 @@ export function createSessionReadLane(home, { timeoutMs = 30_000, idleMs = 15_00
 
   function cancel(job, error) {
     if (job === active) {
-      active = null;
-      retire();
+      // Node can crash if a worker is terminated while zstd is initializing.
+      // Settle the caller now and discard the reply before retiring the worker.
+      if (job.cancelled) return;
+      job.cancelled = true;
     } else {
       const index = queue.indexOf(job);
       if (index < 0) return;
@@ -100,6 +102,14 @@ export function createSessionReadLane(home, { timeoutMs = 30_000, idleMs = 15_00
     }
     finish(job, error);
     next();
+  }
+
+  function failWorker(w) {
+    if (worker !== w) return;
+    const failed = active;
+    active = null;
+    if (failed && !failed.cancelled) finish(failed, unavailable());
+    retire();
   }
 
   function next() {
@@ -122,21 +132,19 @@ export function createSessionReadLane(home, { timeoutMs = 30_000, idleMs = 15_00
           if (worker !== w || !active) return;
           const done = active;
           active = null;
+          if (done.cancelled) { retire(); return; }
           finish(done, error ? Object.assign(new Error(error), { retryableRead: retryableRead === true }) : null, value);
           next();
         });
-        const failed = () => {
-          if (worker !== w) return;
-          if (active) cancel(active, unavailable());
-          else retire();
-        };
+        const failed = () => failWorker(w);
         w.on("error", failed);
         w.on("exit", failed);
       }
       worker.ref();
       worker.postMessage({ task: job.task, language: job.language });
     } catch {
-      cancel(job, unavailable());
+      if (worker) failWorker(worker);
+      else { active = null; finish(job, unavailable()); next(); }
     }
   }
 
@@ -159,8 +167,8 @@ export function createSessionReadLane(home, { timeoutMs = 30_000, idleMs = 15_00
   function stop() {
     stopped = true;
     for (const job of queue.splice(0)) finish(job, serviceError("stopped"));
-    if (active) { finish(active, serviceError("stopped")); active = null; }
-    retire();
+    if (active) cancel(active, serviceError("stopped"));
+    else retire();
   }
   return { read, stop };
 }
