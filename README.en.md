@@ -1,6 +1,6 @@
-# Super Kanban · AI Task Command Center
+# Super Kanban · Task board for DSH
 
-**Super Kanban is a lightweight, AI-powered workbench for personal projects and day-to-day work.** Super Kanban pulls tasks out of DeepSeek Harness (DSH) conversations and keeps their progress, blockers, and deliverables up to date. See what is running, what needs your attention, and what is ready for review.
+Super Kanban turns DeepSeek Harness (DSH) conversations into task cards. Use the board to track progress, handle approvals, and review project deliverables.
 
 [![CI](https://github.com/topmindspace/dsh-super-kanban/actions/workflows/ci.yml/badge.svg)](https://github.com/topmindspace/dsh-super-kanban/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/dsh-super-kanban.svg)](https://www.npmjs.com/package/dsh-super-kanban)
@@ -17,15 +17,15 @@
 ### Install
 
 - **Plugin market** · In DSH, open **Plugins → Discover** and add `https://topmindspace.github.io/dsh-super-kanban/index.json`. Open **Super Kanban**, choose a version, and install it. If Discover is missing, enable the experimental plugin market using the [installation guide](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#方式-a插件市场索引推荐).
-- **npm** · Open **Plugins → Add plugin** and enter `dsh-super-kanban@0.12.1`. Replace `0.12.1` with the version you want.
+- **npm** · Open **Plugins → Add plugin** and enter `dsh-super-kanban@0.12.2`. Replace `0.12.2` with the version you want.
 - **Git or local folder** · Add the repository URL or select a local folder in the plugin page. To pin a version, check out its tag and follow the [source installation steps](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#方式-d本地目录源码脚本).
 
 Enable the plugin and reload DSH. [Verify your version, upgrade, roll back, or uninstall](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
 
 ### First run
 
-1. Open **Task board → Projects** from the sidebar. DSH working folders automatically appear as projects. Open a project to see progress, what needs attention, and which tasks DSH analyzed with AI or rules.
-2. Choose **Scan this workspace** to update one folder. The toolbar scans all included workspaces. See what was added or updated and why AI fell back to rules in the scan result. Scan history and restore points are in **Maintenance & backup**.
+1. Open **Task board** from the sidebar. On an empty board, scan recent sessions or create a task. New installations scan with local rules by default.
+2. In **Projects**, choose a DSH working folder. Open the project to see its tasks or select **Scan this workspace** to update that folder. **View details** in the scan results shows what changed and which sessions could not be read.
 3. Open **Needs attention** to find sessions that need you, or open a task to see its acceptance criteria and main deliverable.
 4. Review the deliverables and select **Accept**. To do more work, choose **Continue this task**, review the draft, place it in a linked or new session, and send it yourself.
 
@@ -40,7 +40,7 @@ Enable the plugin and reload DSH. [Verify your version, upgrade, roll back, or u
 
 ### Follow multiple sessions
 
-- **AI task organization** · Incremental scans extract goals, progress, blockers, and deliverables to create or update task cards. Link multiple sessions to one task. When auto-scan is enabled, a completed turn can bring the next scan forward.
+- **Automatic task organization** · Incremental scans extract goals, progress, blockers, and deliverables to create or update task cards. Link multiple sessions to one task. When auto-scan is enabled, a completed turn can bring the next scan forward.
 - **Live status, in-board approvals, and inbox** · Filter running tasks and track pending approvals, questions, plan reviews, blockers, and work awaiting acceptance in one place. Inspect the exact command, working directory, or plan Markdown and allow once, reject, or approve plans directly across the full board, sidebar, task drawer, floating board, and floating launcher (including active sessions without cards yet), while keeping a one-click link back to the session.
 - **Full board, sidebar, and floating board** · The same board can fill the main area, dock beside the conversation, or float above it. Only one form shows at a time. The floating entry is on by default in conversations. Drag it where you like, or hide it from its context menu or in settings. Expand it to handle tasks awaiting acceptance, inbox items, running tasks, and recent tasks, jot down a quick to-do, or open quick chat.
 - **Turn review** · When a turn ends, its card appears above the floating entry. Click the card to open the source conversation or use the green check to mark the turn as reviewed. To accept the whole task, open task details, check the deliverables, and complete the remaining subtasks.
@@ -57,14 +57,14 @@ Enable the plugin and reload DSH. [Verify your version, upgrade, roll back, or u
 
 ### Models and quick chat
 
-- **Shared model selection** · Scans, reanalysis, polishing, and quick chat share the board's selected model. Follow the DSH default or choose another model configured in DSH. Scans use local rules when AI analysis is disabled or the model is unavailable.
+- **Shared model selection** · Scans, reanalysis, polishing, and quick chat share the board's selected model. Use **More board actions → Select model** to follow the DSH default or choose another model configured in DSH. Scans use local rules when AI analysis is disabled or the model is unavailable.
 - **Streaming quick chat** · Ask follow-up questions, or use one-shot modes to write a task prompt, explain, summarize, polish, or translate between Chinese and English. Replies render Markdown. Copy a reply, place it in the current session's input, save it as a task, or regenerate it. From task details, start a quick chat about that task with its summary attached as reference. The conversation lives only in the window's memory and clears when you reload the window or start a new chat.
 
 ## Interface demo
 
 **[Watch From First Open to Delivery · 64 seconds · Chinese and English](https://topmindspace.github.io/dsh-super-kanban/#demo)**
 
-Start from clicking **Task board** in the DSH sidebar: watch auto-scan and live AI analysis populate task cards at 00:06, inspect full commands for in-board informed approval at 00:13, draft a context-rich handoff with AI polish preview at 00:21, see the same card auto-refresh to 100% and leap to Done at 00:30, review deliverables and lock human acceptance at 00:39, and unify Codex / OpenCode sessions or press `I` for instant ideas at 00:47.
+The demo uses **AI analysis**. See task creation at 00:06, tool approval at 00:13, a continuation draft at 00:21, acceptance at 00:39, and local tools and ideas at 00:47.
 
 [Download MP4](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/media/super-kanban-demo.mp4) · [Watch the animated demo](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/demo.gif) · [Browse all screenshots](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/SCREENSHOTS.md)
 
@@ -96,7 +96,7 @@ Task and project notes stay in `~/.dsh/storages/super-kanban/` on your machine. 
 
 ## Compatibility
 
-Requires DSH `>= 0.2.1-rc.5 < 0.3.0` and Node.js `>= 22.19.0` (bundled with DSH). Tested on macOS desktop. Other desktop platforms have yet to be individually verified. The plugin has no third-party runtime dependencies.
+The plugin declares DSH `>= 0.2.1-rc.5 < 0.3.0-0` and requires Node.js `>= 22.19.0`. DSH Desktop includes its own runtime. If you run the standalone `dsh web` CLI, its release may need a newer Node version; see the [installation guide](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md). Tested on macOS; other desktop platforms have not been individually verified. The plugin has no third-party runtime dependencies.
 
 ## Documentation and contributing
 

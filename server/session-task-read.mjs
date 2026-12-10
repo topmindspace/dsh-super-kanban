@@ -1,5 +1,16 @@
 /** Small board projections for transcript-backed commands. Parsed transcripts never cross worker IPC. */
-import { analyzeSessionRules, isCasualConversation, normalizeAnalysis } from "./analyzer-rules.mjs";
+import { analyzeSessionRules, isCasualConversation, normalizeAnalysis, pendingUserSequence } from "./analyzer-rules.mjs";
+import { clipText } from "./http.mjs";
+import { EVIDENCE_QUOTE_LIMIT } from "./store.mjs";
+import { completeTodoSeq } from "./sessions.mjs";
+
+export function compactTaskMeta(source, parsed) {
+  const meta = { ...source.metaFromParsed(parsed), pendingUserSeq: pendingUserSequence(parsed) };
+  if (meta.origin === "subagent" && meta.parentSession) meta.childEvidence = {
+    quote: clipText(parsed.lastAssistantText?.text || "", EVIDENCE_QUOTE_LIMIT), deliveries: parsed.deliverables.length,
+  };
+  return meta;
+}
 
 export function mapTurnEndKind(kind) {
   if (kind === "completed" || kind === "error") return kind;
@@ -26,6 +37,7 @@ export function sessionContextFromMeta(meta, parsed = null) {
     lastTurnEnd: mapTurnEndKind(parsed ? parsed.lastTurnEnd?.kind : meta.lastTurnEnd?.kind),
     lastActivityAt: parsed ? parsed.lastActivityAt : meta.lastActivityAt || 0,
     lastEventSeq: parsed ? parsed.lastEvent?.seq || 0 : meta.lastEventSeq || 0,
+    pendingUserSeq: parsed ? pendingUserSequence(parsed) : meta.pendingUserSeq || 0,
     todoTotal: parsedCounts ? parsedCounts.todoTotal : todoCounts.total || 0,
     todoDone: parsedCounts ? parsedCounts.todoDone : todoCounts.completed || 0,
   };
@@ -45,6 +57,7 @@ export function buildV2Context(source, parsed, meta, rule) {
     completionBasis: rule?.completionBasis,
     artifacts: source.extractArtifacts(parsed, { workspacePath: meta?.workspacePath }),
     subtasks: source.extractSubtasks(parsed),
+    todoSnapshotSeq: completeTodoSeq(parsed, { pendingUserSeq: rule?.pendingUserSeq || 0 }),
     sessionContext: sessionContextFromMeta(meta, parsed),
     sessionGoal: parsed.goal?.text
       ? { text: parsed.goal.text, status: parsed.goal.status || "active" }
@@ -64,17 +77,24 @@ export function readTaskProjection(source, task) {
   if (task.kind === "taskVersion") return {};
   const parsed = source.loadParsed(meta);
   let result;
-  if (task.kind === "taskTodos") {
-    result = { todos: source.extractSubtasks(parsed, { forceAll: true }), context: sessionContextFromMeta(meta, parsed) };
+  if (task.kind === "scanDigest") {
+    result = { digest: source.buildDigest(parsed, { workspaceTitle: meta.workspaceTitle, baselineSeq: task.baselineSeq || 0 }) };
+  } else if (task.kind === "taskTodos") {
+    result = { todos: source.extractSubtasks(parsed, { forceAll: true }), todoSnapshotSeq: completeTodoSeq(parsed, { forceAll: true }),
+      context: sessionContextFromMeta(meta, parsed) };
   } else {
-    const evidence = { ...parsed, evidence: source.collectEvidence(parsed) };
-    if (task.kind === "taskCitations") {
+    const parsedMeta = task.kind === "taskCitations" ? null : compactTaskMeta(source, parsed);
+    const casual = parsedMeta && isCasualConversation(parsed);
+    if (task.kind === "scanRules" && (task.withPlan === false || !parsedMeta.hasUserMessages || parsedMeta.origin !== "main" || parsedMeta.delegatedTask)) {
+      result = { parsedMeta, casual }; // child evidence/maintenance metadata needs no task, quote lookup or artifact scan
+    } else if (task.kind === "taskCitations") {
+      const evidence = { ...parsed, evidence: source.collectEvidence(parsed) };
       result = { analyses: task.tasks.map((raw) => normalizeAnalysis(raw, evidence, { engine: "llm", model: task.model })).filter(Boolean) };
     } else {
-      const parsedMeta = source.metaFromParsed(parsed);
+      const evidence = { ...parsed, evidence: source.collectEvidence(parsed) };
       const rules = analyzeSessionRules(evidence, { workspaceTitle: meta.workspaceTitle,
         workspacePath: meta.workspacePath, maxTasks: task.maxTasks });
-      result = { parsedMeta, casual: isCasualConversation(parsed), rules,
+      result = { parsedMeta, casual, rules,
         context: buildV2Context(source, evidence, meta, rules.tasks[0]),
         digest: task.withDigest ? source.buildDigest(parsed, { workspaceTitle: meta.workspaceTitle, baselineSeq: 0 }) : "" };
     }

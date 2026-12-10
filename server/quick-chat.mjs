@@ -1,7 +1,7 @@
 import { t } from "./i18n.mjs";
 import { randomUUID } from "node:crypto";
 import { badRequest, conflict, json, readBody } from "./http.mjs";
-import { streamOnce } from "./native-llm.mjs";
+import { modelFailureAdvice, streamOnce } from "./native-llm.mjs";
 
 const INPUT_LIMIT = 4000;
 const ANSWER_LIMIT = 12_000;
@@ -96,14 +96,14 @@ export function createQuickChat({ llmService, resolveAiRoute, cleanupGraceMs = 3
       json(res, 503, { ok: false, error: "chat-unavailable", message: route.message || t("当前 DSH 未提供快聊所需的模型服务") });
       return;
     }
-    // Replays pin the originally authorized recipient, including when the
-    // selector is stale. Reject before composing or streaming any messages.
+    // Pin this request to the recipient shown in the UI. Legacy clients may
+    // omit the guard. On mismatch never compose or dispatch a model message.
     if (Object.hasOwn(body, "expectedRoute")) {
       const expected = body.expectedRoute;
       if (typeof expected?.provider !== "string" || !expected.provider || expected.provider.length > 100 ||
           typeof expected.model !== "string" || !expected.model || expected.model.length > 200 ||
           expected.provider !== route.provider || expected.model !== route.model) {
-        throw conflict(t("无法确认仍是原模型，未发送。请切回原模型，或作为新问题发送。"));
+        throw Object.assign(new Error(t("模型已变更，未发送。请确认当前模型后再发送。")), { code: "route-changed" });
       }
     }
     // A new model or provider starts fresh. Never send earlier turns to it.
@@ -177,10 +177,7 @@ export function createQuickChat({ llmService, resolveAiRoute, cleanupGraceMs = 3
         const code = String(outcome.code || "");
         const message = code === "timeout" ? t("回答超时，请重试")
           : code === "truncated" ? t("回答达到长度上限，可缩短输入后重试")
-          : /^(?:RATE_LIMIT|OVERLOADED|429)$/i.test(code) ? t("模型请求较多或触发限流，请稍后再试或切换其他模型")
-          : /^(?:AUTH|FORBIDDEN|UNAUTHORIZED|INVALID_API_KEY|401|403)$/i.test(code) ? t("模型凭证无效或权限不足，请在 DSH 设置 → 模型中检查配置")
-          : /^(?:CONTEXT_LENGTH|CONTENT_TOO_LONG|TOKEN_LIMIT)$/i.test(code) ? t("输入或上下文过长，请精简后重试")
-          : t("模型未能完成回答，请重试或在 DSH 设置 → 模型中检查配置");
+          : modelFailureAdvice(code) || t("模型未能完成回答，请重试或在 DSH 设置 → 模型中检查配置");
         write({ type: "error", message });
       }
     } finally {

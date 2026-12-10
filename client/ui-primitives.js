@@ -144,10 +144,21 @@ function ensureStyle() {
 
 // 所有打开中的对话框按挂载顺序入栈；只有栈顶对话框响应 Esc 和焦点逃逸，
 // 保证「抽屉 → 继续此任务」这类嵌套浮层的层级正确。
-const dialogStack = [];
-
+// One document can briefly contain dialogs from two independently evaluated plugin factories.
+const modalStateKey = Symbol.for("dsh-super-kanban/modal-layers");
+const ownedModalCleanups = new Map();
+function modalState(doc) {
+  return doc[modalStateKey] ||= { stack: [], locks: new Set(), previousOverflow: "" };
+}
+function updateDialogCount(state) {
+  for (const store of new Set([dialogCountStore, ...state.stack.map(layer => layer.store)])) store.set(state.stack.length);
+}
+function retireModalLayers(lifetime) {
+  // Disconnect immediately; later React cleanup for the same layer is a no-op.
+  for (const [release, owner] of [...ownedModalCleanups]) if (owner === lifetime) release(false);
+}
 function hasOpenDialog() {
-  return dialogStack.length > 0;
+  return typeof document !== "undefined" && Boolean(document[modalStateKey]?.stack.length);
 }
 
 const FOCUSABLE_SELECTOR = [
@@ -169,16 +180,19 @@ function focusableIn(node) {
 
 /** 对话框：初始焦点 + Tab 焦点陷阱 + 关闭后焦点归还；Esc 交给最上层对话框。 */
 function useDialogFocus(rootRef, onEscape, returnFocus) {
+  const lifetime = React.useRef(boardLifetime).current;
   const escapeRef = React.useRef(onEscape);
   React.useEffect(() => {
     escapeRef.current = onEscape;
   });
   React.useEffect(() => {
-    const token = Symbol("dialog");
+    if (!lifetime.active) return;
     const node = rootRef.current;
-    const previous = returnFocus?.current || document.activeElement;
-    dialogStack.push(token);
-    dialogCountStore.set(dialogStack.length);
+    const doc = node?.ownerDocument || document, state = modalState(doc);
+    const token = { node, store: dialogCountStore };
+    const previous = returnFocus?.current || doc.activeElement;
+    state.stack.push(token);
+    updateDialogCount(state);
     const initial = node?.querySelector("[data-sk-initial-focus]") || focusableIn(node)[0];
     if (initial) {
       initial.focus({ preventScroll: true });
@@ -187,7 +201,7 @@ function useDialogFocus(rootRef, onEscape, returnFocus) {
       node.focus({ preventScroll: true });
     }
     const onKeyDown = (event) => {
-      if (dialogStack[dialogStack.length - 1] !== token || isComposingKey(event)) return;
+      if (state.stack.at(-1) !== token || isComposingKey(event)) return;
       if (event.target?.closest?.(".sk-quick-menu")) return;
       if (event.key === "Escape") {
         event.preventDefault();
@@ -203,7 +217,7 @@ function useDialogFocus(rootRef, onEscape, returnFocus) {
       }
       const first = items[0];
       const last = items[items.length - 1];
-      const active = document.activeElement;
+      const active = doc.activeElement;
       if (!node.contains(active) || active === node) {
         event.preventDefault();
         (event.shiftKey ? last : first).focus();
@@ -217,52 +231,57 @@ function useDialogFocus(rootRef, onEscape, returnFocus) {
     };
     // 焦点若被脚本/鼠标拖出对话框，拉回第一个可聚焦元素。
     const onFocusIn = (event) => {
-      if (dialogStack[dialogStack.length - 1] !== token) return;
+      if (state.stack.at(-1) !== token) return;
       if (node && !node.contains(event.target)) {
         const items = focusableIn(node);
         if (items[0]) items[0].focus({ preventScroll: true });
       }
     };
-    document.addEventListener("keydown", onKeyDown, true);
-    document.addEventListener("focusin", onFocusIn, true);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown, true);
-      document.removeEventListener("focusin", onFocusIn, true);
-      const index = dialogStack.indexOf(token);
-      if (index >= 0) dialogStack.splice(index, 1);
-      dialogCountStore.set(dialogStack.length);
+    doc.addEventListener("keydown", onKeyDown, true);
+    doc.addEventListener("focusin", onFocusIn, true);
+    const release = (restore = true) => {
+      if (!ownedModalCleanups.delete(release)) return;
+      doc.removeEventListener("keydown", onKeyDown, true);
+      doc.removeEventListener("focusin", onFocusIn, true);
+      const wasTop = state.stack.at(-1) === token;
+      const index = state.stack.indexOf(token);
+      if (index >= 0) state.stack.splice(index, 1);
+      updateDialogCount(state);
+      if (!restore || !wasTop || !lifetime.active) return;
       const fallback = returnFocus?.current;
       const target = previous && previous.isConnected
         ? previous
         : fallback && fallback.isConnected
           ? fallback
           : null;
-      if (target && typeof target.focus === "function") {
-        target.focus({ preventScroll: true });
-      }
+      const next = state.stack.at(-1)?.node;
+      const safeTarget = next && !next.contains(target) ? focusableIn(next)[0] || next : target;
+      safeTarget?.focus?.({ preventScroll: true });
     };
-  }, [rootRef, returnFocus]);
+    ownedModalCleanups.set(release, lifetime);
+    return release;
+  }, [rootRef, returnFocus, lifetime]);
 }
 
-// 抽屉 / 弹窗打开时锁住页面滚动（引用计数，嵌套浮层不会提前解锁）。
-let scrollLockCount = 0;
-let scrollLockPrevious = null;
-
+// Release only this surface's scroll lock, even across host reload and reversed unmount order.
 function useBodyScrollLock() {
+  const lifetime = React.useRef(boardLifetime).current;
   React.useEffect(() => {
-    if (!document.body) return undefined;
-    if (scrollLockCount === 0) {
-      scrollLockPrevious = document.body.style.overflow;
-      document.body.style.overflow = "hidden";
+    const body = document.body;
+    if (!lifetime.active || !body) return;
+    const state = modalState(document), token = {};
+    if (!state.locks.size) {
+      state.previousOverflow = body.style.overflow;
+      body.style.overflow = "hidden";
     }
-    scrollLockCount += 1;
-    return () => {
-      scrollLockCount = Math.max(0, scrollLockCount - 1);
-      if (scrollLockCount === 0 && document.body) {
-        document.body.style.overflow = scrollLockPrevious || "";
-      }
+    state.locks.add(token);
+    const release = () => {
+      if (!ownedModalCleanups.delete(release) || !state.locks.delete(token)) return;
+      if (!state.locks.size && body.style.overflow === "hidden") body.style.overflow = state.previousOverflow;
     };
-  }, []);
+    ownedModalCleanups.set(release, lifetime);
+    return release;
+  }, [lifetime]);
 }
 
 // Only a button that actually displayed confirmation for this revision may

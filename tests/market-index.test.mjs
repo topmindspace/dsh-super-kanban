@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { buildMarketIndex, compareSemver, readPackage, syncIcon } from "../scripts/build-market-index.mjs";
+import { runCheckVersion } from "../scripts/check-version.mjs";
 import { MarketIndexError, deriveIndexUrl, normalizeRepositoryUrl, validateMarketIndex } from "../scripts/validate.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -60,7 +63,7 @@ test("buildMarketIndex supports the npm source without a commit", () => {
 });
 
 test("buildMarketIndex keeps older versions from a previous index", () => {
-  const oldPkg = { ...pkg, version: "0.2.0" };
+  const oldPkg = { ...pkg, version: "0.2.0", engines: { ...pkg.engines, dsh: ">=0.2.1-rc.5 <0.3.0-0" } };
   const previous = buildMarketIndex({ pkg: oldPkg, source: "git", commit: COMMIT_B, publishTimestamp: 1_690_000_000 });
   const index = buildMarketIndex({ pkg, source: "git", commit: COMMIT_A, publishTimestamp: 1_700_000_000, previous });
   const validated = validateMarketIndex(index, INDEX_URL);
@@ -72,20 +75,109 @@ test("buildMarketIndex keeps older versions from a previous index", () => {
   );
 });
 
-test("buildMarketIndex reuses the previous timestamp when nothing changed", () => {
+test("regenerating a published version preserves its complete record, including its timestamp", () => {
   const first = buildMarketIndex({ pkg, source: "git", commit: COMMIT_A, publishTimestamp: 1_700_000_000 });
-  const second = buildMarketIndex({ pkg, source: "git", commit: COMMIT_A, previous: first });
-  assert.equal(second.plugins[0].versions[0].publishTimestamp, 1_700_000_000);
-  const movedCommit = buildMarketIndex({ pkg, source: "git", commit: COMMIT_B, previous: first });
-  assert.notEqual(movedCommit.plugins[0].versions[0].publishTimestamp, 1_700_000_000);
+  first.plugins[0].versions[0].extension = { preserved: true };
+  const second = buildMarketIndex({ pkg, previous: first });
+  assert.deepEqual(second.plugins[0].versions, first.plugins[0].versions);
+  for (const requested of [
+    { source: "git", commit: COMMIT_B }, { source: "npm" }, { publishTimestamp: 1_700_000_001 },
+    { pkg: { ...pkg, engines: { ...pkg.engines, dsh: `${pkg.engines.dsh} <0.2.99` } } },
+  ]) {
+    assert.throws(() => buildMarketIndex({ pkg, previous: first, ...requested }), /already indexed|immutable|new version/i);
+  }
+  const npmSource = buildMarketIndex({ pkg, source: "npm", publishTimestamp: 1_700_000_001 });
+  assert.deepEqual(buildMarketIndex({ pkg, previous: npmSource }).plugins[0].versions, npmSource.plugins[0].versions);
 });
 
-test("buildMarketIndex replaces the same version instead of duplicating it", () => {
-  const previous = buildMarketIndex({ pkg, source: "git", commit: COMMIT_B, publishTimestamp: 1_690_000_000 });
-  const index = buildMarketIndex({ pkg, source: "git", commit: COMMIT_A, publishTimestamp: 1_700_000_000, previous });
-  const validated = validateMarketIndex(index, INDEX_URL);
-  assert.equal(validated.plugins[0].versions.length, 1);
-  assert.equal(validated.plugins[0].versions[0].source.commit, COMMIT_A);
+function marketFixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sk-market-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, "docs"));
+  for (const relative of ["package.json", "locale", "icon.svg", "docs/icon.svg"]) {
+    fs.cpSync(path.join(ROOT, relative), path.join(root, relative), { recursive: true });
+  }
+  const output = path.join(root, "docs", "index.json");
+  const index = JSON.parse(fs.readFileSync(path.join(ROOT, "docs", "index.json"), "utf8"));
+  fs.writeFileSync(output, JSON.stringify(index));
+  const run = (...args) => spawnSync(process.execPath, [path.join(ROOT, "scripts", "build-market-index.mjs"), `--root=${root}`, ...args],
+    { cwd: root, encoding: "utf8", env: { ...process.env, SOURCE_DATE_EPOCH: "1700000000" } });
+  return { root, output, index, run };
+}
+
+test("market:index is read-only on malformed, unrelated or unsupported existing history", (t) => {
+  const { output, index, run } = marketFixture(t);
+  const foreign = clone(index); foreign.plugins[0].name = "some-other-plugin";
+  const shared = clone(index); shared.plugins.push(foreign.plugins[0]);
+  const bad = clone(index); bad.plugins[0].versions.at(-1).source = {};
+  for (const raw of ["{broken", "null", "{}", JSON.stringify({ ...index, format: 2 }), JSON.stringify(bad),
+    JSON.stringify(foreign), JSON.stringify(shared)]) {
+    fs.writeFileSync(output, raw);
+    for (const args of [["--check"], ["--print", `--commit=${COMMIT_A}`], [`--commit=${COMMIT_A}`]]) {
+      const result = run(...args);
+      assert.notEqual(result.status, 0, `${args}: ${result.stdout}`);
+      assert.match(result.stderr, /existing index|committed index|different plugin|unsupported.*index|history/i);
+      assert.equal(fs.readFileSync(output, "utf8"), raw);
+    }
+  }
+  const invalidUtf8 = Buffer.concat([Buffer.from('{"title":"'), Buffer.from([0xff]), Buffer.from('"}')]);
+  fs.writeFileSync(output, invalidUtf8);
+  assert.notEqual(run(`--commit=${COMMIT_A}`).status, 0);
+  assert.deepEqual(fs.readFileSync(output), invalidUtf8);
+});
+
+test("default CLI retry and --check keep all release history; no repository or fresh git pin needed", (t) => {
+  const { output, index, run } = marketFixture(t);
+  const raw = fs.readFileSync(output, "utf8");
+  for (const args of [[], ["--check"], ["--print"]]) {
+    const result = run(...args);
+    assert.equal(result.status, 0, result.stderr);
+    if (args.includes("--print")) assert.deepEqual(JSON.parse(result.stdout).plugins[0].versions, index.plugins[0].versions);
+    assert.equal(fs.readFileSync(output, "utf8"), raw, "preserve even the input's whitespace on a no-op");
+  }
+  const differentSource = index.plugins[0].versions[0].source.type === "git" ? "npm" : "git";
+  for (const option of [`--commit=${COMMIT_A}`, `--source=${differentSource}`, "--timestamp=11"]) {
+    for (const args of [[option], ["--check", option]]) {
+      const result = run(...args);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /already indexed|immutable|new version/i);
+      assert.equal(fs.readFileSync(output, "utf8"), raw);
+    }
+  }
+});
+
+test("future releases must exclude next-minor prereleases in the builder and the release validation path", (t) => {
+  const { root, output, index, run } = marketFixture(t);
+  // Synthetic greater than the current package, independent of the next real tag.
+  const next = { ...pkg, version: "999.0.0-rc.1" };
+  const unsafe = ">=0.2.1-rc.5 <0.3.0";
+  const safe = ">=0.2.1-rc.5 <0.3.0-0";
+  for (const range of [unsafe, `${safe} || >=0.3.0-alpha.1`]) {
+    next.engines = { ...pkg.engines, dsh: range };
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(next));
+    assert.throws(() => buildMarketIndex({ pkg: next, commit: COMMIT_B, previous: index }), /0\.3\.0-0/);
+    const raw = fs.readFileSync(output, "utf8");
+    const result = run(`--commit=${COMMIT_B}`);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /0\.3\.0-0/);
+    assert.equal(fs.readFileSync(output, "utf8"), raw);
+    // A hand-edited matching committed manifest/index must not bypass the release gate.
+    const injected = clone(index); injected.plugins[0].versions.unshift({ version: next.version, source: { type: "npm" },
+      publishTimestamp: 1_700_000_000, engines: { dsh: range } });
+    fs.writeFileSync(output, JSON.stringify(injected));
+    assert.match(run("--check").stderr, /0\.3\.0-0/);
+    assert.ok(runCheckVersion({ root }).failures.some((failure) => failure.includes("<0.3.0-0")));
+    fs.writeFileSync(output, raw);
+  }
+  next.engines = { ...pkg.engines, dsh: safe };
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(next));
+  const valid = run(`--commit=${COMMIT_B}`);
+  assert.equal(valid.status, 0, valid.stderr);
+  const versions = JSON.parse(fs.readFileSync(output, "utf8")).plugins[0].versions;
+  assert.equal(versions[0].version, next.version);
+  assert.equal(versions[0].engines.dsh, safe);
+  assert.deepEqual(versions.slice(1), index.plugins[0].versions);
+  assert.equal(run("--check").status, 0);
 });
 
 test("buildMarketIndex rejects invalid inputs", () => {

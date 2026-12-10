@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+
+const button = (root, name) => root.getByRole("button", { name, exact: true });
+const root = (page) => page.locator(".sk-page").first();
+
+// Model real DSH main/right-pane slots without opening DSH or answering any actual request.
+function reviewedHost() {
+  const search = new URLSearchParams(location.search);
+  const side = search.get("surface") === "side", initialWidth = Number(search.get("pane") || 1320);
+  const test = window.__boardChrome = { decisions: [], width: n => {
+    document.querySelector("#test-pane").style.width = n + "px";
+  } };
+  const status = new Map([["fixture-session", { pendingInteraction: { key:"synthetic-approval", kind:"approval",
+    toolName:"fixture-tool", reason:"Verify only: " + "longreason".repeat(18), answerable:true, answer:value => test.decisions.push(value) } }]]);
+  window.__ModuleLoader__ = { load({ factory }) {
+    const slots = new Map(), React = window.React;
+    factory(() => React).apply({
+      get:name => name === "locale" ? { getSnapshot:() => ({ active:document.documentElement.lang }) } : undefined,
+      effect:setup => setup(), slots: {
+        inject(_name, register) { const it = register(); if (it?.next) Array.from(it); },
+        register({ name }, fn) { slots.set(name, fn); },
+      },
+    });
+    const props = { useSessionStatus:select => select(status), ...(side ? { sessionId:"fixture-session",
+      useTabInfo:() => ({ tab:{ visible:true } }) } : {}) };
+    window.ReactDOM.createRoot(document.getElementById("root")).render(React.createElement("div",
+      { id:"test-pane", style:{ width:initialWidth+"px", height:"100vh" } },
+      slots.get(side ? "sidebar.right.pane.tab" : "main")(props)));
+  }};
+}
+
+export async function verifyBoardChrome(page, fixture, language = "zh") {
+  const en = language === "en";
+  const longName = (en ? "Very long project name " : "跨工作区的项目名").repeat(14);
+  await page.route("**/host.js", r => r.fulfill({contentType:"text/javascript",body:"("+reviewedHost.toString()+")()"}));
+  await page.route("**/super-kanban/api/state*", async r => {
+    const response = await r.fetch();
+    if (response.status() !== 200) return r.fulfill({response});
+    const data = await response.json();
+    data.projects = data.projects.map((p,i) => i ? p : { ...p,name:longName });
+    data.scan = { ...data.scan, state:"running", startedAt:"2030-01-01T00:00:00.000Z", mode:"incremental", total:8, processed:2 };
+    return r.fulfill({response,json:data});
+  });
+  const ids = fixture.readState().projects.map(p => p.id);
+  const navigate = async (surface, width) => {
+    await page.setViewportSize({width:1440,height:870}); // the DSH side panel can be narrow inside a wide window
+    await page.goto(fixture.url + "/?lang=" + language + "&surface=" + surface + "&pane=" + width);
+    await root(page).locator(".sk-header-actions").waitFor();
+    await page.waitForFunction(w => Number(document.querySelector(".sk-page")?.dataset.rootWidth) === w, width);
+  };
+  const containedControls = () => page.evaluate(() => {
+    const frame = document.querySelector(".sk-page").getBoundingClientRect();
+    return Array.from(document.querySelectorAll(".sk-header-actions button, .sk-slimbar button, .sk-slimbar select, .sk-approval-banner button, .sk-scope-bar button"))
+      .filter(el => { const r = el.getBoundingClientRect(); return r.width && (r.left < frame.left-1 || r.right > frame.right+1); })
+      .map(el => el.textContent.trim().slice(0,32));
+  });
+  await navigate("main",1320);
+  const banner = root(page).getByRole("region",{name:en?"Pending approval requests":"待审批权限请求"});
+  await banner.waitFor(); assert.equal(await banner.count(),1);
+  const scopeBtn = button(root(page),longName);
+  assert.equal(await scopeBtn.getAttribute("title"),longName);
+  await scopeBtn.click(); await button(root(page),en?"Expand project overview":"展开项目概览").click();
+  const order = await page.evaluate(() => {
+    const y = s => document.querySelector(s).getBoundingClientRect().top;
+    return [".sk-header-v3",".sk-approval-banner",".sk-scan-banner",".sk-slimbar",".sk-project-fold"].map(y);
+  });
+  assert.deepEqual(order,[...order].sort((a,b)=>a-b),"waiting for a person outranks background work and expandable navigation");
+  await banner.getByText(en?"All sessions":"全部会话",{exact:true}).waitFor();
+  assert.deepEqual(await containedControls(),[], "long project names must not push primary actions off the board");
+  const review = button(banner,en?"Review request":"查看请求");
+  await review.focus(); await page.keyboard.press("Enter"); await page.getByRole("dialog").waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.__boardChrome.decisions),[],"opening details isn't approval");
+  await page.keyboard.press("Escape"); await page.getByRole("dialog").waitFor({state:"hidden"});
+  assert.ok(await review.evaluate(el => el === document.activeElement));
+  assert.deepEqual(await page.evaluate(()=>window.__boardChrome.decisions),[]);
+
+  for (const [surface,pane] of [["main",320],["side",320],["side",405]]) {
+    await navigate(surface,pane);
+    assert.equal(await root(page).getAttribute("data-surface"),surface==="main"?"page":"side");
+    const scope = root(page).getByRole("combobox",{name:en?"Filter by project":"按项目筛选"});
+    await scope.selectOption(ids[0]); assert.equal(await scope.getAttribute("title"),longName);
+    const more = root(page).getByRole("combobox",{name:en?"More views":"更多视图"});
+    assert.deepEqual(await containedControls(),[],surface+" "+pane+" must expose all existing controls, not clip the last view");
+    for (const value of ["artifacts","timeline","list"]) {
+      await more.selectOption(value); assert.equal(await more.inputValue(),value);
+      assert.deepEqual(await containedControls(),[],surface+" "+pane+" must fit a longer selected view label");
+    }
+    await more.focus(); assert.ok(await more.evaluate(el => el === document.activeElement));
+    await button(root(page),en?"Board":"看板").click();
+    assert.deepEqual(await page.evaluate(()=>window.__boardChrome.decisions),[]);
+  }
+}

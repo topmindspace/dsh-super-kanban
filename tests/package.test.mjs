@@ -84,7 +84,7 @@ test("DSH can resolve the packaged locale metadata and read both detail document
 test("package.json engines are valid SemVer ranges", () => {
   assert.match(pkg.engines?.dsh ?? "", /^[<>]=?\d+\.\d+\.\d+/);
   assert.match(pkg.engines?.node ?? "", /^[<>]=?\d+\.\d+\.\d+/);
-  assert.equal(pkg.engines?.dsh, ">=0.2.1-rc.5 <0.3.0");
+  assert.equal(pkg.engines?.dsh, ">=0.2.1-rc.5 <0.3.0-0");
   assert.equal(pkg.engines?.node, ">=22.19.0");
 });
 

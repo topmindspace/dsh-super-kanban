@@ -13,6 +13,7 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
   const highIssue = issueList.some((issue) => issue && issue.severity === "high");
   const subtaskDone = subtasks.filter((item) => item.done).length;
   const allSubtasksDone = subtasks.length > 0 && subtaskDone === subtasks.length;
+  const waitingForProgress = awaitsFreshSessionProgress(task);
   const lockedCount = Array.isArray(task.lockedFields) ? task.lockedFields.length : 0;
   const prioClass = priority === "P0" ? "is-p0" : priority === "P1" ? "is-p1" : "is-rest";
   const summary = signal && signal.kind !== "due"
@@ -23,6 +24,14 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
   const firstApproval = actionablePending[0] || null;
   const readyToAccept = !firstApproval && awaitsAcceptance(task, signal, primaryArtifact);
   const remainingSubtasks = unfinishedSubtasks(task);
+  const urgent = signal && signal.kind !== "due" && signal.rank <= 2 ? signal : null;
+  const manual = manualCompletionInfo(task);
+  const completion = manual?.label || sessionCompletionLabel(task);
+  const scope = taskScopeLabel(task), activity = timeValue(task.lastActivityAt);
+  const supporting = Boolean(urgent || readyToAccept || firstApproval || (completion && !running));
+  const dueMeta = supporting && task.dueDate ? dueLabel(task) : "";
+  const showMetrics = priority !== "P2" || (!done && (issues || artifacts.length || subtasks.length));
+
   const externalTools = task.externalRefs?.length || task.localFiles?.length
     ? taskTools(task).filter((k) => k !== "dsh").map((k) => toolNameOf(k)).join(" · ")
     : "";
@@ -48,7 +57,7 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
         if (task.archived) { event.preventDefault(); return; }
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData(TASK_DRAG_TYPE, task.id);
-        onDragStart(task.id);
+        if (onDragStart(task.id, task.updatedAt) === false) event.preventDefault();
       },
       onDragEnd: () => onDragEnd(),
       onClick: (event) => {
@@ -72,18 +81,19 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
       lockedCount > 0 ? h("span", { className: "sk-card-lock", title: t("已手动锁定 {0} 个字段", [lockedCount]), "aria-label": t("已手动锁定 {0} 个字段", [lockedCount]) }, h(Icon, { name: "lock", size: 11 })) : null,
       taskActions.button(task),
     ),
-    h(
+    scope || externalTools || activity || dueMeta || showMetrics ? h(
       "div",
       { className: "sk-card-meta-v3" },
       h("span", { className: "sk-card-origin" },
-        h("span", { className: "sk-card-ws", title: [taskScopeLabel(task), task.workspacePath].filter(Boolean).join(" · ") }, taskScopeLabel(task) || t("未分组")),
-        externalTools ? h(React.Fragment, null, h("span", { className: "sk-card-ws-sep" }, "·"), h("span", { className: "sk-source-label", title: externalTools }, externalTools)) : null,
-        h("span", { className: "sk-card-ws-sep" }, "·"),
-        h("span", { className: "sk-card-time" }, relTime(task.lastActivityAt))),
+        scope ? h("span", { className: "sk-card-ws", title: [scope, task.workspacePath].filter(Boolean).join(" · ") }, scope) : null,
+        externalTools ? h(React.Fragment, null, scope ? h("span", { className: "sk-card-ws-sep", "aria-hidden": true }, "·") : null, h("span", { className: "sk-source-label", title: externalTools }, externalTools)) : null,
+        (dueMeta || activity) && (scope || externalTools) ? h("span", { className: "sk-card-ws-sep", "aria-hidden": true }, "·") : null,
+        dueMeta ? h("span", { className: "sk-card-time", title: task.dueDate }, dueMeta)
+          : activity ? h("span", { className: "sk-card-time" }, relTime(activity)) : null),
       h(
         "span",
         { className: "sk-card-metrics" },
-        h("span", { className: cx("sk-prio-text", prioClass), title: t("优先级") }, priority),
+        priority !== "P2" ? h("span", { className: cx("sk-prio-text", prioClass), title: t("优先级") }, priority) : null,
         issues > 0
           ? h("span", { className: cx("sk-card-metric", "is-warn", highIssue && "is-error"), title: t("{0} 个问题{1}", [issues, highIssue ? t("（含高优先级）") : ""]) }, h(Icon, { name: "alert", size: 10 }), issues)
           : null,
@@ -91,10 +101,10 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
           ? h("span", { className: "sk-card-metric", title: t("{0} 个产物", [artifacts.length]) }, h(Icon, { name: "file", size: 10 }), artifacts.length)
           : null,
         subtasks.length > 0
-          ? h("span", { className: cx("sk-card-metric", allSubtasksDone && "is-done"), title: t("{0}/{1} 子任务", [subtaskDone, subtasks.length]) }, h(Icon, { name: "check", size: 10 }), `${subtaskDone}/${subtasks.length}`)
+          ? h("span", { className: cx("sk-card-metric", allSubtasksDone && !waitingForProgress && "is-done"), title: t(waitingForProgress ? "历史子任务：{0}/{1}" : "{0}/{1} 子任务", [subtaskDone, subtasks.length]) }, h(Icon, { name: "check", size: 10 }), `${subtaskDone}/${subtasks.length}`)
           : null,
       ),
-    ),
+    ) : null,
     h("div", { className: "sk-card-focus" },
       firstApproval && onApprove
         ? h("div", { className: "sk-card-approval" },
@@ -114,18 +124,31 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
             }, t("审批")))
         : readyToAccept && onAccept
           ? h("div", { className: "sk-card-accept" },
-              h("span", { className: "sk-card-accept-text", title: primaryArtifact?.name || t("待验收") },
-                remainingSubtasks > 0 ? t("待验收 · 剩 {0} 项子任务", [remainingSubtasks]) : task.needsAcceptanceReview ? t("验收条件已变更，需重新验收。") : primaryArtifact?.name ? t("待验收 · {0}", [primaryArtifact.name]) : t("已交付，待验收")),
+              !remainingSubtasks && !task.needsAcceptanceReview && primaryArtifact?.kind === "deliverable"
+                ? h("button", { type: "button", className: "sk-card-accept-text sk-card-delivery-link",
+                    "aria-haspopup": "dialog", "aria-label": t("查看交付物") + " · " + primaryArtifact.name,
+                    title: t("查看任务详情") + " · " + primaryArtifact.name,
+                    onClick: (event) => {
+                      event.stopPropagation();
+                      event.currentTarget.focus({ preventScroll: true });
+                      onOpen(task.id, "delivery");
+                    } }, h(Icon, { name: "file", size: 12 }),
+                    h("span", null, t("待验收 · {0}", [primaryArtifact.name])))
+                : h("span", { className: "sk-card-accept-text", title: primaryArtifact?.name || t("待验收") },
+                    remainingSubtasks > 0 ? t("待验收 · 剩 {0} 项子任务", [remainingSubtasks]) : task.needsAcceptanceReview ? t("验收条件已变更，需重新验收。") : primaryArtifact?.name ? t("待验收 · {0}", [primaryArtifact.name]) : t("已交付，待验收")),
               h("button", {
                 type: "button",
-                className: "sk-btn primary",
-                disabled: remainingSubtasks > 0,
-                "aria-label": task.needsAcceptanceReview ? t("重新验收：{0}", [task.title]) : t("确认验收：{0}", [task.title]),
+                className: cx("sk-btn", remainingSubtasks ? "ghost" : "primary"),
+                "aria-label": remainingSubtasks ? t("查看未完成子任务：{0}", [task.title]) : task.needsAcceptanceReview ? t("重新验收：{0}", [task.title]) : t("确认验收：{0}", [task.title]),
                 onClick: (event) => {
                   event.stopPropagation();
-                  onAccept(task);
+                  if (remainingSubtasks) onOpen(task.id, "remaining"); else onAccept(task);
                 },
-              }, acceptanceActionLabel(task)))
+              }, remainingSubtasks ? t("查看子任务") : acceptanceActionLabel(task)))
+          : urgent ? h("div", { className: "sk-card-action-line", title: summary },
+              h("strong", null, urgent.label), urgent.text ? h("span", null, urgent.text) : null)
+          : completion && !running ? h("span", { className: cx("sk-card-receipt", manual?.verified && "is-accepted") },
+              h(Icon, { name: manual?.verified ? "check" : "file", size: 12 }), completion)
           : (running || task.dueDate)
             ? h("div", { className: "sk-card-planning" },
                 running && h("span", { className: cx("sk-run-label", task.sessionContext?.estimated && "is-estimated") }, running),
@@ -134,7 +157,7 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
               ? h("div", { className: "sk-card-summary", title: summary }, summary)
               : null),
     h("div", {
-      className: cx("sk-card-progress-v3", !(task.progress != null || subtasks.length || done) && "is-placeholder"),
+      className: cx("sk-card-progress-v3", (waitingForProgress || !(task.progress != null || subtasks.length || done)) && "is-placeholder"),
       title: task.progress != null || subtasks.length ? taskProgressLabel(task) : undefined,
     }, h("i", { style: { width: `${done ? 100 : (task.progress != null || subtasks.length ? progress : 0)}%` } })),
   );
@@ -156,33 +179,55 @@ function ColumnCards({ id, labelledBy, label, className, tasks, signals, highlig
     taskCollectionPager(label, pagination, tasks.length, setPage, false));
 }
 
-function Column({ status, tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, onQuickCreate, onDropTask, draggingId, onDragStart, onDragEnd, pageKey, collapsed, onToggle }) {
+// One slot per destination and status, shared only while its title or submit is alive.
+// Notifying just this editor keeps typing from re-rendering large boards.
+function useColumnQuickDraft(drafts, key) {
+  const draft = React.useMemo(() => {
+    if (drafts.has(key)) return drafts.get(key);
+    const store = createStore({ open: false, title: "", busy: false });
+    const slot = {
+      store, intent: { current: null },
+      set(patch) {
+        const next = { ...store.get(), ...patch };
+        if (next.title || next.busy) drafts.set(key, slot);
+        else if (drafts.get(key) === slot) drafts.delete(key);
+        store.set(next);
+      },
+    };
+    return slot;
+  }, [drafts, key]);
+  return [draft, React.useSyncExternalStore(draft.store.subscribe, draft.store.get, draft.store.get)];
+}
+
+function Column({ status, tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, onQuickCreate, onDropTask, draggingId, onDragStart, onDragEnd, pageKey, columnDrafts, draftScope, collapsed, onToggle }) {
   const meta = STATUS_META[status];
   const [dragOver, setDragOver] = React.useState(false);
-  const [quickOpen, setQuickOpen] = React.useState(false);
-  const [quickTitle, setQuickTitle] = React.useState("");
-  const [quickBusy, setQuickBusy] = React.useState(false);
+  // If a live update cancels a drag while it is over this column, the
+  // browser may no longer dispatch drop/dragleave to clear the cue.
+  React.useEffect(() => { if (!draggingId) setDragOver(false); }, [draggingId]);
+  const [draft, { open: quickOpen, title: quickTitle, busy: quickBusy }] = useColumnQuickDraft(columnDrafts, draftScope);
   const quickInputRef = React.useRef(null);
+  const focusOnOpen = React.useRef(false);
   const addRef = React.useRef(null);
   const closeQuick = () => {
-    setQuickOpen(false);
+    draft.set({ open: false });
     addRef.current?.focus({ preventScroll: true });
   };
   const contentId = React.useId();
   React.useEffect(() => {
-    if (quickOpen) quickInputRef.current?.focus();
+    // An explicit add focuses the field; restoring a view must not steal focus from its navigation.
+    if (quickOpen && focusOnOpen.current) quickInputRef.current?.focus();
+    focusOnOpen.current = false;
   }, [quickOpen]);
   const submitQuick = async () => {
     const text = quickTitle.trim();
-    if (!text || quickBusy || !onQuickCreate) return;
-    setQuickBusy(true);
+    if (!text || draft.store.get().busy || !onQuickCreate) return;
+    draft.set({ busy: true });
     try {
-      const ok = await onQuickCreate(status, text);
-      if (ok !== false) {
-        setQuickTitle("");
-      }
+      const ok = await onQuickCreate(status, text, draft.intent);
+      if (ok !== false) draft.set({ title: "" });
     } finally {
-      setQuickBusy(false);
+      draft.set({ busy: false });
       if (document.activeElement === document.body) quickInputRef.current?.focus({ preventScroll: true });
     }
   };
@@ -193,7 +238,7 @@ function Column({ status, tasks, signals, highlights, onOpen, onApprove, onAccep
   return h(
     "section",
     {
-      className: cx("sk-col", dragOver && "dragover", collapsed && "is-collapsed", !collapsed && tasks.length === 0 && !quickOpen && "is-empty-col"),
+      className: cx("sk-col", draggingId && dragOver && "dragover", collapsed && "is-collapsed", !collapsed && tasks.length === 0 && !quickOpen && "is-empty-col"),
       onDragOver: (event) => {
         if (!draggingId || !event.dataTransfer.types.includes(TASK_DRAG_TYPE)) return;
         event.preventDefault();
@@ -225,19 +270,23 @@ function Column({ status, tasks, signals, highlights, onOpen, onApprove, onAccep
           className: "sk-col-add", ref: addRef, "aria-expanded": onQuickCreate ? quickOpen : undefined, disabled: quickBusy,
           title: t("在「{0}」快速新建", [meta.label]),
           "aria-label": t("在「{0}」新建任务", [meta.label]),
-          onClick: () => (onQuickCreate ? setQuickOpen((v) => !v) : onAdd(status)),
+          onClick: () => {
+            if (!onQuickCreate) return onAdd(status);
+            focusOnOpen.current = !quickOpen;
+            draft.set({ open: !quickOpen });
+          },
         },
         h(Icon, { name: "plus", size: 14 }),
       ) : null,
     ),
-    !collapsed && quickOpen ? h("div", { className: "sk-col-quickadd" },
+    !collapsed && onQuickCreate && quickOpen ? h("div", { className: "sk-col-quickadd" },
       h("input", {
         ref: quickInputRef,
         value: quickTitle, readOnly: quickBusy,
         maxLength: TEXT_LIMITS.title,
         placeholder: t("输入任务标题，回车保存…"),
         "aria-label": t("在「{0}」快速新建任务", [meta.label]),
-        onChange: (event) => setQuickTitle(event.target.value),
+        onChange: (event) => draft.set({ title: event.target.value }),
         onKeyDown: (event) => {
           if (quickBusy || isComposingKey(event)) return;
           if (event.key === "Enter") { event.preventDefault(); void submitQuick(); }
@@ -245,8 +294,8 @@ function Column({ status, tasks, signals, highlights, onOpen, onApprove, onAccep
         },
       }),
       h("div", { className: "sk-col-quickadd-foot" },
-        onAdd ? h("button", { type: "button", className: "sk-text", disabled: quickBusy, onClick: () => onAdd(status, quickTitle, () => { setQuickTitle(""); closeQuick(); }) }, t("完整表单")) : null,
-        h("button", { type: "button", className: "sk-btn ghost", disabled: quickBusy, onClick: () => { setQuickTitle(""); closeQuick(); } }, t("取消")),
+        onAdd ? h("button", { type: "button", className: "sk-text", disabled: quickBusy, onClick: () => onAdd(status, quickTitle, () => { draft.set({ title: "" }); closeQuick(); }, draft.intent) }, t("完整表单")) : null,
+        h("button", { type: "button", className: "sk-btn ghost", disabled: quickBusy, onClick: () => { draft.intent.current = null; draft.set({ title: "" }); closeQuick(); } }, t("取消")),
         h("button", { type: "button", className: "sk-btn primary", disabled: !quickTitle.trim() || quickBusy, onClick: submitQuick }, quickBusy ? t("保存中…") : t("添加")),
       ),
     ) : null,
@@ -258,7 +307,8 @@ function Column({ status, tasks, signals, highlights, onOpen, onApprove, onAccep
 }
 
 /** 窄屏（右侧栏 <620px）：文字状态 tab + 单列卡片。 */
-function NarrowBoard({ status, setStatus, byStatus, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, draggingId, onDragStart, onDragEnd, pageKey }) {
+function NarrowBoard({ status, setStatus, byStatus, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, draggingId, onDragStart, onDragEnd, pageKey, columnDrafts, draftScope }) {
+  const [draft, quick] = useColumnQuickDraft(columnDrafts, draftScope);
   const list = byStatus[status] || [];
   // Each mounted surface owns its own tab and panel ids.
   const panelId = React.useId();
@@ -303,9 +353,10 @@ function NarrowBoard({ status, setStatus, byStatus, signals, highlights, onOpen,
       emptyText: t("「{0}」暂无任务", [STATUS_META[status].label]) }),
     onAdd ? h(
       "button",
-      { type: "button", className: "sk-narrow-add", onClick: () => onAdd(status) },
+      { type: "button", className: "sk-narrow-add", disabled: quick.busy, onClick: () => quick.title
+        ? onAdd(status, quick.title, () => draft.set({ open: false, title: "" }), draft.intent) : onAdd(status) },
       h(Icon, { name: "plus", size: 13 }),
-      t("新建任务"),
+      quick.busy ? t("保存中…") : quick.title ? t("继续填写任务草稿") : t("新建任务"),
     ) : null,
   );
 }

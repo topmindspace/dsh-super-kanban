@@ -13,17 +13,29 @@
 
 | 项 | 要求 |
 | --- | --- |
-| DeepSeek Harness | `>= 0.2.1-rc.5 < 0.3.0`（桌面版） |
-| Node.js | `>= 22.19.0`（DSH 已自带，无需单独安装） |
+| DeepSeek Harness | 插件声明的宿主范围是 `>= 0.2.1-rc.5 < 0.3.0-0`。可用桌面版，或使用下文的独立 Web profile。 |
+| Node.js | 插件自身要求 `>= 22.19.0`。桌面版自带 Node；独立 CLI 还要满足相应 DSH 发行版的要求。 |
 | 模型服务 | 可选。DSH 未提供模型服务（旧版本/极简组合）时用本地规则分析；DSH 提供原生模型服务后，可跟随 DSH 默认模型或选择第三方模型启用 AI 研判 |
-| 本机 DSH Home | 至少打开过一次 DSH（存在 `~/.dsh/profiles/desktop`） |
+| 本机 DSH Home | 源码脚本需要先启动过目标 profile：桌面版使用 `desktop`；`dsh web` 在当前 `DSH_HOME` 创建 `profiles/web`。 |
 | `bash` + `python3` | 仅源码脚本（方式 D2）与卸载脚本需要：`install.sh` / `uninstall.sh` 用 python3 读写 profile 清单；用插件页安装则不需要 |
 
 > Windows 用户如遇到 `~` 路径问题，请在 Git Bash 或 WSL 中执行命令；DSH 桌面版的插件页安装本身不需要命令行。
 
+### 桌面版与独立 CLI 的 Node 版本
+
+使用桌面版不需要自行升级系统 Node。只有单独安装 npm 版 `dsh` 时，才需要检查当前 `node --version` 是否同时满足插件和 CLI 的要求。以下是三个发行版的对照，不能由此推定其他版本：
+
+| DSH CLI 版本（官方包清单） | CLI 声明的 `engines.node` |
+| --- | --- |
+| [0.2.1-rc.5](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.5/apps/cli/package.json) | 未声明；不能据此认定该 CLI 支持 Node 22 |
+| [0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/apps/cli/package.json) | `>=24.9.0` |
+| [0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/apps/cli/package.json) | `^24.22.3 \|\| >=26.13.1` |
+
+本项实机验证使用 macOS 桌面包 0.2.2-rc.5 自带的 Node 24.21.0，从新的 Web profile 启动和加载插件。表中的其他两项是包清单对照，不代表已在对应桌面版跑过完整回归。
+
 ## 1. 安装（四种方式）
 
-> 每种方式都支持**安装特定版本**；发布版示例使用 `0.12.1`，换成你的目标版本号即可。
+> 每种方式都支持**安装特定版本**；发布版示例使用 `0.12.2`，换成你的目标版本号即可。
 > 安装后可用 [2.3 节](#23-命令行查看实际安装版本)的命令验证实际版本。
 
 ### 方式 A：插件市场索引（推荐）
@@ -38,7 +50,7 @@
    ```
 
 3. 打开 **Super Kanban** 的详情页：这里会列出该插件在索引中的**全部可用版本**（按新→旧排列）；
-4. **安装特定版本**：在版本列表里选择精确版本（如 `0.12.1`）→ **安装** → **启用**；选定哪个就安装哪个，第三方插件不会自动升级；
+4. **安装特定版本**：在版本列表里选择精确版本（如 `0.12.2`）→ **安装** → **启用**；选定哪个就安装哪个，第三方插件不会自动升级；
 5. 回到主窗口按 `Cmd+R` 刷新。左侧栏出现「任务看板」即安装成功。
 
 > 市场索引来自第三方（本仓库 `docs/`）。DSH 会在安装前提示信任风险，请确认来源为本仓库后再继续。
@@ -49,7 +61,7 @@
 1. DSH → 插件 → **添加插件**；
 2. 输入包名：
    - 不带版本：`dsh-super-kanban`（安装 npm latest）；
-   - 带版本：`dsh-super-kanban@0.12.1`（**推荐写精确版本**，见第 3 节）；
+   - 带版本：`dsh-super-kanban@0.12.2`（**推荐写精确版本**，见第 3 节）；
 3. 安装 → 启用 → 刷新窗口。
 
 适合能访问 npm registry 的用户。插件无第三方运行时依赖。
@@ -57,7 +69,7 @@
 **在 Web profile 安装特定版本**（先停止该 Web 实例）：
 
 ```bash
-dsh plugin --profile web add dsh-super-kanban@0.12.1
+dsh plugin --profile web add dsh-super-kanban@0.12.2
 ```
 
 ### 方式 C：Git 仓库
@@ -74,7 +86,7 @@ dsh plugin --profile web add dsh-super-kanban@0.12.1
 > ```bash
 > git clone https://github.com/topmindspace/dsh-super-kanban.git
 > cd dsh-super-kanban
-> git checkout v0.12.1        # 换成目标 Release 的 tag
+> git checkout v0.12.2        # 换成目标 Release 的 tag
 > ./install.sh -y
 > ```
 
@@ -84,14 +96,14 @@ dsh plugin --profile web add dsh-super-kanban@0.12.1
 
 **D1. 插件页选择本地目录**：DSH → 插件 → 添加插件 → 选择本仓库根目录 → 安装 → 启用 → 刷新。
 
-**安装特定版本**：先在克隆目录 `git checkout v0.12.1`（换成目标 tag），再在插件页选择该目录安装。
+**安装特定版本**：先在克隆目录 `git checkout v0.12.2`（换成目标 tag），再在插件页选择该目录安装。
 
-**D2. 命令行安装**（把工作区链接进 DSH profile）：
+**D2. 命令行安装**（把工作区链接进 DSH profile）：先停止目标实例并等待插件安装、更新或卸载结束。指定 Web profile 时请按第 8 节操作。
 
 ```bash
 git clone https://github.com/topmindspace/dsh-super-kanban.git
 cd dsh-super-kanban
-git checkout v0.12.1        # 安装特定版本：固定到目标 Release；跟随 main 则省略此行
+git checkout v0.12.2        # 安装特定版本：固定到目标 Release；跟随 main 则省略此行
 ./install.sh -y            # 交互式运行可去掉 -y
 ```
 
@@ -104,11 +116,15 @@ git checkout v0.12.1        # 安装特定版本：固定到目标 Release；跟
 源码安装链接的是工作区本身：`client.js` 改动刷新窗口即生效；host 半（`index.mjs` / `server/**`）改动需重载 profile
 或重启 DSH 后生效，**无需重新安装**。
 
-> 想安装到其他 profile 或隔离 home：
+> 安装或卸载提示 profile 忙、或 `package.json.lock` 正被占用时，等待 DSH 的插件操作结束，停止对应实例后再试。不要手动删除锁文件。
+
+> 若提示 `different installation`，即使 `node_modules` 是软链或条目缺失，也不代表它归本仓库所有：先用本页 2.3 节核对来源。用原源码目录卸载（市场/npm 安装用 DSH 插件页卸载），再安装目标版本；不要手删链接、锁文件或其他插件配置。
+
+> 想安装到其他已初始化的 profile 或隔离 home：
 >
 > ```bash
 > DSH_PROFILE=my-profile ./install.sh -y
-> DSH_HOME="$HOME/.dsh-dev" ./install.sh -y
+> DSH_HOME="$HOME/.dsh-dev" DSH_PROFILE=web ./install.sh -y
 > ```
 
 ### 安装后写的依赖长什么样？
@@ -118,7 +134,7 @@ DSH 插件页安装 **npm/市场来源** 的包时，会把**精确版本**写�
 ```jsonc
 // ~/.dsh/profiles/desktop/package.json
 "dependencies": {
-  "dsh-super-kanban": "0.12.1",                    // 插件页/npm 安装：精确版本
+  "dsh-super-kanban": "0.12.2",                    // 插件页/npm 安装：精确版本
   // 或
   "dsh-super-kanban": "link:/path/to/checkout"    // 源码/本地目录安装
 }
@@ -131,7 +147,7 @@ DSH 插件页安装 **npm/市场来源** 的包时，会把**精确版本**写�
 安装或更新后，启用插件并刷新 DSH，再按以下步骤检查：
 
 1. 从左侧栏打开「任务看板」，确认可以切换到「项目」与「列表 → 按到期日（日程）」。进入任一会话，确认页头有看板图标，界面上有悬浮入口。点入口展开悬浮看板，再点面板页头的「停靠到会话右侧」，确认右侧看板打开、悬浮面板随之收起。
-2. 检查工具栏是否显示当前模型。打开「选择模型」，可跟随 DSH 默认或选定具体模型。点「应用模型」后，快聊和后续 AI 研判共用此选择。
+2. 打开「更多看板操作 → 选择模型」核对当前选择，可跟随 DSH 默认或选定具体模型。点「应用模型」后，快聊和后续 AI 研判共用此选择。
 3. 打开「快聊」，确认可以切换问答、写提示词、解释、总结、润色、译成中文和译成英文。有可用模型时，发送一条问答并追问，再试一次「放入会话」。
 
 4. 测试本地源码时，打开「项目 → 从工具导入项目」，应能同时勾选 Codex 与 OpenCode。项目卡上的「可接入」表示该目录近 7 天有符合条件的会话，确认后会在项目内显示动态。源码预览可能沿用已发布包版本；核对实际 profile 的源码链接和这两个界面特征。[本地工具指南](LOCAL-TOOLS.md)
@@ -144,27 +160,30 @@ DSH → 插件 → **已安装** → 找到 **Super Kanban**：卡片/详情里�
 
 ### 2.3 命令行查看实际安装版本
 
-插件实际运行的是 profile 的 `node_modules` 里的文件，以它为准（把 `desktop` 换成你的 profile 名）：
+下面同一条 Node 命令适用于 macOS、Linux 和 Windows PowerShell。在启动 DSH 的同一环境执行：命令读取 `DSH_HOME` 和 `DSH_PROFILE`；没设置时默认检查用户目录下的 `.dsh/profiles/desktop`。如果之前只在安装那一行临时指定了 `DSH_PROFILE=web`，请先为当前终端指定它：
+
+- bash / zsh：`export DSH_PROFILE=web`；PowerShell：`$env:DSH_PROFILE='web'`。
+- 使用隔离 home 时也指定它。例：`export DSH_HOME="$HOME/.dsh-dev"`；PowerShell：`$env:DSH_HOME=Join-Path $HOME '.dsh-dev'`。
 
 ```bash
-# macOS / Linux / Git Bash（跨平台写法）
-node -p "require(require('os').homedir() + '/.dsh/profiles/desktop/node_modules/dsh-super-kanban/package.json').version"
-
-# Windows PowerShell
-node -p "require(process.env.USERPROFILE + '\\.dsh\\profiles\\desktop\\node_modules\\dsh-super-kanban\\package.json').version"
+node -e "const fs = require('node:fs'), p = require('node:path');
+const home = process.env.DSH_HOME || p.join(require('node:os').homedir(), '.dsh');
+const profile = p.resolve(home, 'profiles', process.env.DSH_PROFILE || 'desktop');
+const name = 'dsh-super-kanban', pkg = p.join(profile, 'node_modules', name);
+const read = path => JSON.parse(fs.readFileSync(p.join(path, 'package.json'), 'utf8'));
+console.log('Profile:', profile);
+console.log('Requested:', read(profile).dependencies?.[name]);
+console.log('Installed:', read(pkg).version);
+console.log('Source:', fs.realpathSync(pkg));"
 ```
 
-再查看 profile 记录的依赖规格（是精确版本、范围还是源码链接）：
-
-```bash
-node -p "JSON.parse(require('fs').readFileSync(require('os').homedir() + '/.dsh/profiles/desktop/package.json', 'utf8')).dependencies['dsh-super-kanban']"
-```
+`Requested` 是 profile 记录的依赖规格，`Installed` 和 `Source` 是磁盘上的版本与实际目录。源码链接也可能沿用发布版号；检查 `Source` 是否为本次修改的仓库。Host 是否已加载这些改动，还要重载目标 profile 并核对界面或功能。
 
 输出含义：
 
 | 输出 | 含义 |
 | --- | --- |
-| `0.12.1` | 精确版本（插件页/npm 安装的典型结果） |
+| `0.12.2` | 精确版本（插件页/npm 安装的典型结果） |
 | `^0.12.0` | 可安装 0.12.x 补丁版本 |
 | `^0.11.0` | 可安装 0.11.x 补丁版本 |
 | `^0.10.0` | 可安装 0.10.x 补丁版本 |
@@ -193,18 +212,18 @@ node -p "JSON.parse(require('fs').readFileSync(require('os').homedir() + '/.dsh/
 3. 通过命令行更新桌面 profile 前，等待当前执行结束并完全退出 DSH；通过插件页更新时，保持窗口打开，按宿主的提示重载。
 4. 按安装来源升级：
 
-   **A. 市场（发现）**：插件 → 已安装 → Super Kanban → **卸载** → 插件 → 发现 → 打开 Super Kanban 详情 → 在版本列表里**选择目标版本**（如 `0.12.1`）→ **安装** → **启用**。
+   **A. 市场（发现）**：插件 → 已安装 → Super Kanban → **卸载** → 插件 → 发现 → 打开 Super Kanban 详情 → 在版本列表里**选择目标版本**（如 `0.12.2`）→ **安装** → **启用**。
 
-   **B. npm**：插件 → 已安装 → Super Kanban → **卸载** → 添加插件 → 输入**精确版本** `dsh-super-kanban@0.12.1` → 安装 → 启用。
+   **B. npm**：插件 → 已安装 → Super Kanban → **卸载** → 添加插件 → 输入**精确版本** `dsh-super-kanban@0.12.2` → 安装 → 启用。
 
-   **C. Git**：插件 → 已安装 → 卸载 → 添加插件 → 重新粘贴仓库地址（DSH 会 pin 到当前 commit）→ 安装 → 启用。要**指定版本**，先按方式 C 的 tag 流程 `git checkout v0.12.1`，再用方式 D 的本地目录安装。
+   **C. Git**：插件 → 已安装 → 卸载 → 添加插件 → 重新粘贴仓库地址（DSH 会 pin 到当前 commit）→ 安装 → 启用。要**指定版本**，先按方式 C 的 tag 流程 `git checkout v0.12.2`，再用方式 D 的本地目录安装。
 
    **D. 源码 / 本地目录**：
 
    ```bash
    cd /path/to/dsh-super-kanban
    git fetch --tags
-   git checkout v0.12.1     # 用目标 Release 的 tag；跟随 main 则用 git pull
+   git checkout v0.12.2     # 用目标 Release 的 tag；跟随 main 则用 git pull
    ./install.sh -y         # 重新链接（首次安装已 link 的可省略，但仍建议刷新 profile）
    ```
 
@@ -217,9 +236,9 @@ node -p "JSON.parse(require('fs').readFileSync(require('os').homedir() + '/.dsh/
 | `^0.10.0` | `>=0.10.0 <0.11.0` |
 | `^0.11.0` | `>=0.11.0 <0.12.0` |
 | `^0.12.0` | `>=0.12.0 <0.13.0` |
-| `0.12.1` | 仅 `0.12.1` |
+| `0.12.2` | 仅 `0.12.2` |
 
-从旧版升级时，卸载后安装目标精确版本，例如 `dsh-super-kanban@0.12.1`。刷新窗口后按第 2 节核对实际运行版本。
+从旧版升级时，卸载后安装目标精确版本，例如 `dsh-super-kanban@0.12.2`。刷新窗口后按第 2 节核对实际运行版本。
 
 ### 3.4 高级：命令行升级（可选）
 
@@ -227,7 +246,7 @@ node -p "JSON.parse(require('fs').readFileSync(require('os').homedir() + '/.dsh/
 
 ```bash
 # 安装/升级到精确版本（dsh plugin 会把参数转发给 profile 里的 pnpm）
-dsh plugin --profile web add dsh-super-kanban@0.12.1
+dsh plugin --profile web add dsh-super-kanban@0.12.2
 
 # 卸载
 dsh plugin --profile web remove dsh-super-kanban
@@ -306,7 +325,7 @@ rm -rf ~/.dsh/storages/super-kanban
 | 左侧栏没有「任务看板」 | 刷新窗口 / 重启 DSH；仍没有见 [TROUBLESHOOTING](TROUBLESHOOTING.md#入口缺失) |
 | 有入口但面板空白 / 一直加载 | 见 [TROUBLESHOOTING](TROUBLESHOOTING.md#看板空白或加载失败) |
 | 扫描不跑 / 卡片不更新 | 手动点扫描；检查设置里「自动扫描」；见 [TROUBLESHOOTING](TROUBLESHOOTING.md#扫描不跑卡片不更新) |
-| AI 一直不生效 / 模型不可用 | 检查「AI 联网研判」和工具栏的模型选择；见 [TROUBLESHOOTING](TROUBLESHOOTING.md#ai-不生效或一直等待) |
+| AI 一直不生效 / 模型不可用 | 检查「AI 联网研判」和「更多看板操作 → 选择模型」里的配置；见 [TROUBLESHOOTING](TROUBLESHOOTING.md#ai-不生效或一直等待) |
 | 升级 DSH 后插件失效 | DSH 大版本可能变更插件接口；先重装与当前 DSH 兼容的版本，数据不会丢 |
 
 更多安全与隐私说明见 README 的「AI 与模型」一节与 [SECURITY.md](../SECURITY.md)；安全问题请按 SECURITY.md 私下报告。
@@ -317,11 +336,13 @@ rm -rf ~/.dsh/storages/super-kanban
 
 ```bash
 export DSH_HOME="$HOME/.dsh-dev"
-dsh web --port 56790          # 首次运行会创建隔离 profile
-DSH_PROFILE=web ./install.sh -y  # 停止实例后在相同 DSH_HOME 下链接，再启动
+dsh web --host 127.0.0.1 --port 56790 --no-open
+# 首次启动创建 profiles/web；看到本机登录地址后按 Ctrl+C 停止这个实例。
+DSH_PROFILE=web ./install.sh -y
+dsh web --host 127.0.0.1 --port 56790 --no-open
 ```
 
-打开 `http://127.0.0.1:56790`，刷新窗口后从左侧栏打开「任务看板」。`client.js` 改动刷新窗口即生效；host 半（`index.mjs` / `server/**`）改动需重载 profile（或重启该 DSH 实例）后生效。详见 [DEVELOPMENT.md](DEVELOPMENT.md)。
+在同一终端、同一仓库目录执行以上命令。用**第二次启动打印的本机登录地址**打开 Web 界面，再从左侧栏打开「任务看板」。`client.js` 改动刷新窗口即生效；host 半（`index.mjs` / `server/**`）改动需重载 profile（或重启该 DSH 实例）后生效。详见 [DEVELOPMENT.md](DEVELOPMENT.md)。
 
 **复现/验证升级行为**（开发文档常用）：
 
@@ -329,12 +350,11 @@ DSH_PROFILE=web ./install.sh -y  # 停止实例后在相同 DSH_HOME 下链接�
 # 1) 在隔离 profile 里安装一个旧范围，观察它不会跨 minor
 dsh plugin --profile web add dsh-super-kanban@^0.4.0
 
-# 2) 查看 profile 记录的依赖规格与 node_modules 实际版本（替换 profile 名/home）
-node -p "JSON.parse(require('fs').readFileSync(require('os').homedir() + '/.dsh-dev/profiles/web/package.json', 'utf8')).dependencies['dsh-super-kanban']"
-node -p "require(require('os').homedir() + '/.dsh-dev/profiles/web/node_modules/dsh-super-kanban/package.json').version"
+# 2) 在该终端设置 DSH_PROFILE=web，执行第 2.3 节的跨平台命令，对照 Requested / Installed / Source
+export DSH_PROFILE=web
 
-# 3) 换成精确版本重装，确认界面换成 v0.12.1
-dsh plugin --profile web add dsh-super-kanban@0.12.1
+# 3) 换成精确版本重装，确认界面换成 v0.12.2
+dsh plugin --profile web add dsh-super-kanban@0.12.2
 ```
 
 > 桌面版和 Web 实例使用各自的 profile。源码链接安装至 `desktop` 后重新打开桌面应用，核对项目页入口。

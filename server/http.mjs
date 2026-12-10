@@ -121,8 +121,8 @@ export function classifyError(error) {
   if (code === "invalid-input") return 400;
   if (code === "backup-too-large") return 413;
   if (code === "not-found") return 404;
-  if (code === "busy" || code === "revision-conflict") return 409;
-  if (code === "stopped" || code === "storage-unavailable" || code === "session-read-busy" || code === "session-read-unavailable") return 503;
+  if (code === "busy" || code === "revision-conflict" || code === "storage-conflict" || code === "route-changed") return 409;
+  if (code === "stopped" || code === "storage-busy" || code === "storage-unavailable" || code === "cache-unavailable" || code === "session-read-busy" || code === "session-read-unavailable") return 503;
   return 500;
 }
 

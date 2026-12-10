@@ -35,6 +35,13 @@ function mount(opts = {}) {
       return [s.value, set => { s.value = typeof set === "function" ? set(s.value) : set; }];
     },
     useId() { return "modal"; }, useRef(value) { return slots[i++] ??= { current: value }; },
+    useMemo(make, deps) {
+      const s = slots[i++] ??= {};
+      if (!deps || !s.deps || deps.length !== s.deps.length || deps.some((v, k) => !Object.is(v, s.deps[k]))) {
+        s.value = make(); s.deps = deps;
+      }
+      return s.value;
+    },
     useLayoutEffect(fn, deps) {
       const s = slots[i++] ??= {};
       if (!s.deps || deps.some((v, k) => !Object.is(v, s.deps[k]))) { layout.push(fn); s.deps = deps; }
@@ -214,7 +221,8 @@ test("a pending normal create ignores exit; a failed create retains the draft an
   const pending = click(btn(f.view(), "创建任务"));
   f.view(); f.fixture.escape();
   assert.ok(!btn(f.view(), "确认放弃草稿")); assert.equal(f.closes, 0);
-  reject(new Error("test service unavailable")); await pending;
+  // Legacy hosts may retry a diagnosed write rollback, never an unknown lost reply.
+  reject(error("storage-unavailable", 503, "test service rejected the write")); await pending;
   click(btn(f.view(), "取消")); click(btn(f.view(), "继续编辑"));
   assert.equal(title(f.view()).props.value, "New title");
   assert.equal(planning(f.view()).props.values.notes, "Specific draft");

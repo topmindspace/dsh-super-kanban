@@ -27,6 +27,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { dshReleaseRangeProblem } from "./validate.mjs";
+
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
@@ -208,7 +210,11 @@ function checkMarketIndexVersion(root, pkg, failures) {
     failures.push(`docs/index.json: does not list plugin "${pkg.name}"`);
     return;
   }
-  const latest = entry.versions?.[0]?.version;
+  const latestRecord = entry.versions?.[0];
+  const latest = latestRecord?.version;
+  if (latest === pkg.version && latestRecord.engines?.dsh !== pkg.engines?.dsh) {
+    failures.push("docs/index.json: latest engines.dsh differs from package.json; published records must not be rewritten");
+  }
   if (latest !== pkg.version) {
     failures.push(`docs/index.json: latest indexed version is ${String(latest)}, package.json is ${pkg.version}; run "npm run market:index" and commit the result`);
   }
@@ -260,6 +266,8 @@ export function runCheckVersion({ root = ROOT } = {}) {
     return { ok: false, checks, failures: [`package.json: "${String(pkg.version)}" is not exact SemVer`] };
   }
 
+  const engineProblem = dshReleaseRangeProblem(pkg);
+  if (engineProblem) failures.push(engineProblem);
   checkChangelog(root, pkg, failures);
   if (failures.length === 0) checks.push(`CHANGELOG.md matches package.json ${pkg.version}`);
   checkMarketIndexVersion(root, pkg, failures);

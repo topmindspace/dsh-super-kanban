@@ -1,10 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { badRequest, conflict, notFound } from "./http.mjs";
 import { t } from "./i18n.mjs";
 import { IDEA_LIMIT, IDEA_TEXT_LIMIT } from "./store.mjs";
 
 // The service supplies its active transaction so promotion and task creation commit together.
-export function createIdeaCommands({ getState, createTask, checkRevision, touchTask }) {
+export function createIdeaCommands({ getState, createTask, checkRevision, touchTask, commitState }) {
   function ideaText(value) {
     const text = typeof value === "string" ? value.trim() : "";
     if (!text) throw badRequest(t("灵感内容不能为空"));
@@ -20,12 +20,29 @@ export function createIdeaCommands({ getState, createTask, checkRevision, touchT
   }
 
   return {
-    "idea.add"({ text }) {
-      if (getState().ideas.length >= IDEA_LIMIT) throw badRequest(t("灵感便签已达 {0} 条，请先清理一些便签", [IDEA_LIMIT]));
-      const now = new Date().toISOString();
-      const idea = { id: randomUUID(), text: ideaText(text), pinned: false, done: false, createdAt: now, updatedAt: now };
-      getState().ideas.unshift(idea);
-      return idea;
+    "idea.add"(payload) {
+      const text = ideaText(payload.text);
+      const keyed = Object.hasOwn(payload, "requestId");
+      if (keyed && (typeof payload.requestId !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(payload.requestId))) {
+        throw badRequest(t("便签创建标识无效，请重新打开便签。"));
+      }
+      const id = keyed ? payload.requestId.toLowerCase() : randomUUID();
+      const digest = keyed && createHash("sha256").update(JSON.stringify(["idea/v1", id, text])).digest("hex");
+      const state = getState();
+      if (keyed) {
+        const existing = state.ideas.find(idea => idea.id === id);
+        if (existing?.createIntent === digest) return existing; // Preserve later edits/done, without writing.
+        if (existing || (Object.hasOwn(payload, "ifMissingAt") && payload.ifMissingAt !== state.savedAt)) {
+          throw Object.assign(new Error(t("无法确认原便签，请先核对便签列表。")), { code: "revision-conflict" });
+        }
+      }
+      if (state.ideas.length >= IDEA_LIMIT) throw badRequest(t("灵感便签已达 {0} 条，请先清理一些便签", [IDEA_LIMIT]));
+      return commitState(() => {
+        const now = new Date().toISOString();
+        const idea = { id, text, pinned: false, done: false, createdAt: now, updatedAt: now, ...(keyed ? { createIntent: digest } : {}) };
+        getState().ideas.unshift(idea);
+        return idea;
+      }, "idea", { skipTaskTruncation: true });
     },
 
     "idea.update"(payload) {
@@ -67,14 +84,14 @@ export function createIdeaCommands({ getState, createTask, checkRevision, touchT
       return { removed: before - state.ideas.length };
     },
 
-    "idea.promote"(payload) {
+    "idea.promote"(payload, sessionMeta) {
       const idea = requireIdea(payload);
       if (idea.done) throw conflict(t("请先将便签标为未完成"));
       const task = createTask({
         ...payload,
         title: payload.title ?? idea.text.split(/\r?\n/, 1)[0],
         notes: payload.notes ?? idea.text,
-      });
+      }, sessionMeta);
       idea.done = true;
       touchTask(idea);
       return task;

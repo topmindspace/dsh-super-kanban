@@ -1,6 +1,35 @@
 const IDEA_TEXT_LIMIT = 1000; // server/store.mjs
 
-function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClose, pushToast, blocked = false }) {
+// A slot belongs to one composer (or the one recovered edit). Equal text in
+// two deliberate saves is not a duplicate; only a retry reuses this receipt.
+async function saveIdeaDraft(slot, text, board) {
+  const key = text.trim(), supported = board?.capabilities?.ideaCreateReceipts === true;
+  const intent = slot.current?.key === key ? slot.current : (slot.current = {
+    key, id: supported ? newCreationIntentId() : null, baseline: board?.storage?.savedAt ?? null,
+  });
+  if (intent.blocked || (intent.uncertain && !supported)) throw new Error(t("无法确认原便签，请先核对便签列表。"));
+  try {
+    const response = await command("idea.add", { text: key, ...(intent.id ? { requestId: intent.id } : {}),
+      ...(intent.uncertain ? { ifMissingAt: intent.baseline } : {}) });
+    const idea = response?.data;
+    if (!idea || typeof idea.id !== "string" || !idea.id || typeof idea.text !== "string" ||
+        typeof idea.done !== "boolean" || typeof idea.pinned !== "boolean") throw new Error();
+    if (intent.id && idea.id !== intent.id) { intent.blocked = true; throw new Error(); }
+    if (slot.current === intent) slot.current = null;
+    return response;
+  } catch (error) {
+    if (["invalid-input", "busy", "storage-unavailable", "storage-conflict", "storage-busy"].includes(error?.code)) {
+      // A failed retry does not prove the original request never committed.
+      if (!intent.uncertain && slot.current === intent) slot.current = null;
+      throw error;
+    }
+    intent.uncertain = true;
+    if (!intent.id || error?.code === "revision-conflict") intent.blocked = true;
+    throw new Error(intent.blocked ? t("无法确认原便签，请先核对便签列表。") : t("未收到便签保存确认。保留了原文，可重试同一次保存。"));
+  }
+}
+
+function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reload, onPromote, onClose, pushToast, blocked = false }) {
   const [showDone, setShowDone] = React.useState(false);
   const [editing, setEditing] = React.useState(null);
   const [discardTarget, setDiscardTarget] = React.useState(null);
@@ -8,10 +37,17 @@ function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClo
   const [deleteReview, setDeleteReview] = React.useState(null);
   const [deleteChanged, setDeleteChanged] = React.useState(false);
   const armedDelete = React.useRef(null);
+  const armedClear = React.useRef(null), clearTrigger = React.useRef(null);
+  const cancelBulk = (restore = true) => {
+    armedClear.current = null;
+    setConfirmClear(null);
+    if (restore) (clearTrigger.current?.isConnected ? clearTrigger.current : inputRef.current)?.focus({ preventScroll: true });
+  };
   const returnAfterDelete = React.useRef(null);
   const [freshIdeaId, setFreshIdeaId] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const pending = React.useRef(false);
+  const recoveredEditSlot = React.useRef(null);
   const freshTimer = React.useRef(null);
   const dialogRef = React.useRef(null);
   const inputRef = React.useRef(null);
@@ -25,6 +61,7 @@ function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClo
     freshTimer.current = setTimeout(() => setFreshIdeaId(""), 1400);
   };
   const finishEdit = () => {
+    recoveredEditSlot.current = null;
     setEditing(null);
     inputRef.current?.focus();
   };
@@ -64,21 +101,28 @@ function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClo
     if (pending.current || blocked) return;
     if (discardTarget) { setDiscardTarget(null); return; }
     if (deleteReview) { clearDelete(true); return; }
+    if (armedClear.current) { cancelBulk(); return; }
     leave(editing ? "editor" : "pad");
   }, returnFocus);
   useBodyScrollLock();
   const active = ideas.filter((idea) => !idea.done).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
   const completed = ideas.filter((idea) => idea.done).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  // Later completions were never reviewed; keep them. If one reviewed idea changes, re-arm from scratch.
+  const clearCurrent = Boolean(confirmClear && confirmClear.every(item => completed.some(idea =>
+    idea.id === item.id && idea.createdAt === item.createdAt && idea.updatedAt === item.expectedUpdatedAt)));
+  React.useLayoutEffect(() => {
+    if (confirmClear && !clearCurrent) { cancelBulk(); setDeleteChanged(true); }
+  }, [confirmClear, clearCurrent]);
   const mutate = async (op, payload, onSuccess) => {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
     try {
-      const response = await command(op, payload);
+      const response = op === "idea.add" ? await saveIdeaDraft(payload.slot, payload.text, board) : await command(op, payload);
       onSuccess?.(response);
       await reload(true);
     } catch (cause) {
-      if (op === "idea.delete" && (cause.code === "revision-conflict" || cause.code === "not-found")) setDeleteChanged(true);
+      if ((op === "idea.delete" || op === "idea.clearDone") && (cause.code === "revision-conflict" || cause.code === "not-found")) setDeleteChanged(true);
       pushToast(cause.message, "error");
       if (cause.code === "revision-conflict" || cause.code === "not-found") await reload(true);
     } finally {
@@ -88,7 +132,7 @@ function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClo
   };
   const add = (event) => {
     event.preventDefault();
-    if (draft.trim()) void mutate("idea.add", { text: draft }, (res) => {
+    if (draft.trim()) void mutate("idea.add", { text: draft, slot: createSlot }, (res) => {
       markFreshIdea(res?.data?.id || "");
       setDraft("");
       inputRef.current?.focus();
@@ -112,7 +156,7 @@ function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClo
       event.preventDefault();
       const text = editing.text.trim();
       if (!text || editConflict) return;
-      if (!currentEdit) void mutate("idea.add", { text }, finishEdit);
+      if (!currentEdit) void mutate("idea.add", { text, slot: recoveredEditSlot }, finishEdit);
       else if (text === currentEdit.text) finishEdit();
       else void mutate("idea.update", { id: currentEdit.id, expectedUpdatedAt: currentEdit.updatedAt, text }, finishEdit);
     } },
@@ -145,7 +189,7 @@ function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClo
       if (!confirmingDelete) {
         const review = { ...revision, createdAt: idea.createdAt };
         armedDelete.current = { review, trigger: event.currentTarget };
-        setConfirmClear(null);
+        cancelBulk(false);
         setDeleteChanged(false);
         setDeleteReview(review);
         return;
@@ -162,7 +206,7 @@ function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClo
       h("span", { className: "sk-idea-check-mark", "aria-hidden": "true" }, idea.done && h(Icon, { name: "check", size: 11 }))),
       h("div", { className: "sk-idea-content" },
         h("button", { type: "button", className: "sk-idea-text", title: t("编辑灵感"), disabled: busy || Boolean(editing), onClick: () => {
-          setConfirmClear(null);
+          cancelBulk(false);
           clearDelete();
           setEditing({ id: idea.id, text: idea.text, originalText: idea.text });
         } }, idea.text)),
@@ -210,15 +254,22 @@ function IdeaPad({ ideas, draft, setDraft, returnFocus, reload, onPromote, onClo
       completed.length > 0 ? h("div", { className: "sk-idea-foot" },
         h("button", { type: "button", className: "sk-btn ghost", "aria-expanded": showDone, disabled: Boolean(editing), onClick: () => {
           setShowDone(!showDone);
-          setConfirmClear(null);
+          cancelBulk(false);
           clearDelete();
         } }, showDone ? t("隐藏已完成") : t("查看已完成（{0}）", [completed.length])),
-        showDone ? h("button", { type: "button", className: cx("sk-btn", confirmClear && "danger"), disabled: busy || Boolean(editing), onClick: () => {
-          if (!confirmClear) {
-            setConfirmClear(completed.map(({ id, updatedAt }) => ({ id, expectedUpdatedAt: updatedAt })));
-          } else {
-            setConfirmClear(null);
-            void mutate("idea.clearDone", { items: confirmClear }, () => inputRef.current?.focus());
-          }
-        } }, confirmClear ? t("确认清理（{0}）", [confirmClear.length]) : t("清空已完成灵感")) : null) : null)));
+        showDone ? h("button", { type: "button", ref: clearTrigger, className: cx("sk-btn", clearCurrent && "danger"), disabled: busy || Boolean(editing),
+          onKeyDown: event => { if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault(); },
+          onClick: event => {
+            if (pending.current || event.detail > 1) return;
+            if (!confirmClear) {
+              const reviewed = completed.map(({ id, createdAt, updatedAt }) => ({ id, createdAt, expectedUpdatedAt: updatedAt }));
+              clearDelete(); setDeleteChanged(false);
+              armedClear.current = reviewed; setConfirmClear(reviewed);
+            } else if (clearCurrent && armedClear.current === confirmClear) {
+              cancelBulk(false);
+              void mutate("idea.clearDone", { items: confirmClear.map(({ id, expectedUpdatedAt }) => ({ id, expectedUpdatedAt })) }, () => inputRef.current?.focus());
+            }
+          } }, clearCurrent ? t("确认清理（{0}）", [confirmClear.length]) : t("清空已完成灵感")) : null,
+        showDone && clearCurrent ? h("button", { type: "button", className: "sk-btn ghost", disabled: busy,
+          onClick: () => cancelBulk() }, t("取消")) : null) : null)));
 }

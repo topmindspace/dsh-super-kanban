@@ -144,6 +144,7 @@ export const REQUIRED_SERVER_FILES = [
   "server/analyzer-rules.mjs",
   "server/analyzer-llm.mjs",
   "server/native-llm.mjs",
+  "server/native-session-ownership.mjs",
   "server/store.mjs",
   "server/auth.mjs",
   "server/http.mjs",
@@ -173,6 +174,19 @@ export function isSemverRange(value) {
   return text
     .split("||")
     .every((part) => part.trim().split(/\s+/).every((token) => RANGE_TOKEN.test(token)));
+}
+
+// app-boot checks engines.dsh with includePrerelease:true. A plain <0.3.0
+// therefore accepts 0.3.0-0, alpha and rc. The published 0.12.1 metadata is
+// immutable. Check new package versions, never the historical market rows.
+export function dshReleaseRangeProblem(pkg) {
+  const range = pkg.engines?.dsh;
+  if (pkg.version === "0.12.1" && range === ">=0.2.1-rc.5 <0.3.0") return null;
+  // This is our tested host line, not a replacement for the SemVer parser.
+  // A decision to support a new DSH minor should update this policy and its host tests together.
+  const ceiling = "<0.3.0-0";
+  if (isSemverRange(range) && range.split("||").every((branch) => branch.trim().split(/\s+/u).includes(ceiling))) return null;
+  return `package.json: every engines.dsh range branch for a new release must include ${ceiling}; DSH includes prereleases`;
 }
 
 /** Normalized `https://github.com/<owner>/<repo>` from package.json. */
@@ -539,6 +553,10 @@ function checkPackageManifest(root, pkg, problem, note, failures) {
 
   if (!isSemverRange(pkg.engines?.node)) problem(`package.json: engines.node is not a SemVer range: ${String(pkg.engines?.node)}`);
   if (!isSemverRange(pkg.engines?.dsh)) problem(`package.json: engines.dsh is not a SemVer range: ${String(pkg.engines?.dsh)}`);
+  else {
+    const rangeProblem = dshReleaseRangeProblem(pkg);
+    if (rangeProblem) problem(rangeProblem);
+  }
 
   for (const group of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
     const deps = pkg[group];

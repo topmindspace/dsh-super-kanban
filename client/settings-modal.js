@@ -251,7 +251,7 @@ function settingsPrefChanges(before, next, latest) {
     !same(value, before[key]) && !same(value, latest[key])));
 }
 
-function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs, usage, onPrefsChange, onClose, onSave, onMaintenance, pushToast }) {
+function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs, usage, onPrefsChange, onClose, onSave, onRefresh, onMaintenance, pushToast }) {
   const liveSettings = settingsFormValues(settings);
   const [draft, setDraft] = React.useState(() => liveSettings);
   const [saving, setSaving] = React.useState(false);
@@ -259,6 +259,28 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
   const pendingSave = React.useRef(false);
   const originalSettings = React.useRef(draft);
   const originalPrefs = React.useRef(prefs);
+  const [needsRead, setNeedsRead] = React.useState(false);
+  const [reading, setReading] = React.useState(false);
+  const pendingRead = React.useRef(false);
+  // A pristine control should follow the host; retain deliberate edits and forked values.
+  React.useLayoutEffect(() => {
+    if (saving) return;
+    const before = originalSettings.current, next = { ...draft }, base = { ...before };
+    let changed = false;
+    for (const key of Object.keys(liveSettings)) {
+      if (key === "excludeWorkspaces" || before[key] === liveSettings[key]) continue;
+      if (draft[key] === before[key] || draft[key] === liveSettings[key]) {
+        base[key] = next[key] = liveSettings[key]; changed = true;
+      }
+    }
+    if (JSON.stringify(before.excludeWorkspaces) !== JSON.stringify(liveSettings.excludeWorkspaces)) {
+      const pending = settingsChanges(before, draft, liveSettings).workspaceChanges;
+      const chosen = new Set(liveSettings.excludeWorkspaces);
+      pending.forEach(({ id, excluded }) => excluded ? chosen.add(id) : chosen.delete(id));
+      base.excludeWorkspaces = liveSettings.excludeWorkspaces; next.excludeWorkspaces = [...chosen]; changed = true;
+    }
+    if (changed) { originalSettings.current = base; setDraft(next); }
+  }, [settings, saving]);
   const [entryDraft, setEntryDraft] = React.useState(() => prefs);
   const dialogRef = React.useRef(null);
   const titleId = React.useId();
@@ -268,6 +290,30 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
   const changedPrefs = settingsPrefChanges(originalPrefs.current, entryDraft, prefs);
   const writeSettings = Object.keys(changes.patch).length > 0 || changes.workspaceChanges.length > 0;
   const writePrefs = Object.keys(changedPrefs).length > 0;
+  const conflicts = Object.keys(changes.patch).filter(key => originalSettings.current[key] !== liveSettings[key]);
+  const fieldLabels = { initialDays: t("活跃周期"), scanIntervalSeconds: t("扫描间隔"),
+    dailyAiCallLimit: t("每日 AI 调用上限"), maxAiCallsPerScan: t("单次扫描 AI 调用上限"),
+    aiBudgetMode: t("AI 预算模式"), autoScan: t("自动扫描"), aiEnabled: t("AI 联网研判") };
+  const reviewHost = async () => {
+    if (pendingRead.current) return;
+    pendingRead.current = true; setReading(true);
+    try { if ((await onRefresh?.())?.settings) setNeedsRead(false); }
+    catch (cause) { setSaveError(t("保存失败：{0}", [cause.message])); }
+    finally { pendingRead.current = false; setReading(false); }
+  };
+  const resolve = keep => {
+    if (pendingSave.current || pendingRead.current || needsRead) return;
+    const update = Object.fromEntries(conflicts.map(k => [k, liveSettings[k]]));
+    originalSettings.current = { ...originalSettings.current, ...update };
+    setDraft(value => keep ? { ...value } : { ...value, ...update }); setSaveError("");
+  };
+  const conflictBox = (needsRead || conflicts.length > 0) ? h("div", { className: "sk-edit-conflict", role: "status" },
+    h("strong", null, t("其他窗口更改了看板设置")),
+    needsRead ? h("button", { className: "sk-btn", type: "button", disabled: reading || saving, onClick: reviewHost }, t("刷新看板设置")) : null,
+    conflicts.map(k => h("p", { key: k }, t("{0}：当前 {1}，你的选择 {2}", [fieldLabels[k], liveSettings[k], draft[k]]))),
+    conflicts.length && !needsRead ? h("div", { className: "sk-inline-actions" },
+      h("button", { type: "button", className: "sk-btn", disabled: saving || reading, onClick: () => resolve(false) }, t("采用当前设置")),
+      h("button", { type: "button", className: "sk-btn", disabled: saving || reading, onClick: () => resolve(true) }, t("保留我的修改"))) : null) : null;
   const leave = (to) => to === "maintenance" ? onMaintenance() : onClose();
   const keepEditing = () => {
     if (pendingSave.current) return;
@@ -293,10 +339,10 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
   useBodyScrollLock();
   const frozen = () => pendingSave.current || Boolean(exitRef.current);
   const set = (patch) => { if (!frozen()) setDraft((value) => ({ ...value, ...patch })); };
-  const dailyLimit = Number(draft.dailyAiCallLimit) || 150;
+  const dailyLimit = liveSettings.dailyAiCallLimit;
   const dailyRemaining = usage ? Math.max(0, dailyLimit - usage.budgetUsed) : 0;
   // S1：禁止 || 回退（0 / 空串会被误判）；Host 钳制 5–150，非法值才用默认。
-  const fixedLimitValue = Number(draft.maxAiCallsPerScan);
+  const fixedLimitValue = Number(liveSettings.maxAiCallsPerScan);
   const fixedLimit = Number.isFinite(fixedLimitValue) ? fixedLimitValue : AI_MAX_CALLS_DEFAULT;
   const changeEntry = (patch) => { if (!frozen()) setEntryDraft((current) => ({ ...current, ...patch })); };
   const toggleWorkspace = (id) => {
@@ -309,12 +355,13 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
     });
   };
   const save = async (destination = null) => {
-    if (pendingSave.current || exitRef.current !== destination) return;
+    if (pendingSave.current || needsRead || conflicts.length || exitRef.current !== destination) return;
     pendingSave.current = true;
     setSaving(true); setSaveError("");
     try {
       if (writeSettings) {
-        await command("settings.update", changes);
+        const expectedFields = Object.fromEntries(Object.keys(changes.patch).map(k => [k, originalSettings.current[k]]));
+        await command("settings.update", { ...changes, expectedFields });
         originalSettings.current = draft; // A later preference/transition failure must not replay this write.
       }
       if (writePrefs) {
@@ -324,7 +371,8 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
       pushToast(t("设置已保存"), "info");
       await onSave(destination);
     } catch (cause) {
-      setSaveError(t("保存失败：{0}", [cause.message]));
+      if (cause.code === "revision-conflict") { setNeedsRead(true); await reviewHost(); }
+      else setSaveError(t("保存失败：{0}", [cause.message]));
     } finally {
       pendingSave.current = false;
       setSaving(false);
@@ -455,10 +503,12 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
                     { className: "sk-usage-row" },
                     h("span", null, t("上次扫描："), h("b", null, usage.lastScan.calls), t(" 次调用 · "), h("b", null, fmtTokens(usage.lastScan.tokens)), " tokens · ", h("b", null, fmtDuration(usage.lastScan.durationMs))),
                   ),
+                  draft.dailyAiCallLimit !== dailyLimit ? h("div", { className: "sk-usage-note", role: "status" },
+                    t("保存后，本地每日上限为 {0} 次；按今天的用量，还剩 {1} 次。", [draft.dailyAiCallLimit, Math.max(0, draft.dailyAiCallLimit - usage.budgetUsed)])) : null,
                   // 用量不足 / 耗尽只用安静的琥珀文字，不做彩色盒子或进度条。
                   dailyRemaining === 0
-                    ? h("div", { className: "sk-usage-warn" }, t("已达今日 AI 上限，剩余会话明日继续；可调高每日上限或等待 0 点重置。"))
-                    : isAutoBudgetMode(draft.aiBudgetMode)
+                    ? h("div", { className: "sk-usage-warn" }, t("看板的本地额度已用完。可调高并保存上限，或在本机午夜重置后再扫描；服务商额度另计。"))
+                    : isAutoBudgetMode(liveSettings.aiBudgetMode)
                       ? h("div", { className: "sk-usage-note" }, t("单次上限：自动（本次最多 {0} 次，AI 阶段最多 10 分钟）", [dailyRemaining]))
                       : dailyRemaining < fixedLimit
                         ? h("div", { className: "sk-usage-warn" }, t("今日剩余仅 {0} 次，本次最多 {1} 次", [dailyRemaining, dailyRemaining]))
@@ -555,6 +605,7 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
           { className: "sub" },
           t("看板数据保存在本机，模型和凭证由 DSH 管理。AI 研判发送压缩摘要及少量相关任务信息。点击「AI 润色」时会发送当前草稿。"),
         ),
+        !exitTo ? conflictBox : null,
         saveError ? h("p", { role: "alert", className: "sk-error-detail" }, saveError) : null,
       ),
       h(
@@ -562,18 +613,18 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
         { className: "sk-modal-foot", style: exitTo ? { display: "none" } : undefined },
         onMaintenance ? h("button", { type: "button", className: "sk-text", disabled: saving, onClick: () => requestExit("maintenance") }, t("查看维护")) : null,
         h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: close }, t("取消")),
-        h("button", { type: "button", className: "sk-btn primary", onClick: () => save(), disabled: saving }, saving ? t("保存中…") : t("保存设置")),
+        h("button", { type: "button", className: "sk-btn primary", onClick: () => save(), disabled: saving || needsRead || Boolean(conflicts.length) }, saving ? t("保存中…") : t("保存设置")),
       ),
       exitTo ? h(React.Fragment, null,
         h("div", { className: "sk-modal-body" },
           h("p", null, exitTo === "maintenance" ? t("进入维护前，要保存刚才改动的设置吗？") : t("关闭前，要保存刚才改动的设置吗？")),
-          saveError ? h("p", { role: "alert", className: "sk-error-detail" }, saveError) : null),
+          conflictBox, saveError ? h("p", { role: "alert", className: "sk-error-detail" }, saveError) : null),
         h("div", { className: "sk-modal-foot", style: { flexWrap: "wrap" } },
           h("button", { type: "button", className: "sk-btn", ref: keepRef, disabled: saving, onClick: keepEditing }, t("继续编辑")),
           h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: () => {
             if (!pendingSave.current && exitRef.current === exitTo) leave(exitTo);
           } }, exitTo === "maintenance" ? t("放弃修改并前往维护") : t("放弃修改并关闭")),
-          h("button", { type: "button", className: "sk-btn primary", disabled: saving, onClick: () => save(exitTo) },
+          h("button", { type: "button", className: "sk-btn primary", disabled: saving || needsRead || Boolean(conflicts.length), onClick: () => save(exitTo) },
             saving ? t("保存中…") : exitTo === "maintenance" ? t("保存并前往维护") : t("保存并关闭")))) : null,
     ),
   );

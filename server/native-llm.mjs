@@ -1,3 +1,5 @@
+import { t } from "./i18n.mjs";
+
 /**
  * Super Kanban — access to the DSH native LLM service.
  *
@@ -53,24 +55,74 @@ function normalizeUsage({ inputTokens = 0, outputTokens = 0, cacheReadTokens = 0
   return { promptTokens: inputTokens, completionTokens: outputTokens, totalTokens: totalTokens ?? Math.min(Number.MAX_SAFE_INTEGER, sum) };
 }
 
-/**
- * Prepare one call, picking the model's least reasoning effort and a sane
- * output cap. Falls back to a plain stream when the adapter has no prepareCall.
- */
-async function prepareCall({ llm, provider, model, signal, maxTokens = MAX_OUTPUT_TOKENS }) {
-  if (typeof llm.prepareCall !== "function") return null;
-  try {
-    const call = await llm.prepareCall({ provider, model }, signal, (controls, modelInfo) => {
-      const effort = modelInfo?.reasoning?.efforts?.[0]?.id;
-      const modelDefault = Number(modelInfo?.defaultMaxTokens);
-      const cap = Number.isFinite(modelDefault) && modelDefault > 0 ? Math.min(maxTokens, modelDefault) : maxTokens;
-      const next = { ...controls, maxTokens: cap };
-      return effort === undefined ? next : { ...next, reasoningEffort: effort };
-    });
-    return call && typeof call.stream === "function" ? call : null;
-  } catch {
-    return null;
+// Only structured, recognized host codes cross the adapter boundary. Exception
+// messages and unknown vendor codes may carry request text, URLs or credentials.
+const FAILURE_KINDS = new Map(Object.entries({
+  credential: ["AUTH", "FORBIDDEN", "UNAUTHORIZED", "INVALID_API_KEY", "MISSING_CREDENTIAL", "INVALID_CREDENTIAL", "NO_CREDENTIAL_STORE", "401", "403", "HTTP_401", "HTTP_403"],
+  "sign-in": ["ACCOUNT_SIGN_IN_REQUIRED", "ACCOUNT_TOKEN_INVALID"],
+  quota: ["QUOTA", "ACCOUNT_QUOTA", "402", "HTTP_402"],
+  "rate-limit": ["RATE_LIMIT", "OVERLOADED", "429", "HTTP_429"],
+  context: ["CONTEXT_WINDOW_EXCEEDED", "CONTEXT_LENGTH", "CONTENT_TOO_LONG", "TOKEN_LIMIT"],
+  model: ["UNKNOWN_MODEL", "MODEL_UNSUPPORTED", "NO_ADAPTER"],
+  upgrade: ["CLIENT_UPGRADE_REQUIRED"],
+  timeout: ["TIMEOUT"],
+}).flatMap(([kind, codes]) => codes.map(code => [code, kind])));
+
+function codeOf(value) {
+  return typeof value === "string" && value.length <= 48 ? value.toUpperCase()
+    : typeof value === "number" && Number.isInteger(value) ? String(value) : "";
+}
+
+export function modelFailureKind(code) {
+  return FAILURE_KINDS.get(codeOf(code)) || "other";
+}
+
+/** Shared advice has no operation-specific claims ("saved", "quota spent", etc.). */
+export function modelFailureAdvice(code, translate = t) {
+  switch (modelFailureKind(code)) {
+    case "credential": return translate("模型凭证缺失、无效或权限不足，请在 DSH 设置 → 模型中检查凭证。");
+    case "sign-in": return translate("请重新登录 DSH 的 DeepSeek 账号，然后重试。");
+    case "quota": return translate("模型提供方的额度或余额不足。请检查提供方账户，或选择其他模型。");
+    case "rate-limit": return translate("模型请求较多或触发限流，请稍后再试或切换其他模型");
+    case "context": return translate("输入或上下文过长，请精简后重试");
+    case "model": return translate("当前提供方无法使用所选模型，请在看板中重新选择模型。");
+    case "upgrade": return translate("所选模型需要更高版本的 DSH，请升级 DSH 或选择其他模型。");
+    case "timeout": return translate("模型请求超时，请稍后重试。");
+    default: return "";
   }
+}
+
+const OTHER_HOST_CODES = new Set(["ABORTED", "CONTENT_REFUSED", "EMPTY_RESPONSE", "INVALID_PREPARED_CALL",
+  "MALFORMED_RESPONSE", "SERVER", "STREAM_CLOSED", "TRANSPORT", "UNKNOWN", "UNSUPPORTED_CONTENT", "UNSUPPORTED_REASONING_EFFORT"]);
+
+function providerFailure(error, fallback) {
+  const record = error?.failure || error;
+  const code = codeOf(record?.code);
+  if (!FAILURE_KINDS.has(code) && !OTHER_HOST_CODES.has(code)) return { ok: false, code: fallback };
+  const delay = record?.providerRetryAfterMs;
+  return { ok: false, code, providerCode: code, retryAfterMs: Number.isFinite(delay) && delay > 0 ? delay : 0 };
+}
+
+function invalidPreparedCall() {
+  return Object.assign(new Error("Invalid prepared model call"), { code: "INVALID_PREPARED_CALL" });
+}
+
+/** A present prepareCall binds this operation to one adapter registration. Only
+ * a host without the capability may fall back to its legacy stream entry point. */
+async function prepareCall({ llm, provider, model, signal, maxTokens = MAX_OUTPUT_TOKENS }) {
+  if (llm.prepareCall == null) return null;
+  if (typeof llm.prepareCall !== "function") throw invalidPreparedCall();
+  const call = await llm.prepareCall({ provider, model }, signal, (controls, modelInfo) => {
+    const effort = modelInfo?.reasoning?.efforts?.[0]?.id;
+    const modelDefault = Number(modelInfo?.defaultMaxTokens);
+    const cap = Number.isFinite(modelDefault) && modelDefault > 0 ? Math.min(maxTokens, modelDefault) : maxTokens;
+    const next = { ...controls, maxTokens: cap };
+    return effort === undefined ? next : { ...next, reasoningEffort: effort };
+  });
+  if (!call || typeof call.stream !== "function" || call.config?.provider !== provider || call.config?.model !== model) {
+    throw invalidPreparedCall();
+  }
+  return call;
 }
 /**
  * One provider attempt: accumulate text deltas, capture usage and the terminal
@@ -79,12 +131,13 @@ async function prepareCall({ llm, provider, model, signal, maxTokens = MAX_OUTPU
 async function collectStream({ llm, provider, model, system, messages, maxTokens = MAX_OUTPUT_TOKENS, onText, maxChars = 96_000 }, controller, reportUsage) {
   let text = "";
   let finish = null;
-  let thrown = null;
+  let failureStage = "prepare-failed";
   let truncatedByChars = false;
   const usage = {};
   try {
     const call = await prepareCall({ llm, provider, model, signal: controller.signal, maxTokens });
     if (controller.signal.aborted) return { ok: false, code: "aborted" };
+    failureStage = "llm-failed";
     const config = call ? { ...call.config } : { provider, model, maxTokens };
     const options = { ...config, messages, system, signal: controller.signal };
     const iterable = call ? call.stream(options) : llm.stream(options);
@@ -111,22 +164,12 @@ async function collectStream({ llm, provider, model, system, messages, maxTokens
       }
     }
   } catch (error) {
-    thrown = error;
+    return controller.signal.aborted ? { ok: false, code: "aborted" } : providerFailure(error, failureStage);
   }
   if (truncatedByChars) return { ok: false, code: "truncated", message: "output truncated by maxChars" };
-  if (thrown) return { ok: false, code: "llm-failed", message: String(thrown?.message || thrown) };
   if (!finish) return { ok: false, code: "stream-closed", message: "LLM stream ended without a terminal finish" };
   if (finish.kind === "aborted") return { ok: false, code: "aborted" };
-  if (finish.kind === "error") {
-    const providerCode = String(finish.failure?.code || "UNKNOWN");
-    return {
-      ok: false,
-      code: providerCode,
-      providerCode,
-      message: String(finish.failure?.message || providerCode),
-      retryAfterMs: Number(finish.failure?.providerRetryAfterMs) || 0,
-    };
-  }
+  if (finish.kind === "error") return providerFailure(finish.failure, "provider-failed");
   if (finish.kind === "max-tokens") return { ok: false, code: "truncated", message: "output truncated by maxTokens" };
   if (finish.kind === "tool-calls") return { ok: false, code: "tool-calls", message: "unexpected tool call" };
   if (!text.trim()) return { ok: false, code: "empty-response", message: "provider returned empty content" };

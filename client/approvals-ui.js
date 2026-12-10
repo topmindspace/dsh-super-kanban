@@ -84,10 +84,6 @@ function PendingInteractionCard({ item, openSession, pushToast, onSettled, compa
     item.description ? h("p", { className: "sk-approval-desc" }, item.description) : null,
     item.warning ? h("p", { className: "sk-approval-warn" }, item.warning) : null,
     elevatedPerm ? h("p", { className: "sk-approval-warn" }, t("高权限执行：{0}（将突破默认沙箱限制，请仔细核对命令）", [sandboxPerm])) : null,
-    extraDescription ? h("p", { className: "sk-approval-desc" }, extraDescription) : null,
-    extraJustification ? h("p", { className: "sk-approval-desc" }, extraJustification) : null,
-    toolCall?.cwd ? h("div", { className: "sk-approval-cwd", title: toolCall.cwd }, t("工作目录：{0}", [toolCall.cwd])) : null,
-    !commandText && toolCall?.path ? h("div", { className: "sk-approval-cwd", title: toolCall.path }, t("目标文件：{0}", [toolCall.path])) : null,
     needsToolCall && detail.status === "loading"
       ? h("p", { className: "sk-approval-hint" }, h("span", { className: "sk-scan-spinner is-inline", "aria-hidden": "true" }), t("正在读取命令详情…"))
       : commandText
@@ -101,6 +97,10 @@ function PendingInteractionCard({ item, openSession, pushToast, onSettled, compa
               h("span", null, t("未读取到命令详情，建议打开会话核对后再决定。")),
               h("button", { type: "button", className: "sk-text sk-link-text", onClick: detail.reload }, t("重试读取")))
           : null,
+    toolCall?.cwd ? h("div", { className: "sk-approval-cwd", title: toolCall.cwd }, t("工作目录：{0}", [toolCall.cwd])) : null,
+    !commandText && toolCall?.path ? h("div", { className: "sk-approval-cwd", title: toolCall.path }, t("目标文件：{0}", [toolCall.path])) : null,
+    extraDescription ? h("p", { className: "sk-approval-desc" }, extraDescription) : null,
+    extraJustification ? h("p", { className: "sk-approval-desc" }, extraJustification) : null,
     toolCall?.command && toolCall.argsPreview ? h("div", { className: "sk-approval-cmd" },
       h("div", { className: "sk-approval-cmd-head" }, t("其他调用参数")),
       h("pre", { tabIndex: 0 }, h("code", null, toolCall.argsPreview))) : null,

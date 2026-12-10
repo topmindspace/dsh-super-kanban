@@ -19,7 +19,7 @@ const flatten = function*(n) {
 
 // Real component, form, retry buttons and streaming decoder. All fetches are synthetic.
 function harness() {
-  const hooks = [], requests = [];
+  const hooks = [], requests = [], cleanups = [];
   const props = { route: { ...route }, pushToast: noop };
   let cursor, nextResponse;
   const React = {
@@ -30,7 +30,14 @@ function harness() {
     },
     useRef(initial) { return this.useState(() => ({ current: initial }))[0]; },
     useId() { return this.useState("test-id")[0]; },
-    useEffect: noop, useLayoutEffect: noop,
+    useEffect(setup) {
+      const slot = cursor++;
+      if (!(slot in hooks)) {
+        hooks[slot] = true;
+        const cleanup = setup(); if (cleanup) cleanups.push(cleanup);
+      }
+    },
+    useLayoutEffect: noop,
   };
   const ctx = vm.createContext({
     React, h: (type, props, ...children) => ({ type, props, children }),
@@ -59,6 +66,15 @@ function harness() {
   return {
     store, props, requests, patch: patch => store.set(s => ({ ...s, ...patch })),
     fail() { nextResponse = async () => { throw Error("Synthetic offline"); }; },
+    partialFailure(answer) {
+      nextResponse = async () => new Response([
+        { type: "start", ...wireRoute }, { type: "delta", text: answer }, { type: "error", message: "Synthetic interruption" },
+      ].map(event => JSON.stringify(event)).join("\n") + "\n", { headers: { "content-type": "application/x-ndjson" } });
+    },
+    unmount() {
+      for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+      hooks.length = 0;
+    },
     startedOn(actual) {
       nextResponse = async () => new Response([
         { type: "start", ...actual }, { type: "delta", text: "Actual answer" }, { type: "done" },
@@ -71,6 +87,18 @@ function harness() {
     alerts: () => nodes().filter(n => n.props?.role === "alert").flatMap(n => n.children).join("\n"),
   };
 }
+
+test("a withdrawn native draft handoff neither copies nor closes Quick Chat", async () => {
+  const h = harness();
+  h.props.sessionId = "source";
+  h.props.host = { placeDraft: async () => ({ ok: false, reason: "superseded" }) };
+  h.props.onClose = () => assert.fail("unexpected close");
+  h.props.pushToast = () => assert.fail("unexpected notification");
+  h.patch({ input: "Synthetic question" }); await h.send();
+  // The harness has no clipboard, so any fallback copy would also fail this test.
+  await h.click("放入会话");
+  assert.equal(h.store.get().turns.length, 1);
+});
 
 test("regenerate never borrows, silently restores or substitutes the current task (even if titles match)", async () => {
   const h = harness();
@@ -94,6 +122,19 @@ test("regenerate never borrows, silently restores or substitutes the current tas
   assert.equal(h.alerts(), "");
 });
 
+test("an unknown recipient cannot receive a fresh question or selected task; a confirmed selection still needs a deliberate send", async () => {
+  const h = harness();
+  h.patch({ input: "My unsent draft", reference: cardA });
+  for (const unverified of [undefined, { ok: false }, { ok: true, provider: "only-a-provider" }]) {
+    h.props.route = unverified;
+    await h.send();
+    assert.equal(h.requests.length, 0); assert.equal(h.store.get().input, "My unsent draft");
+  }
+  h.props.route = route; assert.equal(h.requests.length, 0);
+  await h.send();
+  assert.deepEqual(h.requests[0], { input: "My unsent draft", mode: "ask", expectedRoute: wireRoute, reference: wireA });
+});
+
 test("an originally detached question cannot acquire a new reference; fresh questions still use the chosen one", async () => {
   const h = harness();
   h.patch({ input: "No attachment?" });
@@ -108,7 +149,7 @@ test("an originally detached question cannot acquire a new reference; fresh ques
   h.patch({ input: "Intentional new question for B", reference: cardB });
   await h.send();
   assert.equal(h.requests[2].reference.text, cardB.text);
-  assert.equal("expectedRoute" in h.requests[2], false);
+  assert.deepEqual(h.requests[2].expectedRoute, wireRoute, "a newly authorized question still pins its visible recipient");
 });
 
 test("failed sends and stopped requests retry only the original attachment and provider, never an unrelated draft", async () => {
@@ -154,7 +195,7 @@ test("the stream's actual route is authoritative; one-shot modes never acquire r
   h.patch({ input: "Explain this", mode: "explain", reference: cardA });
   h.startedOn(actual);
   await h.send();
-  assert.deepEqual(h.requests[0], { input: "Explain this", mode: "explain" });
+  assert.deepEqual(h.requests[0], { input: "Explain this", mode: "explain", expectedRoute: wireRoute });
   await h.click("重新生成");
   assert.equal(h.requests.length, 1);
   assert.match(h.alerts(), /原模型/);
@@ -182,6 +223,36 @@ test("per-turn snapshots are bounded by the window history and never serialized 
   assert.equal(h.store.get().reference, null);
 });
 
+test("an interrupted error turn is recoverable on close, never duplicated or sent as context, and New chat means discard", async () => {
+  for (const reset of [false, true]) {
+    const h = harness();
+    h.patch({ input: "A longer first question" }); h.partialFailure("Visible partial");
+    await h.send(); assert.match(h.alerts(), /Synthetic interruption/);
+    h.patch({ input: "A new unsent draft" });
+    if (reset) await h.click("新对话");
+    h.unmount(); h.unmount();
+    const { turns, input } = h.store.get();
+    assert.equal(input, "A new unsent draft");
+    assert.equal(turns.length, reset ? 0 : 1);
+    if (!reset) {
+      assert.equal(turns[0].answer, "Visible partial"); assert.equal(turns[0].stopped, true);
+    }
+    await h.send();
+    assert.equal(h.requests[1].context, undefined);
+  }
+});
+
+test("closing after a failed regeneration keeps the original completed answer and its replay scope", async () => {
+  const h = harness();
+  h.patch({ input: "Original question", reference: cardA }); await h.send();
+  const original = h.store.get().turns[0];
+  h.partialFailure("Failed speculative replacement"); await h.click("重新生成");
+  assert.match(h.alerts(), /Synthetic interruption/);
+  h.unmount();
+  assert.equal(h.store.get().turns.length, 1);
+  assert.strictEqual(h.store.get().turns[0], original);
+});
+
 test("server rejects stale or invalid replay routes before the model receives messages; fresh requests still work", async t => {
   const calls = [];
   const llm = { async *stream(options) { calls.push(options); yield { type: "text-delta", text: "OK" }; yield { type: "finish", reason: { kind: "stop" } }; } };
@@ -197,7 +268,7 @@ test("server rejects stale or invalid replay routes before the model receives me
     return result;
   };
   for (const expectedRoute of [{ ...wireRoute, provider: "other" }, { ...wireRoute, model: "other" }, null, {}, { model: 1 }, "wrong"]) {
-    await assert.rejects(call({ expectedRoute }), err => err.code === "busy" && /原模型/.test(err.message));
+    await assert.rejects(call({ expectedRoute }), err => err.code === "route-changed" && /未发送/.test(err.message));
     assert.equal(calls.length, 0);
   }
   await call({ expectedRoute: wireRoute });

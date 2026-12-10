@@ -15,6 +15,7 @@ import { EventEmitter } from "node:events";
 
 import { createKanbanService } from "../server/service.mjs";
 import { SESSION_FILE_NAME } from "../server/sessions.mjs";
+import { createSessionReadLane } from "../server/session-reads.mjs";
 import { DEFAULT_SETTINGS, emptyUsage, todayKey } from "../server/store.mjs";
 
 // Recent enough for initialDays=30 eligibility, old enough not to be "live".
@@ -571,7 +572,7 @@ test("daily-capped budget reports post-scan usage and resumes after the limit is
   // Post-scan accounting: 148 + 2 = 150, never the stale pre-scan 148/150.
   assert.match(first.scan.message, /今日 AI 预算已用完（150\/150）/);
   assert.doesNotMatch(first.scan.message, /148\/150/);
-  assert.match(first.scan.message, /剩余 2 个会话明日继续/);
+  assert.match(first.scan.message, /剩余 2 个会话可在看板每日额度重置后扫描/);
 
   // Raising the daily limit lets the deferred sessions resume on the next scan.
   const patched = await command(service, "settings.update", { patch: { dailyAiCallLimit: 500 } });
@@ -585,7 +586,7 @@ test("daily-capped budget reports post-scan usage and resumes after the limit is
   assert.match(second.scan.message, /AI 2 次\/3000 tokens/);
 });
 
-test("daily budget already exhausted: no calls, rules cards, tomorrow message", async (t) => {
+test("daily budget already exhausted: no calls, rules cards, owner-controlled rescan message", async (t) => {
   const host = makeHost({ scripts: [okScript()] });
   const { service } = await setup(t, {
     sessionIds: ["sess-01", "sess-02"],
@@ -601,7 +602,7 @@ test("daily budget already exhausted: no calls, rules cards, tomorrow message", 
   assert.equal(state.scan.aiDeferredReason, "daily");
   assert.equal(host.streams.length, 0, "no provider call may happen when the daily budget is gone");
   assert.match(state.scan.message, /今日 AI 预算已用完（150\/150）/);
-  assert.match(state.scan.message, /剩余 2 个会话明日继续/);
+  assert.match(state.scan.message, /剩余 2 个会话可在看板每日额度重置后扫描/);
   assert.match(state.scan.message, /本次无 AI 调用/);
   // Rules cards are still produced and existing cards are untouched.
   assert.equal(state.tasks.length, 2);
@@ -639,11 +640,22 @@ test("AI priority: never-analyzed debt wins over a changed session", async (t) =
       },
     },
   };
-  const { service } = await setup(t, {
+  const { home, service } = await setup(t, {
     sessionIds: ["sess-changed", "sess-debt"],
     state: { settings: { aiBudgetMode: "fixed", maxAiCallsPerScan: 5 }, usage: { date: todayKey(), calls: 149, tokens: 0 } },
     cache,
     host,
+  });
+  // Deterministically put the preferred source's preflight one event-loop turn
+  // behind the other, without relying on a timing threshold or real disk order.
+  const log = id => path.join(home, "sessions", "escaped-demo", id, SESSION_FILE_NAME);
+  const slow = log("sess-debt"), fast = log("sess-changed");
+  const slowStat = fs.lstatSync(slow), fastStat = fs.lstatSync(fast);
+  const lstat = fs.promises.lstat.bind(fs.promises);
+  t.mock.method(fs.promises, "lstat", (file, ...args) => {
+    if (file === slow) return new Promise(resolve => setImmediate(() => resolve(slowStat)));
+    if (file === fast) return Promise.resolve(fastStat);
+    return lstat(file, ...args);
   });
 
   const state = await runScan(service);
@@ -657,6 +669,45 @@ test("AI priority: never-analyzed debt wins over a changed session", async (t) =
   const rulesCards = aiTasks(state, "rules");
   assert.equal(rulesCards.length, 1);
   assert.equal(rulesCards[0].primarySessionId, "sess-changed");
+});
+
+test("AI priority: a stale first choice leaves the last slot for the next eligible source", async (t) => {
+  const host = makeHost({ scripts: [okScript()] });
+  const { home, service } = await setup(t, {
+    sessionIds: ["sess-01-stale", "sess-02-ready"],
+    state: { usage: { date: todayKey(), calls: 149, tokens: 0 } }, host,
+  });
+  const stale = path.join(home, "sessions", "escaped-demo", "sess-01-stale", SESSION_FILE_NAME);
+  const lstat = fs.promises.lstat.bind(fs.promises);
+  let changed = false;
+  t.mock.method(fs.promises, "lstat", (file, ...args) => {
+    if (file === stale && !changed) {
+      changed = true;
+      fs.appendFileSync(stale, zlib.zstdCompressSync(Buffer.from(JSON.stringify(event(
+        "session/title", 11, T0 + 10000, { title: "updated before dispatch" },
+      )) + "\n")));
+    }
+    return lstat(file, ...args);
+  });
+  const state = await runScan(service);
+  assert.ok(changed);
+  assert.equal(state.scan.aiDue, 2);
+  assert.equal(state.scan.aiBudgetUsed, 1);
+  assert.equal(host.streams.length, 1);
+  assert.deepEqual(aiTasks(state, "llm").map(task => task.primarySessionId), ["sess-02-ready"]);
+});
+
+test("AI priority: two funded calls can start before either completes", async (t) => {
+  const held = deferredScript(okScript());
+  const host = makeHost({ scripts: [held.script, held.script] });
+  const { service } = await setup(t, { sessionIds: ["sess-01", "sess-02"],
+    state: { usage: { date: todayKey(), calls: 148, tokens: 0 } }, host });
+  assert.equal((await command(service, "scan.start", { mode: "full" })).status, 200);
+  try { await waitFor(() => host.streams.length === 2, { timeoutMs: 5000 }); }
+  finally { held.resolve(); }
+  const state = await waitForScan(service);
+  assert.equal(state.scan.aiCalls, 2);
+  assert.equal(state.scan.aiPending, 0);
 });
 
 /* ------------------------------------------------------------------ */
@@ -681,6 +732,95 @@ test("AI wall-clock guard defers the remaining sessions", async (t) => {
   assert.match(state.scan.message, /本次 AI 阶段已达 10 分钟上限/);
   assert.match(state.scan.message, /剩余 2 个会话下次扫描继续/);
   assert.equal(host.streams.length, 0);
+});
+
+function observeScanWork() {
+  const jobs = [];
+  return { jobs, makeScanReadLane(home, options) {
+    const lane = createSessionReadLane(home, options);
+    return { ...lane, read(job, signal) { jobs.push(job.kind); return lane.read(job, signal); } };
+  } };
+}
+
+for (const [code, reason] of [["MISSING_CREDENTIAL", "credential"], ["ACCOUNT_SIGN_IN_REQUIRED", "sign-in"], ["QUOTA", "quota"]]) {
+  test(`a ${reason} failure stops queued dispatch without consuming the remaining board allowance`, async t => {
+    const host = makeHost({ scripts: Array.from({ length: 8 }, () => errorScript(code)) });
+    const meter = observeScanWork();
+    const ids = Array.from({ length: 8 }, (_, i) => `sess-0${i}`);
+    const { service } = await setup(t, { sessionIds: ids, host,
+      serviceOptions: { makeScanReadLane: meter.makeScanReadLane } });
+    const state = await runScan(service);
+    assert.ok(host.streams.length >= 1 && host.streams.length <= 2, "already-dispatched work may finish, but no later batch starts");
+    assert.equal(state.scan.aiFailures, host.streams.length);
+    assert.equal(state.scan.aiFallbackReason, reason);
+    assert.equal(state.scan.aiBudgetUsed, host.streams.length);
+    assert.equal(state.scan.aiAttempts, host.streams.length);
+    assert.equal(state.scan.aiCalls, 0);
+    assert.equal(state.scan.aiPending, ids.length);
+    assert.equal(state.scan.aiDeferredReason, null, "provider quota is not a board allowance");
+    assert.equal(aiTasks(state,"rules").length, ids.length);
+    assert.ok(meter.jobs.filter(k => k === "scanDigest").length <= 2);
+    assert.doesNotMatch(state.scan.message, /5 分钟后重试|明日继续|每日额度重置/);
+    assert.equal(state.lastManualScan?.aiFallbackReason ?? state.lastManualScan?.scan?.aiFallbackReason, reason);
+    // Changing the route immediately retries on unchanged data, including
+    // sources that never reached the unavailable provider.
+    host.queue.splice(0, host.queue.length, ...ids.map(() => okScript()));
+    await command(service, "settings.model", { provider:"deepseek-account", model:"replacement" });
+    const recovered = await runScan(service, "incremental");
+    assert.equal(recovered.scan.aiCalls, ids.length);
+    assert.equal(recovered.scan.aiFallbackReason, null);
+  });
+}
+
+for (const mode of ["local-quota", "no-route"]) test(`unchanged ${mode} debt remains visible without a transcript or unused prompt`, async t => {
+  const ids = Array.from({ length: 8 }, (_, i) => `work-0${i}`), meter = observeScanWork();
+  const host = makeHost({ scripts: ids.map(() => okScript()) });
+  const stateOptions = mode === "local-quota" ? { usage: { date: todayKey(), calls: 150, tokens: 0 } } :
+    { settings: { aiProvider: "unregistered", aiModel: "offline" } };
+  const { service } = await setup(t, { sessionIds:ids, host, state:stateOptions,
+    serviceOptions: { makeScanReadLane: meter.makeScanReadLane } });
+  for(const kind of ["full", "incremental"]) {
+    meter.jobs.length = 0;
+    const state = await runScan(service, kind);
+    assert.equal(state.scan.aiDue, ids.length);
+    assert.equal(state.scan.aiPending, ids.length);
+    assert.equal(state.scan.aiFallbackReason, mode === "no-route" ? "provider-unavailable" : null);
+    assert.equal(state.scan.aiDeferredReason, mode === "local-quota" ? "daily" : null);
+    assert.equal(aiTasks(state, "rules").length, ids.length);
+    assert.equal(meter.jobs.filter(k => k === "scanRules").length, kind === "full" ? ids.length : 0);
+    assert.equal(meter.jobs.filter(k => k === "scanDigest").length, 0);
+    assert.equal(host.streams.length, 0);
+  }
+  if(mode === "local-quota") await command(service,"settings.update",{patch:{dailyAiCallLimit:152}});
+  else await command(service,"settings.model",{provider:"deepseek-account",model:"replacement"});
+  meter.jobs.length=0;
+  const recovered=await runScan(service,"incremental");
+  const funded=mode === "local-quota" ? 2 : ids.length;
+  assert.equal(recovered.scan.aiCalls,funded);
+  assert.equal(recovered.scan.aiPending,ids.length-funded);
+  assert.equal(meter.jobs.filter(k => k === "scanDigest").length,funded);
+});
+
+test("request-specific model failures do not stop later funded sources", async t => {
+  const ids=["one","two","three","four"];
+  const host=makeHost({ scripts:[errorScript("CONTEXT_WINDOW_EXCEEDED"), ...ids.map(() => okScript())] });
+  const {service}=await setup(t,{sessionIds:ids,host});
+  const state=await runScan(service);
+  assert.equal(state.scan.aiFailures,1); assert.equal(state.scan.aiFallbackReason,null);
+  assert.equal(state.scan.aiCalls,3); assert.equal(state.scan.aiBudgetUsed,4);
+  assert.equal(aiTasks(state,"rules").length,1);
+});
+
+test("manual reanalysis and polish distinguish provider quota and preserve the user's original draft", async t => {
+  const host=makeHost({ scripts:[errorScript("QUOTA"), errorScript("ACCOUNT_SIGN_IN_REQUIRED")] });
+  const {service}=await setup(t,{sessionIds:["one"],host});
+  const card=(await command(service,"task.create",{title:"My card",sessionId:"one"})).json.data;
+  const judged=(await command(service,"task.analyze",{id:card.id})).json.data;
+  assert.equal(judged.engine,"rules"); assert.match(judged.message,/提供方.*额度|余额/);
+  assert.doesNotMatch(judged.message,/今日 AI 预算已用完/);
+  const draft=(await command(service,"task.polishPrompt",{prompt:"My original"})).json.data;
+  assert.equal(draft.prompt,"My original"); assert.equal(draft.polished,false);
+  assert.match(draft.message,/重新登录/); assert.match(draft.message,/保留原稿/);
 });
 
 /* ------------------------------------------------------------------ */
@@ -842,7 +982,9 @@ test("an oversized polish result keeps the complete original and records the att
 });
 
 test("failed scans and explicit calls share the daily budget across reload and backup restore", async (t) => {
-  const host = makeHost({ scripts: [errorScript("AUTH"), errorScript("AUTH"), errorScript("AUTH")] });
+  // Request-specific failures must use both reservations; route-wide failures
+  // now deliberately stop the rest of a scan before an avoidable dispatch.
+  const host = makeHost({ scripts: [errorScript("CONTEXT_WINDOW_EXCEEDED"), errorScript("CONTEXT_WINDOW_EXCEEDED"), errorScript("AUTH")] });
   const { service, home } = await setup(t, {
     sessionIds: ["sess-01", "sess-02"], host,
     state: { settings: { dailyAiCallLimit: 10 }, usage: { ...emptyUsage(), calls: 8 } },
@@ -1116,7 +1258,10 @@ test("registered provider with an empty catalog still gets one attempt, then deg
   assert.equal(host.streams.length, 1, "no pre-emptive block: one route attempt is made");
   assert.equal(state.scan.aiCalls, 0);
   assert.equal(state.scan.aiPending, 1);
-  assert.match(state.scan.message, /1 个会话研判失败，5 分钟后重试/);
+  assert.equal(state.scan.aiFallbackReason, "credential");
+  assert.match(state.scan.message, /凭证/);
+  assert.match(state.scan.message, /1 个会话研判失败/);
+  assert.doesNotMatch(state.scan.message, /5 分钟后重试/);
   assert.match(state.scan.message, /剩余 1 个会话下次扫描继续/);
   assert.equal(state.tasks[0].ai.engine, "rules");
 });

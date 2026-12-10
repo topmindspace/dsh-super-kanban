@@ -119,11 +119,24 @@ function AttentionSessionPage({ sessions, openSession, pushToast }) {
     renderPendingInteractions(sessions.slice(page.start, page.end), { openSession, pushToast }));
 }
 
-function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, tasks, projects = [], signals, unlinkedPending = [], onOpen, onAccept, onContinue, onPreviewArtifact, onSetDueDate, taskActions, openSession, reload, pushToast, emptyText, onClear, clearLabel, preset = "", onPreset, onOrganizeReview,
+function TaskEmptyState({ title, help, onAction, label, children }) {
+  return h("section", { className: "sk-empty-v3 sk-task-empty", "aria-label": title },
+    children ? h("div", { className: "sk-task-empty-filters" }, children) : null,
+    h("h2", null, title),
+    help ? h("p", null, help) : null,
+    onAction && label ? h("button", { className: "sk-btn", type: "button", onClick: onAction }, label) : null);
+}
+
+function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, tasks, projects = [], signals, unlinkedPending = [], onOpen, onAccept, onContinue, onPreviewArtifact, onSetDueDate, taskActions, openSession, reload, pushToast, emptyText, emptyHelp, onClear, clearLabel, preset = "", onPreset, onOrganizeReview,
   collection = taskCollectionRows(tasks, mode === "list" ? listGroup : mode, preset, signals, Date.now()) }) {
   const [checked, setChecked] = React.useState([]);
   const [busy, setBusy] = React.useState(false);
   const [deleteReview, setDeleteReview] = React.useState(null);
+  const deleteTrigger = React.useRef(null), pendingBatch = React.useRef(false);
+  const cancelDelete = () => {
+    setDeleteReview(null);
+    deleteTrigger.current?.focus({ preventScroll: true });
+  };
   const lastSelectedId = React.useRef("");
   const effectiveMode = mode === "list" && listGroup !== "flat" ? listGroup : mode;
   const isListMode = mode === "list";
@@ -186,6 +199,11 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
   const checkedIds = new Set(checked);
   const selected = checkedIds.size ? sorted.filter((task) => checkedIds.has(task.id)) : [];
   const active = selected.map((task) => task.id);
+  // Keep all pages in the current result, but never reselect a card that left the result on a previous filter.
+  React.useLayoutEffect(() => {
+    if (checked.length !== active.length) setChecked(active);
+  }, [checked, sorted]);
+  React.useLayoutEffect(() => { lastSelectedId.current = ""; }, [scope]);
   // An SSE refresh can replace or reorder the list between the two clicks. A
   // change to another card is fine; a change to a reviewed card is not.
   const confirmBatchDelete = Boolean(deleteReview && deleteReview.scope === scope &&
@@ -227,7 +245,7 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
     return Object.keys(revisions).length === active.length ? revisions : null;
   };
   const batch = async (patch) => {
-    if (!active.length || busy || (patch.delete && !confirmBatchDelete)) return;
+    if (!active.length || pendingBatch.current || (patch.delete && !confirmBatchDelete)) return;
     // Ordinary actions act on the rows as rendered at activation. Deletion
     // uses the earlier review. The host checks all revisions before any edit.
     const ids = patch.delete ? deleteReview.ids : active;
@@ -236,11 +254,13 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
       pushToast(t("部分任务缺少可核对的版本。请刷新列表；若仍无法操作，请先打开并保存这些任务。"), "error");
       return;
     }
+    pendingBatch.current = true;
     setBusy(true);
     setDeleteReview(null);
     try {
       const result = await command("task.batch", { ...patch, ids, revisions });
-      pushToast(patch.delete ? t("已将 {0} 项任务移入回收站", [result.data.count]) : t("已更新 {0} 项任务", [result.data.count]), "info");
+      pushToast(patch.delete ? t("已将 {0} 项任务移入回收站", [result.data.count]) :
+        typeof patch.archived === "boolean" ? t("已更新 {0} 张任务卡，DSH 会话未改动。", [result.data.count]) : t("已更新 {0} 项任务", [result.data.count]), "info");
       setChecked([]);
       await reload(true);
     } catch (cause) {
@@ -250,12 +270,17 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
         : cause.message, "error");
       if (cause.status === 409 || staleSelection) await reload(true);
     } finally {
+      pendingBatch.current = false;
       setBusy(false);
     }
   };
 
-  const todayKey = localDateKey(Date.now());
-  const tomorrowKey = localDateKey(Date.now() + 86_400_000);
+  // Resolve local calendar days on activation: an open board can cross midnight or a DST change.
+  const setRelativeDueDate = (id, offset) => {
+    const date = new Date(Date.now());
+    date.setDate(date.getDate() + offset);
+    onSetDueDate(id, localDateKey(date));
+  };
 
   const listHeaderBar = isListMode ? h("div", { className: "sk-list-controls" },
     onListGroup ? h("div", { className: "sk-batch-group" },
@@ -276,7 +301,12 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
         sorted.length > 200 ? t("选择前 200 项") : t("全选")) : null)) : null;
 
   const statusLockedByArchive = selected.some((task) => task.archived);
-  const batchActionBar = isListMode && effectiveMode === "list" && active.length > 0 ? h("div", { className: "sk-batchbar is-active", role: "region", "aria-label": t("批量操作") },
+  const batchActionBar = isListMode && effectiveMode === "list" && active.length > 0 ? h("div", { className: "sk-batchbar is-active", role: "region", "aria-label": t("批量操作"),
+    onKeyDown: event => {
+      if (confirmBatchDelete && event.key === "Escape" && !isComposingKey(event)) {
+        event.preventDefault(); event.stopPropagation(); cancelDelete();
+      }
+    } },
     h("button", { className: "sk-text", type: "button", disabled: busy, onClick: () => { setChecked([]); setDeleteReview(null); } }, t("取消选择 {0} 项", [active.length])),
     canBatchAccept ? h("button", { className: "sk-btn primary", type: "button", disabled: busy, onClick: () => batch({ accept: true }) }, t("批量验收")) : null,
     hasIncompleteSelection ? h("span", { className: "sk-note-tiny" }, t("所选任务还有未完成的子任务")) : null,
@@ -325,11 +355,13 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
     selected.some((task) => !task.archived) ? h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => batch({ archived: true }) }, t("归档")) : null,
     selected.some((task) => task.archived) ? h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => batch({ archived: false }) }, t("恢复")) : null,
     h("button", {
-      className: cx("sk-btn", confirmBatchDelete ? "danger" : "danger-ghost"),
-      type: "button",
+      className: cx("sk-btn", !confirmBatchDelete && "danger-ghost"),
+      type: "button", ref: deleteTrigger, "aria-expanded": confirmBatchDelete,
       disabled: busy,
-      onClick: () => {
-        if (confirmBatchDelete) { void batch({ delete: true }); return; }
+      onKeyDown: event => { if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault(); },
+      onClick: event => {
+        if (event?.detail > 1) return;
+        if (confirmBatchDelete) { cancelDelete(); return; }
         const revisions = selectedRevisions();
         if (!revisions) {
           pushToast(t("部分任务缺少可核对的版本。请刷新列表；若仍无法删除，请先打开并保存这些任务。"), "error");
@@ -337,7 +369,11 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
         }
         setDeleteReview({ scope, ids: active, revisions });
       },
-    }, confirmBatchDelete ? t("确认删除 {0} 项", [active.length]) : t("删除")),
+    }, confirmBatchDelete ? t("取消删除") : t("删除")),
+    // Keep the original target non-destructive: a double click or repeating Enter on it cannot confirm.
+    confirmBatchDelete ? h("button", { className: "sk-btn danger", type: "button", disabled: busy,
+      onClick: event => { if (!(event?.detail > 1)) void batch({ delete: true }); },
+    }, t("确认删除 {0} 项", [active.length])) : null,
     confirmBatchDelete ? h("span", { className: "sk-note-tiny", role: "status" },
       t("本次任务会全部进入回收站。回收站最多保留 250 项，空间不足时会整批移除最早的记录。")) : null) : null;
 
@@ -347,13 +383,36 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
     const summary = pending.length ? null : signal
       ? [signal.label, signal.text].filter(Boolean).join(" · ")
       : task.nextSteps?.[0] || goalInfoOf(task)?.text;
-    const primaryArtifact = primaryArtifactOf(artifactsOf(task));
-    const mainSession = task.primarySessionId || sessionContextOf(task).sessionId;
-    const sourceSession = signal?.sessionId || primaryArtifact?.sessionId || mainSession;
-    const ready = mode === "attention" && awaitsAcceptance(task, signal, primaryArtifact);
-    const remainingSubtasks = unfinishedSubtasks(task);
-    const showAttentionInline = mode === "attention" && pending.length === 0 && (sourceSession || onContinue || ready || (primaryArtifact?.path && onPreviewArtifact));
-    return h("li", { key: task.id, className: cx("sk-task-row", (pending.length > 0 || showAttentionInline) && "has-session-actions"),
+    const artifacts = artifactsOf(task), primaryArtifact = primaryArtifactOf(artifacts);
+    const running = taskRunningLabel(task), status = STATUS_META[statusOf(task)].label;
+    const progress = task.status === "done" && task.completionBasis === "user"
+      ? manualCompletionInfo(task)?.label : taskProgressLabel(task);
+    const rowMeta = [offPageParent ? t("父任务") + ": " + offPageParent.title : "",
+      effectiveMode === "hierarchy" ? task.projectName : taskScopeLabel(task), task.archived ? t("已归档") : status,
+      progress && progress !== t("进度未知") && progress !== status ? progress : "",
+      task.priority !== "P2" || task.lockedFields?.includes("priority") ? task.priority : "",
+      signal?.kind === "due" ? "" : dueLabel(task), artifacts.length === 1 ? t("1 项产出") : artifacts.length ? t("{0} 项产出", [artifacts.length]) : ""];
+    const actions = [];
+    if (mode === "attention" && !pending.length) {
+      const ready = awaitsAcceptance(task, signal, primaryArtifact);
+      const remaining = ready ? unfinishedSubtasks(task) : 0;
+      const failedId = task.sessionContext?.lastTurnEnd === "error" ? signal?.sessionId : null;
+      const source = failedId || signal?.sessionId || primaryArtifact?.sessionId || task.primarySessionId || sessionContextOf(task).sessionId;
+      const reviewDelivery = ready && primaryArtifact?.kind === "deliverable" && onOpen;
+      // Each row leads with a single useful next step. Reviewing evidence and
+      // jumping to an unchecked item never write to the card or send a message.
+      const checklist = remaining && onOpen ? ["checklist", t("查看剩余 {0} 项子任务", [remaining]), () => onOpen(task.id, "remaining")] : null;
+      const receipt = reviewDelivery ? ["delivery", t("查看交付物"), () => onOpen(task.id, "delivery")] : null;
+      const preview = !receipt && primaryArtifact?.path && onPreviewArtifact
+        ? ["preview", primaryArtifact.kind === "deliverable" ? t("查看交付物") : t("查看文件"), () => onPreviewArtifact(task, primaryArtifact)] : null;
+      const session = source && openSession ? ["source", failedId ? t("打开失败会话") : t("打开来源"), () => openSession(source, task)] : null;
+      const resume = onContinue && statusOf(task) !== "done"
+        ? ["continue", t("继续"), () => onContinue(task, ready ? "verify" : statusOf(task) === "blocked" ? "unblock" : "continue")] : null;
+      const accept = ready && !remaining && onAccept ? ["accept", acceptanceActionLabel(task), () => onAccept(task)] : null;
+      const lead = checklist || (failedId && session) || receipt || accept || resume || session || preview;
+      if (lead) actions.push(lead, ...[receipt || preview, session, resume, accept].filter(a => a && a !== lead));
+    }
+    return h("li", { key: task.id, className: cx("sk-task-row", (pending.length > 0 || actions.length > 0) && "has-session-actions"),
       style: { "--sk-depth": Math.min(depth, 5) }, ...taskActions.handlers(task) },
       effectiveMode === "list" ? h("input", {
         type: "checkbox", "aria-label": t("选择 {0}", [task.title]), checked: checkedIds.has(task.id),
@@ -364,27 +423,26 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
         h("span", { className: "sk-task-row-title" }, h("span", { className: cx("sk-dot", "is-" + statusOf(task)) }), task.title),
         summary ? h("span", { className: "sk-task-row-summary" }, summary) : null,
         h("span", { className: "sk-task-row-meta" },
-          taskRunningLabel(task) ? h("span", { className: cx("sk-run-label", task.sessionContext?.estimated && "is-estimated") }, taskRunningLabel(task)) : null,
-          [offPageParent ? t("父任务") + ": " + offPageParent.title : "", effectiveMode === "hierarchy" ? task.projectName : taskScopeLabel(task), task.archived ? t("已归档") : STATUS_META[statusOf(task)].label,
-            taskProgressLabel(task), task.priority, signal?.kind === "due" ? "" : dueLabel(task),
-            artifactsOf(task).length ? t("{0} 项产出", [artifactsOf(task).length]) : ""].filter(Boolean).join(" · "))),
+          running ? h("span", { className: cx("sk-run-label", task.sessionContext?.estimated && "is-estimated") }, running) : null,
+          rowMeta.filter(Boolean).join(" · "))),
       allowQuickDate && onSetDueDate && !task.dueDate && statusOf(task) !== "done" ? h("span", { className: "sk-row-due-quick" },
-        h("button", { type: "button", className: "sk-text", onClick: () => onSetDueDate(task.id, todayKey) }, t("设今天")),
-        h("button", { type: "button", className: "sk-text", onClick: () => onSetDueDate(task.id, tomorrowKey) }, t("设明天"))) : null,
+        h("button", { type: "button", className: "sk-text", onClick: () => setRelativeDueDate(task.id, 0) }, t("设今天")),
+        h("button", { type: "button", className: "sk-text", onClick: () => setRelativeDueDate(task.id, 1) }, t("设明天"))) : null,
       taskActions.button(task),
-      showAttentionInline ? h("div", { className: "sk-attention-actions", style: { gridColumn: "1 / -1", paddingLeft: "6px" } },
-        sourceSession && openSession ? h("button", { type: "button", className: "sk-btn ghost", onClick: () => openSession(sourceSession) }, t("打开来源")) : null,
-        primaryArtifact?.path && onPreviewArtifact ? h("button", { type: "button", className: "sk-btn ghost", onClick: () => onPreviewArtifact(task, primaryArtifact) }, t("查看交付物")) : null,
-        onContinue && statusOf(task) !== "done" ? h("button", { type: "button", className: "sk-btn ghost", onClick: () => onContinue(task, ready ? "verify" : statusOf(task) === "blocked" ? "unblock" : "continue") }, t("继续")) : null,
-        ready && onAccept ? h("button", { type: "button", className: "sk-btn primary", disabled: remainingSubtasks > 0, onClick: () => onAccept(task) }, acceptanceActionLabel(task)) : null,
-        ready && remainingSubtasks > 0 ? h("span", { className: "sk-note-tiny" }, t("还需完成 {0} 个子任务", [remainingSubtasks])) : null) : null,
+      actions.length ? h("div", { className: "sk-attention-actions" },
+        actions.map(([key, label, invoke], index) => h("button", {
+          key, className: cx("sk-btn", index === 0 ? "primary" : "ghost"), type:"button", onClick: (event) => {
+            if (key === "delivery" || key === "checklist") event?.currentTarget?.focus({ preventScroll: true });
+            invoke();
+          },
+        }, label))) : null,
       renderPendingInteractions(pending, { openSession, pushToast }));
   };
 
   if (effectiveMode === "schedule") {
     if (!groups.length) return h("div", { className: "sk-collection" }, listHeaderBar,
-      h("div", { className: "sk-empty-v3" }, tasks.length ? t("当前范围没有未完成的任务") : emptyText,
-        !tasks.length && onClear ? h("button", { className: "sk-text", type: "button", onClick: onClear }, clearLabel) : null));
+      h(TaskEmptyState, { title: tasks.length ? t("当前范围没有未完成的任务") : emptyText, help: !tasks.length ? emptyHelp : null,
+        onAction: !tasks.length ? onClear : null, label: clearLabel }));
     return h("div", { ref: scroller, className: "sk-collection", "aria-label": t("任务日程") }, listHeaderBar, pager,
       window.sections.map(({ key, title, items, visible, open }) => {
         const rows = open ? h("ul", { className: "sk-task-list" }, visible.map((task) => row(task, 0, { allowQuickDate: key === "undated" }))) : null;
@@ -397,14 +455,15 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
   }
 
   const attentionUnlinked = mode === "attention" ? unlinkedPending : [];
-  if (!sorted.length && !attentionUnlinked.length) return h("div", { className: "sk-collection" }, listHeaderBar, h("div", { className: "sk-empty-v3" },
-    !isListMode ? reviewFilter : null,
-    !isListMode ? openFilter : null,
-    !isListMode ? casualFilter : null,
-    preset === "casual" ? t("当前范围没有闲聊任务") :
-    preset === "review" ? t("当前范围没有待确认任务") :
-    mode === "attention" && tasks.length ? t("当前没有待处理事项") : emptyText,
-    onClear && !preset && (mode !== "attention" || !tasks.length) ? h("button", { className: "sk-text", type: "button", onClick: onClear }, clearLabel) : null));
+  if (!sorted.length && !attentionUnlinked.length) {
+    const title = preset === "casual" ? t("当前范围没有闲聊任务") :
+      preset === "review" ? t("当前范围没有待确认任务") :
+      mode === "attention" && tasks.length ? t("当前没有待处理事项") : emptyText;
+    return h("div", { className: "sk-collection" }, listHeaderBar,
+      h(TaskEmptyState, { title, help: title === emptyText ? emptyHelp : null,
+        onAction: !preset ? onClear : null, label: clearLabel },
+        !isListMode ? h(React.Fragment, null, reviewFilter, openFilter, casualFilter) : null));
+  }
   if (effectiveMode === "hierarchy") {
     const pageIds = new Set(window.sections.flatMap(({ visible }) => visible.map(({ task }) => task.id)));
     return h("div", { ref: scroller, className: "sk-collection" }, listHeaderBar, pager, window.sections.map(({ key, title, items, visible, open }) =>

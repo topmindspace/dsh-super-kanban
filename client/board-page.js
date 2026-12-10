@@ -120,19 +120,19 @@ function useTaskChangeHighlights(tasks, ready) {
 function useBoardTaskDrawer(pushToast) {
   const [selection, setSelection] = React.useState(null);
   const held = React.useRef(null);
-  const rememberDraft = React.useCallback((task, dirty, missing) => {
-    if (dirty || missing) held.current = { task, missing };
+  const rememberDraft = React.useCallback((task, dirty, missing, inlineHint) => {
+    if (dirty || missing) held.current = { task, missing, inlineHint };
     else if (held.current?.task.id === task.id) held.current = null;
   }, []);
   const warn = React.useCallback(() => {
-    pushToast(held.current?.missing ? t("原任务已移出看板，未保存的草稿仍在这里。") : t("请先保存或点击「取消」退出编辑"), "info");
+    pushToast(held.current?.missing ? t("原任务已移出看板，未保存的草稿仍在这里。") : held.current?.inlineHint || t("请先保存或点击「取消」退出编辑"), "info");
   }, [pushToast]);
-  const open = React.useCallback((id, edit = false, timelineTrail = null) => {
+  const open = React.useCallback((id, edit = false, timelineTrail = null, section = null) => {
     if (held.current) {
       if (id !== held.current.task.id) warn();
       return; // Even opening the same ID in a different mode would remount the editor.
     }
-    setSelection({ id, edit: Boolean(edit), timelineTrail });
+    setSelection({ id, edit: Boolean(edit), timelineTrail, section });
   }, [warn]);
   const discard = React.useCallback(() => { held.current = null; setSelection(null); }, []);
   const close = React.useCallback(() => { if (held.current) warn(); else discard(); }, [discard, warn]);
@@ -145,7 +145,7 @@ function useBoardTaskDrawer(pushToast) {
     }
     return { task: live, missing: false };
   };
-  return { id: selection?.id, edit: Boolean(selection?.edit), timelineTrail: selection?.timelineTrail, rememberDraft, open, close, discard, resolve };
+  return { id: selection?.id, edit: Boolean(selection?.edit), section: selection?.section, timelineTrail: selection?.timelineTrail, rememberDraft, open, close, discard, resolve };
 }
 
 // Both actual rows and archive recovery must honor exactly the same non-archive filters.
@@ -218,6 +218,8 @@ function BoardPage(props) {
   const rootRef = React.useRef(null);
   const observerRef = React.useRef(null);
   const [rootWidth, setRootWidth] = React.useState(0);
+  // Keep unfinished column drafts in this board surface only, not in persistent or host storage.
+  const columnDrafts = React.useMemo(() => new Map(), []);
   const [columnChoice, setColumnChoice] = React.useState(() => null);
 
   // Measure the pane itself, including sidebar drags that do not resize the window.
@@ -259,6 +261,17 @@ function BoardPage(props) {
 
   const [toasts, pushToast] = useToasts();
   const { data, error, loading, reload, setData } = useBoardData(surfaceActive);
+  const retryTrigger = React.useRef(null);
+  React.useLayoutEffect(() => {
+    if (!data || !retryTrigger.current) return;
+    const previous = retryTrigger.current;
+    retryTrigger.current = null;
+    const doc = previous.ownerDocument;
+    if (!surfaceActive || (doc.activeElement !== previous && doc.activeElement !== doc.body)) return;
+    const root = rootRef.current;
+    const target = root?.querySelector(".sk-start-card h2") || root?.querySelector(".sk-header-v3 h1, .sk-header-v3 button");
+    target?.focus({ preventScroll: true });
+  }, [Boolean(data), surfaceActive]);
   const shortcutsActive = surfaceActive && Boolean(data);
   const sessionId = surface === "side" ? ctxProps.sessionId : null;
   const [currentOnly, setCurrentOnly] = React.useState(true);
@@ -296,6 +309,11 @@ function BoardPage(props) {
   const drawer = useBoardTaskDrawer(pushToast);
   const { id: drawerId, edit: drawerInitialEdit, open: openTaskDrawer, close: closeTaskDrawer } = drawer;
   const [quickContinue, setQuickContinue] = React.useState(null);
+  const continuationTrigger = React.useRef(null);
+  const beginContinuation = (task, purpose, target = "session", sessionId, fromDrawer = false) => {
+    continuationTrigger.current = document.activeElement;
+    setQuickContinue({ task, purpose, target, sessionId, fromDrawer });
+  };
   const [newTaskDraft, setNewTaskDraft] = React.useState(null);
   const receiptStore = createdReceiptStoreFor(surface);
   const surfaceReceipt = useStore(receiptStore);
@@ -303,9 +321,10 @@ function BoardPage(props) {
   const createdReceipt = createdReceiptForOwner(surfaceReceipt, receiptOwner);
   const setCreatedReceipt = receiptStore.set;
   const receiptRead = React.useRef(null);
-  const openNewTask = (status, title = "", afterCreate) => setNewTaskDraft({ status, title, afterCreate });
+  const openNewTask = (status, title = "", afterCreate, createSlot) => setNewTaskDraft({ status, title, afterCreate, createSlot });
   const [ideasOpen, setIdeasOpen] = React.useState(false);
   const [ideaDraft, setIdeaDraft] = React.useState("");
+  const ideaCreateSlot = React.useRef(null); // survives closing/reopening this draft
   const [promotionIdea, setPromotionIdea] = React.useState(null);
   const ideaTrigger = React.useRef(null);
   const [localScope, setLocalScope] = React.useState(null);
@@ -314,6 +333,7 @@ function BoardPage(props) {
   const [chatSeed, setChatSeed] = React.useState(() => null);
   const [chatToken, setChatToken] = React.useState(0);
   const [projectHomeExpanded, setProjectHomeExpanded] = React.useState(null);
+  const projectHomeId = React.useId();
   const [modelOpen, setModelOpen] = React.useState(false);
   const modelTriggerRef = React.useRef(null);
   const openModel = (event) => {
@@ -331,7 +351,8 @@ function BoardPage(props) {
   };
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [approvalKey, setApprovalKey] = React.useState(null);
-  const [draggingId, setDraggingId] = React.useState(null);
+  const [dragOrigin, setDragOrigin] = React.useState(null);
+  const draggingId = dragOrigin?.id || null;
   const [scanBusy, setScanBusy] = React.useState(false);
   const [dismissedScan, setDismissedScan] = React.useState(null);
   const [nowTick, setNowTick] = React.useState(Date.now);
@@ -344,9 +365,14 @@ function BoardPage(props) {
   const busyTaskOps = React.useRef(new Set());
 
   React.useEffect(() => {
-    let current = true;
-    host.canOpenNativeFile?.().then((available) => { if (current) setDesktopFiles(available); });
-    return () => { current = false; };
+    let generation = 0;
+    const refresh = () => {
+      const request = ++generation;
+      host.canOpenNativeFile?.().then((available) => { if (request === generation) setDesktopFiles(available); });
+    };
+    const stop = host.watchNativeFiles?.(refresh);
+    refresh();
+    return () => { generation++; stop?.(); };
   }, [host]);
 
   // 右侧看板登记自己的关闭动作：切到悬浮形态时由 host.closeSide() 调用，两种形态不同时出现。
@@ -539,20 +565,37 @@ function BoardPage(props) {
   const visible = React.useMemo(() => filteredTasks.filter((task) => filters.activity === "all" ||
     historicalIds.has(task.id) === (filters.activity === "history")), [filteredTasks, filters.activity, historicalIds]);
 
+  // The deliverables view and its drawer use the same live rows, before the 50-row page window.
+  const [artifactType, setArtifactType] = React.useState(() => "");
+  React.useEffect(() => {
+    if (mode !== "artifacts" && artifactType) setArtifactType("");
+  }, [mode, artifactType]);
+  const catalog = React.useMemo(() => mode === "artifacts" ? artifactCatalog(visible, filters.tools) : null,
+    [mode, visible, filters.tools]);
+  const artifactRows = React.useMemo(() => catalog ? artifactRowsForType(catalog, artifactType) : [],
+    [catalog, artifactType]);
+
   const hiddenArchived = React.useMemo(() => recoverableArchives(tasks, matchesBoardTask, historicalIds, filters, visible.length, mode, listGroup, listPreset),
     [tasks, matchesBoardTask, historicalIds, filters, visible.length, mode, listGroup, listPreset]);
-  const archiveFocus = React.useRef(false);
+  const recoveryFocus = React.useRef(null);
+  const rememberRecovery = (event) => {
+    if (event?.detail === 0) recoveryFocus.current = event.currentTarget;
+  };
   const revealArchived = (event) => {
-    archiveFocus.current = event?.detail === 0;
+    rememberRecovery(event);
     setFilters((value) => ({ ...value, showArchived: true }));
   };
   React.useLayoutEffect(() => {
-    if (!archiveFocus.current || !filters.showArchived) return;
-    archiveFocus.current = false;
+    const trigger = recoveryFocus.current;
+    if (!trigger) return;
+    recoveryFocus.current = null;
+    // Do not steal focus if the original control survived or the user moved elsewhere.
+    if (trigger.isConnected || (document.activeElement && document.activeElement !== document.body)) return;
     const root = rootRef.current;
-    const target = root?.querySelector(".sk-card-open,.sk-task-row-main") || root?.querySelector("[data-sk-archive-filter]");
+    const target = root?.querySelector(".sk-card-open,.sk-task-row-main") || root?.querySelector("[data-sk-archive-filter]") ||
+      root?.querySelector(".sk-header-actions button:not(:disabled)");
     target?.focus({ preventScroll: true });
-  }, [filters.showArchived]);
+  }, [filters, currentOnly]);
   const byStatus = React.useMemo(() => {
     const map = { backlog: [], in_progress: [], blocked: [], done: [] };
     if (mode !== "board") return map;
@@ -569,6 +612,17 @@ function BoardPage(props) {
   const setSideStatus = (status) => setColumnChoice({ key: pageKey, status });
 
   const taskIndex = React.useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
+  // A native drag can outlive its source element. A refreshed card must
+  // never grant an older gesture permission to change its new status.
+  React.useEffect(() => {
+    if (!dragOrigin) return;
+    if (!surfaceActive || mode !== "board" || dragOrigin.scope !== pageKey) {
+      setDragOrigin(null);
+    } else if (taskIndex.get(dragOrigin.id)?.updatedAt !== dragOrigin.revision) {
+      setDragOrigin(null);
+      pushToast(t("任务已变化，本次拖动已取消。请核对最新状态后再拖动。"), "info");
+    }
+  }, [dragOrigin, taskIndex, surfaceActive, mode, pageKey, pushToast]);
   const receiptTask = createdReceipt && taskIndex.get(createdReceipt.id);
   React.useLayoutEffect(() => {
     if (!createdReceipt || createdReceipt.phase === "gone" || !surfaceActive || !data) return;
@@ -640,9 +694,13 @@ function BoardPage(props) {
       }
       return ids;
     }
+    if (mode === "artifacts") {
+      // Keep each file's owner once, in its first matching result position across all pages.
+      return [...new Set(artifactRows.map(({ task }) => task.id))];
+    }
     if (collection) return collection.rows.map((task) => task.id);
     return visible.slice().sort(compareTasks).map((task) => task.id);
-  }, [hasDrawer, mode, byStatus, visible, collection, isNarrow, sideStatus, drawer.timelineTrail, taskIndex, filters.showArchived, matchesBoardTask]);
+  }, [hasDrawer, mode, byStatus, visible, collection, artifactRows, isNarrow, sideStatus, drawer.timelineTrail, taskIndex, filters.showArchived, matchesBoardTask]);
   const hasNarrowingTaskFilter = Boolean(
     filters.workspace || filters.project || filters.query.trim() || (filters.tools.length && !filters.tools.includes("dsh")) || filters.priority || filters.source || filters.tag || filters.running || filters.showArchived,
   );
@@ -680,7 +738,15 @@ function BoardPage(props) {
     openScope({ workspace: id }, mode, activity);
   };
   const clearScope = () => setFilters((value) => ({ ...value, workspace: "", project: "" }));
-  const openAttentionSession = (id) => {
+  const openAttentionSession = (id, sourceTask) => {
+    if (archiveSessionState(host, id) === "archived") {
+      const owner = sourceTask?.id && taskIndex.get(sourceTask.id);
+      if (owner && reviewedNativeLink(owner, id)) {
+        openTaskDrawer(owner.id);
+        pushToast(t("来源会话已在 DSH 归档，可在这张卡的会话区核对并恢复。"), "info");
+      } else pushToast(t("DSH 会话已归档，请在 DSH 中核对。"), "info");
+      return;
+    }
     if (!host.openSession?.(id)) pushToast(t("无法打开来源会话"), "error");
   };
   const { task: drawerTask, missing: drawerTaskMissing } = drawer.resolve(taskIndex);
@@ -697,14 +763,18 @@ function BoardPage(props) {
   }, [surface, Boolean(data), openTaskDrawer]);
   const liveHandoff = pendingHandoff?.expires > Date.now() ? pendingHandoff : null;
   const attachHandoff = async () => {
-    if (!liveHandoff || !sessionId) return;
+    if (!liveHandoff || liveHandoff.targetId !== sessionId) return;
     try {
-      await command("task.linkSession", { id: liveHandoff.id, sessionId, continuation: true });
+      await command("task.linkSession", { id: liveHandoff.id, sessionId, continuation: true, expectedUpdatedAt: liveHandoff.expectedUpdatedAt });
       pendingHandoff = null;
       setHandoffTick((value) => value + 1);
       pushToast(t("已关联续做会话"), "info");
       await reload(true);
     } catch (cause) {
+      if ((cause.status === 409 || cause.status === 404) && pendingHandoff === liveHandoff) {
+        pendingHandoff = null;
+        setHandoffTick((value) => value + 1);
+      }
       pushToast(cause.message, "error");
     }
   };
@@ -712,10 +782,13 @@ function BoardPage(props) {
   React.useEffect(() => {
     if (data && drawerId && !drawerTask) closeTaskDrawer();
   }, [data, drawerId, drawerTask, closeTaskDrawer]);
-  const quickContinueTask = quickContinue ? taskIndex.get(quickContinue.id) || null : null;
-  React.useEffect(() => {
-    if (data && quickContinue && (!quickContinueTask || quickContinueTask.archived)) setQuickContinue(null);
-  }, [data, quickContinue, quickContinueTask]);
+  const continueSource = quickContinue && continuationSource(quickContinue.task, taskIndex.get(quickContinue.task.id));
+  // The opener can disappear along with an archived row or a deleted drawer.
+  React.useLayoutEffect(() => {
+    if (quickContinue && !continuationTrigger.current?.isConnected) {
+      continuationTrigger.current = rootRef.current?.querySelector(".sk-view-switch button, .sk-view-picker, .sk-header-actions button");
+    }
+  }, [quickContinue, continueSource?.unavailable, drawerTask]);
 
   const scanRunning = scan.state === "running";
   // 运行中 AI 进度：Host 已把 aiBudgetMode 解析成 scan.aiBudget；旧 Host 无该字段时只显示已用次数。
@@ -723,12 +796,15 @@ function BoardPage(props) {
   const scanHeading = scan.retryOf ? t("重试失败会话") : scan.mode === "full" ? t("扫描全部历史") : scan.first ? t("首次扫描") : t("扫描会话");
   // 完成播报补「剩余 N 个下次继续」：scan.aiPending 含失败待重试（Host 可选字段）。
   const scanPending = Number(scan.aiPending) > 0 ? Math.round(Number(scan.aiPending)) : 0;
+  // Use this run's captured outcome, not today's model setting, to describe a past scan.
+  const manualAiAttention = (run) => run?.manual && run.state === "done" && !run.cancelled &&
+    (run.aiFailures > 0 || ((run.aiFallbackReason || run.aiDeferredReason) && (run.aiDue > 0 || run.aiPending > 0 || run.aiBudgetUsed > 0)));
   // 读屏播报扫描状态（可见区已有文字，这里不重复显示）。
   const scanAnnounce = scanRunning
     ? scanProgress.label
     : scan.state === "error"
       ? t("扫描失败：{0}", [scan.error || scan.message || t("未知错误")])
-      : scan.cancelled ? t("扫描已取消（已完成部分保留）") : scan.resultKind === "partial"
+      : scan.cancelled ? t("扫描已取消（已完成部分保留）") : scan.resultKind === "partial" || manualAiAttention(scan)
         ? scan.message : scan.state === "done"
         ? t("扫描完成：新增 {0}，更新 {1}{2}", [scan.newTasks || 0, scan.updatedTasks || 0, scanPending > 0 ? t("，剩余 {0} 个会话下次扫描继续", [scanPending]) : ""])
         : "";
@@ -741,7 +817,7 @@ function BoardPage(props) {
     prevScan.current = { finishedAt: scan.finishedAt };
     if (!previous || previous.finishedAt === scan.finishedAt) return;
     if (scan.state === "done" && !scan.cancelled && scan.resultKind !== "partial") {
-      if (scan.manual && !(scan.newTasks > 0) && !(scan.updatedTasks > 0) && !scan.first && scan.mode !== "full") {
+      if (scan.manual && !manualAiAttention(scan) && !(scan.newTasks > 0) && !(scan.updatedTasks > 0) && !scan.first && scan.mode !== "full") {
         pushToast(t("扫描完成，暂无新增或更新"), "info");
       } else if (!scan.manual && scan.newTasks > 0) {
         pushToast(t("扫描完成：新增 {0} · 更新 {1}", [scan.newTasks, scan.updatedTasks || 0]), "info");
@@ -782,8 +858,12 @@ function BoardPage(props) {
     );
   };
 
-  const moveTask = async (id, status) => {
-    const before = tasks.find((task) => task.id === id);
+  const moveTask = async (id, status, dragRevision) => {
+    const before = taskIndex.get(id);
+    if (dragRevision !== undefined && before?.updatedAt !== dragRevision) {
+      pushToast(t("任务已变化，本次拖动已取消。请核对最新状态后再拖动。"), "info");
+      return;
+    }
     if (before?.archived) {
       pushToast(t("请先恢复归档任务再更改状态"), "info");
       return;
@@ -793,7 +873,7 @@ function BoardPage(props) {
     // 乐观更新：先落到本地，失败再回滚，避免"松手后卡片跳回去再刷新"的闪烁。
     patchTaskLocal(before, { status });
     try {
-      await command("task.move", { id, status, expectedUpdatedAt: before.updatedAt });
+      await command("task.move", { id, status, expectedUpdatedAt: dragRevision ?? before.updatedAt });
       pushToast(t("已移动到「{0}」", [STATUS_META[status].label]), "info");
       await reload(true);
     } catch (cause) {
@@ -802,6 +882,25 @@ function BoardPage(props) {
       pushToast(t("移动失败：{0}", [cause.message]), "error");
     } finally {
       movingTasks.current.delete(id);
+    }
+  };
+
+  const startTaskDrag = (id, revision) => {
+    if (typeof revision !== "string" || !revision.trim()) {
+      setDragOrigin(null);
+      pushToast(t("无法核对任务版本，请刷新看板后再拖动。"), "info");
+      return false;
+    }
+    setDragOrigin({ id, revision, scope: pageKey });
+    return true;
+  };
+  const endTaskDrag = () => setDragOrigin(null);
+  const dropTask = (id, status) => {
+    // Moving across columns unmounts the original card; its dragend is not
+    // guaranteed to fire. Release the faded visual even on no-op/conflict.
+    endTaskDrag();
+    if (dragOrigin?.id === id && dragOrigin.scope === pageKey) {
+      void moveTask(id, status, dragOrigin.revision);
     }
   };
 
@@ -869,6 +968,7 @@ function BoardPage(props) {
     const signal = signals.get(task.id);
     const primaryArtifact = primaryArtifactOf(artifactsOf(task));
     const ready = awaitsAcceptance(task, signal, primaryArtifact) && unfinishedSubtasks(task) === 0;
+    const archivedSource = reviewedNativeLink(task, source) && archiveSessionState(host, source) === "archived";
     const changeFlag = async (flag, message) => {
       try {
         await command(flag === "pinned" ? "task.pin" : "task.archive", { id: task.id, [flag]: !task[flag], expectedUpdatedAt: task.updatedAt });
@@ -896,8 +996,11 @@ function BoardPage(props) {
       actionable.length > 0 && { label: t("处理待审批请求"), icon: "alert", run: () => setApprovalKey(actionable[0].key) },
       ready && { label: acceptanceActionLabel(task), icon: "check", run: () => acceptTaskQuick(task) },
       { label: t("查看任务详情"), icon: "board", run: () => openTaskDrawer(task.id, false) },
-      !task.archived && statusOf(task) !== "done" && { label: t("继续此任务"), icon: "play", run: () => setQuickContinue({ id: task.id, purpose: ready ? "verify" : statusOf(task) === "blocked" ? "unblock" : "continue" }) },
-      source && { label: t("打开来源会话"), icon: "chat", run: () => openAttentionSession(source) },
+      !task.archived && statusOf(task) !== "done" && { label: t("继续此任务"), icon: "play", run: () => beginContinuation(task, ready ? "verify" : statusOf(task) === "blocked" ? "unblock" : "continue") },
+      source && { label: archivedSource ? t("恢复并打开 DSH 会话") : t("打开来源会话"), icon: "chat", run: () => {
+        if (archivedSource) openTaskDrawer(task.id, false, null, "restore-session");
+        else openAttentionSession(source, task);
+      } },
       { label: t("编辑任务"), icon: "edit", run: () => openTaskDrawer(task.id, true) },
       { label: t("复制任务标题"), icon: "copy", run: () => copyWithToast(task.title, t("任务标题"), pushToast) },
       "divider",
@@ -906,7 +1009,9 @@ function BoardPage(props) {
       })) : []),
       "divider",
       { label: task.pinned ? t("取消置顶") : t("置顶任务"), icon: "arrow", run: () => changeFlag("pinned", task.pinned ? t("已取消置顶") : t("已置顶")) },
-      { label: task.archived ? t("恢复任务") : t("归档任务"), icon: "archive", run: () => changeFlag("archived", task.archived ? t("已恢复") : t("已归档")) },
+      { label: task.archived ? t("恢复任务") : t("归档任务"), icon: "archive", run: () => changeFlag("archived", task.archived ? t("仅恢复任务卡，DSH 会话未改动。") : t("仅归档任务卡，DSH 会话未改动。")) },
+      !task.archived && canOfferLinkedArchive(task, host) &&
+        { label: t("归档任务和主会话…"), icon: "archive", run: () => openTaskDrawer(task.id, false, null, "archive-session") },
       { id: "delete-task", label: deletion.busy ? t("处理中…") : deletion.confirmed ? t("确认删除任务") : t("删除任务"), icon: "trash", danger: true, keepOpen: true, disabled: deletion.busy, run: deleteFromMenu },
     ];
   };
@@ -938,7 +1043,11 @@ function BoardPage(props) {
           h("span", { className: "sk-start-icon", "aria-hidden": "true" }, h(Icon, { name: "alert", size: 20 })),
           h("h2", null, t("看板加载失败")),
           h("p", { role: "alert", className: "sk-load-detail" }, error),
-          h("button", { type: "button", className: "sk-btn primary", "aria-disabled": loading, onClick: () => { if (!loading) void reload(false); } },
+          h("button", { type: "button", className: "sk-btn primary", "aria-disabled": loading, onClick: (event) => {
+            if (loading) return;
+            retryTrigger.current = event.currentTarget;
+            void reload(false);
+          } },
             h(Icon, { name: "refresh", size: 14 }), loading ? t("正在加载…") : t("重试")),
           h("p", null, t("看板会自动重试连接。")))),
     );
@@ -971,11 +1080,6 @@ function BoardPage(props) {
     : tightHeader
       ? statusSummary.filter(([status]) => status === "in_progress" || status === "blocked")
       : statusSummary;
-  const statsLine = h("p", { className: "sk-stats-v3", title: [totalLabel, ...statusSummary.map(([, label, count]) => `${count} ${label}`)].join(" · ") },
-    h("span", { className: "sk-stats-total" }, totalLabel),
-    visibleStatusSummary.map(([status, label, count]) => h("span", { className: "sk-stats-group", key: status },
-      h("span", { className: cx("sk-dot", "is-" + status) }), `${count} ${label}`)));
-
   const exportJson = async () => {
     try {
       await downloadExport();
@@ -985,17 +1089,20 @@ function BoardPage(props) {
     }
   };
 
-  const switchSurface = (next) => {
-    if (!host.openSurface?.(next, sessionId, surface)) {
-      pushToast(t("当前环境无法打开此看板形态"), "error");
-    }
+  const switchSurface = async (next) => {
+    const opened = await host.openSurface?.(next, sessionId, surface);
+    if (opened || opened === null) return;
+    const text = next === "side" ? t("无法打开右侧看板。请先打开一个会话，再重试。") : t("当前环境无法打开此看板形态");
+    if (rootRef.current?.isConnected) pushToast(text, "error");
+    else floatNoticeStore.set({ text }); // If the original page remounted, its local toast no longer exists.
   };
   const boardMenuItems = [
-    compactHeader && { label: t("选择模型"), icon: "spark", run: openModel },
-    ...(isNarrow ? Object.entries(SURFACES).filter(([id]) => id !== surface).map(([id, label]) => ({
+    { label: t("选择模型"), icon: "spark", run: openModel },
+    { label: t("设置"), icon: "settings", run: () => setSettingsOpen(true) },
+    ...Object.entries(SURFACES).filter(([id]) => id !== surface).map(([id, label]) => ({
       label: t("打开{0}", [label]), icon: SURFACE_ICONS[id], run: () => switchSurface(id),
-    })) : []),
-    compactHeader && { label: t("设置"), icon: "settings", run: () => setSettingsOpen(true) },
+    })),
+    "divider",
     mode !== "maintenance" && { label: t("维护与备份"), icon: "refresh", run: () => setMode("maintenance") },
     { label: t("导出 JSON"), icon: "file", run: exportJson },
   ];
@@ -1005,18 +1112,31 @@ function BoardPage(props) {
   const retryScan = scanFailed || scanInterrupted || scan.cancelled || scan.discoveryIncomplete || scan.resultKind === "partial";
   const previousManual = data.lastManualScan;
   const manualStillVisible = Date.parse(previousManual?.finishedAt || "") >= nowTick - 180000;
-  const outcome = !scan.manual && scan.state === "done" && !retryScan && manualStillVisible ? previousManual : scan;
+  const scanHasChanges = (scan.newTasks || 0) > 0 || (scan.updatedTasks || 0) > 0;
+  const outcome = !scan.manual && scan.state === "done" && !retryScan && !scanHasChanges && manualStillVisible ? previousManual : scan;
   const retryOutcome = outcome.state === "error" || outcome.cancelled || outcome.discoveryIncomplete || outcome.resultKind === "partial" ||
     (outcome.state === "idle" && Boolean(outcome.startedAt));
   const scanScope = scan.workspaceTitle || t("全部工作区");
-  const scanLabel = retryScan ? t("重试扫描") : settings.aiEnabled === false ? t("扫描（仅规则）") : t("扫描会话");
+  const rulesOnly = settings.aiEnabled === false || aiRoute?.ok === false;
+  const scanLabel = retryScan ? t("重试扫描") : rulesOnly ? t("扫描（仅规则）") : t("扫描会话");
   const retry = (selection) => startScan(selection.mode === "full" ? "full" : "incremental", selection.workspaceId);
   const scanTooltip = scanFailed ? t("上次扫描失败：{0} · 点击重试", [scanErrorText])
-    : [settings.aiEnabled === false ? scanLabel : t("AI 扫描"), scanLastAt ? t("上次扫描 {0}", [relTime(scanLastAt)]) : "", scanTitleText].filter(Boolean).join(" · ");
-  const manualHasChanges = Boolean((outcome.newTasks || 0) > 0 || (outcome.updatedTasks || 0) > 0 || outcome.first || outcome.mode === "full");
+    : [rulesOnly ? t("扫描（仅规则）") : t("AI 扫描"), settings.aiEnabled && aiRoute?.ok === false ? aiRoute.message : "", scanLastAt ? t("上次扫描 {0}", [relTime(scanLastAt)]) : "", scanTitleText].filter(Boolean).join(" · ");
+  const outcomeHasChanges = (outcome.newTasks || 0) > 0 || (outcome.updatedTasks || 0) > 0;
+  const aiAttention = manualAiAttention(outcome);
+  const recentResult = (outcomeHasChanges || aiAttention) && Date.parse(outcome.finishedAt || "") >= nowTick - 180000;
+  const automaticReceipt = !outcome.manual && !outcome.first && outcome.mode !== "full" && !retryOutcome;
   const scanResultVisible = mode !== "maintenance" && outcome.startedAt !== dismissedScan &&
-    (retryOutcome || (outcome.state === "done" && manualHasChanges &&
-      (outcome.first || outcome.mode === "full" || (outcome.manual && Date.parse(outcome.finishedAt || "") >= nowTick - 180000))));
+    (retryOutcome || (outcome.state === "done" && (outcome.first || outcome.mode === "full" || recentResult)));
+  const showAutomaticRefresh = scanResultVisible && automaticReceipt && outcome.startedAt && outcome.resultKind;
+  const viewScanTasks = () => setScanDetailsAt(outcome.startedAt);
+  const statsLine = h("p", { className: "sk-stats-v3", title: [totalLabel, ...statusSummary.map(([, label, count]) => `${count} ${label}`)].join(" · ") },
+    h("span", { className: "sk-stats-total" }, totalLabel),
+    showAutomaticRefresh ? h("button", { type: "button", className: "sk-auto-scan-receipt", onClick: viewScanTasks,
+      title: t("新增 {0} · 更新 {1}", [outcome.newTasks || 0, outcome.updatedTasks || 0]),
+      "aria-label": t("查看自动更新明细") }, t("自动更新")) : null,
+    visibleStatusSummary.map(([status, label, count]) => h("span", { className: "sk-stats-group", key: status },
+      h("span", { className: cx("sk-dot", "is-" + status) }), `${count} ${label}`)));
   const scanButton = h(
     "button",
     {
@@ -1028,7 +1148,7 @@ function BoardPage(props) {
       disabled: scanBusy,
     },
     h(Icon, { name: scanFailed ? "alert" : "refresh", size: 15 }),
-    retryScan ? h("span", null, t("重试")) : !tightHeader && !compactHeader ? h("span", null, t("扫描会话")) : null,
+    retryScan ? h("span", null, t("重试")) : !tightHeader && !compactHeader ? h("span", null, scanLabel) : null,
   );
   const actionIcon = (name, title, onClick, extraClass) =>
     h(
@@ -1036,11 +1156,6 @@ function BoardPage(props) {
       { type: "button", className: cx("sk-iconbtn-v3", extraClass), title, "aria-label": title, onClick },
       h(Icon, { name, size: 15 }),
     );
-  const settingsButton = actionIcon("settings", t("设置"), () => setSettingsOpen(true));
-  const currentModel = selectedModelLabel(aiRoute);
-  const modelButton = h("button", { type: "button", className: cx("sk-iconbtn-v3 sk-model-trigger", aiRoute?.ok === false && "is-warn"),
-    "aria-label": t("选择模型"), title: aiRoute?.message || modelLabel(aiRoute?.provider, aiRoute?.model) || currentModel, onClick: openModel },
-    h(Icon, { name: "spark", size: 15 }), compactHeader ? null : h("span", null, currentModel));
   const chatButton = compactHeader || tightHeader ? actionIcon("chat", t("快聊"), () => openChat()) :
     h("button", { type: "button", className: "sk-iconbtn-v3 sk-chat-trigger", "aria-label": t("快聊"), onClick: () => openChat() },
       h(Icon, { name: "chat", size: 15 }), t("快聊"));
@@ -1075,13 +1190,12 @@ function BoardPage(props) {
     } }, h(Icon, { name: "close", size: 13 })) : null);
   const headerNode = h("header", { className: "sk-header-v3" },
     h("div", { className: "sk-header-main" },
-      surface === "page" ? h("h1", { className: "sk-title-v3", title: scopedStats ? selectedProject?.name || selectedWorkspace?.title : undefined },
+      surface === "page" ? h("h1", { className: "sk-title-v3", tabIndex: -1, title: scopedStats ? selectedProject?.name || selectedWorkspace?.title : undefined },
         scopedStats && (selectedProject?.name || selectedWorkspace?.title) || t("任务看板")) : null,
       mode !== "maintenance" && statsLine),
     h("div", { className: "sk-header-actions" },
       !isNarrow && taskView ? searchField : null,
-      scanRunning ? null : scanButton, !compactHeader && modelButton, chatButton, ideaButton, !compactHeader && settingsButton,
-      !isNarrow && h(SurfaceSwitch, { value: surface, onChange: switchSurface }),
+      scanRunning ? null : scanButton, chatButton, ideaButton,
       !taskView || selectedProject?.archived ? null : surface === "side" || isNarrow
         ? actionIcon("plus", t("新建任务"), () => openNewTask("backlog"), "is-primary")
         : newTextButton,
@@ -1089,30 +1203,25 @@ function BoardPage(props) {
       moreAnchor ? h(QuickMenu, { anchor: moreAnchor, items: boardMenuItems, label: t("更多看板操作"), onClose: () => setMoreAnchor(null) }) : null));
 
   const activeNavMode = mode === "hierarchy" || mode === "schedule" ? "list" : mode;
-  const narrowSecondaryViews = ["list", "timeline", "artifacts", "projects"];
-  const viewSwitch = compactHeader
+  const secondaryViews = ["list", "timeline", "artifacts"];
+  const viewSwitch = compactHeader || tightHeader
     ? h("div", { className: "sk-narrow-views", role: "group", "aria-label": t("任务视图") },
-        h("button", {
+        ["board", "attention", "projects"].map((key) => h("button", {
+          key,
           type: "button",
-          className: "sk-view-btn",
-          "aria-pressed": activeNavMode === "board",
-          onClick: () => setMode("board"),
-        }, t("看板")),
-        h("button", {
-          type: "button",
-          className: cx("sk-view-btn", attentionCount > 0 && "has-badge"),
-          "aria-pressed": activeNavMode === "attention",
-          onClick: () => setMode("attention"),
-        }, t("待处理"), attentionCount > 0 ? h("span", { className: "sk-view-count" }, attentionCount) : null),
+          className: cx("sk-view-btn", key === "attention" && attentionCount > 0 && "has-badge"),
+          "aria-pressed": activeNavMode === key,
+          onClick: () => setMode(key),
+        }, VIEW_MODES[key], key === "attention" && attentionCount > 0 ? h("span", { className: "sk-view-count" }, attentionCount) : null)),
         h("span", { className: "sk-ws-picker sk-view-picker" },
           h("select", {
             className: "sk-select sk-ws-select",
             "aria-label": t("更多视图"),
-            value: narrowSecondaryViews.includes(activeNavMode) ? activeNavMode : "",
+            value: secondaryViews.includes(activeNavMode) ? activeNavMode : "",
             onChange: (event) => { if (event.target.value) setMode(event.target.value); },
           },
             h("option", { value: "", disabled: true }, t("更多")),
-            narrowSecondaryViews.map((key) => h("option", { key, value: key }, VIEW_MODES[key]))),
+            secondaryViews.map((key) => h("option", { key, value: key }, VIEW_MODES[key]))),
           h(Icon, { name: "chevronDown", size: 12, className: "sk-ws-caret" })))
     : h("div", { className: "sk-view-switch", role: "group", "aria-label": t("任务视图") },
         PRIMARY_VIEW_KEYS.map((key) => h("button", {
@@ -1130,8 +1239,8 @@ function BoardPage(props) {
   const scopeValue = filters.project || (filters.workspace ? `ws:${filters.workspace}` : "");
   const inlineScopeOptions = [
     { value: "", label: t("全部范围") },
-    ...includedWorkspaces.map((workspace) => ({ value: `ws:${workspace.id}`, label: workspace.title })),
-    ...activeCustomProjects.map((project) => ({ value: project.id, label: project.name })),
+    ...includedWorkspaces.map((workspace) => ({ value: `ws:${workspace.id}`, label: workspace.title, title: workspace.title })),
+    ...activeCustomProjects.map((project) => ({ value: project.id, label: project.name, title: project.name })),
     ...(projects.length && tasks.some((task) => !task.projectId) ? [{ value: "__none", label: t("未归入自建项目") }] : []),
   ];
   const useInlineScopePills = !compactHeader && !["projects", "maintenance"].includes(mode) &&
@@ -1157,27 +1266,29 @@ function BoardPage(props) {
   }) : null;
   const hiddenByTime = !visible.length && filteredTasks.length > 0 && filters.activity !== "all";
   const historyCount = hiddenByTime && filters.activity === "recent" ? filteredTasks.length : 0;
+  const emptyHelp = filters.query.trim() && !hiddenArchived && !hiddenByTime ? t("换个关键词，或清除筛选条件后再试。") : null;
   const emptyText = hiddenArchived ? t("当前范围内匹配的任务都已归档。") : hiddenByTime ? (historyCount ? t("当前范围没有近期任务") : t("当前范围没有历史任务"))
     : sessionId && currentOnly && !hasTaskFilters ? t("当前会话还没有关联任务") : t("没有匹配的任务");
   const emptyAction = hiddenArchived ? { label: t("显示归档任务（{0}）", [hiddenArchived]), run: revealArchived } : hiddenByTime ? {
     label: historyCount ? t("查看历史任务（{0}）", [historyCount]) : t("查看近期任务（{0}）", [filteredTasks.length]),
-    run: () => setFilters((value) => ({ ...value, activity: historyCount ? "history" : "recent" })),
-  } : hasTaskFilters ? { label: t("清空筛选"), run: clearFilters }
-    : sessionId && currentOnly ? { label: t("查看全部会话"), run: () => setCurrentOnly(false) } : null;
+    run: (event) => { rememberRecovery(event); setFilters((value) => ({ ...value, activity: historyCount ? "history" : "recent" })); },
+  } : hasTaskFilters ? { label: t("清空筛选"), run: (event) => { rememberRecovery(event); clearFilters(); } }
+    : sessionId && currentOnly ? { label: t("查看看板全部任务"), run: (event) => { rememberRecovery(event); setCurrentOnly(false); } } : null;
   const scanFoundNothing = scan.state === "done" && !scan.cancelled && !retryScan &&
     !scan.newTasks && !scan.updatedTasks && !scanPending && (scan.workspaceId || null) === (filters.workspace || null);
   const showProjectOverview = surface === "page" && mode === "board" && openLocalSessions;
   const scanWorkspace = boundWorkspace?.included !== false ? boundWorkspace?.id : null;
-  const quickCreateTask = async (status, title) => {
+  const columnDraftKey = (status) => JSON.stringify([scopeValue, filters.workspace || scanWorkspace || "", currentOnly ? sessionId || null : null, status]);
+  const quickCreateTask = async (status, title, intent) => {
     try {
-      const { data: task } = await command("task.create", {
+      const { data: task } = await createManualCard(intent, {
         title,
         status,
         priority: "P2",
         workspaceId: filters.workspace || scanWorkspace || undefined,
         projectId: selectedProject && !selectedProject.archived ? selectedProject.id : "",
         sessionId: currentOnly ? sessionId : undefined,
-      });
+      }, data);
       pushToast(t("任务已创建"), "info");
       await finishCreatedCard(task);
       return true;
@@ -1207,9 +1318,6 @@ function BoardPage(props) {
         return (byStatus[status] || []).length > 0 ? "minmax(220px,1.25fr)" : "minmax(172px,0.6fr)";
       }).join(" ")
     : undefined;
-  const viewScanTasks = () => {
-    setScanDetailsAt(outcome.startedAt);
-  };
   const retryFailedSessions = async (startedAt, id) => {
     try {
       await command("scan.retry", { startedAt, id });
@@ -1235,6 +1343,22 @@ function BoardPage(props) {
     "div",
     { ...pageProps, "data-tick": nowTick },
     headerNode,
+    liveApprovals.actionable.length > 0
+      ? h("div", { className: "sk-approval-banner", role: "region", "aria-label": t("待审批权限请求") },
+          h("span", { className: "sk-approval-dot", "aria-hidden": "true" }),
+          h("div", { className: "sk-approval-banner-text" },
+            h("strong", null, t("{0} 项待审批", [liveApprovals.actionable.length])),
+            (scopeValue || (sessionId && currentOnly)) ? h("span", { className: "sk-approval-scope" }, t("全部会话")) : null,
+            h("span", { className: "sk-approval-banner-preview", title: liveApprovals.actionable[0].headline || liveApprovals.actionable[0].title },
+              [liveApprovals.actionable[0].taskTitle || liveApprovals.actionable[0].title,
+                liveApprovals.actionable[0].toolName || liveApprovals.actionable[0].subject?.name,
+                liveApprovals.actionable[0].headline].filter(Boolean).join(" · "))),
+          h("div", { className: "sk-approval-banner-actions" },
+            liveApprovals.actionable.length === 1
+              ? h("button", { type: "button", className: "sk-btn ghost", onClick: () => openAttentionSession(liveApprovals.actionable[0].id) }, t("打开会话"))
+              : null,
+            h("button", { type: "button", className: "sk-btn primary", "aria-haspopup": "dialog", onClick: () => setApprovalKey(liveApprovals.actionable[0].key) }, t("查看请求"))))
+      : null,
     createdReceipt && createdReceipt.phase !== "checking" ? h("div", { className: "sk-board-notice sk-create-receipt" },
       h("span", { role: "status", style: { minWidth: 0, overflowWrap: "anywhere" } },
         createdReceipt.phase === "gone" ? t("刚创建的任务已不在看板中。") :
@@ -1255,20 +1379,24 @@ function BoardPage(props) {
       h("span", { className: "sk-scan-spinner", "aria-hidden": "true" }),
       h("strong", null, scan.workspaceTitle ? t("扫描 {0}", [scanScope]) : scanHeading),
       h("span", { className: "sk-scan-label" }, scanProgress.label),
+      rulesOnly && !scan.cancelling && scan.phase !== "ai"
+        ? h("small", { className: "sk-scan-mode" }, t("本地规则模式")) : null,
       h("progress", { className: cx("sk-scan-progress", !scanProgress.total && "is-indeterminate"), "aria-label": scanProgress.label,
         max: scanProgress.total || 1, value: scanProgress.total ? scanProgress.value : undefined }),
       h("button", { className: "sk-btn", type: "button", disabled: scanBusy || scan.cancelling, onClick: cancelScan }, t("取消扫描")))
-      : scanResultVisible
+      : scanResultVisible && !automaticReceipt
         ? h("div", {
             className: "sk-board-notice sk-scan-result",
-            "data-tone": outcome.state === "error" ? "error" : (retryOutcome || outcome.cancelled) ? "warn" : "done",
+            "data-tone": outcome.state === "error" ? "error" : (retryOutcome || aiAttention || outcome.cancelled) ? "warn" : "done",
             role: outcome.state === "error" ? "alert" : undefined,
           },
           h("div", { className: "sk-scan-result-copy" },
-            h("span", { className: "sk-scan-result-icon", "aria-hidden": "true" }, h(Icon, { name: outcome.state === "error" || retryOutcome ? "alert" : "check", size: 13 })),
+            h("span", { className: "sk-scan-result-icon", "aria-hidden": "true" }, h(Icon, { name: outcome.state === "error" || retryOutcome || aiAttention ? "alert" : "check", size: 13 })),
             h("strong", null, outcome.workspaceTitle || t("全部工作区")), h("span", null, outcome.message || scanAnnounce),
             outcome.state === "done" && !outcome.cancelled ? h("small", null, t("新增 {0} · 更新 {1}", [outcome.newTasks || 0, outcome.updatedTasks || 0])) : null),
           h("div", { className: "sk-inline-actions" },
+            aiAttention && outcome.aiFallbackReason ? h("button", { className: "sk-btn", type: "button", onClick: openModel }, t("选择模型")) : null,
+            aiAttention && ["daily", "budget"].includes(outcome.aiDeferredReason) ? h("button", { className: "sk-btn", type: "button", onClick: () => setSettingsOpen(true) }, t("查看研判设置")) : null,
             retryOutcome && !outcome.retryOf ? h("button", { className: "sk-btn", type: "button", onClick: () => retry(outcome), disabled: scanBusy }, t("重试扫描")) : null,
             outcome.finishedAt && outcome.resultKind ? h("button", { className: "sk-btn", type: "button", onClick: viewScanTasks }, t("查看明细")) : null,
             h("button", { className: "sk-text", type: "button", onClick: () => setDismissedScan(outcome.startedAt) }, t("收起提示")))) : null,
@@ -1283,12 +1411,12 @@ function BoardPage(props) {
       : null,
     h(
       "div",
-      { className: cx("sk-slimbar", mode === "projects" && "is-project-view") },
+      { className: cx("sk-slimbar", mode === "projects" && "is-project-view", isNarrow && rootWidth > 0 && rootWidth < 420 && "is-small-pane") },
       viewSwitch,
       taskView && !useInlineScopePills ? h(
             "span",
             { className: "sk-ws-picker" },
-            h("select", { className: "sk-select sk-ws-select", "aria-label": t("按项目筛选"), title: t("按工作区或自建项目筛选"), value: scopeValue,
+            h("select", { className: "sk-select sk-ws-select", "aria-label": t("按项目筛选"), title: selectedProject?.name || selectedWorkspace?.title || t("按工作区或自建项目筛选"), value: scopeValue,
               onChange: (event) => selectScopeValue(event.target.value) },
               h("option", { value: "" }, t("全部范围")),
               workspaces.length ? h("optgroup", { label: t("工作区") }, includedWorkspaces
@@ -1298,7 +1426,7 @@ function BoardPage(props) {
                 h("option", { value: "__none" }, t("未归入自建项目"))) : null),
             h(Icon, { name: "chevronDown", size: 12, className: "sk-ws-caret" }),
           ) : null,
-      openLocalSessions && !["projects", "maintenance"].includes(mode)
+      openLocalSessions && !showProjectOverview && !["projects", "maintenance"].includes(mode)
         ? h("button", { type: "button", className: "sk-slim-icon", onClick: openLocalSessions },
             scopedConnections.length ? t("查看本地会话") : t("本地工具")) : null,
       !["projects", "maintenance"].includes(mode) ? (!compactHeader
@@ -1429,38 +1557,31 @@ function BoardPage(props) {
       activeFilterPills.map((pill) => h("button", { key: pill.key, type: "button", className: "sk-filter-pill", "data-sk-archive-filter": pill.key === "archived" ? "" : undefined, onClick: pill.clear, title: t("移除筛选：{0}", [pill.label]) },
         pill.label, h(Icon, { name: "close", size: 11 }))),
       h("button", { type: "button", className: "sk-clear", onClick: clearFilters }, t("清空筛选"))) : null,
-    showProjectOverview ? h("details", {
-      className: "sk-project-fold",
-      open: projectHomeOpen,
-      onToggle: (event) => {
-        const nextOpen = Boolean(event.currentTarget.open);
-        if (nextOpen !== projectHomeOpen) setProjectHomeExpanded(nextOpen);
-      },
-    },
-      h("summary", { className: "sk-project-strip" },
-        h(Icon, { name: "chevron", size: 12, className: "sk-project-strip-chevron" }),
-        h("span", { className: "sk-project-strip-meta" },
-          h("strong", null, t("{0} 项未完成 · {1} 项完成", [projectStripTotal.open, projectStripTotal.done])),
-          projectStripSummary.running ? h("span", { className: "sk-run-label" }, t("{0} 项运行中", [projectStripSummary.running])) : null,
-          projectStripTools.length ? h("span", { className: "sk-project-strip-tools" },
-            projectStripTools.map((label) => h("span", { key: label, className: "sk-project-tool-tag" }, label))) : null),
-        h("span", { className: "sk-project-strip-actions", onClick: (event) => event.stopPropagation() },
+    showProjectOverview ? h("section", { className: "sk-project-fold", "aria-label": t("项目概览") },
+      h("div", { className: "sk-project-strip" },
+        h("button", { type: "button", className: "sk-project-strip-meta", "aria-expanded": projectHomeOpen, "aria-controls": projectHomeId,
+          "aria-label": projectHomeOpen ? t("收起项目概览") : t("展开项目概览"), "aria-describedby": projectHomeId + "-summary",
+          onClick: () => setProjectHomeExpanded(!projectHomeOpen) },
+          h(Icon, { name: "chevron", size: 12, className: "sk-project-strip-chevron" }),
+          h("span", { className: "sk-project-strip-label" }, t("项目概览")),
+          h("strong", { id: projectHomeId + "-summary" }, t("{0} 项未完成 · {1} 项完成", [projectStripTotal.open, projectStripTotal.done])),
+          projectStripSummary.running ? h("span", { className: "sk-run-label" }, t("{0} 项运行中", [projectStripSummary.running])) : null),
+        h("div", { className: "sk-project-strip-actions" },
+          h("button", { type: "button", className: "sk-btn", onClick: openLocalSessions,
+            title: projectStripTools.length ? t("已连接：{0}", [projectStripTools.join(listSeparator())]) : undefined },
+            scopedConnections.length ? t("查看本地会话") : t("本地工具")),
           scanWorkspace ? h("button", { type: "button", className: "sk-btn", disabled: scanBusy || scanRunning, title: t("扫描 DSH 并刷新外部工具"),
             onClick: () => startScan("incremental", scanWorkspace) }, t("扫描此工作区")) : null,
-          projectStripSummary.attention.length ? h("button", { type: "button", className: "sk-btn primary",
+          projectStripSummary.attention.length ? h("button", { type: "button", className: "sk-btn",
             onClick: () => openScope(selectedProject ? { project: selectedProject.id } : { workspace: selectedWorkspace.id }, "attention", "recent") },
-            t("{0} 项待处理", [projectStripSummary.attention.length])) : null,
-          !useInlineScopePills ? h("button", { type: "button", className: "sk-btn ghost", onClick: clearScope, title: t("返回全部范围") }, t("全部范围")) : null),
-        h("span", { className: "sk-project-strip-toggle" }, projectHomeOpen ? t("收起") : t("展开项目概览"))),
-      h("div", { className: cx("sk-project-home", visibleConnections.length && "has-activity") },
-        h(ProjectOverview, { name: selectedProject?.name || selectedWorkspace?.title, tasks: projectTasks, allTasks: projectAllTasks, signals, settings, aiRoute,
-          workspace: boundWorkspace, onOpen: (id) => openTaskDrawer(id, false), onScan: scanWorkspace ? () => startScan("incremental", scanWorkspace) : null, scanBusy: scanBusy || scanRunning,
-          onClearScope: useInlineScopePills ? null : clearScope,
+            t("{0} 项待处理", [projectStripSummary.attention.length])) : null)),
+      h("div", { id: projectHomeId, hidden: !projectHomeOpen, className: cx("sk-project-home", visibleConnections.length && "has-activity") },
+        h(ProjectOverview, { tasks: projectTasks, summary: projectStripSummary, historicalOpen: projectStripTotal.open - projectStripSummary.open,
+          settings, aiRoute, workspace: boundWorkspace, onOpen: (id) => openTaskDrawer(id, false),
           onAiSettings: () => setSettingsOpen(true), onHistory: () => {
             openScope(selectedProject ? { project: selectedProject.id } : { workspace: selectedWorkspace.id }, "list", "history");
             setListPreset("open");
-          },
-          onAttention: () => openScope(selectedProject ? { project:selectedProject.id } : { workspace:selectedWorkspace.id }, "attention", "recent") }),
+          } }),
         visibleConnections.length ? h(ProjectActivity, { key:discoveryScope, scope:discoveryScope, connections:visibleConnections,
           tasks, onSource:setLocalScope, onTask:openTaskDrawer, onManage:openLocalSessions, pushToast,
           onCreated: async (task) => {
@@ -1482,25 +1603,13 @@ function BoardPage(props) {
     toolOptions.map((key) => h("button", { key, type: "button", "aria-pressed": filters.tools.includes(key),
       onClick: () => setFilters((value) => ({ ...value, tools: value.tools.includes(key)
         ? value.tools.filter((id) => id !== key) : [...value.tools, key] })) }, toolNameOf(key)))) : null,
-    liveApprovals.actionable.length > 0
-      ? h("div", { className: "sk-approval-banner", role: "region", "aria-label": t("待审批权限请求") },
-          h("span", { className: "sk-approval-dot", "aria-hidden": "true" }),
-          h("div", { className: "sk-approval-banner-text" },
-            h("strong", null, t("{0} 项待审批", [liveApprovals.actionable.length])),
-            h("span", { className: "sk-approval-banner-preview", title: liveApprovals.actionable[0].headline || liveApprovals.actionable[0].title },
-              [liveApprovals.actionable[0].taskTitle || liveApprovals.actionable[0].title,
-                liveApprovals.actionable[0].toolName || liveApprovals.actionable[0].subject?.name,
-                liveApprovals.actionable[0].headline].filter(Boolean).join(" · "))),
-          h("div", { className: "sk-approval-banner-actions" },
-            liveApprovals.actionable.length === 1
-              ? h("button", { type: "button", className: "sk-btn ghost", onClick: () => openAttentionSession(liveApprovals.actionable[0].id) }, t("打开会话"))
-              : null,
-            h("button", { type: "button", className: "sk-btn primary", onClick: () => setApprovalKey(liveApprovals.actionable[0].key) }, t("立即审批"))))
-      : null,
     data.storage?.writable === false
-      ? h("div", { className: "sk-board-notice", role: "alert" }, data.storage.requiresRestart
+      ? h("div", { className: "sk-board-notice", role: "alert" }, data.storage.conflict === "state" ? t("其他 DSH 实例或本地工具已更新看板。本实例不会覆盖它；请关闭共用此目录的实例，再重启一个以载入最新数据。") : data.storage.requiresRestart
         ? t("无法读取看板存储，请检查后重启 DSH") : t("看板存储暂不可写"),
           h("button", { type: "button", className: "sk-btn", onClick: () => setMode("maintenance") }, t("查看维护")))
+      : null,
+    data.storage?.cacheWritable === false && data.storage?.writable !== false
+      ? h("div", { className: "sk-board-notice", role: "status" }, data.storage.conflict === "cache" ? t("其他实例已更新会话缓存，本实例已暂停扫描。请关闭共用此目录的实例，再重启一个；任务仍可编辑。") : t("会话缓存不可读或来自较新版本，扫描已暂停。任务仍可编辑；请检查缓存权限或使用兼容版本，然后重启 DSH。"))
       : null,
     selectedProject?.archived && mode !== "projects"
       ? h("div", { className: "sk-board-notice" }, t("此项目已归档"),
@@ -1520,15 +1629,16 @@ function BoardPage(props) {
         ? h(TimelineView, { key: `${scopeValue}:${filters.activity}`, tasks: filteredTasks, range: filters.activity, tools: filters.tools, cutoff,
             title: selectedProject?.name || selectedWorkspace?.title, onAllTime: filters.activity === "all" ? null : widenTimeRange, onClearFilters: hasTaskFilters ? clearFilters : null, onOpen: (id, trail) => openTaskDrawer(id, false, trail), onSession: openAttentionSession })
       : mode === "artifacts"
-        ? h(ArtifactsView, { tasks: visible, pageKey, emptyAction: hasTaskFilters || hiddenByTime ? emptyAction : null, tools: filters.tools, host, desktopFiles, pushToast, onOpen: (id) => openTaskDrawer(id, false) })
+        ? h(ArtifactsView, { catalog, visible: artifactRows, fileType: artifactType, setFileType: setArtifactType, pageKey,
+            emptyAction: hasTaskFilters || hiddenByTime ? emptyAction : null, host, desktopFiles, pushToast, onOpen: (id) => openTaskDrawer(id, false) })
         : mode !== "board"
           ? h(TaskCollection, { key: mode, mode, pageKey, listGroup, onListGroup: setListGroup, tasks: visible, collection, projects, signals, unlinkedPending: scopedUnlinkedPending,
-              onOpen: (id) => openTaskDrawer(id, false), onAccept: acceptTaskQuick, onContinue: (task, purpose) => setQuickContinue({ id: task.id, purpose }), onPreviewArtifact: previewTaskArtifact, onSetDueDate: setTaskDueDate,
+              onOpen: (id, section) => openTaskDrawer(id, false, null, section), onAccept: acceptTaskQuick, onContinue: (task, purpose) => beginContinuation(task, purpose), onPreviewArtifact: previewTaskArtifact, onSetDueDate: setTaskDueDate,
               taskActions, openSession: openAttentionSession, reload, pushToast,
               preset: mode === "list" ? listPreset : "", onPreset: setListPreset,
               onOrganizeReview: () => { setListGroup("flat"); setListPreset("review"); setMode("list"); },
-              emptyText, onClear: emptyAction?.run, clearLabel: emptyAction?.label })
-    : !visible.length && !hiddenArchived && openLocalSessions && !(sessionId && currentOnly) && (scopedConnections.length || historyCount)
+              emptyText, emptyHelp, onClear: emptyAction?.run, clearLabel: emptyAction?.label })
+    : !visible.length && !hiddenArchived && !hasTaskFilters && openLocalSessions && !(sessionId && currentOnly) && (scopedConnections.length || historyCount)
       ? h("div", { className: "sk-board-v3" }, h("div", { className: "sk-empty-v3 sk-project-empty" },
           h("strong", null, filters.activity === "recent" ? t("此项目近期没有匹配的任务") : t("没有匹配的任务")),
           visibleConnections.length ? h("p", null, t("需要跟踪的会话可以从上方动态建为待办。")) : null,
@@ -1546,21 +1656,17 @@ function BoardPage(props) {
       ? h(
           "div",
           { className: "sk-board-v3" },
-          h(
-            "div",
-            { className: "sk-empty-v3" },
-            emptyText,
-            emptyAction ? h("button", { type: "button", className: "sk-text", onClick: emptyAction.run }, emptyAction.label) : null,
-          ),
+          h(TaskEmptyState, { title: emptyText, help: emptyHelp, onAction: emptyAction?.run, label: emptyAction?.label }),
         )
       : tasks.length === 0
         ? scanRunning ? h(BoardSkeleton, { narrow: isNarrow, scanning: true }) : h(
             "div", { className: "sk-start" },
             h("section", { className: "sk-start-card" },
               h("span", { className: "sk-start-icon", "aria-hidden": "true" }, h(Icon, { name: "board", size: 20 })),
-              h("h2", null, t("看板还没有任务")),
+              h("h2", { tabIndex: -1 }, t("看板还没有任务")),
               h("p", null, scanFoundNothing ? t("本次扫描没有找到可建卡的会话。") :
                 t("扫描近期 DSH 会话来整理任务，也可以手动建卡。")),
+              rulesOnly ? h("small", { className: "sk-scan-mode" }, t("本地规则模式")) : null,
               h("div", { className: "sk-start-actions" },
                 data.storage?.writable !== false && !retryScan
                   ? h("button", { type: "button", className: "sk-btn primary", disabled: scanBusy, onClick: () => startScan("incremental", scanWorkspace) },
@@ -1572,32 +1678,32 @@ function BoardPage(props) {
                 ? h("button", { type: "button", className: "sk-text sk-start-projects", onClick: () => setMode("projects") }, t("从项目连接本地工具")) : null))
         : isNarrow
           ? h(NarrowBoard, {
-              status: sideStatus,
+              status: sideStatus, columnDrafts, draftScope: columnDraftKey(sideStatus),
               setStatus: setSideStatus,
               byStatus,
               signals,
               highlights: taskHighlights,
               pageKey,
-              onOpen: (id) => openTaskDrawer(id, false),
+              onOpen: (id, section) => openTaskDrawer(id, false, null, section),
               onApprove: setApprovalKey,
               onAccept: acceptTaskQuick,
               taskActions,
               onAdd: selectedProject?.archived ? null : openNewTask,
               draggingId,
-              onDragStart: setDraggingId,
-              onDragEnd: () => setDraggingId(null),
+              onDragStart: startTaskDrag,
+              onDragEnd: endTaskDrag,
             })
           : h(
               "div",
               { className: cx("sk-board-v3", doneCollapsed && "is-done-collapsed"), style: boardColTemplate ? { "--sk-col-tpl": boardColTemplate } : undefined },
               STATUS_ORDER.map((status) =>
                 h(Column, {
-                  key: `${scopeValue}:${filters.workspace}:${sessionId || ""}:${currentOnly}:${status}`,
+                  key: columnDraftKey(status), draftScope: columnDraftKey(status), columnDrafts,
                   status,
                   tasks: byStatus[status] || [],
                   signals,
                   highlights: taskHighlights,
-                  onOpen: (id) => openTaskDrawer(id, false),
+                  onOpen: (id, section) => openTaskDrawer(id, false, null, section),
                   onApprove: setApprovalKey,
                   onAccept: acceptTaskQuick,
                   taskActions,
@@ -1606,24 +1712,14 @@ function BoardPage(props) {
                   onToggle: status === "done" ? () => setDoneCollapsed((value) => !value) : null,
                   onAdd: selectedProject?.archived ? null : openNewTask,
                   onQuickCreate: selectedProject?.archived ? null : quickCreateTask,
-                  onDropTask: (id, targetStatus) => moveTask(id, targetStatus),
+                  onDropTask: dropTask,
                   draggingId,
-                  onDragStart: setDraggingId,
-                  onDragEnd: () => setDraggingId(null),
+                  onDragStart: startTaskDrag,
+                  onDragEnd: endTaskDrag,
                 }),
               ),
             ),
     menuTask ? h(QuickMenu, { anchor: quickTask.anchor, items: taskMenuItems(menuTask), label: t("任务操作：{0}", [menuTask.title]), onClose: () => { setQuickTask(null); deletion.clear(); } }) : null,
-    quickContinueTask ? h(ContinueTaskModal, {
-      task: quickContinueTask,
-      initialTarget: "session",
-      initialPurpose: quickContinue.purpose || "continue",
-      ctxProps,
-      workspaces,
-      pushToast,
-      onDone: () => { setQuickContinue(null); void reload(true); },
-      onClose: () => setQuickContinue(null),
-    }) : null,
     approvalKey !== null && liveApprovals.actionable.length > 0
       ? h(ApprovalModal, {
           items: liveApprovals.actionable,
@@ -1643,21 +1739,29 @@ function BoardPage(props) {
     drawerTask
       ? h(TaskDrawer, { key: `${drawerTask.id}:${drawerInitialEdit ? "edit" : "view"}`, task: drawerTask, signal: signals.get(drawerTask.id), tasks, workspaces, projects,
           onOpenTask: (id) => openTaskDrawer(id, false, mode === "timeline" && drawer.timelineTrail?.has(id) ? drawer.timelineTrail : null),
-          prevTaskId: prevDrawerTaskId, nextTaskId: nextDrawerTaskId, initialEditing: drawerInitialEdit,
+          prevTaskId: prevDrawerTaskId, nextTaskId: nextDrawerTaskId, initialEditing: drawerInitialEdit, initialSection: drawer.section,
           ctxProps, settings, desktopFiles,
           missingSource: drawerTaskMissing, onDraftStatus: drawer.rememberDraft, onDiscardDraft: drawer.discard,
+          continueOpen: Boolean(quickContinue?.fromDrawer), onContinue: (target, purpose, sessionId) => beginContinuation(drawerTask, purpose, target, sessionId, true),
           onClose: closeTaskDrawer, onChanged: () => reload(true),
           onAskChat: (task) => openChat({ reference: taskChatReference(task) }), pushToast })
       : null,
-    ideasOpen ? h(IdeaPad, { ideas, draft: ideaDraft, setDraft: setIdeaDraft, returnFocus: ideaTrigger, blocked: Boolean(promotionIdea),
+    // Keep the editor outside the live drawer/row so a board refresh cannot unmount the user's text.
+    continueSource ? h(ContinueTaskModal, {
+      ...continueSource, initialTarget: quickContinue.target, initialPurpose: quickContinue.purpose, initialSessionId: quickContinue.sessionId,
+      ctxProps, workspaces, pushToast, returnFocus: continuationTrigger,
+      onDone: () => { if (quickContinue.fromDrawer) closeTaskDrawer(); void reload(true); },
+      onClose: () => setQuickContinue(null),
+    }) : null,
+    ideasOpen ? h(IdeaPad, { ideas, draft: ideaDraft, setDraft: setIdeaDraft, createSlot: ideaCreateSlot, board: data, returnFocus: ideaTrigger, blocked: Boolean(promotionIdea),
       onClose: () => setIdeasOpen(false), onPromote: setPromotionIdea, reload, pushToast }) : null,
     newTaskDraft || promotionIdea
-      ? h(NewTaskModal, { defaultStatus: newTaskDraft?.status, defaultTitle: newTaskDraft?.title, workspaces, projects, idea: promotionIdea,
+      ? h(NewTaskModal, { board: data, createSlot: newTaskDraft?.createSlot, defaultStatus: newTaskDraft?.status, defaultTitle: newTaskDraft?.title, workspaces, projects, idea: promotionIdea,
           latestIdea: promotionIdea ? ideas.find((item) => item.id === promotionIdea.id) || null : undefined,
           onIdeaRefresh: () => reload(true),
           defaultProjectId: selectedProject && !selectedProject.archived ? selectedProject.id : "",
           defaultWorkspaceId: filters.workspace || scanWorkspace || "",
-          sessionId: currentOnly ? sessionId : null,
+          sessionId: currentOnly ? sessionId : null, sessionTitle: currentOnly && sessionId ? host.sessionTitle?.(sessionId) : "",
           onClose: () => { setNewTaskDraft(null); setPromotionIdea(null); }, onCreate: async (task) => {
             newTaskDraft?.afterCreate?.();
             setNewTaskDraft(null);
@@ -1675,7 +1779,7 @@ function BoardPage(props) {
           onChanged: () => reload(true),
           onSave: async () => { setProjectEditor(null); pushToast(t("项目已保存"), "info"); await reload(true); } })
       : null,
-    chatOpen ? h(QuickChat, { key: chatToken, route: aiRoute, modelOpen, onModel: openModel, host, sessionId, seed: chatSeed, pushToast,
+    chatOpen ? h(QuickChat, { board: data, key: chatToken, route: aiRoute, modelOpen, onModel: openModel, onRefreshRoute: () => reload(true), host, sessionId, seed: chatSeed, pushToast,
       workspaceId: quickCapturePayload("", tasks, sessionId).workspaceId || filters.workspace || undefined,
       onClose: () => { setChatOpen(false); setChatSeed(null); } }) : null,
     settingsOpen
@@ -1694,6 +1798,7 @@ function BoardPage(props) {
             if (destination === "maintenance") setMode("maintenance");
             await reload(true);
           },
+          onRefresh: () => reload(true),
           onMaintenance: () => { setSettingsOpen(false); setMode("maintenance"); },
           pushToast,
         })

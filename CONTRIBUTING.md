@@ -7,7 +7,7 @@ and the pull-request flow.
 
 ## Development environment
 
-- **Node.js** `>= 22.19.0` (the plugin uses the built-in `node:zlib` zstd APIs).
+- **Plugin development and tests:** Node.js `>= 22.19.0` for the built-in `node:zlib` zstd APIs. DSH Desktop bundles its runtime. The standalone DSH CLI has its own Node requirement: [0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/apps/cli/package.json) declares `>=24.9.0`; [0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/apps/cli/package.json) declares `^24.22.3 || >=26.13.1`.
 - **DeepSeek Harness** desktop app, or the `dsh` CLI running `dsh web`.
   The CLI is not always on `PATH` in a desktop install; on macOS the app bundle
   ships it under `Contents/Resources/app.asar/dsh/`, and the maintainer scripts
@@ -24,9 +24,9 @@ and the pull-request flow.
 | Path | Purpose |
 | --- | --- |
 | `index.mjs` | Host entry: mounts the API on the DSH web server and starts the service. |
-| `client/` → `client.js` | Modular browser sources and stylesheet (22 files), assembled into the DSH loader bundle via `scripts/build-client.mjs`. |
+| `client/` → `client.js` | Modular browser sources and stylesheet, assembled into the DSH loader bundle via `scripts/build-client.mjs`. |
 | `cordis.patch.yml` | Cordis bundle patch that inserts the plugin into a DSH profile. |
-| `server/` | Modular host implementation (25 `.mjs` modules): service orchestrator, SSE, AI routing, session scanning, rules/LLM analysis, continuation templates, task merge, local-tool commands/adapters, localization, store, and HTTP utilities. |
+| `server/` | Modular host implementation: service orchestrator, SSE, AI routing, session scanning, rules/LLM analysis, continuation templates, task merge, local-tool commands/adapters, localization, store, and HTTP utilities. |
 | `locale/` / `locales/` | Plugin listing metadata (`locale/zh.json`, `locale/en.json`) and the shared English UI/server message catalog (`locales/en.mjs`). |
 | `package.json` | npm package metadata, DSH plugin manifest (`dsh` field) and scripts. |
 | `icon.svg` | DSH plugin icon (36×36 SVG, transparent canvas). |
@@ -51,17 +51,17 @@ untouched:
 
 ```bash
 export DSH_HOME="$HOME/.dsh-dev"
-dsh web --port 56790          # first run creates the isolated profile
-./install.sh -y               # link this checkout into that profile
+dsh web --host 127.0.0.1 --port 56790 --no-open
+# First run creates profiles/web. Once the local sign-in URL appears, stop this instance with Ctrl+C.
+DSH_PROFILE=web ./install.sh -y
+dsh web --host 127.0.0.1 --port 56790 --no-open
 ```
 
-Open `http://127.0.0.1:56790`, reload the window, and pick **任务看板** in the
-sidebar. Because `install.sh` links the working tree, host-side edits
+Run these commands from this checkout in the same shell. Open the local sign-in URL printed by the second start and pick **Task board** in the sidebar. Without `DSH_PROFILE=web`, the source installer targets `desktop`, not the Web profile you just created. Because `install.sh` links the working tree, host-side edits
 (`index.mjs`, `server/**`) take effect after a reload of the DSH profile; the
 browser bundle (`client.js`) is also loaded from the working tree.
 
-`./uninstall.sh -y` removes this plugin's dependency and bundle entries from the
-profile in place. It does **not** restore the whole pre-install profile from
+Stop the test instance before unlinking it. With the same `DSH_HOME`, `DSH_PROFILE=web ./uninstall.sh -y` removes this plugin’s dependency and bundle entries from that profile. If a profile write lock is busy, wait for the active DSH operation to finish and retry; do not delete the lock. It does **not** restore the whole pre-install profile from
 `super-kanban-profile-backup.json` (that file is a first-install snapshot only),
 so plugins you installed after Super Kanban keep their own configuration.
 

@@ -150,10 +150,27 @@ function inferProgress(parsed, decision) {
  * Todo snapshots written before the latest turn started are stale by design:
  * long sessions often plan once in turn 1 and then work for hours.
  */
+export function pendingUserSequence(parsed) {
+  const end = parsed?.lastTurnEnd?.seq;
+  if (!Number.isSafeInteger(end) || end <= 0) return 0;
+  // 'users' excludes notices from tools/subagents. DSH also encodes some
+  // system reminders in owner-role text; those and pure greetings are not work.
+  const users = parsed.users || [];
+  for (let i = users.length - 1; i >= 0; --i) {
+    const { seq, text, images } = users[i];
+    if (!Number.isSafeInteger(seq)) continue;
+    if (seq <= end) break;
+    const body = typeof text === "string" ? text.trim() : "";
+    if (images || (body && !/^<system-reminder[\s>]/i.test(body) && !CASUAL_MESSAGES.test(body))) return seq;
+  }
+  return 0;
+}
+
 function inferStatus(parsed) {
   const lastTodo = parsed.todoSnapshots[parsed.todoSnapshots.length - 1] || null;
   const lastTurnStartSeq = parsed.turnStarts[parsed.turnStarts.length - 1]?.seq ?? 0;
-  const todoFresh = Boolean(lastTodo && lastTodo.seq > lastTurnStartSeq);
+  const pendingUserSeq = pendingUserSequence(parsed);
+  const todoFresh = Boolean(lastTodo && lastTodo.seq > Math.max(lastTurnStartSeq, pendingUserSeq));
   const todoCounts = lastTodo
     ? lastTodo.todos.reduce(
         (counts, todo) => {
@@ -176,7 +193,8 @@ function inferStatus(parsed) {
   let completionBasis = null;
   let staleCompleted = false;
   const stale = daysIdle > STALE_SESSION_DAYS;
-  const latestReply = parsed.assistants.at(-1)?.text || "";
+  const latestAssistant = parsed.assistants.at(-1);
+  const latestReply = !pendingUserSeq || latestAssistant?.seq > pendingUserSeq ? latestAssistant?.text || "" : "";
   // Strip polite sign-off clauses like "如有问题请告知" so routine closings do not trigger waiting_user.
   const replyTail = latestReply
     .slice(-600)
@@ -186,6 +204,12 @@ function inferStatus(parsed) {
   if (parsed.isLive) {
     status = "in_progress";
     reason = t("会话仍在进行中（最后一轮尚未结束）");
+  } else if (pendingUserSeq) {
+    // The previous turn ended *before* the user's latest substantive request.
+    // A current reply may request a decision; only a later turn/end can close it.
+    status = stale ? "backlog" : "in_progress";
+    attention = requestsDecision && !stale ? "waiting_user" : null;
+    reason = attention ? t("最近回复请求用户确认或提供信息") : t("上轮结束后收到新的用户要求，本轮结果尚未确认");
   } else if (!lastTurnEnd) {
     status = daysIdle > 14 ? "backlog" : "in_progress";
     reason = daysIdle > 14 ? t("会话没有结束标记且已多日无活动") : t("会话没有完整的轮次结束标记");
@@ -230,6 +254,7 @@ function inferStatus(parsed) {
     todoCounts,
     todoFresh,
     lastTurnStartSeq,
+    pendingUserSeq,
     daysIdle,
     pendingTodos,
     lastTodo,
@@ -302,7 +327,7 @@ function errorIssues(parsed, decision, limit = 4) {
 
 function buildNextSteps(parsed, decision) {
   const steps = [];
-  if (decision.lastTodo && decision.status !== "done") {
+  if (decision.lastTodo && decision.status !== "done" && (!decision.pendingUserSeq || decision.todoFresh)) {
     for (const todo of decision.lastTodo.todos) {
       if (todo.status !== "completed") steps.push(todo.content);
       if (steps.length >= 5) break;
@@ -370,7 +395,7 @@ function buildKeyFacts(parsed, { goalText, subtasks, issues, artifacts, decision
   };
   if (goalText) push("goal", goalText, parsed.users[0]?.seq || 0);
   const done = subtasks.filter((subtask) => subtask.done).length;
-  if (subtasks.length > 0) push("progress", t("子任务完成 {0}/{1}", [done, subtasks.length]), subtasks[0]?.seq || 0);
+  if (subtasks.length > 0 && (!decision.pendingUserSeq || decision.todoFresh)) push("progress", t("子任务完成 {0}/{1}", [done, subtasks.length]), subtasks[0]?.seq || 0);
   for (const issue of issues.slice(0, 2)) push("issue", issue.text, issue.seq);
   if (artifacts.length > 0) {
     push("artifact", t("产出产物 {0} 个：{1}", [artifacts.length, artifacts.map((item) => item.name).slice(0, 3).join("、")]), artifacts[0].seq);
@@ -382,7 +407,7 @@ function buildKeyFacts(parsed, { goalText, subtasks, issues, artifacts, decision
   }
   const lastUser = parsed.users[parsed.users.length - 1];
   if (lastUser && parsed.users.length > 1) push("decision", t("用户最新要求：{0}", [lastUser.text]), lastUser.seq);
-  if (parsed.lastAssistantText) push("status", parsed.lastAssistantText.text, parsed.lastAssistantText.seq);
+  if (parsed.lastAssistantText && (!decision.pendingUserSeq || parsed.lastAssistantText.seq > decision.pendingUserSeq)) push("status", parsed.lastAssistantText.text, parsed.lastAssistantText.seq);
   return facts.slice(0, 5);
 }
 
@@ -429,6 +454,7 @@ export function analyzeSessionRules(parsed, { workspaceTitle = null, workspacePa
   const subtasks = extractSubtasks(parsed);
   const artifacts = extractArtifacts(parsed, { workspacePath: workspacePath || parsed.session?.cwd });
   const progress =
+    decision.pendingUserSeq && !decision.todoFresh ? null :
     status === "done"
       ? 100
       : decision.todoFresh && decision.todoCounts.total > subtasks.length
@@ -480,6 +506,7 @@ export function analyzeSessionRules(parsed, { workspaceTitle = null, workspacePa
       reason,
       attention: decision.attention,
       completionBasis: decision.completionBasis,
+      pendingUserSeq: decision.pendingUserSeq,
       staleCompleted: decision.staleCompleted,
       daysIdle: decision.daysIdle,
       mergeWith: null,

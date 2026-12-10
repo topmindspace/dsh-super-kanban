@@ -82,7 +82,7 @@ type Priority = "P0" | "P1" | "P2" | "P3";
       "sessionId": "session-...", "seq": 42|null }
   ],
   "subtasks": [                          // 生成类 ≤12 条、手动 ≤100 条，每条 ≤60 字
-    { "id": "s_x", "text": "子任务", "done": false, "source": "ai|todo|manual", "seq": 56|null }
+    { "id": "s_x", "text": "子任务", "done": false, "source": "ai|todo|manual", "seq": 56|null, "sessionId": "可选，导入待办的来源" }
   ],
   "artifacts": [                         // ≤24 条；name ≤80 字
     { "id": "a_x", "name": "README.md", "path": "workspace 相对路径",
@@ -96,6 +96,7 @@ type Priority = "P0" | "P1" | "P2" | "P3";
     "turnCount": 2,
     "lastTurnEnd": "completed|interrupted|error|null",
     "lastActivityAt": 1793694532136,
+    "pendingUserSeq": 0,   // 最新真人请求排在已记录轮次结束之后时填其序号；0 表示没有
     "todoTotal": 8,
     "todoDone": 5
   },
@@ -124,7 +125,7 @@ type Priority = "P0" | "P1" | "P2" | "P3";
   旧任务可能没有该字段，客户端按「无 provider」降级展示；下次研判后由 Host 补齐。
 - 旧 `settings.model` 字段已 **deprecated**：仅为旧状态 / 旧客户端兼容保留，**不权威、不用于研判，UI 不再展示**；
   模型选择来自 `settings.aiProvider/aiModel`（空 = 跟随 DSH 默认模型）。
-- `review` 是「待审批卡片条」的唯一数据源：任务的主会话出现新的 `turn/end` 时由 Host 写入（实时事件先落，结算扫描补准确的 `seq`/`kind`）。
+- `review` 是「待审批卡片条」的唯一数据源：任务的主会话出现新的 `turn/end` 时由 Host 写入（实时事件先落，结算扫描补准确的 `seq`/`kind`）。已分类的人类会话立即提示；冷启动或旧缓存由有界后台读取确认原生来源，再核对任务是否仍归属当前会话。未能确认、已忽略或已换卡时，不补发旧提示。
   它不改变任务列状态；用户点对号调用 `task.acknowledgeReview` 清空提醒，保留任务状态与完成依据。
   手动改状态、拖到「已完成」或忽略来源会话也会清空。已是 `done + user` 的任务不会被迟到的扫描把同一轮重新排队；其后的新轮次仍会钉一张新卡。实时事件以 `seq` 为 0 先落、用户已清除后，结算扫描只补账本，不再把同一轮钉回。
 - 自动任务的 `title` 跟随主来源会话的最新标题（解析优先用 `session/title` 事件，投影缓存标题只作兜底）。扫描会刷新仍等于占位「会话 + id 后六位」、或仍等于该会话上次写入 `sessions[].title` 的标题。`lockedFields` 含 `title` 的用户编辑、已改成其他文案的旧卡、以及 `origin: "manual"` 的标题都不会被覆盖；多会话任务只跟 `primarySessionId`。显式 `task.analyze` 仍可按原规则更新未锁定的标题（含手动卡）。
@@ -215,6 +216,8 @@ type Priority = "P0" | "P1" | "P2" | "P3";
     "applyProcessed": 2, "applyTotal": 2,    // 看板写入阶段的处理进度
     "newTasks": 0, "updatedTasks": 2, "aiCalls": 3, "tokens": 5120,
     // v0.5 新增，全部可选 / additive；旧客户端可忽略
+    "aiFallbackReason": null,                 // 本轮路由不可用或账户受阻的固定类别，见 §5.3
+    "aiFailures": 0,                         // 本轮失败的会话研判；内部成功重试不另算
     "aiDue": 5,                              // 本轮需要 AI 研判的会话数
     "aiBudget": 5,                           // 本次解析后的预算（按 aiBudgetMode）
     "aiBudgetUsed": 4,                       // 本轮已消耗的研判预算单位，包含失败
@@ -259,9 +262,9 @@ type Priority = "P0" | "P1" | "P2" | "P3";
 - `扫描完成：28/28 个会话 · AI 3 次/5120 tokens · 低价值跳过 2`；
 - `扫描完成：41/41 个会话 · AI 40 次/72000 tokens · 剩余 18 个会话下次扫描继续`（单次预算或 10 分钟墙钟到点，未研判会话下次继续）；
 - `本次 AI 预算已用完（40 次）其余仅规则 · 剩余 18 个会话下次扫描继续`（固定档本次预算耗尽，每日额度仍有剩余）；
-- `今日 AI 预算已用完（150/150）· 剩余 18 个会话明日继续（本次其余仅规则）`；
+- `今日 AI 预算已用完（150/150）· 剩余 18 个会话可在看板每日额度重置后扫描（本次其余仅规则）`；
 - `本次 AI 阶段已达 10 分钟上限 · 剩余 32 个会话下次扫描继续`；
-- `… · N 个会话研判失败，5 分钟后重试`（进入失败冷却，冷却期内不会每轮重试）；
+- `… · N 个会话研判失败，最早可在 5 分钟后重新扫描`（进入失败冷却，冷却期内不会每轮重试）；
 - 模型未配置或提供方不可用时，结论包含模型状态及配置入口。
 - `扫描失败：<错误信息>` / `扫描已取消（已完成部分保留）`；
 - 扫描过程中的瞬时提示（如 `AI 研判 N 个会话（预算 M）…`）也会写入 `scan.message`（SSE / 轮询可见），
@@ -319,8 +322,8 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 
 | op | payload | 说明 |
 | --- | --- | --- |
-| `task.create` | `{title, goal?, status?, priority?, tags?, workspaceId?, sessionId?, progress?, projectId?, dueDate?, notes?, acceptanceCriteria?}` | 手动建卡（生成 `t_<16 hex>` ID 并判重） |
-| `idea.add` | `{text}` | 新增灵感便签，返回便签 |
+| `task.create` | `{title, goal?, status?, priority?, tags?, workspaceId?, sessionId?, progress?, projectId?, dueDate?, notes?, acceptanceCriteria?, requestId?, ifMissingAt?}` | 手动建卡；可对同一次创建安全重试 |
+| `idea.add` | `{text, requestId?, ifMissingAt?}` | 新增便签并返回。支持 `capabilities.ideaCreateReceipts` 的客户端为一次保存使用独立 UUID；同次重试返回当前便签，不覆盖后续编辑/勾选。同文的两次明确保存仍是两条。结果不明时用最初的 `storage.savedAt` 作为 `ifMissingAt`，已删除或无法确认时返回 409，不复建。旧客户端可省略两个字段。 |
 | `idea.update` | `{id, text?, pinned?, done?, expectedUpdatedAt?}` | 编辑正文、置顶或勾选，返回便签 |
 | `idea.delete` | `{id, expectedUpdatedAt?}` | 删除便签，返回 `{removed: true}` |
 | `idea.clearDone` | `{items?: [{id, expectedUpdatedAt}]}` | 按确认时的清单删除已完成便签，返回 `{removed}`。旧客户端传 `{}` 时仍清理全部已完成项。 |
@@ -328,6 +331,7 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 | `task.update` | `{id, patch: {...}, lockFields?: string[], expectedUpdatedAt?}` | 用户编辑；`lockFields` 中字段加锁，版本冲突返回 409。界面保存标题时会把 `title` 加入锁定，扫描不再覆盖 |
 | `task.move` | `{id, status, index?, expectedUpdatedAt?}` | 拖拽换列。位置须为整数，卡片版本已变化时返回 409 |
 | `task.archive` | `{id, archived: boolean, expectedUpdatedAt?}` | 归档 / 恢复（支持乐观锁校验） |
+| `task.nativeArchivePreview` | `{id, sessionId, expectedUpdatedAt, withTask?}` | 只读核对 DSH 主会话。`withTask: true` 为未归档卡片预览，其他情况要求卡片已归档。卡片保存后用新修订号再次核对，由 DSH 宿主执行会话归档。 |
 | `task.delete` | `{id, expectedUpdatedAt?}` | 删除并写入 `recovery`；从其他卡片移除指向本卡的关系，保存恢复所需信息 |
 | `task.relink` | `{id, sessionIds: string[]}` | 手动改来源会话（**Host 接口已支持，当前 UI 未暴露**，保留给后续版本） |
 | `task.unlock` | `{id, fields?: string[], expectedUpdatedAt?}` | 解锁字段，交还 AI 维护 |
@@ -336,7 +340,7 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 | `task.accept` | `{id, expectedUpdatedAt?}` | 人工验收并锁定完成状态，同时清空 `review`。归档任务须先恢复。还有未完成子任务或修订过期时返回 409。 |
 | `task.acknowledgeReview` | `{ id, sessionId, seq, at, expectedUpdatedAt? }` | 确认已查看指定会话轮次，保留任务状态和进度。轮次变化返回 409。 |
 | `task.polishPrompt` | `{id, prompt}` | 返回可核对的 AI 润色稿。输入和输出上限均为 3000 字符，超长或截断的模型结果返回原稿。与扫描及其他 AI 命令互斥，模型调用计 1 个预算单位 |
-| `task.importTodos` | `{id, expectedUpdatedAt?}` | 从来源会话导入待办为子任务 |
+| `task.importTodos` | `{id, expectedUpdatedAt?}` | 从主会话导入待办。可完整核对的新快照（含显式空清单）替换该来源未手改的旧项；无快照、无法证明来源、清单已锁定或快照不完整时不据此移除旧项。导入后有未完成项，活跃的已完成卡会重开并保留旧验收记录；归档的已完成卡不可因此增加未完成项 |
 | `task.toggleSubtask` | `{id, subtaskId, done, expectedUpdatedAt?}` | 更改单项完成状态并保留人工决定 |
 | `task.addSubtask` | `{id, text, expectedUpdatedAt?}` | 新增子任务 |
 | `task.removeSubtask` | `{id, subtaskId, expectedUpdatedAt?}` | 删除子任务 |
@@ -349,12 +353,12 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 | `task.batch` | `{ids, status?, accept?, archived?, priority?, projectId?}` | 批量操作（最多 200 项） |
 | `project.create` / `project.update` | `{name, ...}` / `{id, patch, expectedUpdatedAt?}` | 创建或更新自建项目 |
 | `session.ignore` / `session.unignore` | `{sessionId}` | 跳过或恢复自动扫描，在会话关系与维护视图操作 |
-| `settings.update` | `{patch?: {...settings}, workspaceChanges?: [{id, excluded}]}` | 更新发生改变的字段；工作区变化在最新排除集合上应用。仍接受旧全量排除清单。旧模型字段和预算兼容见 §6 |
+| `settings.update` | `{patch?: {...settings}, expectedFields?: {...reviewedScalars}, workspaceChanges?: [{id, excluded}]}` | 只更新改动字段；可使用同名标量的原值做逐字段比对（见 §6.1）。工作区差量在最新排除集合上应用。未传预期值时仍接受旧全量排除清单。 |
 | `settings.model` | `{provider, model, expectedRoute?: {provider, model}}` | 原子保存模型对，均为空串时跟随 DSH 默认。若传入的原显式模型对与当前保存值不同，返回 409 `revision-conflict`，不改路由；无关的设置更新不冲突。省略前置条件兼容旧客户端。成功返回 `{settings, aiRoute}`；缺字段、格式错误或半对返回 400。 |
 | `scan.start` | `{mode: "incremental"\|"full", workspaceId?: string}` | 增量按活跃周期扫描；全量扫描历史。传工作区 ID 时只分析该工作区且保留全局扫描周期。未知或排除范围返回 400，繁忙返回 `409 busy`。 |
 | `scan.cancel` | `{}` | 取消扫描 |
 | `scan.history` / `scan.details` | `{}` / `{ startedAt }` | 最近 10 次扫描的概况，或某轮的新增 ID、更新 ID 与失败会话。 |
-| `scan.retry` | `{ startedAt, id? }` | 重试指定失败会话。省略 ID 时重试该轮所有失败会话。 |
+| `scan.retry` | `{ startedAt, id? }` | 重试指定失败会话。省略 ID 时重试该轮所有失败会话。普通增量扫描不会重复打开未变化的错误日志，但仍保留本次扫描范围内的读取失败，便于重试。 |
 | `board.resetPreview` / `board.reset` | `{days?}` / `{days?, expectedSavedAt?, rescan?}` | 预览并重置自动卡片并重扫（先存恢复点，保留人工数据） |
 | `backup.points` / `storage.retry` | `{}` | 列出本机恢复点 / 重试持久化落盘 |
 
@@ -370,6 +374,10 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 `409 busy`（扫描进行中 →「扫描进行中，请稍后再试」；显式 AI 命令之间 →「其他 AI 任务进行中，请稍后再试」；
 `scan.start` 遇到扫描运行中 →「扫描正在进行中」、遇到显式 AI 命令 →「AI 任务进行中，请稍后再试」），
 并发的自动扫描会顺延到下一 tick。
+
+相同文字的会话待办在卡上显示为一行。跨来源合并时可附 `otherTodoSources`（最多 11 条额外来源，每条记录 ID、最新勾选状态、序号及已知的会话 ID）；主来源删除该项时，保留其他来源的记录和勾选。来源溢出或不完整时保守保留，不推断删除。
+
+归档卡的 `task.analyze` 在读取会话或调用模型前返回 409；归档期间不写回后台研判，也不为该归档来源另建替身卡。同一会话的其他活跃卡仍可更新。若在手动重判期间归档或恢复，旧结果不会覆盖当前卡片；已发出的模型请求仍记入看板预算。
 
 `task.analyze` 返回（客户端据此提示引擎与本次消耗）：
 
@@ -468,6 +476,7 @@ Host 优先从 `ctx.on("session/event")` 维护的有界内存 LRU（最多 200 
 - `project.create` 接受 `{ name, notes?, dueDate?, workspaceId?, requestId? }`。仅在 `GET /state.capabilities.projectCreateReceipts` 为 true 时，手动新建窗口为一次意图生成 UUID；旧 Host 上仍可新建，但结果不明时不提供重试。请求标识和规范化创建字段的摘要与项目一起持久化。相同标识与内容重试仅返回现有项目（即使后来已编辑），不重复写盘；同 ID 异内容或未记录该意图的旧/导入项目返回 409 `revision-conflict`。不同标识可有意创建同名项目；省略标识保留旧客户端行为。`project.update` 接受 `{ id, patch, expectedUpdatedAt? }`，`patch` 可同时修改规划字段与 `archived`。项目名称最多 60 字。
 - 到期日是当地日历日期，格式 `YYYY-MM-DD`。备注为纯文本，项目和任务各最多 4,000 字。可用 `null` 或空字符串清除到期日。
 - `task.create` 载荷和 `task.update` 的 `patch` 接受 `projectId`、`dueDate`、`notes`。`task.batch` 支持 `projectId`，传 `null` 移出项目。用户保存后由扫描更新研判字段。
+- `GET /state.capabilities.taskCreateReceipts` 为 true 时，界面可用 `requestId`（UUID）安全重试同一份未确认的建卡意图。收到相同请求时返回已保存的任务，不新建、不覆盖后来修改；卡已删除或合并时不复活。修改草稿或有意新建同名任务会使用新标识。回执找不到时，客户端可用 `ifMissingAt` 传首次提交前的看板修订；修订已变化就返回 409，而不是再建一张。旧客户端可省略这两个字段。
 - 工作区最多有一个生效的项目绑定。绑定决定该工作区未来新建的自动任务的初始归属。归档项目保留任务和规划信息，并停止自动归入。
 - 合并任务时保留两边的备注与最早的到期日。两个非空项目归属不同时，先显式调整归属再合并。
 
@@ -490,7 +499,7 @@ Owner 以 `application/json` 提交 `{ mode, input, context?, reference?, expect
 Host 只构造用户文本和助手文本消息。
 
 `ask` 还可提交 `reference: { title, text }`，用于用户主动附带的参考资料，例如一张任务的摘要。`title` 最多 200，
-`text` 为 1–6,000 个 UTF-16 代码单元。Host 将资料放入当前用户消息的独立文本块，系统提示说明如何使用这份资料。其余模式忽略 `context` 和 `reference`。 重放旧问题时可提交 `expectedRoute: { provider, model }`；如果它与 Host 当前模型不一致，Host 在发送任何内容前返回 409。客户端也会先核对原引用，切换或移除引用不等于重新授权发送旧问题。
+`text` 为 1–6,000 个 UTF-16 代码单元。Host 将资料放入当前用户消息的独立文本块，系统提示说明如何使用这份资料。其余模式忽略 `context` 和 `reference`。 当前客户端发送新问题或重放旧问题均提交用户确认的 `expectedRoute: { provider, model }`；与 Host 当前模型不一致时，在发送任何问题、资料或历史前返回 `409 route-changed`。省略此字段的旧客户端仍可调用。客户端也会先核对原引用，切换或移除引用不等于重新授权发送旧问题。
 
 响应是 `application/x-ndjson`，每行一个 JSON 事件。
 
@@ -502,7 +511,7 @@ Host 只构造用户文本和助手文本消息。
 | `error` | 可展示的 `message`，保留已收到的片段 |
 
 同一宿主一次接受一个快聊请求，适配器清理期间返回 409。模型服务或路由不可用时返回 503。限时 60 秒，输出上限 2,000 tokens，
-客户端断开会触发取消。快聊内容由浏览器在当前窗口的内存中管理，Host 不保存。使用量独立于研判开关与预算。
+客户端断开会触发取消。快聊内容由浏览器在当前窗口的内存中管理，Host 不保存。关闭快聊时保留浏览器已收到的初次回答片段，标为停止且不进入后续问答上下文；重新生成被中止时保留之前的完整回答。使用量独立于研判开关与预算。
 
 ### 工作视图与维护接口
 
@@ -514,14 +523,14 @@ Host 只构造用户文本和助手文本消息。
 
 `acceptanceCriteria` 是用户填写的多行验收条件，上限 600 字。`task.create` 接受该字段，`task.update` 在 `patch` 中接受，空字符串清空。自动研判保留此字段。有验收条件的未完成任务在会话提供完成依据时标为 `attention: "acceptance"`。`task.accept` 写入 `completionBasis: "user"`，并保留子任务的人工勾选状态。显式合并保留双方验收条件，超出上限时返回错误，合并撤销恢复各自条件。 已人工验收的卡片在实际更改或清空条件时撤销当前凭据（`completionBasis: null`、`needsAcceptanceReview: true`），保留完成列、状态锁与历史；仅改备注或首尾空白不撤销。再次验收清除该标记，合并撤销恢复原卡快照。
 
-`completionBasis` 取值为 `"user"`（人工验收）、`"session_goal"`（DSH 目标完成）、`"session_todos"`（本轮待办全部完成）或 `"history_completed"`（正常结束且沉寂超过 7 天的历史会话由 AI 研判完成）。沉寂超过 7 天的旧会话不会生成 `review` / `interrupted` / `waiting_user` 提示；其中 `history_completed` 卡片在关联会话重新活跃或产生新轮次时会自动重开为 `in_progress` 并清空 `completionBasis`。
+`completionBasis` 取值为 `"user"`（人工验收）、`"session_goal"`（DSH 目标完成）、`"session_todos"`（本轮待办全部完成）或 `"history_completed"`（正常结束且沉寂超过 7 天的历史会话由 AI 研判完成）。在新用户消息已到而新回合尚未形成新证据时，本地规则不会继承上轮的完成信号或待回复提示，不影响人工验收与锁定字段。沉寂超过 7 天的旧会话不会生成 `review` / `interrupted` / `waiting_user` 提示；其中 `history_completed` 卡片在关联会话重新活跃或产生新轮次时会自动重开为 `in_progress` 并清空 `completionBasis`。
 
 `writeOverlaps` 是最近 15 分钟内同一 Git 工作树和文件的写入证据分组，每组形如 `{ path, sessions: [{ id, at, seq }] }`。Host 从当前未结束轮次的成功 `write`、`edit` 结果提取证据。客户端只对至少两个由 DSH 确认运行中且没有待交互请求的会话显示提示。记录使用工作树相对路径，并保留来源会话和结果序号。
 
 - `GET /sessions?q=关键词` 按最近活动排序并返回至多 50 个匹配项，支持会话 ID、标题、工作区和父会话查询。并发冷查询共享一次工作区发现，完整索引可复用 2 秒，不复用旧的活动状态；磁盘读队列暂不可用时可重试。
 - `GET /merge-candidates?id=任务ID` 返回同工作区相似卡片，只有用户执行 `task.merge` 才会改动任务。
 - `task.update` 接受可选的 `expectedUpdatedAt`。版本冲突返回 HTTP 409 / `revision-conflict`。
-- `task.linkSession` 接受 `{ id, sessionId, primary?, continuation?, remove? }`。续做会话被设为主会话，旧会话可继续补充产物与证据。
+- `task.linkSession` 接受 `{ id, sessionId, primary?, continuation?, remove? }`。续做会话被设为主会话，旧会话可继续补充产物与证据。 确认新关联时后台核对本次 DSH 会话目录：可读目录中找不到目标返回 404，目录无法完整读取返回 503（可重试），不会使用旧列表冒充成功。解绑不要求日志仍在。仅 Host 使用的 `task.relink` 可在完整目录中为离线 ID 保留不带过期元数据的占位引用；从未建立会话索引且尚无会话目录的空白配置也支持这种占位。目录无法核实时不改变原绑定。核对期间卡片版本或来源归属变化则返回冲突，不覆盖另一窗口的变更。
 - `task.relate` 接受 `{ id, taskId, type, remove?: boolean, expectedUpdatedAt? }`。类型为 `parent`、`depends_on`、`related`，父子与依赖关系分别检查循环。重放相同添加或移除操作会保留卡片修订和历史。实际变更若遇修订不符则返回 409。
 - `task.issue` 接受 `{ id, text, resolve? }`。手动记录的问题和已解决的同名问题在后台刷新后保留。
 - `task.batch` 接受 `{ ids, status?, accept?, archived?, priority?, projectId? }`，单次最多 200 项。批量状态沿用 `task.update` 的状态变更语义并锁定状态；`accept: true` 沿用 `task.accept` 的确认完成语义（不可与 `status` 同时传入，未同时传 `archived: false` 时拒绝已归档任务）。`task.pin` 接受 `{ id, pinned }`。
@@ -656,7 +665,9 @@ if (target) ctx.get("sidebarRight").toggleFullscreen(target);
 - **超限行为**：超出单次预算 / 墙钟 / 每日上限后，未研判会话降级规则引擎并**保留待下次重试**；
   `scan.aiPending` = 本次未拿到 AI 结论的会话数（**含失败待重试**）；
   `scan.aiDeferredReason = "budget" | "time" | "daily" | "settings" | "storage" | null` 说明未完成原因；
-  `scan.message` 用「剩余 N 个会话下次扫描继续」/「今日 AI 预算已用完…明日继续」解释续跑。
+  不为排队但未获额度的会话构建提示词；缺少模型或没有看板每日额度时，已应用本地规则且未变化的会话只从缓存统计欠账。来源、待应用结果或本地规则需要更新时仍读取，恢复模型或调整本地额度后重扫可继续。
+- `scan.aiFallbackReason` 仅记录 `llm-unavailable | no-default-model | provider-unavailable | credential | sign-in | quota | null`，是该次扫描的快照。后三种是宿主确认的提供方认证、账号登录或余额问题：本轮停止新派发，已发出的请求照实计量，其余走本地规则。普通限流、超时、单条输入过长不等于账号额度不足。提供方余额不会被看板日额度重置；自动扫描关闭时需要手动再次扫描。
+- `scan.aiFailures` 统计失败的会话研判，不把最终成功的内部重试算作失败；历史记录缺少此字段时表示 0。
 - `scan.aiCalls` = 成功调用次数；`scan.aiAttempts` = 实际 attempt 次数（含重试）；
   `task.analyze` / `task.polishPrompt` 与扫描互斥，不可用或预算不足时分别规则降级 / 原样返回提示词。
 
@@ -672,7 +683,8 @@ if (target) ctx.get("sidebarRight").toggleFullscreen(target);
 - 加载不成对的旧模型配置时回到「跟随 DSH 默认」。旧 `settings.update` 保留同样的兼容行为。新客户端用
   `settings.model` 提交完整模型对。提供方 ID 匹配 `[A-Za-z0-9._:-]{0,100}`，模型 ID 匹配 `[A-Za-z0-9._:/@-]{0,200}`。
   旧状态中的 `settings.model` 字段仅供兼容，选路读取 `aiProvider` 和 `aiModel`。
-- 旧状态缺少 `aiBudgetMode` 时默认为 `auto`。仅当旧客户端提交纯预算 patch（键仅含
+- 新表单可在 `settings.update` 的 `expectedFields` 中提交自己编辑前看到的值。其键须与 `patch` 中实际修改的标量字段完全一致，类型须与服务端字段一致，否则返回 400。未碰过的字段不参与比对；若同一字段的当前值既不是原值也不是本次目标值，则整次操作返回 409（`revision-conflict`），包括同请求中的工作区改动，一项也不写。若已收敛到目标值则成功。工作区排除变更独立用 `workspaceChanges`，不写入 `expectedFields`。
+- 省略 `expectedFields` 的旧客户端仍按原协议写入。旧状态缺少 `aiBudgetMode` 时默认为 `auto`。仅当未传预期值的旧客户端提交纯预算 patch（键仅含
   `maxAiCallsPerScan` 和可选的 `dailyAiCallLimit`）时推断为 `fixed`。
 - 历史任务可能缺少 `ai.provider`。显示实际保存的模型，下次研判时补齐。
 - 旧快聊请求 `{mode,input}` 仍有效。新增 `start` 字段可忽略。旧 Host 收到新模式会返回 400，升级插件后两半同时更新。

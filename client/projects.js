@@ -1,42 +1,36 @@
-function ProjectOverview({ name, tasks, allTasks = tasks, signals, settings, aiRoute, workspace, onOpen, onAttention, onHistory, onAiSettings, onScan, onClearScope, scanBusy }) {
-  const summary = projectSnapshot(tasks, signals);
-  const total = projectSnapshot(allTasks, new Map());
-  const historicalOpen = total.open - summary.open;
+function ProjectOverview({ tasks, summary, historicalOpen, settings, aiRoute, workspace, onOpen, onHistory, onAiSettings }) {
   const dsh = Boolean(workspace || tasks.some((task) => taskTools(task).includes("dsh")));
-  const attention = summary.attention;
-  const aiSummaryText = [
+  const rows = summary.attention.slice(0, 3);
+  if (rows.length < 3) {
+    const selected = new Set(rows.map(({ task }) => task.id));
+    const active = tasks.filter((task) => !task.archived && statusOf(task) !== "done" && !selected.has(task.id));
+    active.sort((a, b) => Number(Boolean(taskRunningLabel(b))) - Number(Boolean(taskRunningLabel(a))) || compareTasks(a, b));
+    rows.push(...active.slice(0, 3 - rows.length).map((task) => ({ task })));
+  }
+  const rulesOnly = settings.aiEnabled === false || aiRoute?.ok === false;
+  const analysis = [
     summary.llm ? t("AI 研判 {0} 项", [summary.llm]) : "",
     summary.rules ? t("规则整理 {0} 项", [summary.rules]) : "",
     summary.analyzedAt ? t("最近研判 {0}", [relTime(summary.analyzedAt)]) : t("暂无研判结果"),
+    rulesOnly ? t("本地规则模式") : "",
   ].filter(Boolean).join(" · ");
-  return h("section", { className: "sk-project-overview sk-overview-compact", "aria-label": t("项目概览") },
-    h("div", { className: "sk-overview-row" },
-      h("h2", null, name),
-      h("span", { className: "sk-overview-summary" },
-        [
-          t("{0} 项未完成 · {1} 项完成", [total.open, total.done]),
-          summary.running ? t("{0} 项运行中", [summary.running]) : "",
-          dsh ? aiSummaryText : "",
-        ].filter(Boolean).join(" · "),
-        historicalOpen > 0 && onHistory ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: onHistory },
-          t("查看历史未完成任务（{0}）", [historicalOpen])) : null,
-        dsh && settings.aiEnabled === false && onAiSettings ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: onAiSettings }, t("配置联网研判")) : null),
-      h("div", { className: "sk-inline-actions sk-overview-actions-bar" },
-        onScan ? h("button", { type: "button", className: "sk-btn", disabled: scanBusy, onClick: onScan }, t("扫描此工作区")) : null,
-        attention.length ? h("button", { type: "button", className: "sk-btn primary", onClick: onAttention },
-          t("{0} 项待处理", [attention.length])) : null,
-        onClearScope ? h("button", { type: "button", className: "sk-btn ghost", onClick: onClearScope, title: t("返回全部范围") }, t("全部范围")) : null)),
-    attention.length || (dsh && (settings.aiEnabled === false || aiRoute?.ok === false))
-      ? h("details", { className: "sk-overview-detail" },
-          h("summary", { className: "sk-note-tiny sk-clickable-summary" },
-            attention.length ? t("展开待处理摘要（{0}）", [attention.length]) : t("研判详情")),
-          dsh && (settings.aiEnabled === false || aiRoute?.ok === false) ? h("div", { className: "sk-overview-ai" },
-            h("strong", null, t("DSH 自动研判")),
-            settings.aiEnabled === false ? h("small", null, t("本地规则模式")) : h("small", { title: aiRoute.message }, t("当前使用本地规则"))) : null,
-          attention.length ? h("ul", { className: "sk-overview-items" }, attention.slice(0, 2).map(({ task, signal }) =>
-            h("li", { key: task.id },
-              h("button", { type: "button", className: "sk-text", onClick: () => onOpen(task.id) },
-                h("span", null, task.title), h("small", null, [signal.label, signal.text].filter(Boolean).join(" · ")))))) : null) : null);
+  return h("section", { className: "sk-project-overview", "aria-label": t("优先跟进") },
+    h("div", { className: "sk-overview-heading" },
+      h("div", null, h("h3", null, t("优先跟进")),
+        dsh ? h("p", { title: aiRoute?.ok === false ? aiRoute.message : undefined }, analysis) : null),
+      dsh && rulesOnly && onAiSettings
+        ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: onAiSettings }, t("配置联网研判")) : null),
+    rows.length ? h("ul", { className: "sk-overview-items" }, rows.map(({ task, signal }) => {
+      const sources = (task.externalRefs || []).map((ref) => [toolNameOf(ref.tool), ref.title].filter(Boolean).join(" · "));
+      return h("li", { key: task.id }, h("button", { type: "button", className: "sk-text", onClick: () => onOpen(task.id) },
+        h("span", null, task.title),
+        h("small", { title: signal?.text }, signal ? [signal.label, signal.text].filter(Boolean).join(" · ") :
+          taskRunningLabel(task) || STATUS_META[statusOf(task)].label),
+        sources.length ? h("small", { className: "sk-project-linked-source", title: sources.join(listSeparator()) },
+          t("已关联：{0}", [sources[0]]), sources.length > 1 ? ` +${sources.length - 1}` : null) : null));
+    })) : h("p", { className: "sub" }, t("暂无待跟进任务")),
+    historicalOpen > 0 ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: onHistory },
+      t("查看历史未完成任务（{0}）", [historicalOpen])) : null);
 }
 
 // One visible scope owns one in-flight read or one retry timer. The command can
@@ -146,7 +140,8 @@ function ProjectActivity({ scope, connections, tasks, onSource, onTask, onManage
       return h("li", { key },
         h("button", { type: "button", className: "sk-text", onClick: () => owner ? onTask(owner.id) : pick(false) },
           h("span", null, row.title),
-          h("small", null, [toolNameOf(row.tool), relTime(row.at), owner ? t("已关联") : ""].filter(Boolean).join(" · "))),
+          h("small", null, [toolNameOf(row.tool), relTime(row.at)].filter(Boolean).join(" · ")),
+          owner ? h("small", { className: "sk-project-linked-source", title: owner.title }, t("已关联：{0}", [owner.title])) : null),
         owner ? null : h("div", { className: "sk-inline-actions" },
           h("button", { type: "button", className: "sk-btn", disabled: Boolean(busy), onClick: () => create(row, key) }, busy === key ? t("处理中…") : t("建为待办")),
           canLink ? h("button", { type: "button", className: "sk-text", onClick: () => pick(true) }, t("关联任务")) : null));
@@ -451,7 +446,7 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
     const nextDirectory = selected?.directory || directory.trim();
     const dest = importing ? destination : scope;
     if (importing && (!dest || !nextDirectory || !nextTools.length || (dest === "new" && !projectName.trim()))) return;
-    if (dest === "new" && !requestId.current) requestId.current = newProjectIntentId();
+    if (dest === "new" && !requestId.current) requestId.current = newCreationIntentId();
     const existingOnly = Boolean(selected || (connection && nextTools.length === 1 && nextTool === connection.tool));
     const view = currentView();
     await readPreview({ kind: "preview", firstLoad,

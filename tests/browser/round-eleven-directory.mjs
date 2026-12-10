@@ -46,7 +46,6 @@ export async function verifyProjectDirectoryChanges(page, fixture, language = "z
   const claude = offers.getByRole("checkbox", { name: "Claude Code", exact: true });
   const open = async details => {
     await details.waitFor({ state: "attached" });
-    // On a narrow screen the center of the summary can be its nested All scopes button.
     if (!await details.evaluate(e => e.open)) await details.locator(":scope > summary").press("Enter");
   };
   const optionsInclude = async (dir, value) => page.waitForFunction(({ dir, value }) =>
@@ -56,7 +55,9 @@ export async function verifyProjectDirectoryChanges(page, fixture, language = "z
     const scopeButton = btn(page.locator(".sk-scope-bar"), project.name), scopePicker = page.getByRole("combobox", { name: s.scope, exact: true });
     await scopeButton.or(scopePicker).first().waitFor();
     if (await scopeButton.isVisible()) await scopeButton.click(); else await scopePicker.selectOption(project.id);
-    await open(page.locator(".sk-project-fold")); await open(section);
+    const toggle = page.locator(".sk-project-strip-meta");
+    if (await toggle.getAttribute("aria-expanded") === "false") await toggle.press("Enter");
+    await open(section);
     assert.equal(await select.inputValue(), a.directory);
     await select.selectOption(b.directory); await find.click(); await work.waitFor();
     await command("source.preview", c); await optionsInclude(c.directory, true);

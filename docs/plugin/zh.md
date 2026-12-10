@@ -6,8 +6,8 @@ Super Kanban 是面向个人的轻量 AI 工作台，可把 DeepSeek Harness 会
 
 在全局看板或会话右侧看板，点灯泡或按 `I` 打开灵感便签，回车即存。便签可置顶、勾选完成，也可转为任务并将原文填入备注。
 
-任务、项目备注和灵感便签保存在本机。AI 研判使用看板中选定的模型。
+任务、项目备注和灵感便签保存在本机。新看板默认用本地规则扫描；想让模型参与扫描，可在看板设置中开启「AI 联网研判」。
 
-[观看 64 秒中英双语演示](https://topmindspace.github.io/dsh-super-kanban/#demo) · 00:06 初次打开自动研判上板，00:13 看板内知情审批，00:30 自动刷新进度并跃迁完成，00:39 核对交付验收，00:47 多工具项目整合与灵感便签。
+[观看 64 秒中英双语演示](https://topmindspace.github.io/dsh-super-kanban/#demo)
 
 [使用指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/README.md) · [日常使用](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md) · [English](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/plugin/en.md)

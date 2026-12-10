@@ -4,7 +4,7 @@
 
 ## 1. 环境
 
-- **Node.js** `>= 22.19.0`（使用内置 `node:zlib` 的 zstd API）。
+- **插件开发与测试**需要 Node.js `>= 22.19.0`（使用内置 `node:zlib` 的 zstd API）。独立运行 DSH CLI 还要满足[对应宿主发行版的 Node 要求](INSTALL.md#桌面版与独立-cli-的-node-版本)。
 - **DeepSeek Harness** 桌面版，或 `dsh` CLI（`dsh web`）。桌面版安装不保证 CLI 在 `PATH` 中；macOS 的 CLI 位于应用包的 `Contents/Resources/app.asar/dsh/`，`dev/` 下的本地脚本演示了如何从应用包启动；没有 CLI 时请用桌面版/插件页操作。
 - **零依赖**：DSH 直接加载已生成的 `client.js`。维护者修改 `client/` 或英文文案后运行 `npm run build:client`。演示页单独构建。
 
@@ -47,14 +47,16 @@
 
 ```bash
 export DSH_HOME="$HOME/.dsh-dev"     # 独立 home
-dsh web --port 56790                 # 或按 DSH CLI 的方式启动 web 实例
-DSH_PROFILE=web ./install.sh -y      # 另开终端，使用相同 DSH_HOME，安装至 web profile
+dsh web --host 127.0.0.1 --port 56790 --no-open
+# 首次启动创建 profiles/web；看到本机登录地址后按 Ctrl+C 停止这个实例。
+DSH_PROFILE=web ./install.sh -y      # 在同一终端、同一仓库目录链接
+dsh web --host 127.0.0.1 --port 56790 --no-open
 ```
 
-使用启动终端输出的本机登录地址打开会话。首次链接宿主模块后重启这个隔离实例，从左侧栏打开「任务看板」。登录地址中的 token 仅供本机使用。
+用第二次启动打印的本机登录地址打开 Web 界面，从左侧栏打开「任务看板」。登录地址中的 token 仅供本机使用。未指定 `DSH_PROFILE` 时，源码脚本会选择 `desktop`，不会自动选择刚创建的 `web`。
 
 - host 半（`index.mjs` / `server/**`）改动：重启该 DSH 实例（或触发 profile 重新加载）后生效。
-- 修改 `client/` 后运行 `npm run build:client`，再刷新 DSH 窗口。提交时一并包含源码和生成的 `client.js`。
+- 修改 `client/` 后运行 `npm run build:client`。源码链接的 DSH 会监听生成文件；内容实际变化时，即使没有手动刷新也可能热重载。相同字节的构建不会触碰文件，变更的 bundle 以完整文件替换。请在隔离实例开发，向日用实例链接的源码同步改动前先退出该 DSH。提交时一并包含源码和生成的 `client.js`。
 - 想验证 AI 引擎，在隔离 DSH 中配置本地测试模型，用看板的「选择模型」切换。分别验证共享路由、无默认模型时的本地规则，以及缺少模型时快聊的提示。
 
 ## 4. 调试
@@ -182,10 +184,10 @@ await page.screenshot({ path: "board-light.png" });
   node -p "require(require('os').homedir() + '/.dsh/profiles/desktop/node_modules/dsh-super-kanban/package.json').version"
   ```
 
-- **复现升级陷阱**（隔离环境）：把隔离 profile 的依赖写成 `^0.4.0` 再安装，可观察到 semver 不会跨 minor；改成精确版本 `dsh-super-kanban@0.12.1` 重装后界面才更新。完整命令见 [INSTALL.md 第 8 节](INSTALL.md#8-开发者隔离环境安装与升级验证)。
+- **复现升级陷阱**（隔离环境）：把隔离 profile 的依赖写成 `^0.4.0` 再安装，可观察到 semver 不会跨 minor；改成精确版本 `dsh-super-kanban@0.12.2` 重装后界面才更新。完整命令见 [INSTALL.md 第 8 节](INSTALL.md#8-开发者隔离环境安装与升级验证)。
 - **文档同步**：涉及安装/升级/UI 入口的改动，需同步更新 [INSTALL.md](INSTALL.md)、[TROUBLESHOOTING.md](TROUBLESHOOTING.md)、[MARKET.md](MARKET.md) 以及中英文 README 的截图与描述。
 - **文档检查（CI 强制）**：`npm run check:docs` 会校验公开文档的相对链接与锚点、README 中英结构（章节数 / 表格 / 代码块 / 截图集合）、截图引用、GitHub Pages 落地页与历史 `plugin/` 布局残留；`npm run check:version` 会校验 `package.json`、`CHANGELOG.md`、`docs/index.json`、`SECURITY.md` 与文档中兼容范围的一致性。改文档后必须跑这两项。
-- **发布包与文档版本**：README 的安装示例随发布更新；示例版本号（如 `0.12.1`）只用于演示精确安装，实际以 npm latest / 插件页为准。
+- **发布包与文档版本**：README 的安装示例随发布更新；示例版本号（如 `0.12.2`）只用于演示精确安装，实际以 npm latest / 插件页为准。
 
 ## 8. 代码风格
 

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import messages from "../locales/en.mjs";
 import { createTranslator } from "../server/i18n.mjs";
 
@@ -67,10 +68,31 @@ if (orphans.length) {
 }
 
 const file = new URL("../client.js", import.meta.url);
+let previous;
+try { previous = fs.readFileSync(file, "utf8"); } catch (error) {
+  if (error?.code !== "ENOENT") throw error;
+}
 if (checkOnly) {
-  if (normalizeEol(fs.readFileSync(file, "utf8")) !== output) {
+  if (previous === undefined || normalizeEol(previous) !== output) {
     throw new Error("Run npm run build:client to update client.js");
   }
-} else {
-  fs.writeFileSync(file, output);
+} else if (previous !== output) {
+  // Source-linked DSH watches this file. Do not reload it for equal bytes, and
+  // never expose a truncated bundle while replacing one the host can serve.
+  const existing = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (existing && !existing.isFile()) throw new Error("Refusing to replace a non-regular client.js");
+  const temp = new URL(`../.client-${randomUUID()}.tmp`, import.meta.url);
+  let fd, created = false;
+  try {
+    fd = fs.openSync(temp, "wx", existing ? existing.mode & 0o777 : 0o666);
+    created = true;
+    if (existing) fs.fchmodSync(fd, existing.mode & 0o777);
+    fs.writeFileSync(fd, output);
+    fs.closeSync(fd); fd = undefined;
+    fs.renameSync(temp, file);
+    created = false;
+  } finally {
+    try { if (fd !== undefined) fs.closeSync(fd); }
+    finally { if (created) fs.rmSync(temp, { force: true }); }
+  }
 }

@@ -5,7 +5,7 @@ async function readChatReply({ mode, input, context, reference, expectedRoute, s
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    throw new Error(payload?.message || (response.status === 404 ? t("当前看板版本不支持快聊") : t("快聊连接失败")));
+    throw Object.assign(new Error(payload?.message || (response.status === 404 ? t("当前看板版本不支持快聊") : t("快聊连接失败"))), { code: payload?.error });
   }
   if (!response.body || !/^application\/x-ndjson(?:\s*;|\s*$)/i.test(response.headers.get("content-type") || "")) {
     throw new Error(t("快聊响应格式无效，请检查连接后重试"));
@@ -116,9 +116,11 @@ function chatTaskNote(answer) {
 // Each answer object lives only in window memory. Share its pending/success
 // receipt across the overlay and board so reopening cannot duplicate a save.
 const chatTaskSaves = new WeakMap();
+const chatTaskIntents = new WeakMap();
 
 /** 快聊记录只放在当前窗口的内存里：关闭弹窗不丢，刷新窗口或点「新对话」即清空，不写入磁盘。 */
 const chatStore = createStore({ turns: [], mode: "ask", input: "", reference: null });
+let chatGeneration = 0; // "New chat" also invalidates unfinished work from another mounted surface.
 
 function patchChat(patch) {
   chatStore.set((current) => ({ ...current, ...(typeof patch === "function" ? patch(current) : patch) }));
@@ -271,16 +273,24 @@ function ChatTaskSavePreview({ notes, answer, pending, onConfirm, onCancel, push
       h("textarea", { className: "sk-textarea", rows: 4, readOnly: true, ref: fullRef, value: answer })) : null);
 }
 
-function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessionId, workspaceId, seed }) {
+function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, routeLoading = false, onRefreshRoute, onClose, pushToast, host, sessionId, workspaceId, seed }) {
   const session = useStore(chatStore);
   const { turns, mode, input, reference } = session;
   const [attempt, setAttempt] = React.useState(() => null);
   const [replayWarning, setReplayWarning] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [rejectedRoute, setRejectedRoute] = React.useState(null);
+  const selectedRoute = route?.ok === true ? chatRouteSnapshot(route) : null;
+  const routeBlocked = sameChatRoute(rejectedRoute, selectedRoute);
+  const refreshRoute = async () => {
+    try { if ((await onRefreshRoute?.())?.aiRoute?.ok) setRejectedRoute(null); }
+    catch { /* Keep the draft and the explicit refresh action. */ }
+  };
   const [saving, setSaving] = React.useState("");
   const [taskPreview, setTaskPreview] = React.useState(null);
   const taskTrigger = React.useRef(null);
   const request = React.useRef(null);
+  const retainPartial = React.useRef(null);
   const dialogRef = React.useRef(null);
   const inputRef = React.useRef(null);
   const outputRef = React.useRef(null);
@@ -301,8 +311,13 @@ function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessio
       });
     }
     return () => {
-      request.current?.abort();
+      const active = request.current;
       request.current = null;
+      active?.abort();
+      // Abort transport, but keep the bytes already shown in this window's history.
+      // Capturing is synchronous: a late stream cannot overwrite a newly opened chat.
+      retainPartial.current?.();
+      retainPartial.current = null;
     };
   }, []);
   React.useLayoutEffect(() => {
@@ -318,6 +333,8 @@ function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessio
   const reset = () => {
     // 先解除当前请求的归属，迟到的回调才不会把已清空的记录写回来。
     const active = request.current;
+    ++chatGeneration;
+    retainPartial.current = null;
     request.current = null;
     active?.abort();
     setBusy(false);
@@ -333,7 +350,6 @@ function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessio
     const useMode = retry ? retry.mode || "ask" : mode;
     if (request.current || !text) return;
     const liveReference = useMode === "ask" ? chatStore.get().reference : null;
-    const selectedRoute = route?.ok ? chatRouteSnapshot(route) : null;
     if (retry) {
       if (!sameChatRoute(retry.scope?.route, selectedRoute)) {
         setReplayWarning(t("无法确认仍是原模型，未发送。请切回原模型，或作为新问题发送。"));
@@ -343,9 +359,11 @@ function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessio
         setReplayWarning(t("参考任务与原问题不一致，未发送。请恢复原来的参考设置，或作为新问题发送。"));
         return;
       }
-    } else if (route?.ok === false) return;
+    }
+    if (!selectedRoute || routeBlocked) return;
     setReplayWarning("");
     const controller = new AbortController();
+    const generation = chatGeneration;
     request.current = controller;
     followOutput.current = true;
     // 重新生成：旧回答不进入上下文，但要等新回答成功后才被替换，失败或停止时原回答保留。
@@ -359,21 +377,31 @@ function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessio
     const attached = retry ? scope.reference : liveReference;
     const again = () => ({ input: text, mode: useMode, index: replaces, scope });
     let current = { mode: useMode, input: text, answer: "", status: t("正在连接模型…"), reference: attached?.title, replaces };
+    let recorded = false;
     const update = (patch) => {
       current = { ...current, ...patch };
       setAttempt(current);
     };
-    const record = (extra) => {
+    const record = (extra, mounted = true) => {
+      if (recorded || generation !== chatGeneration) return;
+      recorded = true;
+      if (retainPartial.current === keepPartial) retainPartial.current = null;
       const { status: _status, error: _error, retry: _retry, replaces: _replaces, ...turn } = current;
       patchChat((state) => {
         const next = { ...turn, ...extra, replayScope: scope };
         const list = replaces === undefined || replaces >= state.turns.length ? [...state.turns, next]
           : [...state.turns.slice(0, replaces), next, ...state.turns.slice(replaces + 1)];
         // 输入框里仍是刚发出的这段文字时清空，其余情况保留用户正在写的草稿。
-        return { turns: list.slice(-CHAT_TURN_LIMIT), input: !retry || state.input.trim() === text ? "" : state.input };
+        return { turns: list.slice(-CHAT_TURN_LIMIT), input: state.input.trim() === text ? "" : state.input };
       });
-      setAttempt(null);
+      if (mounted) setAttempt(null);
     };
+    // A regeneration is speculative until complete: keep its existing full answer.
+    // A zero-token attempt has no record; its question remains in the composer.
+    const keepPartial = () => {
+      if (replaces === undefined && current.answer) record({ stopped: true }, false);
+    };
+    retainPartial.current = keepPartial;
     const stopped = () => {
       if (replaces !== undefined) setAttempt(null);
       else if (current.answer) record({ stopped: true });
@@ -384,11 +412,10 @@ function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessio
     focusInput();
     try {
       await readChatReply({ mode: useMode, input: text, context: scope.context, reference: attached || undefined,
-        expectedRoute: retry ? scope.route : undefined, signal: controller.signal, onEvent: (chunk) => {
-        if (request.current !== controller || controller.signal.aborted) return;
+        expectedRoute: scope.route, signal: controller.signal, onEvent: (chunk) => {
+        if (request.current !== controller || controller.signal.aborted || generation !== chatGeneration) return;
         if (chunk.type === "start") {
-          // Host route is authoritative; a first send can start before the
-          // selector loads. The host drops history if its route has changed.
+          // Keep the actually observed provider on the receipt (older hosts may not echo the selection).
           const actual = chatRouteSnapshot(chunk);
           scope = { ...scope, route: actual, context: sameChatRoute(scope.context, actual) ? scope.context : undefined };
           update({ model: chunk.model, provider: chunk.provider, status: t("正在回答…") });
@@ -401,7 +428,11 @@ function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessio
     } catch (cause) {
       if (request.current !== controller) return;
       if (controller.signal.aborted) stopped();
-      else update({ status: "", error: cause.message, retry: again() });
+      else if (cause.code === "route-changed") {
+        // A model change is refused before dispatch. Refresh once; never send on the user's behalf.
+        setAttempt(null); setRejectedRoute(selectedRoute); setReplayWarning(cause.message);
+        void refreshRoute();
+      } else update({ status: "", error: cause.message, retry: again() });
     } finally {
       if (request.current === controller) {
         request.current = null;
@@ -423,6 +454,7 @@ function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessio
     setSaving("draft");
     try {
       const result = await host.placeDraft(target, text);
+      if (result?.reason === "superseded") return; // do not copy or notify after another navigation
       if (result?.ok && result.result === "applied") {
         pushToast(t("已放入会话输入框，确认后发送"), "info");
         onClose();
@@ -441,7 +473,14 @@ function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessio
     setSaving("task");
     try {
       const title = clip(turn.input.split("\n").find((line) => line.trim())?.trim() || t("快聊记录"), 80);
-      await command("task.create", { title, status: "backlog", notes: plan.notes, ...(workspaceId ? { workspaceId } : {}) });
+      // A retry on a different open surface must keep the initial workspace.
+      let entry = chatTaskIntents.get(turn);
+      if (!entry) {
+        entry = { slot: { current: null }, draft: { title, status: "backlog", notes: plan.notes, ...(workspaceId ? { workspaceId } : {}) } };
+        chatTaskIntents.set(turn, entry);
+      }
+      await createManualCard(entry.slot, entry.draft, board);
+      chatTaskIntents.delete(turn);
       chatTaskSaves.set(turn, "saved");
       setTaskPreview(null);
       if (plan.truncated) outputRef.current?.focus({ preventScroll: true });
@@ -466,7 +505,7 @@ function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessio
     taskTrigger.current?.focus({ preventScroll: true });
   };
 
-  const currentModel = selectedModelLabel(route);
+  const currentModel = selectedRoute ? modelLabel(route.provider, route.model) : route ? selectedModelLabel(route) : t("待确认模型");
   const lastModelTurn = turns.findLast?.((turn) => turn.model);
   const newModel = mode === "ask" && lastModelTurn && route?.ok &&
     (lastModelTurn.provider !== route.provider || lastModelTurn.model !== route.model);
@@ -498,7 +537,7 @@ function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessio
     h("form", { className: "sk-modal sk-chat-modal", ref: dialogRef, role: "dialog", "aria-modal": modelOpen ? undefined : "true", "aria-labelledby": titleId, onSubmit: send },
       h("header", { className: "sk-chat-head" },
         h("h3", { id: titleId }, h(Icon, { name: "chat", size: 15 }), t("快聊")),
-        h("button", { className: "sk-btn sk-model-button", type: "button", onClick: onModel, "aria-label": t("切换模型"),
+        h("button", { className: "sk-btn sk-model-button", type: "button", onClick: onModel, disabled: !canChooseModel, "aria-label": t("切换模型"),
           title: route?.message || modelLabel(route?.provider, route?.model) || currentModel },
           h(Icon, { name: "spark", size: 14 }), h("span", null, currentModel)),
         turns.length || attempt ? h("button", { className: "sk-btn ghost", type: "button", onClick: reset, title: t("清空当前记录，开始新对话") }, t("新对话")) : null,
@@ -507,7 +546,9 @@ function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessio
       h("div", { className: "sk-chat-modes", role: "group", "aria-label": t("快聊模式") },
         Object.entries(CHAT_MODES).map(([id, item]) => h("button", { key: id, type: "button", className: "sk-chip", "aria-pressed": mode === id,
           disabled: busy, title: item.hint, onClick: () => changeMode(id) }, item.label))),
-      route?.ok === false ? h("p", { className: "sk-error-detail", role: "alert" }, route.message) : null,
+      !selectedRoute ? h("p", { className: "sk-note-tiny", role: "status" },
+        route?.message || t("尚未确认接收内容的模型。可以继续编辑，确认模型后再发送。"),
+        onRefreshRoute && !routeLoading ? h("button", { className: "sk-text", type: "button", onClick: refreshRoute }, t("重新读取模型")) : null) : null,
       h("div", { className: "sk-chat-thread", tabIndex: 0, ref: outputRef, "aria-label": t("快聊记录"),
         onScroll: (event) => {
           const node = event.currentTarget;
@@ -530,7 +571,8 @@ function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessio
           attempt.error ? h("p", { role: "alert", className: "sk-error-detail" }, attempt.error) : null,
           attempt.retry && !busy ? h("div", { className: "sk-chat-turn-meta" }, h("span", null, t("输入已保留")),
             h("button", { className: "sk-text", type: "button", onClick: () => send(null, attempt.retry) }, t("重试"))) : null) : null),
-      replayWarning ? h("p", { className: "sk-error-detail", role: "alert" }, replayWarning) : null,
+      replayWarning || routeBlocked ? h("p", { className: "sk-error-detail", role: "alert" }, replayWarning || t("模型已变更，未发送。请确认当前模型后再发送。"),
+        routeBlocked && onRefreshRoute ? h("button", { className: "sk-text", type: "button", onClick: refreshRoute }, t("重新读取模型")) : null) : null,
       newModel ? h("p", { className: "sub" }, t("已换模型：新问题从新一轮开始，之前的回答仍可查看。")) : null,
       reference ? h("div", { className: "sk-chat-reference" },
         h(Icon, { name: "file", size: 12 }),
@@ -548,7 +590,7 @@ function QuickChat({ route, modelOpen, onModel, onClose, pushToast, host, sessio
           } }),
         busy
           ? h("button", { key: "stop", className: "sk-btn", type: "button", onClick: stop }, h(Icon, { name: "stop", size: 13 }), t("停止"))
-          : h("button", { key: "send", className: "sk-btn primary", type: "submit", disabled: !input.trim() || route?.ok === false,
+          : h("button", { key: "send", className: "sk-btn primary", type: "submit", disabled: !input.trim() || !selectedRoute || routeBlocked,
               title: t("发送（Enter）") }, h(Icon, { name: "send", size: 13 }), t("发送"))),
       h("p", { className: "sk-chat-foot" }, t("Enter 发送 · Shift + Enter 换行 · Esc 关闭"),
         input.length > CHAT_INPUT_LIMIT * 0.8 ? h("span", null, ` · ${input.length}/${CHAT_INPUT_LIMIT}`) : null)));
@@ -565,7 +607,7 @@ function OverlayChat({ host }) {
 }
 
 function OverlayChatHost({ host, request }) {
-  const { data, reload, setData } = useBoardData();
+  const { data, reload, setData, loading } = useBoardData();
   const [toasts, pushToast] = useToasts();
   const [modelOpen, setModelOpen] = React.useState(false);
   const modelTrigger = React.useRef(null);
@@ -573,11 +615,12 @@ function OverlayChatHost({ host, request }) {
   const topLayer = useTopLayerPopover(root, true);
   const sessionId = request.sessionId || host.currentSession?.() || null;
   return h("div", { ref: root, className: "sk-overlay-host", popover: topLayer ? "manual" : undefined },
-    h(QuickChat, { route: data?.aiRoute, modelOpen, host, sessionId, seed: request, pushToast,
+    h(QuickChat, { board: data, route: data?.aiRoute, modelOpen: modelOpen && Boolean(data), canChooseModel: Boolean(data), routeLoading: loading,
+      onRefreshRoute: () => reload(true), host, sessionId, seed: request, pushToast,
       workspaceId: quickCapturePayload("", data?.tasks || [], sessionId).workspaceId,
       onModel: (event) => { modelTrigger.current = event.currentTarget; setModelOpen(true); },
       onClose: () => overlayChatStore.set(null) }),
-    modelOpen && data ? h(ModelModal, { settings: data.settings || {}, returnFocus: modelTrigger, onClose: () => setModelOpen(false),
+    modelOpen && data ? h(ModelModal, { settings: data.settings || {}, returnFocus: modelTrigger, onRefresh: () => reload(true), onClose: () => setModelOpen(false),
       onSave: ({ settings, aiRoute }) => {
         setData((current) => current ? { ...current, settings, aiRoute } : current);
         setModelOpen(false);

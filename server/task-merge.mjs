@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { t } from "./i18n.mjs";
-import { badRequest, clipText } from "./http.mjs";
+import { implicitNativePrimary, nativeOwnershipConflict, ownsNativeSession } from "./native-session-ownership.mjs";
+import { badRequest, clipText, conflict } from "./http.mjs";
 import {
   TEXT_LIMITS,
   EVIDENCE_LIMIT,
@@ -13,10 +14,13 @@ import {
   MILESTONE_LIMIT,
   TAG_LIMIT,
   isUserSubtask,
+  boundedTodoAttribution,
+  MAX_SESSIONS_PER_TASK,
   positiveSeqOrNull,
   pushHistory,
   shortId,
 } from "./store.mjs";
+import { sessionOwnsTodo } from "./sessions.mjs";
 import { issueKey } from "./task-relations.mjs";
 import { normalizeRefs, REF_LIMIT, FILE_LIMIT } from "./source-records.mjs";
 
@@ -31,7 +35,7 @@ export {
   MILESTONE_LIMIT,
   TAG_LIMIT,
 };
-export const MAX_SESSIONS_PER_TASK = 12;
+export { MAX_SESSIONS_PER_TASK };
 
 const TITLE_TEXT_LIMIT = TEXT_LIMITS.title;
 const GOAL_TEXT_LIMIT = TEXT_LIMITS.goal;
@@ -95,9 +99,42 @@ export function mergeKeyFacts(primary = [], secondary = []) {
   });
 }
 
+// One visible row per text, but two sessions can genuinely own the same
+// checklist text. Keep their bounded individual states so a primary-session
+// replacement can expose the surviving source with its own checkbox and ID.
+function todoVariants(item) {
+  if (!Array.isArray(item.otherTodoSources) || !item.otherTodoSources.length) return [item];
+  const { otherTodoSources, ...first } = item;
+  return [first, ...otherTodoSources.map(ref => ({ ...ref, text: item.text, source: "todo" }))];
+}
+
+function sameTodoOwner(first, other) {
+  if (first.sessionId) return sessionOwnsTodo(other, first.sessionId);
+  if (other.sessionId) return sessionOwnsTodo(first, other.sessionId);
+  return first.id === other.id;
+}
+
+export function retainedChecklist(task, sessionId, snapshotSeq) {
+  const previous = task.subtasks || [];
+  if (!snapshotSeq || (task.lockedFields || []).includes("subtasks")) return previous;
+  return previous.flatMap(item => {
+    if (isUserSubtask(item) || item.source !== "todo" || item.todoSourcesIncomplete) return [item];
+    return todoVariants(item).filter(v => !Number.isSafeInteger(v.seq) || v.seq < 1 ||
+      v.seq > snapshotSeq || !sessionOwnsTodo(v, sessionId));
+  });
+}
+
 export function mergeSubtasks(...sources) {
   const manual = [];
-  const todos = [];
+  const todoGroups = new Map();
+  function addTodo(item) {
+    const group = todoGroups.get(item.text);
+    if (!group) { todoGroups.set(item.text, [item]); return; }
+    if (item.todoSourcesIncomplete) group[0].todoSourcesIncomplete = true;
+    if (group.some(previous => sameTodoOwner(previous, item))) return;
+    if (group.length < MAX_SESSIONS_PER_TASK) group.push(item);
+    else group[0].todoSourcesIncomplete = true; // attribution overflow: never retire by absence
+  }
   const inferred = [];
   for (const sourceList of sources) {
     for (const subtask of sourceList || []) {
@@ -109,13 +146,23 @@ export function mergeSubtasks(...sources) {
         done: subtask.done === true,
         source: ["ai", "todo", "manual"].includes(subtask.source) ? subtask.source : "ai",
         seq: positiveSeqOrNull(subtask.seq),
+        ...(subtask.source === "todo" && typeof subtask.sessionId === "string" && subtask.sessionId.length > 0 &&
+          subtask.sessionId.length <= 200 ? { sessionId: subtask.sessionId } : {}),
         ...(subtask.doneByUser === true ? { doneByUser: true } : {}),
       };
       if (isUserSubtask(item)) manual.push(item);
-      else if (item.source === "todo") todos.push(item);
+      else if (item.source === "todo") {
+        for (const v of todoVariants({ ...item, ...boundedTodoAttribution(subtask) })) addTodo(v);
+      }
       else inferred.push(item);
     }
   }
+  const todos = [...todoGroups.values()].map(([first, ...others]) => {
+    // Do not persist empty source arrays on the overwhelmingly common single-source row.
+    if (others.length) first.otherTodoSources = others.map(({ id, seq, done, sessionId }) =>
+      ({ id, seq, done, ...(sessionId ? { sessionId } : {}) }));
+    return first;
+  });
   // Owner changes take precedence, followed by the latest DSH todo snapshot.
   const userItems = dedupeByText(manual, MANUAL_SUBTASK_LIMIT);
   const userTexts = new Set(userItems.map((item) => item.text));
@@ -193,8 +240,12 @@ export function refreshSessionEvidenceCounts(task) {
   for (const session of task.sessions) session.evidenceCount = counts.get(session.id) || 0;
 }
 
-export function progressFromSubtasks(subtasks) {
-  if (!Array.isArray(subtasks) || subtasks.length === 0) return null;
+export function progressFromSubtasks(subtasks, pendingUserSeq = 0) {
+  if (!Array.isArray(subtasks)) return null;
+  // Preserve historical checkboxes. A transcript-derived item from before a
+  // new request measures the previous work, not the current request.
+  if (pendingUserSeq > 0) subtasks = subtasks.filter((item) => isUserSubtask(item) || item.seq >= pendingUserSeq);
+  if (!subtasks.length) return null;
   const done = subtasks.filter((subtask) => subtask.done).length;
   return Math.round((done / subtasks.length) * 100);
 }
@@ -254,12 +305,24 @@ export function syncGoalStatus(task) {
   return true;
 }
 
-/** User unchecked/added unfinished work on a done card → move it back to in_progress. */
-export function reopenIfSubtasksUnfinished(task) {
-  if (!task || task.status !== "done" || !Array.isArray(task.subtasks) || task.subtasks.length === 0) return false;
-  if (!task.subtasks.some((subtask) => !subtask.done)) return false;
+/** Explicit checklist changes reopen completed work, never move an archived card. */
+export function reopenIfSubtasksUnfinished(task, previous = []) {
+  if (task?.status !== "done" || !task.subtasks?.some(item => !item.done)) return false;
+  if (task.archived) {
+    // A legacy archive may already have open items. Permit removing/completing
+    // them, not introducing new unfinished work. Match checklist text (not
+    // session snapshot IDs, which may change); count duplicates defensively.
+    const open = new Map();
+    for (const item of previous) if (!item.done) open.set(item.text, (open.get(item.text) || 0) + 1);
+    for (const item of task.subtasks) if (!item.done) {
+      if (!open.get(item.text)) throw conflict(t("请先恢复归档任务再更改状态"));
+      open.set(item.text, open.get(item.text) - 1);
+    }
+    return false;
+  }
   task.status = "in_progress";
   task.completionBasis = null;
+  delete task.needsAcceptanceReview;
   task.attention = null;
   syncGoalStatus(task);
   pushHistory(task, { kind: "status", from: "done", to: "in_progress", by: "user", note: t("子任务未完成，任务回到进行中") });
@@ -269,9 +332,10 @@ export function reopenIfSubtasksUnfinished(task) {
 /** v2 contract: progress follows subtask completion when subtasks exist. */
 export function syncProgressFromSubtasks(task, { clearWhenEmpty = false } = {}) {
   if (!task || (task.lockedFields || []).includes("progress")) return false;
-  const next = progressFromSubtasks(task.subtasks);
+  const pendingUserSeq = task.status !== "done" ? task.sessionContext?.pendingUserSeq || 0 : 0;
+  const next = progressFromSubtasks(task.subtasks, pendingUserSeq);
   if (next === null) {
-    if (!clearWhenEmpty || task.status === "done" || task.progress === null) return false;
+    if ((!clearWhenEmpty && !pendingUserSeq) || task.status === "done" || task.progress === null) return false;
     task.progress = null;
     return true;
   }
@@ -362,10 +426,31 @@ export function mergeTaskInto(target, source, { state, touchTask }) {
     if (!sessions.has(session.id)) sessions.set(session.id, session);
   }
   if (sessions.size > MAX_SESSIONS_PER_TASK) throw badRequest(t("合并后关联会话过多"));
+  // A card can hold one pending turn, and a supporting session cannot own it.
+  // Only migrate the exact receipt to its surviving primary; a merge is not a
+  // review acknowledgement. Undo retains the original card snapshots.
+  const primary = target.primarySessionId || source.primarySessionId || null;
+  const sameReview = (a, b) => a.sessionId === b.sessionId && a.seq === b.seq && a.at === b.at && a.kind === b.kind;
+  if ((source.review && (target.archived || source.review.sessionId !== primary || !sessions.has(primary) ||
+        (target.review && !sameReview(target.review, source.review)))) ||
+      (target.review && !target.primarySessionId && primary && target.review.sessionId !== primary)) {
+    throw conflict(t("有待查看的会话结果无法保留在合并后的主会话。请先在原卡查看并确认已读，再合并。"));
+  }
+  // The normal evidence dedupe is correct within a card. An explicit merge
+  // must not discard a different owner decision just because the label matches.
+  const manualStates = new Map();
+  for (const item of [...(target.subtasks || []), ...(source.subtasks || [])]) {
+    if (!isUserSubtask(item)) continue;
+    const text = clipText(typeof item.text === "string" ? item.text.trim() : "", SUBTASK_TEXT_LIMIT);
+    if (!text) continue;
+    const done = item.done === true;
+    if (manualStates.has(text) && manualStates.get(text) !== done) {
+      throw conflict(t("同名子任务「{0}」的勾选状态不同。请先核对两张卡的清单，再合并。", [text]));
+    }
+    manualStates.set(text, done);
+  }
   const subtasks = mergeSubtasks(target.subtasks || [], source.subtasks || []);
-  const manualTexts = new Set([...(target.subtasks || []), ...(source.subtasks || [])].filter(isUserSubtask)
-    .map(item => clipText(typeof item.text === "string" ? item.text.trim() : "", SUBTASK_TEXT_LIMIT)).filter(Boolean));
-  if (manualTexts.size > MANUAL_SUBTASK_LIMIT) throw badRequest(t("合并后手动子任务过多"));
+  if (manualStates.size > MANUAL_SUBTASK_LIMIT) throw badRequest(t("合并后手动子任务过多"));
   const mergedIssues = mergeTaskIssues(target.issues, source.issues, [
     ...(target.resolvedIssues || []), ...(source.resolvedIssues || []),
   ]);
@@ -390,8 +475,22 @@ export function mergeTaskInto(target, source, { state, touchTask }) {
   target.notes = notes;
   target.dueDate = [target.dueDate, source.dueDate].filter(Boolean).sort()[0] || null;
   setTaskAcceptanceCriteria(target, acceptanceCriteria);
-  target.sessions = [...sessions.values()].map((entry) => ({ ...entry, linkedByUser: true }));
+  const nextSessions = [...sessions.values()].map(entry => ({ ...entry, linkedByUser: true }));
+  // Merging two of three split siblings must not turn the surviving shared
+  // primary into an exclusive manual claim. Never promote supporting claims.
+  const effectivePrimary = primary || nextSessions[0]?.id;
+  if (effectivePrimary && [target, source].every(card => !ownsNativeSession(card, effectivePrimary) ||
+      implicitNativePrimary(card) === effectivePrimary) &&
+      state.tasks.some(card => card !== target && card !== source && ownsNativeSession(card, effectivePrimary))) {
+    const shared = nextSessions.find(row => row.id === effectivePrimary);
+    if (shared) delete shared.linkedByUser;
+  }
+  if (nativeOwnershipConflict(state.tasks, { ...target, primarySessionId: primary, sessions: nextSessions }, source)) {
+    throw conflict(t("合并会使一个 DSH 会话同时属于多张卡。请先核对其他卡片的来源并解除重复关联。"));
+  }
+  target.sessions = nextSessions;
   target.primarySessionId ||= source.primarySessionId;
+  if (!target.review && source.review) target.review = { ...source.review };
   target.sessionContext ||= source.sessionContext;
   target.goal = target.goal?.text ? target.goal : source.goal;
   target.evidence = mergeTaskEvidence(target.evidence, source.evidence);
@@ -406,7 +505,7 @@ export function mergeTaskInto(target, source, { state, touchTask }) {
   target.milestones = dedupeByText([...(target.milestones || []), ...(source.milestones || [])], MILESTONE_LIMIT);
   target.lastActivityAt = Math.max(target.lastActivityAt || 0, source.lastActivityAt || 0);
   target.origin = target.origin === "auto" ? "auto+edited" : target.origin;
-  reopenIfSubtasksUnfinished(target);
+  reopenIfSubtasksUnfinished(target, beforeTarget.subtasks || []);
   syncProgressFromSubtasks(target);
   syncGoalStatus(target);
   refreshSessionEvidenceCounts(target);

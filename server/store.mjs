@@ -17,6 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { budgetStorageError, createAiBudgetLedger } from "./ai-budget-ledger.mjs";
+import { nativeOwnershipConflict } from "./native-session-ownership.mjs";
 import { normalizeRelations, validateRelationGraph } from "./task-relations.mjs";
 import { clipText } from "./http.mjs";
 import { normalizeProjects, normalizeTaskPlanning, NOTES_LIMIT, PROJECT_NAME_LIMIT } from "./projects.mjs";
@@ -37,6 +38,7 @@ export const EVIDENCE_LIMIT = 8;
 export const KEYFACT_LIMIT = 6;
 export const SUBTASK_LIMIT = 12;
 export const MANUAL_SUBTASK_LIMIT = 100;
+export const MAX_SESSIONS_PER_TASK = 12;
 // An explicit checkbox change controls this item's completion, not its source or siblings.
 export const isUserSubtask = item => item?.source === "manual" || item?.doneByUser === true;
 export const ARTIFACT_LIMIT = 24;
@@ -248,6 +250,8 @@ export function emptyScanState() {
     aiDailyLimit: 0,
     aiAttempts: 0,
     aiPending: 0,
+    aiFailures: 0,
+    aiFallbackReason: null,
     aiDeferredReason: null, // null | "budget" | "time" | "daily" | "settings"
     message: t("等待首次扫描"),
     error: null,
@@ -257,6 +261,9 @@ export function emptyScanState() {
 function normalizeScanState(raw) {
   const workspaceId = typeof raw.workspaceId === "string" && raw.workspaceId.length <= 220 ? raw.workspaceId : null;
   return { ...emptyScanState(), ...raw, manual: raw.manual === true, workspaceId,
+    aiFailures: Number.isSafeInteger(raw.aiFailures) && raw.aiFailures >= 0 ? raw.aiFailures : 0,
+    aiFallbackReason: ["llm-unavailable", "no-default-model", "provider-unavailable", "credential", "sign-in", "quota"]
+      .includes(raw.aiFallbackReason) ? raw.aiFallbackReason : null,
     externalSourceIssues: normalizeSourceScanIssues(raw.externalSourceIssues),
     workspaceTitle: workspaceId && typeof raw.workspaceTitle === "string" ? raw.workspaceTitle.slice(0, 220) : null };
 }
@@ -406,10 +413,31 @@ export function normalizeMilestoneRecord(item) {
   return record;
 }
 
+// A shared checklist label has one visible item plus at most one lightweight
+// record for each other linked session. Never retain arbitrary backup fields.
+export function boundedTodoAttribution(item) {
+  if (item.source !== "todo" || isUserSubtask(item)) return {};
+  const raw = item.otherTodoSources;
+  if (!raw && !item.todoSourcesIncomplete) return {};
+  const refs = [];
+  let incomplete = item.todoSourcesIncomplete === true || (raw != null &&
+    (!Array.isArray(raw) || raw.length >= MAX_SESSIONS_PER_TASK));
+  for (const ref of (Array.isArray(raw) ? raw.slice(0, MAX_SESSIONS_PER_TASK - 1) : [])) {
+    if (!ref || typeof ref.id !== "string" || !ref.id || ref.id.length > 200 ||
+        (ref.sessionId != null && (typeof ref.sessionId !== "string" || !ref.sessionId || ref.sessionId.length > 200))) {
+      incomplete = true; continue;
+    }
+    refs.push({ id: ref.id, seq: positiveSeqOrNull(ref.seq), done: ref.done === true,
+      ...(ref.sessionId ? { sessionId: ref.sessionId } : {}) });
+  }
+  return { ...(refs.length ? { otherTodoSources: refs } : {}), ...(incomplete ? { todoSourcesIncomplete: true } : {}) };
+}
+
 /** Keep task payloads bounded before persisting/serving them (v2 caps). */
 export function truncateTask(task, projectIds) {
   if (!task) return task;
   normalizeTaskPlanning(task, projectIds);
+  if (typeof task.createIntent !== "string" || !/^[0-9a-f]{64}$/.test(task.createIntent)) delete task.createIntent;
   if (task.localFiles) task.localFiles = Array.isArray(task.localFiles) ? task.localFiles.map(localFileRecord).filter(Boolean).slice(0, FILE_LIMIT) : [];
   if (task.externalRefs) task.externalRefs = normalizeRefs(task.externalRefs).slice(0, REF_LIMIT);
   if (Array.isArray(task.evidence)) {
@@ -440,7 +468,11 @@ export function truncateTask(task, projectIds) {
       ...items.filter(isUserSubtask).slice(0, MANUAL_SUBTASK_LIMIT),
       ...items.filter((item) => !isUserSubtask(item)).slice(0, SUBTASK_LIMIT),
     ]
-      .map((item) => ({ ...item, text: clipText(item.text, SUBTASK_TEXT_LIMIT) }));
+      .map((item) => {
+        const { otherTodoSources, todoSourcesIncomplete, ...row } = item;
+        return { ...row, text: clipText(item.text, SUBTASK_TEXT_LIMIT),
+          ...(otherTodoSources != null || todoSourcesIncomplete ? boundedTodoAttribution(item) : {}) };
+      });
   } else {
     task.subtasks = [];
   }
@@ -600,7 +632,8 @@ function normalizeIdeas(value) {
         typeof item.updatedAt !== "string" || !Number.isFinite(Date.parse(item.updatedAt))) continue;
     const { id, text, pinned, done, createdAt, updatedAt } = item;
     ids.add(id);
-    ideas.push({ id, text: text.trim(), pinned, done, createdAt, updatedAt });
+    ideas.push({ id, text: text.trim(), pinned, done, createdAt, updatedAt,
+      ...(typeof item.createIntent === "string" && /^[0-9a-f]{64}$/.test(item.createIntent) ? { createIntent: item.createIntent } : {}) });
     if (ideas.length >= IDEA_LIMIT) break;
   }
   return ideas;
@@ -692,6 +725,64 @@ export function createStore({ dshHome, logger } = {}) {
   const budgetLedger = createAiBudgetLedger({ file: budgetFile, write: record => writeJson(budgetFile, record, true) });
   const log = logger || console;
   let stateWriteBlocked = false;
+  let cacheWriteBlocked = false;
+  let stateConflict = false, cacheConflict = false;
+  const stamps = new Map();
+  const lockFile = path.join(dir, "write-lock.sqlite");
+  // Every supported DSH runtime includes node:sqlite. The empty DB supplies an
+  // OS-released mutex, not a data store. No PID file to steal or clear after a crash.
+  function writeLease(work) {
+    ensureDirs();
+    try { fs.closeSync(fs.openSync(lockFile, "wx", 0o600)); }
+    catch (error) { if (error.code !== "EEXIST") throw error; }
+    if (!fs.lstatSync(lockFile).isFile()) throw new Error("invalid-board-write-lock");
+    const Sqlite = process.getBuiltinModule("node:sqlite")?.DatabaseSync;
+    if (typeof Sqlite !== "function") throw new Error("board-write-lock-unavailable");
+    const lock = new Sqlite(lockFile);
+    try {
+      try { lock.exec("PRAGMA busy_timeout=40; BEGIN IMMEDIATE"); }
+      catch (error) {
+        if (error.errcode === 5 || error.errcode === 6) throw Object.assign(new Error("board-writer-busy"), { code: "storage-busy" });
+        throw error;
+      }
+      return work();
+    } finally { lock.close(); } // ends even an interrupted/throwing transaction
+  }
+  // Cooperating hosts replace files atomically. Ignore ctime: moving an
+  // obstructed file aside and restoring that same inode changes only its ctime.
+  function stamp(file) {
+    try {
+      const s = fs.statSync(file, { bigint: true });
+      if (!s.isFile()) throw Object.assign(new Error("storage-path-unavailable"), { code: "storage-unavailable" });
+      return `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}`;
+    } catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  }
+  for (const file of [stateFile, cacheFile]) {
+    // Direct initialization helpers may save before load; pin their starting version too.
+    try { stamps.set(file, stamp(file)); } catch { /* a later load can establish a readable baseline */ }
+  }
+  function conflict(file) {
+    if (file === stateFile) { stateConflict = true; stateWriteBlocked = true; }
+    else { cacheConflict = true; cacheWriteBlocked = true; }
+    return Object.assign(new Error("another-host-changed-storage"), { code: "storage-conflict" });
+  }
+  function assertCurrent(file) {
+    if (!stamps.has(file)) throw Object.assign(new Error("storage-baseline-unavailable"), { code: "storage-unavailable" });
+    const current = stamp(file), previous = stamps.get(file);
+    // A missing formerly-present target may also be a temporary obstruction.
+    // Never recreate it from memory; retry only once the verified file is back.
+    if (previous !== null && current === null) throw Object.assign(new Error("storage-path-unavailable"), { code: "storage-unavailable" });
+    if (previous !== current) throw conflict(file);
+  }
+  function guardedBackup(file, backup) {
+    try { return writeLease(() => {
+      assertCurrent(file);
+      const done = backup();
+      if (done) stamps.set(file, stamp(file));
+      return done;
+    }); } catch { return false; }
+  }
+
 
   function ensureDirs() {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -739,9 +830,13 @@ export function createStore({ dshHome, logger } = {}) {
   function readJson(file, fallback) {
     let text;
     try {
+      // A stamp taken only AFTER readFile can label old bytes with a newer
+      // writer's version. Bracket the read; detect races, never accept that pairing.
+      stamps.set(file, stamp(file));
       text = fs.readFileSync(file, "utf8");
+      assertCurrent(file);
     } catch (error) {
-      if (error?.code === "ENOENT") return { data: fallback, error: null };
+      if (error?.code === "ENOENT" && stamps.get(file) === null) return { data: fallback, error: null };
       return { data: fallback, error, blocked: true };
     }
     try {
@@ -749,18 +844,18 @@ export function createStore({ dshHome, logger } = {}) {
       if (!isRecord(data)) throw new Error("not-an-object");
       return { data, error: null };
     } catch (error) {
-      return { data: fallback, error, blocked: !backupCorrupt(file, error) };
+      return { data: fallback, error, blocked: !guardedBackup(file, () => backupCorrupt(file, error)) };
     }
   }
 
   let writeSeq = 0;
   /** Atomic write: JSON.stringify → tmp file → rename over the target. */
-  function writeJson(file, data, durable = false) {
+  function writeJson(file, data, durable = false, json = JSON.stringify(data)) {
     ensureDirs();
     writeSeq = (writeSeq + 1) % 1000000;
     const tmp = `${file}.${process.pid}.${Date.now()}.${writeSeq}.tmp`;
     try {
-      fs.writeFileSync(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600, flush: durable });
+      fs.writeFileSync(tmp, json, { encoding: "utf8", mode: 0o600, flush: durable });
       fs.renameSync(tmp, file);
       if (durable && process.platform !== "win32") {
         // Persist the directory entry too before a provider may see the request.
@@ -777,7 +872,18 @@ export function createStore({ dshHome, logger } = {}) {
     }
   }
 
+  function writeChecked(file, data) {
+    const json = JSON.stringify(data); // large serialization must not hold the cross-process lock
+    return writeLease(() => {
+      assertCurrent(stateFile);
+      if (file !== stateFile) assertCurrent(file);
+      writeJson(file, data, false, json);
+      stamps.set(file, stamp(file));
+    });
+  }
+
   function load() {
+    stateConflict = cacheConflict = false;
     const diagnostics = [];
     const stateRead = readJson(stateFile, null);
     stateWriteBlocked = stateRead.blocked === true;
@@ -795,13 +901,13 @@ export function createStore({ dshHome, logger } = {}) {
           if (version > STORE_VERSION) stateWriteBlocked = true;
         } else {
           // Keep a pristine copy of the v1 document before rewriting it.
-          if (!copyToBackup(stateFile, "v1")) stateWriteBlocked = true;
+          if (!guardedBackup(stateFile, () => copyToBackup(stateFile, "v1"))) stateWriteBlocked = true;
           state = migrateStateV1V2(stateRead.data);
           diagnostics.push({ kind: "migrate", message: t("state v{0} → v{1}（任务 {2} 个）", [version, STORE_VERSION, state.tasks.length]) });
         }
       } catch (error) {
         // Migration must never brick the board: back up and rebuild.
-        stateWriteBlocked = version > STORE_VERSION || !backupCorrupt(stateFile, error, "migrate-failed");
+        stateWriteBlocked = version > STORE_VERSION || !guardedBackup(stateFile, () => backupCorrupt(stateFile, error, "migrate-failed"));
         state = createEmptyState();
         diagnostics.push({ kind: "migrate", message: t("迁移失败，已备份并重建：{0}", [String(error?.message || error)]) });
       }
@@ -821,7 +927,12 @@ export function createStore({ dshHome, logger } = {}) {
     for (const task of state.tasks) truncateTask(task);
 
     const cache = createEmptyCache();
-    if (cacheRead.data) {
+    const cacheVersion = Number(cacheRead.data?.version) || 1;
+    // A derived cache may have a newer independent schema even when the
+    // board itself is fully writable. Never consume or downgrade that file.
+    cacheWriteBlocked = cacheRead.blocked === true || cacheVersion > STORE_VERSION;
+    if (cacheVersion > STORE_VERSION) diagnostics.push({ kind: "cache", message: `sessions-cache v${cacheVersion} > v${STORE_VERSION}; cache preserved` });
+    if (cacheRead.data && !cacheWriteBlocked) {
       if (isRecord(cacheRead.data.sessions)) {
         for (const [id, entry] of Object.entries(cacheRead.data.sessions)) {
           // Only entries the scanner can actually consume: a corrupt cache must
@@ -830,7 +941,6 @@ export function createStore({ dshHome, logger } = {}) {
         }
       }
       if (typeof cacheRead.data.updatedAt === "string") cache.updatedAt = cacheRead.data.updatedAt;
-      const cacheVersion = Number(cacheRead.data.version) || 1;
       if (cacheVersion < STORE_VERSION) {
         // v2 gate markers did not exist in v1: clear them so the first v2 scan
         // re-judges each session once (necessary to populate v2 fields).
@@ -848,7 +958,10 @@ export function createStore({ dshHome, logger } = {}) {
         diagnostics.push({ kind: "migrate", message: t("sessions-cache v{0} → v{1}（AI 门控标记已重置，首扫将重新研判）", [cacheVersion, STORE_VERSION]) });
       }
     }
-    return { state, cache, diagnostics, stateWriteBlocked };
+    return { state, cache, diagnostics,
+      get stateWriteBlocked() { return stateWriteBlocked; }, get cacheWriteBlocked() { return cacheWriteBlocked; },
+      get sharedStateChanged() { return stateConflict; }, get sharedCacheChanged() { return cacheConflict; },
+    };
   }
 
   function copyFields(target, raw, projects = normalizeProjects(raw.projects)) {
@@ -905,7 +1018,9 @@ export function createStore({ dshHome, logger } = {}) {
   }
 
   function saveState(state, { dirtyTasks, dirtyTaskIds } = {}) {
+    if (stateConflict) throw conflict(stateFile);
     if (stateWriteBlocked) throw Object.assign(new Error("state-file-unavailable"), { code: "storage-unavailable" });
+    const lastSavedAt = state.savedAt;
     state.version = STORE_VERSION;
     state.savedAt = new Date(Math.max(Date.now(), (Date.parse(state.savedAt) || 0) + 1)).toISOString();
     state.usage = rolloverUsage(state.usage);
@@ -921,18 +1036,27 @@ export function createStore({ dshHome, logger } = {}) {
     // Limit recovery history, never the owner’s durable native session exclusions.
     if (state.deletedLog.length > 50) state.deletedLog = state.deletedLog.slice(-50);
     state.recovery = retainRecovery(state.recovery || []);
-    writeJson(stateFile, state);
+    try { writeChecked(stateFile, state); } catch (error) { state.savedAt = lastSavedAt; throw error; }
   }
 
   function reserveAiBudget(usage, limit, now = Date.now()) {
     if (stateWriteBlocked) throw budgetStorageError();
-    return budgetLedger.reserve(rolloverUsage(usage, now), limit);
+    try {
+      return writeLease(() => {
+        assertCurrent(stateFile); // do not spend against another host's edited routing/limits
+        return budgetLedger.reserve(rolloverUsage(usage, now), limit);
+      });
+    } catch (error) { throw budgetStorageError(error); }
   }
 
   function saveCache(cache) {
+    if (stateConflict) throw conflict(stateFile);
+    if (cacheConflict) throw conflict(cacheFile);
+    if (cacheWriteBlocked) throw Object.assign(new Error("cache-file-unavailable"), { code: "cache-unavailable" });
+    const lastUpdatedAt = cache.updatedAt;
     cache.version = STORE_VERSION;
     cache.updatedAt = new Date().toISOString();
-    writeJson(cacheFile, cache);
+    try { writeChecked(cacheFile, cache); } catch (error) { cache.updatedAt = lastUpdatedAt; throw error; }
   }
 
   function readBackup(raw) {
@@ -971,6 +1095,9 @@ export function createStore({ dshHome, logger } = {}) {
         for (const ref of refs) linkedRefs.add(sourceKey(ref));
       }
       ids.add(task.id);
+    }
+    if (nativeOwnershipConflict(raw.tasks)) {
+      throw new TypeError(t("备份中同一 DSH 会话被多张任务卡显式或辅助关联。请在原看板核对并解除重复关联，再重新导出。"));
     }
     const relationCheck = validateRelationGraph(raw.tasks);
     if (!relationCheck.ok) throw new TypeError(relationCheck.error);
@@ -1025,6 +1152,7 @@ export function createStore({ dshHome, logger } = {}) {
     backupsDir,
     reserveAiBudget,
     load,
+    assertStateCurrent: () => assertCurrent(stateFile),
     saveState,
     saveCache,
     readBackup,

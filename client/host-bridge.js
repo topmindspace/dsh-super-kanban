@@ -44,11 +44,16 @@ class BoardErrorBoundary extends React.Component {
 
 /* ================================ apply =============================== */
 
+let retireHost = null;
 function apply(ctx) {
+  // DSH may reapply this factory before running the previous effect's destructor.
+  retireHost?.();
+  const lifetime = boardLifetime = { active: true };
   localeService = ctx.get("locale");
   ctx.effect(() => {
-    const tag = ensureStyle();
-    return () => tag.remove();
+    const tag = ensureStyle(), ownerKey = Symbol.for("dsh-super-kanban/style-owner");
+    tag[ownerKey] = lifetime;
+    return () => { if (tag[ownerKey] === lifetime) { delete tag[ownerKey]; tag.remove(); } };
   }, "super-kanban: styles");
   ctx.effect(() => {
     const sync = (event) => {
@@ -60,28 +65,181 @@ function apply(ctx) {
   }, "super-kanban: preferences");
 
   let resourceRequest = 0;
-  let openSideTimer = null;
-  ctx.effect(() => () => {
-    clearTimeout(openSideTimer);
-    openSideTimer = null;
+  // A sidebar belongs to one mounted conversation, not to the global layout.
+  let sideHandoff = null;
+  const cancelSide = () => { const old = sideHandoff; sideHandoff = null; old?.wake?.(); };
+  const mountedSession = (sidebar) => typeof sidebar?.mounted?.getSnapshot === "function"
+    ? sidebar.mounted.getSnapshot() : sidebar?.screen?.()?.sessionId;
+  const selectedSession = () => {
+    const state = ctx.get("sessions")?.list?.getSnapshot?.();
+    return Object.values(state?.byId || {}).find(s => s?.retainedBy?.mainView > 0)?.id;
+  };
+  const cleanup = () => {
+    if (retireHost !== cleanup) return;
+    retireHost = null;
+    retireBoardLifetime(lifetime);
+    cancelSide();
     resourceRequest += 1;
     pendingHandoff = null;
     aiCatalogCache = null;
     if (typeof aiCatalogProviders?.clear === "function") aiCatalogProviders.clear();
     if (typeof toolCallCache?.clear === "function") toolCallCache.clear();
-    previousBoardResponse = null;
-    sharedStateRequest = null;
-    boardRefresh?.dispose();
-    boardRefresh = null;
-    boardSubscribers.clear();
-    if (Array.isArray(dialogStack)) dialogStack.length = 0;
-    if (scrollLockCount > 0 && document.body) {
-      document.body.style.overflow = scrollLockPrevious || "";
-    }
-    scrollLockCount = 0;
-  }, "super-kanban: cleanup");
+    retireModalLayers(lifetime);
+  };
+  retireHost = cleanup;
+  ctx.effect(() => cleanup, "super-kanban: cleanup");
+  // Desktop file RPCs and the right-sidebar plugin are optional. A Cordis
+  // child, not the whole board, follows their service appearance/removal.
+  let fileScope = null;
+  const fileListeners = new Set();
+  const filesChanged = () => { for (const listener of fileListeners) listener(); };
+  ctx.inject?.(["remote", "remote.session", "remote.workspaceFiles"], (scope) => {
+    fileScope = scope;
+    filesChanged();
+    scope.effect(() => () => {
+      if (fileScope !== scope) return;
+      fileScope = null;
+      filesChanged();
+    }, "super-kanban: optional desktop files");
+  });
+  // Native DSH archives are global to the host profile, separate from card
+  // archives. Never infer them from a card, a filtered session list or a disk file.
+  const changingArchive = new Set();
+  const archiveOutcome = (ok, reason) => ({ ok, reason });
+  const validArchiveId = id => typeof id === "string" && !!id && id.trim() === id;
+  function nativeArchiveState(id) {
+    if (!lifetime.active || !validArchiveId(id)) return "unknown";
+    try {
+      const snapshot = ctx.get("workspaces")?.list?.getSnapshot?.();
+      const ids = snapshot?.archivedSessionIds;
+      if (snapshot?.phase !== "ready" || snapshot.state !== "idle" || !Array.isArray(ids)) return "unknown";
+      return ids.includes(id) ? "archived" : "active"; // "active" means not archived; not a claim about running work.
+    } catch { return "unknown"; }
+  }
+  function archiveError(error) {
+    // The archive error carries rpcError; rc.5 wraps an unarchive refusal in
+    // a plain Error with this exact prefix. Never leak host messages or paths.
+    const code = error?.rpcError?.code || error?.code ||
+      /^workspace session unarchive failed: ([a-z0-9/-]+):/u.exec(error?.message || "")?.[1];
+    const reason = code === "workspace/session-active" ? "active-work"
+      : code === "remote-access/denied" ? "denied" : code === "session/not-found" ? "not-found" : "failed";
+    return archiveOutcome(false, reason);
+  }
+  // DSH may keep an old Session binding and sidebar alive behind a global panel.
+  // Resolve a *current* surface on each check. null is superseded, false is unavailable;
+  // the action returns undefined only when its selected surface is not ready yet.
+  async function withSourceSession(id, readSurface, action, timeout = 2000) {
+    const request = ++resourceRequest;
+    try {
+      if (!lifetime.active) return null;
+      const initial = readSurface(), initialPanel = hostApi.activePanel();
+      if (!initial) return false;
+      let navigation, waiting = false, refused = false, seen = false;
+      if (initial.id !== id || initialPanel != null) {
+        const ui = ctx.get("uiWorkspace");
+        if (typeof ui?.openSession !== "function") return false;
+        cancelSide();
+        const result = ui.openSession(id); // public rc.5 is synchronous; never reselect after a user's navigation
+        if (result === false || result?.ok === false) return false;
+        if (typeof result?.then === "function") {
+          waiting = true;
+          Promise.resolve(result).then(value => { waiting = false; refused = value === false || value?.ok === false; },
+            () => { waiting = false; refused = true; });
+        }
+      }
+      // A navigation lease is needed even when the right session was already
+      // selected: the binding or the sidebar action can still arrive later.
+      navigation = ctx.get("layout")?.beginNavigation?.();
+      const deadline = Date.now() + timeout;
+      do {
+        if (!lifetime.active || request !== resourceRequest || navigation?.aborted) return null;
+        if (refused) return false;
+        const surface = readSurface(), panel = hostApi.activePanel();
+        if (!surface) return false;
+        if ((panel != null && (seen || panel !== initialPanel)) ||
+            (surface.id != null && surface.id !== id && (seen || surface.id !== initial.id))) return null;
+        if (!waiting && panel == null && surface.id === id) {
+          seen = true;
+          try {
+            const value = action(surface);
+            if (value !== undefined) return value;
+          } catch (error) {
+            if (!/no session surface is mounted/i.test(String(error?.message))) return false;
+          }
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      } while (Date.now() < deadline);
+    } catch { /* an unavailable host service must not strand the board */ }
+    return false;
+  }
+
+  function sidebarSurface(method) {
+    const sidebar = ctx.get("sidebarRight");
+    if (typeof sidebar?.[method] !== "function" || typeof sidebar.mounted?.getSnapshot !== "function") return null;
+    return { id: sidebar.mounted.getSnapshot(), sidebar };
+  }
   const hostApi = {
+    nativeArchiveState,
+    watchNativeArchive(listener) {
+      if (typeof listener !== "function" || !lifetime.active) return () => {};
+      try {
+        const stop = ctx.get("workspaces")?.list?.subscribe?.(listener);
+        return typeof stop === "function" ? stop : () => {};
+      } catch { return () => {}; }
+    },
+    async changeNativeArchive(id, archived) {
+      if (!validArchiveId(id) || typeof archived !== "boolean") return archiveOutcome(false, "unavailable");
+      if (changingArchive.has(id)) return archiveOutcome(false, "busy");
+      const want = archived ? "archived" : "active";
+      let started = false;
+      try {
+        const ui = ctx.get("uiWorkspace");
+        const method = archived ? "archiveSession" : "unarchiveSession";
+        const before = nativeArchiveState(id);
+        if (before === "unknown" || typeof ui?.[method] !== "function") return archiveOutcome(false, "unavailable");
+        if (before === want) return archiveOutcome(true, "unchanged");
+        changingArchive.add(id); started = true;
+        const result = await ui[method](id); // no stopActivity, retry, creation or alternative endpoint
+        if (result === false || result?.ok === false) return archiveError(result?.error);
+        if (nativeArchiveState(id) !== want) return archiveOutcome(false, "unconfirmed");
+        return archiveOutcome(true, "changed");
+      } catch (error) { return archiveError(error); }
+      finally { if (started) changingArchive.delete(id); }
+    },
+    async openNativeArchiveSession(id) {
+      if (changingArchive.has(id)) return archiveOutcome(false, "busy");
+      try {
+        const state = nativeArchiveState(id), ui = ctx.get("uiWorkspace");
+        if (state === "archived") return archiveOutcome(false, "archived");
+        if (state !== "active" || typeof ui?.openSession !== "function") return archiveOutcome(false, "unavailable");
+        cancelSide();
+        const result = await ui.openSession(id); // public rc.5 returns void after selecting; also await async adapters
+        if (result === false || result?.ok === false) return archiveError(result?.error);
+        // Cordis returns traced proxies; compare ids/snapshots, never service object identity.
+        const selected = () => {
+          const panel = hostApi.activePanel();
+          // A global panel can cover a retained mainView or a not-yet-unmounted sidebar.
+          if (panel != null) return false;
+          const mounted = ctx.get("sidebarRight")?.mounted;
+          if (typeof mounted?.getSnapshot === "function") return mounted.getSnapshot() === id;
+          // The sidebar is optional. In that case both the conversation foreground
+          // and a single retained mainView must agree; a void open is not evidence.
+          const sessions = ctx.get("sessions")?.list?.getSnapshot?.();
+          if (panel !== null || sessions?.phase !== "ready" || !sessions.byId) return null;
+          if (!(sessions.byId[id]?.retainedBy?.mainView > 0)) return false;
+          return !Object.entries(sessions.byId).some(([other, row]) => other !== id && row?.retainedBy?.mainView > 0);
+        };
+        let seen = selected();
+        for (let i = 0; seen === false && i < 12 && lifetime.active; i++) {
+          await new Promise(resolve => setTimeout(resolve, 25)); // the next host render may publish its mounted identity
+          seen = selected();
+        }
+        if (nativeArchiveState(id) !== "active" || seen !== true) return archiveOutcome(false, "unconfirmed");
+        return archiveOutcome(true, "opened");
+      } catch (error) { return archiveError(error); }
+    },
     openSession(sessionId) {
+      cancelSide();
       try {
         const workspace = ctx.get("uiWorkspace");
         if (workspace && typeof workspace.openSession === "function") {
@@ -93,53 +251,73 @@ function apply(ctx) {
       }
       return false;
     },
-    openSide() {
-      let service = null;
+    // true = openTab accepted, false = not available, null = superseded by a later choice.
+    async openSide(sessionId, from) {
+      cancelSide();
+      const request = {};
+      sideHandoff = request;
+      let layout, previous, left = false, signal, offMounted, timer;
+      const stale = () => sideHandoff !== request || signal?.aborted || (left && hostApi.activePanel() !== null);
       try {
-        service = ctx.get("sidebarRight");
-      } catch {
-        service = null;
-      }
-      if (!service || typeof service.openTab !== "function") return false;
-      try {
-        const layout = ctx.get("layout");
-        if (layout && typeof layout.selectPanel === "function") layout.selectPanel(null);
-      } catch {
-        /* layout service unavailable */
-      }
-      const attempt = () => {
+        const sidebar = ctx.get("sidebarRight");
+        if (typeof sidebar?.openTab !== "function") return false;
+        layout = ctx.get("layout");
+        previous = hostApi.activePanel();
+        const selected = selectedSession();
+        const target = sessionId || mountedSession(sidebar) || selected;
+        // Never dismiss a global board without a known conversation we can actually return to.
+        if (!target && (previous || from === "page" || typeof sidebar.mounted?.getSnapshot === "function")) return false;
+        if (target && selected && selected !== target) return false;
+        if (previous) {
+          if (typeof layout?.selectPanel !== "function") return false;
+          layout.selectPanel(null);
+          left = true;
+          signal = layout.beginNavigation?.();
+        }
+        const deadline = Date.now() + 2000;
+        const wake = () => request.wake?.();
+        offMounted = sidebar.mounted?.subscribe?.(wake);
+        signal?.addEventListener("abort", wake);
         try {
-          const sidebarRight = ctx.get("sidebarRight");
-          if (sidebarRight && typeof sidebarRight.openTab === "function") {
-            sidebarRight.openTab(SIDE_KIND);
-            return true;
+          for (;;) {
+            if (stale() || (selected && selectedSession() !== selected)) return null;
+            const mounted = mountedSession(sidebar);
+            if (mounted && target && mounted !== target) return null;
+            if (mounted || typeof sidebar.mounted?.getSnapshot !== "function") {
+              try {
+                if (sidebar.openTab(SIDE_KIND, target ? { params: { sessionId: target } } : undefined) !== false) {
+                  setFloatingOpen(false);
+                  return true;
+                }
+                break;
+              } catch (error) {
+                // DSH may publish its session before the sidebar actions have mounted.
+                if (!target || !/no session surface is mounted/i.test(String(error?.message))) break;
+              }
+            }
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) break;
+            await new Promise(resolve => { request.wake = resolve; timer = setTimeout(resolve, Math.min(100, remaining)); });
+            clearTimeout(timer);
+            request.wake = null;
           }
-        } catch {
-          /* sidebar service unavailable */
-        }
-        return false;
-      };
-      const ok = attempt();
-      // 回到会话后右栏挂载可能晚一拍，补一次尝试。
-      if (!ok) {
-        clearTimeout(openSideTimer);
-        openSideTimer = setTimeout(attempt, 280);
-      }
-      return true;
-    },
-    openSideTab(sessionId) {
-      try {
-        const sidebarRight = ctx.get("sidebarRight");
-        if (sidebarRight && typeof sidebarRight.openTab === "function") {
-          sidebarRight.openTab(SIDE_KIND, { params: { sessionId } });
-          return true;
+        } finally {
+          signal?.removeEventListener("abort", wake);
         }
       } catch {
-        /* sidebar service unavailable */
+        /* A missing/incompatible host service must not strand the user. */
+      } finally {
+        if (typeof offMounted === "function") offMounted();
+        if (sideHandoff === request) request.wake = null;
+      }
+      if (stale()) return null;
+      if (left) {
+        try { layout.selectPanel(previous); } catch { /* host is being disposed */ }
       }
       return false;
     },
     openPage() {
+      cancelSide();
       try {
         const layout = ctx.get("layout");
         if (layout && typeof layout.selectPanel === "function") {
@@ -162,7 +340,7 @@ function apply(ctx) {
     activePanel() {
       try {
         const info = ctx.get("layout")?.panelInfo;
-        return typeof info?.getSnapshot === "function" ? info.getSnapshot()?.activePanelId ?? null : undefined;
+        return typeof info?.getSnapshot === "function" ? info.getSnapshot()?.activePanelId : undefined;
       } catch {
         return undefined;
       }
@@ -189,7 +367,7 @@ function apply(ctx) {
     /** 当前在前台的会话 id（悬浮形态用它决定「放入会话」的目标）。 */
     currentSession() {
       try {
-        return ctx.get("sidebarRight")?.screen?.()?.sessionId || null;
+        return mountedSession(ctx.get("sidebarRight")) || null;
       } catch {
         return null;
       }
@@ -228,11 +406,8 @@ function apply(ctx) {
         setFloatingOpen(false);
         return true;
       }
-      if (surface === "side") {
-        const opened = sessionId ? hostApi.openSideTab(sessionId) : hostApi.openSide();
-        if (opened) setFloatingOpen(false);
-        return opened;
-      }
+      if (surface === "side") return hostApi.openSide(sessionId, from);
+      cancelSide();
       if (surface !== "float") return false;
       if (from === "page" || hostApi.activePanel() === PANEL_ID) {
         try {
@@ -274,37 +449,18 @@ function apply(ctx) {
         .map((segment, index) => index === 0 && /^[a-z]:$/i.test(segment) ? segment : encodeURIComponent(segment))
         .join("/");
       const address = "dsh-resource://file/session/" + encodeURIComponent(sid) + "/" + encodedPath;
-      const request = ++resourceRequest;
-      try {
-        const sidebarRight = ctx.get("sidebarRight");
-        if (typeof sidebarRight?.openResource !== "function") return false;
-        const tryOpen = () => {
-          const mountedId = sidebarRight.screen?.()?.sessionId;
-          if (mountedId && mountedId !== sid) return false;
-          try {
-            sidebarRight.openResource(address);
-            return true;
-          } catch (error) {
-            if (/no session surface is mounted/i.test(error?.message)) return false;
-            throw error;
-          }
-        };
-        if (tryOpen()) return true;
-        if (!hostApi.openSession(sid)) return false;
-        // Wait for DSH to mount the source Session instead of reusing another Session's pane.
-        for (let attempt = 0; attempt < 20; attempt++) {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          if (request !== resourceRequest) return false;
-          if (tryOpen()) return true;
-        }
-      } catch {
-        /* sidebar service unavailable */
-      }
-      return false;
+      return (await withSourceSession(sid, () => sidebarSurface("openResource"), ({ sidebar }) => {
+        const result = sidebar.openResource(address);
+        return result !== false && result?.ok !== false;
+      })) === true;
+    },
+    watchNativeFiles(listener) {
+      fileListeners.add(listener);
+      return () => fileListeners.delete(listener);
     },
     async canOpenNativeFile() {
       try {
-        const session = ctx.get("remote")?.session;
+        const session = fileScope?.get("remote")?.session;
         if (typeof session?.openWorkspacePath !== "function") return false;
         const result = await session.canOpenWorkspacePath();
         return result?.ok === true && result.value === true;
@@ -315,7 +471,8 @@ function apply(ctx) {
     async openNativeFile(path, action, sessionId) {
       if (!path || !["open", "reveal"].includes(action)) return false;
       try {
-        const remote = ctx.get("remote");
+        const remote = fileScope?.get("remote");
+        if (!remote || (sessionId && typeof remote.workspaceFiles?.stat !== "function")) return false;
         const signal = AbortSignal.timeout(10_000);
         // DSH requires the canonical Host path. Resolve symlink aliases using the exact source Session.
         let resolved = path;
@@ -332,61 +489,33 @@ function apply(ctx) {
         return false;
       }
     },
-    openTerminal() {
-      try {
-        const sidebarRight = ctx.get("sidebarRight");
-        if (sidebarRight && typeof sidebarRight.openTab === "function") {
-          sidebarRight.openTab("terminal", { params: {} });
-          return true;
-        }
-      } catch {
-        /* sidebar service unavailable */
-      }
-      return false;
+    async openTerminal(sessionId) {
+      if (typeof sessionId !== "string" || !sessionId) return false;
+      return withSourceSession(sessionId, () => ctx.get("sidebarRightTabs")?.get?.("terminal") ? sidebarSurface("openTab") : null,
+        ({ sidebar }) => sidebar.openTab("terminal", { params: {} }) !== false); // show a tab; never run a command
     },
     async placeDraft(sessionId, prompt) {
       const sid = String(sessionId || "");
       if (!sid) return { ok: false, reason: "missing-session" };
-      let ui = null;
-      let sessions = null;
-      let conversation = null;
-      try {
-        ui = ctx.get("uiWorkspace");
-        sessions = ctx.get("sessions");
-        conversation = ctx.get("conversation");
-      } catch {
-        /* services unavailable */
-      }
-      if (!ui || typeof ui.openSession !== "function") return { ok: false, reason: "missing-workspace" };
-      if (!conversation || !conversation.input || typeof conversation.input.requestDraftInitialization !== "function") {
-        return { ok: false, reason: "missing-conversation" };
-      }
-      try {
-        ui.openSession(sid);
-      } catch {
-        return { ok: false, reason: "open-failed" };
-      }
-      const startedAt = Date.now();
-      let binding = null;
-      while (Date.now() - startedAt < 3000) {
-        try {
-          binding = sessions && typeof sessions.binding === "function" ? sessions.binding(sid) : null;
-        } catch {
-          binding = null;
-        }
-        if (binding) break;
-        await new Promise((resolve) => setTimeout(resolve, 120));
-      }
-      if (!binding) return { ok: false, reason: "no-binding" };
-      try {
-        const result = conversation.input.requestDraftInitialization(binding, {
-          prompt: String(prompt || ""),
-          whenDraftExists: "keep",
-        });
-        return { ok: true, result: result };
-      } catch (cause) {
-        return { ok: false, reason: "init-failed", error: String((cause && cause.message) || cause) };
-      }
+      const readSurface = () => {
+        const sessions = ctx.get("sessions"), input = ctx.get("conversation")?.input;
+        // No proof of a foreground conversation (including older hosts): leave the copy fallback available.
+        if (hostApi.activePanel() === undefined || typeof sessions?.binding !== "function" ||
+            typeof input?.requestDraftInitialization !== "function") return null;
+        const mounted = ctx.get("sidebarRight")?.mounted;
+        if (typeof mounted?.getSnapshot === "function") return { id: mounted.getSnapshot(), sessions, input };
+        const list = sessions.list?.getSnapshot?.();
+        if (list?.phase !== "ready" || !list.byId) return null;
+        const main = Object.entries(list.byId).filter(([, row]) => row?.retainedBy?.mainView > 0);
+        return { id: main.length === 1 ? main[0][0] : undefined, sessions, input };
+      };
+      const outcome = await withSourceSession(sid, readSurface, ({ sessions, input }) => {
+        const binding = sessions.binding(sid);
+        if (binding) return { ok: true, result: input.requestDraftInitialization(binding, {
+          prompt: String(prompt || ""), whenDraftExists: "keep",
+        }) };
+      }, 3000);
+      return outcome || { ok: false, reason: outcome === null ? "superseded" : "unavailable" };
     },
   };
 
@@ -441,9 +570,9 @@ function apply(ctx) {
   }
 
   {
-    ctx.effect(
-      () =>
-        ctx.sidebarRightTabs.register({
+    ctx.inject?.(["sidebarRightTabs", "sidebarRight"], (sideCtx) => {
+      sideCtx.effect(
+        () => sideCtx.sidebarRightTabs.register({
           id: SIDE_ID,
           kind: SIDE_KIND,
           priority: "extension",
@@ -457,8 +586,9 @@ function apply(ctx) {
             },
           ],
         }),
-      "super-kanban: side tab type",
-    );
+        "super-kanban: side tab type",
+      );
+    });
     ctx.slots.inject("sidebar.right.pane.tab", () =>
       ctx.slots.register({ name: "sidebar.right.pane.tab", key: SIDE_ID }, SideKanbanBody),
     );

@@ -1,4 +1,6 @@
 import http from "node:http";
+import { zstdCompressSync } from "node:zlib";
+import { SESSION_FILE_NAME } from "../../server/sessions.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,10 +17,18 @@ const assets = new Map([
 ]);
 
 // The board uses its normal DSH slot and HTTP API; only the host shell and external index are fixtures.
-export async function startFixture({ artifactTasks = 0, empty = false, extraTasks = 54, chatAnswer, externalScan = false, overdueTasks = false, directoryDiscovery = false, gatedPolish = false } = {}) {
+export async function startFixture({ artifactTasks = 0, empty = false, extraTasks = 54, chatAnswer, externalScan = false, overdueTasks = false, directoryDiscovery = false, gatedPolish = false, linkedContinuation = false, alternateContinuation = false, nativeDraftSessions = false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "kanban-browser-"));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
+  if (nativeDraftSessions) {
+    for (const id of ["draft-a", "draft-b"]) {
+      const dir = path.join(home, "sessions", "fixture-ws", id), at = Date.now();
+      fs.mkdirSync(dir, { recursive: true });
+      const event = { type: "session", seq: 1, time: at, data: { id, createdAt: at, cwd: home } };
+      fs.writeFileSync(path.join(dir, SESSION_FILE_NAME), zstdCompressSync(Buffer.from(JSON.stringify(event) + "\n")));
+    }
+  }
   const state = createEmptyState();
   state.settings.autoScan = false;
   if (gatedPolish) state.settings.aiEnabled = true;
@@ -29,6 +39,7 @@ export async function startFixture({ artifactTasks = 0, empty = false, extraTask
     id: "t_delivery", title: "验证交付", origin: "manual", status: "in_progress", attention: "acceptance",
     projectId, acceptanceCriteria: "核对交付报告", updatedAt: new Date().toISOString(),
     artifacts: [{ kind: "deliverable", name: "report.md", path: "report.md" }],
+    ...(linkedContinuation ? { primarySessionId: "fixture-session", sessions: [{ id: "fixture-session", title: "核验会话" }, ...(alternateContinuation ? [{ id: "fixture-alternate", title: "另一条测试会话" }] : [])] } : {}),
   }, ...Array.from({ length: extraTasks }, (_, i) => ({
     id: "t_extra_" + i, title: "示例待办 " + i, origin: "manual", status: "backlog",
     projectId, tags: ["tag-" + i],

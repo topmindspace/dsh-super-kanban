@@ -291,3 +291,22 @@ test("drawer paging only handles unclaimed plain Alt+arrows within its own readi
   assert.equal(key(), true); assert.equal(key({ key: "ArrowUp" }), true);
   assert.deepEqual(opened, ["after", "before"]); assert.deepEqual(f.commands, []);
 });
+
+test("unsubmitted issue owns its card incarnation: guarded navigation, replacement recovery and no late-write erasure", async () => {
+  const send = Promise.withResolvers();
+  const f = mount({ command: () => send.promise });
+  const editor = tree => first(tree, n => n.type?.name === "TaskIssues").props;
+  editor(f.paint()).change("原卡的第一个问题");
+  const old = editor(f.paint()), held = old.submit("原卡的第一个问题", false);
+  old.submit("重复请求", false);
+  const next = "输入中的另一个问题  ";
+  editor(f.paint()).change(next); f.paint();
+  f.select().open("b"); assert.equal(f.select().id, "a");
+  f.setIndex([{ ...initial, createdAt:"different-incarnation" }, other]);
+  const recovery = () => field(f.paint(), "未保存的任务草稿").props.value;
+  assert.ok(recovery().endsWith("未添加的问题\n" + next));
+  send.resolve(); await held;
+  assert.ok(recovery().endsWith("未添加的问题\n" + next));
+  await old.submit("旧处理器不能写到替身", false);
+  assert.equal(f.commands.length, 1); assert.equal(f.commands[0].op, "task.issue");
+});

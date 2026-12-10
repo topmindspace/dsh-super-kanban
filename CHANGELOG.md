@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-10
+
+- 任务菜单可确认归档任务及其 DSH 主会话。会话须已结束且没有其他任务关联。已归档的会话可从卡片核对、恢复并打开；普通归档、恢复及批量操作只改卡片。见 [Issue #26](https://github.com/topmindspace/dsh-super-kanban/issues/26)。
+- 窄屏保留看板、待处理和项目三个入口。加载失败提供本地化提示，重试成功后键盘焦点回到看板。后台更新可从标题区查看变更记录。
+- 置顶交付物和验收条件，收起续做草稿已有的用途与位置选项。项目概览展示优先任务和外部会话，可从关联结果打开任务。
+- 新建任务、项目和便签重试时复用保存结果。跨窗口改动会挡住过期的拖动、批量编辑和归档确认。AI 扫描失败时可查看原因并重试，草稿与已完成结果会保留。
+- 改善共享看板的存储冲突处理和本地安装脚本。插件继续支持 DSH 0.2，版本范围排除 0.3 的预发布版。
+
+**English.** Archive a task and its primary DSH session from one review, or restore and open an archived conversation from its card. This patch also improves narrow navigation, first-load recovery, delivery review, draft recovery, and concurrent edits. The host range excludes DSH 0.3 prereleases.
+
 ## [0.12.1] - 2026-12-09
 
 ### 修复与改进
@@ -625,7 +635,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.2...HEAD
+[0.12.2]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.11.0...v0.11.1

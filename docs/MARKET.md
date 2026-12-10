@@ -50,7 +50,7 @@ DSH 当前**没有内置的公共插件商店**。它的插件分发有四种官
 
 ### 方式 B：npm 包名
 
-DSH → 插件 → 添加插件 → 输入包名：`dsh-super-kanban`（安装 npm latest），或写**精确版本**（如 `dsh-super-kanban@0.12.1`，升级时推荐）→ 安装 → 启用 → 刷新。
+DSH → 插件 → 添加插件 → 输入包名：`dsh-super-kanban`（安装 npm latest），或写**精确版本**（如 `dsh-super-kanban@0.12.2`，升级时推荐）→ 安装 → 启用 → 刷新。
 
 ### 方式 C：Git 仓库
 
@@ -75,7 +75,7 @@ DSH → 插件 → 添加插件 → 输入包名：`dsh-super-kanban`（安装 n
 注意：
 
 - 插件页安装 npm/市场来源会用 `pnpm add --save-exact`，把**精确版本**写入 profile 依赖；所以升级需要重新安装目标版本，而不是只点一下刷新。
-- 手动使用范围依赖时，`^0.11.0` 只解析 0.11.x。升级到 0.12.1 时，在版本列表选择该版本，或输入 `dsh-super-kanban@0.12.1`。
+- 手动使用范围依赖时，`^0.11.0` 只解析 0.11.x。升级到 0.12.2 时，在版本列表选择该版本，或输入 `dsh-super-kanban@0.12.2`。
 - 维护者在发版推送前提交 `docs/index.json`，GitHub Pages 随主分支部署。等待索引部署完成后，刷新发现页即可看到新版本。
 
 更完整的用户升级/验证/回滚步骤见 [INSTALL.md](INSTALL.md#3-更新插件升级)。
@@ -125,7 +125,7 @@ DSH → 插件 → 添加插件 → 输入包名：`dsh-super-kanban`（安装 n
 }
 ```
 
-维护者更新索引：`npm run market:index`（脚本读取 `package.json` 与 git HEAD 生成 `docs/index.json`；`--source=npm` 切到 npm 源），提交后 GitHub Pages 自动更新。
+维护者运行 `npm run market:index`。新版本默认固定到当前 Git 提交，也可在**首次收录时**选择 `--commit=<sha>` 或 `--source=npm`。同一版本重复运行会保留原记录，不随 HEAD 改变，也不重写发布时间。提交索引后 GitHub Pages 自动更新。
 
 ## 5. 发布流程（维护者）
 
@@ -151,7 +151,11 @@ npm view "dsh-super-kanban@$release_version" version
 
 ### 索引提交与校验
 
-索引可指向 tag 之前的版本代码提交。工作流检查该提交属于 tag 的历史，且包版本一致。若需更正索引，用目标版本代码的 SHA 运行 `npm run market:index -- --commit=<sha>`，按仓库保护规则更新 `main`。
+索引可以指向 tag 之前的版本代码提交。工作流检查该提交属于 tag 的历史，且包版本一致。已收录版本的来源、提交、发布时间、DSH 范围不随重跑改变；若要换源码或改变支持范围，升插件版本，追加一条新记录。
+
+0.12.2 使用 `>=0.2.1-rc.5 <0.3.0-0`，排除 DSH 0.3 的预发布版。旧版索引仍保留发布时声明的范围。
+
+**恢复索引**：如果文件不能读取、JSON 损坏、格式未知，或它还包含别的插件，生成器会停止。不要删除它再生成，否则会丢失历史；先保留故障文件。从可信的最新发布提交核对完整版本列表及其固定 SHA，恢复仅损坏的记录（或经核实完整的最后一份索引），保留之后的有效条目，然后运行 `node scripts/build-market-index.mjs --check`。恢复原有事实与重新发布不同：不要用新提交替换旧版的固定 SHA。
 
 ### npm staged release 批准
 

@@ -305,3 +305,22 @@ test("ordinary list actions retain selection after a conflict or removal and nev
   await new Promise(setImmediate);
   assert.equal(validation.notices.at(-1), "请先恢复归档任务", "unrelated host errors keep their actionable explanation");
 });
+
+test("schedule buttons use the click time's local calendar across DST and an idle board crossing midnight", () => {
+  const previous = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    let clock = Date.parse("2026-03-07T23:30:00-05:00");
+    class Clock extends Date { static now() { return clock; } }
+    const writes = [];
+    const render = view({ mode:"list", listGroup:"schedule", tasks:[task(1)], onSetDueDate:(id,date) => writes.push([id,date]) },
+      { Date:Clock, localDateKey:at => new Intl.DateTimeFormat("en-CA", {year:"numeric",month:"2-digit",day:"2-digit"}).format(at) });
+    const tree = render();
+    const button = label => nodes(tree).find(n => n.type === "button" && text(n) === label).props.onClick();
+    button("设明天"); // 23-hour spring-forward day.
+    clock = Date.parse("2026-11-01T00:30:00-04:00");
+    button("设明天"); // 25-hour fall-back day, still using the original rendered controls.
+    clock = Date.parse("2026-11-02T00:01:00-05:00"); button("设今天");
+    assert.deepEqual(writes, [["t0001","2026-03-08"],["t0001","2026-11-02"],["t0001","2026-11-02"]]);
+  } finally { if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous; }
+});

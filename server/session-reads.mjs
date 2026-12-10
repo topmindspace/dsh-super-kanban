@@ -26,16 +26,34 @@ function readPage(source, meta, after, limit) {
   };
 }
 
+// A cold native event is not proof of a human-owned session. Inspect it off the
+// host thread, returning neither the transcript nor a cache entry that might outrun a scan.
+function liveReviewSource(source, id) {
+  const result = source.discover({ verifyUniqueId: id });
+  const meta = result.sessions.find(row => row.id === id);
+  if (!result.complete || result.duplicateId || !meta || meta.parentSession || meta.delegationDepth > 0) return null;
+  const parsed = source.loadParsed(meta);
+  // Unlike destructive native archive advice, older flat/ID-less headers
+  // remain usable when a unique row and human message agree. A contradictory
+  // header, partial decode, or unresolved source must never create an alert.
+  if (parsed.diagnostics.length || (parsed.archiveHeader.id != null && parsed.archiveHeader.id !== id) ||
+      !parsed.users.length || parsed.parentSession || parsed.delegationDepth > 0 || parsed.session.origin === "subagent" ||
+      parsed.delegatedTask || parsed.sigKey !== meta.sigKey || source.fileSigKey(meta.file) !== parsed.sigKey) return null;
+  return { file: meta.file, workspaceId: meta.workspaceId, sigKey: parsed.sigKey };
+}
+
 if (!isMainThread && workerData?.sessionReads) {
   // Polling one session reuses its parse. loadParsed re-stats the real file
   // and validates metadata/language; a changed log or projection is re-read.
-  const source = createSessionSource({ dshHome: workerData.home, parsedCacheLimit: 1 });
+  const source = createSessionSource({ dshHome: workerData.home, parsedCacheLimit: workerData.parsedCacheLimit || 1 });
   parentPort.on("message", ({ task, language }) => runWithLanguage(language, () => {
     try {
       let value;
       switch (task.kind) {
         case "discover": value = source.discover(); break;
-        case "taskRules": case "taskCitations": case "taskVersion": case "taskTodos":
+        case "liveReview": value = liveReviewSource(source, task.sessionId); break;
+        case "nativeArchiveReason": value = source.nativeArchiveReason(task.sessionId); break;
+        case "scanRules": case "scanDigest": case "taskRules": case "taskCitations": case "taskVersion": case "taskTodos":
           value = readTaskProjection(source, task); break;
         case "page": value = readPage(source, task.meta, task.after, task.limit); break;
         case "tool": value = source.findToolCall(source.loadParsed(task.meta), task.callId); break;
@@ -45,14 +63,14 @@ if (!isMainThread && workerData?.sessionReads) {
       parentPort.postMessage({ value });
     } catch (error) {
       // Parser/file errors (400/404 or a missing tool) differ from a broken worker (503).
-      parentPort.postMessage({ error: String(error?.message || error) });
+      parentPort.postMessage({ error: String(error?.message || error), retryableRead: error?.retryableRead === true });
     }
   }));
 }
 
 /** FIFO; deadlines include queue time. Never spawn a replacement until the old worker exits. */
-export function createSessionReadLane(home, { timeoutMs = 30_000, idleMs = 15_000, makeWorker =
-  () => new Worker(new URL(import.meta.url), { workerData: { sessionReads: true, home } }) } = {}) {
+export function createSessionReadLane(home, { timeoutMs = 30_000, idleMs = 15_000, parsedCacheLimit = 1, makeWorker =
+  () => new Worker(new URL(import.meta.url), { workerData: { sessionReads: true, home, parsedCacheLimit } }) } = {}) {
   let worker = null, retiring = null, active = null, idle = null, stopped = false;
   const queue = [];
 
@@ -100,11 +118,11 @@ export function createSessionReadLane(home, { timeoutMs = 30_000, idleMs = 15_00
     try {
       if (!worker) {
         const w = worker = makeWorker();
-        w.on("message", ({ error, value }) => {
+        w.on("message", ({ error, value, retryableRead }) => {
           if (worker !== w || !active) return;
           const done = active;
           active = null;
-          finish(done, error ? new Error(error) : null, value);
+          finish(done, error ? Object.assign(new Error(error), { retryableRead: retryableRead === true }) : null, value);
           next();
         });
         const failed = () => {

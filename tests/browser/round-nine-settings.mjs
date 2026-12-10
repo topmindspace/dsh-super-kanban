@@ -78,7 +78,7 @@ export async function verifySettingsExitReview(page, fixture, language = "zh") {
     assert.equal(await launcher.getAttribute("aria-checked"), String(!before));
     await button(form, s.maintenance).click(); await button(review, s.saveGo).click();
     await page.locator(".sk-maintenance").waitFor();
-    assert.deepEqual(writes, Array(2).fill({ patch: { initialDays: days }, workspaceChanges: [] }));
+    assert.deepEqual(writes, Array(2).fill({ patch: { initialDays: days }, workspaceChanges: [], expectedFields: { initialDays } }));
     assert.equal(fixture.readState().settings.initialDays, days);
     assert.equal(fixture.readState().settings.dailyAiCallLimit, 260);
     assert.equal(await preference(), !before);

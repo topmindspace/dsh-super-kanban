@@ -28,7 +28,7 @@ flowchart TD
 | --- | --- |
 | `index.mjs` | Host 入口：挂载 `/super-kanban/api` 前缀路由，校验 owner 身份，启动/停止服务 |
 | `client.js` | 浏览器半边：单文件 bundle，注册面板 / 入口 / 右侧栏 tab / 会话头部按钮 |
-| `client/` | 浏览器源码（22 个文件，经零依赖 `scripts/build-client.mjs` 与 `locales/en.mjs` 装配为 `client.js`）：<br>核心与宿主桥接：`main.js`、`host-bridge.js`、`board-data.js`、`approvals-data.js`、`ai-catalog.js`、`ui-primitives.js`、`board.css`<br>页面与视图：`board-page.js`、`board-columns.js`、`task-views.js`、`projects.js`、`timeline.js`、`maintenance.js`<br>任务与交互：`task-drawer.js`、`continuation.js`、`approvals-ui.js`、`floating-panel.js`、`idea-pad.js`、`quick-chat.js`、`settings-modal.js`、`task-signal.js`、`task-search.js` |
+| `client/` | 浏览器源码（经零依赖 `scripts/build-client.mjs` 与 `locales/en.mjs` 装配为 `client.js`）：<br>核心与宿主桥接：`main.js`、`host-bridge.js`、`board-data.js`、`approvals-data.js`、`ai-catalog.js`、`ui-primitives.js`、`board.css`<br>页面与视图：`board-page.js`、`board-columns.js`、`task-views.js`、`projects.js`、`timeline.js`、`maintenance.js`<br>任务与交互：`task-create.js`（手动建卡回执与重试）、`task-drawer.js`、`continuation.js`、`approvals-ui.js`、`floating-panel.js`、`idea-pad.js`、`quick-chat.js`、`settings-modal.js`、`task-signal.js`、`task-search.js` |
 | `server/service.mjs` | 服务主协调器：路由分发、状态编排、扫描生命周期与命令入口 |
 | `server/sse.mjs` | SSE 订阅通道管理与状态变更广播（`GET /events`） |
 | `server/ai-route.mjs` | 共享 AI 模型解析、DSH 模型目录缓存与 `GET /ai/models` 路由 |
@@ -89,7 +89,7 @@ flowchart TD
 flowchart LR
   Discover["1. 会话发现<br/>workspace.json + sessions + projcache"] --> Sig{"2. 签名比对<br/>sessions-cache"}
   Sig -->|"未变化"| Skip["跳过解析"]
-  Sig -->|"新增 / 变化 / 待应用"| Parse["3. zstd 多帧解压与解析<br/>有界 LRU(6) · 文件≤64MiB"]
+  Sig -->|"新增 / 变化 / 待应用"| Parse["3. zstd 多帧解压与解析<br/>扫描专用 worker · 压缩文件≤64MiB"]
   Parse --> Rules["4. 规则引擎基线<br/>analyzer-rules.mjs"]
   Rules --> Gate{"5. AI 门控与预算<br/>ai-route.mjs"}
   Gate -->|"通过且在预算内"| LLM["DSH 原生 LLM<br/>digest≤1.5KB · ≤3次尝试"]
@@ -126,9 +126,9 @@ sequenceDiagram
   `state.reviewSeen` 记录每个会话已处理到的轮次序号：安装时只播种账本，历史会话不会一次性堆满待审批条；此后每个新轮次只弹一次。验收、手动改状态和忽略会话都会清空 `review` 并记入账本。实时事件可能以 `seq` 为 0 先落，此时若用户已清除，`reviewDeferred` 记下清除时刻，结算扫描只对不晚于该时刻、且本会钉卡的观察补真实序号、不再钉卡（提前扫描到更早序号时保留标记）；其后的新轮次仍会钉一张新卡。
 - **轮次结束触发**：开启自动扫描后，Host 合并 DSH 的 `turn/end` 事件，通常在最新轮次结束至少 2 秒后扫描。连续事件达到 10 秒合并上限时可先扫描已落盘部分，保留仍在等待落盘的更新。事件触发的扫描至少间隔 15 秒，繁忙时顺延。
 - **扫描范围**：会话发现保留全局索引和工作区目录。读取日志和研判之前应用排除清单；用户从项目扫描时只处理指定工作区，保留全局扫描的定时记录。
-- **扫描响应性**：扫描请求先返回，解析和应用阶段按处理时间分段让出事件循环。扫描队列保留规则结果与必要摘要，不随全部待处理会话保留完整解析日志。 应用阶段核对当前会话文件版本；文件已变化就保留待处理记录，不发布过时结论。发送研判和应用结果前检查当前扫描范围，确保并发删除和忽略生效。 单卡重新研判、从会话导入待办也从有界会话读取通道准备数据，提交前重新核对任务和来源。
+- **扫描响应性**：启动、定时、手动扫描各自受同一扫描互斥约束，复用一个独立的有界 worker。无论压缩文件大小，扫描的解压、规则分析、摘要和引用核对都不占用 HTTP 会话读取通道。只有紧凑的元数据、规则结果及所需摘要或引用返回 Host，不传完整事件日志。取消、超时或停止不会回退到主线程解压。Host 应用前再核对文件版本和扫描范围，避免发布过期结论。
 - **模型解析**。每次扫描的 AI 阶段、单卡重判、润色和快聊共用解析逻辑。已保存模型优先，否则实时读取 DSH 默认。模型不可用时，扫描走本地规则。
-- **解析缓存**：`loadParsed` 的有界 LRU(6) 以「文件签名 + 文件 stat + 解析相关 meta 指纹」为键，抽屉轮询/重判/待办导入复用解析结果，文件或元数据变化时重新解析，失败不缓存。
+- **解析缓存与重试**：扫描和交互读取分别维护有界的内存解析缓存，并校验文件签名与解析所需的元数据。在持久扫描缓存中，已确认的格式错误在文件未变化时只保留失败记录，不重复解码；仍可显式重试。临时无法读取文件或扫描 worker 短时不可用时，本轮报告读取失败，下次范围内的普通增量扫描会再试，重启后也一样。
 - **刷新成本**：浏览器每 4s（扫描中 1.2s）轮询 `/state`，但只在轻量 `stateSignature`（任务 id/updatedAt/status/archived + scan/settings/usage/stats/activity/workspaces）变化时才重渲染，避免大 evidence 数组的重复序列化。
   全局、右侧和悬浮看板在同一窗口共享轮询、SSE 和在途读取。写入成功或收到变更事件后开启新一轮，迟到的旧响应会被丢弃。 项目的「其他工具动态」按当前范围独立轮询：同一时间只保留一个请求或下次刷新计时，隐藏页暂停调度，切换范围时取消旧请求并丢弃旧结果。
 - **活跃周期与历史沉寂去噪** · 新装默认活跃周期为 7 天（可配置 1–365 天，设置含 3 天档位）。增量发现保留轻量会话元数据，跳过周期外未变化的日志、研判和自动关联。扩大窗口或全量扫描纳入超过 7 天无活动的旧会话时，规则引擎与 `trustedAnalysis` 不会再将其标为 `in_progress` + `attention: "review"` / `"interrupted"` / `"waiting_user"`：AI 判定已完成且无验收条件/未完成人工子任务的沉寂正常结束会话归入 `done`（`completionBasis: "history_completed"`），其余沉寂旧会话归入 `backlog` 并清空 `attention`；旧会话一旦恢复活跃或产生新轮次，立即回到正常进行中与待确认流程。升级后的扫描同时静默清理存量未编辑自动卡上的陈旧待处理提示。旧卡和既有摘要仍可查看，手动全量扫描覆盖全部历史，维护页亦支持「重置自动任务并重扫」（自动写入恢复点，保留手动任务、带本地来源或文件凭据的任务、项目与当日 AI 预算）。

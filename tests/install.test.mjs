@@ -65,3 +65,122 @@ test("failed install leaves a malformed profile untouched and creates no plugin 
   assert.equal(fs.existsSync(module), false);
   assert.equal(fs.existsSync(backup), false);
 });
+
+test("both source commands respect DSH's active writer lock, even for a symlinked manifest", posix, (t) => {
+  const { pkg, module, backup, run } = fixture(t);
+  const dir = path.dirname(pkg), target = path.join(dir, "real-manifest.json"), lock = pkg + ".lock";
+  const initial = '{"dependencies":{"later":"2"}}\n';
+  fs.writeFileSync(target, initial, { mode: 0o600 }); fs.symlinkSync(path.basename(target), pkg);
+  const owner = process.pid + "\n";
+  // Never reclaim a live or half-written lock. Busy means no backup or link.
+  for (const stamp of [owner, ""]) {
+    fs.writeFileSync(lock, stamp, { mode: 0o600 }); const inode = fs.lstatSync(lock).ino;
+    const r = run("install.sh"); assert.notEqual(r.status, 0); assert.match(r.stderr, /profile is busy/i);
+    assert.equal(fs.statSync(lock).ino, inode); assert.equal(fs.readFileSync(lock, "utf8"), stamp);
+    assert.equal(fs.readFileSync(target, "utf8"), initial);
+    assert.equal(fs.existsSync(backup), false); assert.equal(fs.existsSync(module), false);
+    fs.unlinkSync(lock);
+  }
+  assert.equal(run("install.sh").status, 0); assert.equal(fs.existsSync(lock), false);
+  const installed = fs.readFileSync(pkg, "utf8"), link = fs.readlinkSync(module);
+  fs.writeFileSync(lock, owner, { mode: 0o600 });
+  const r = run("uninstall.sh"); assert.notEqual(r.status, 0); assert.match(r.stderr, /profile is busy/i);
+  assert.equal(fs.readFileSync(pkg, "utf8"), installed); assert.equal(fs.readlinkSync(module), link);
+  assert.equal(fs.readFileSync(backup, "utf8"), initial); assert.equal(fs.readFileSync(lock, "utf8"), owner);
+  fs.unlinkSync(lock);
+  assert.equal(run("uninstall.sh").status, 0); assert.equal(fs.existsSync(lock), false);
+  assert.equal(fs.readlinkSync(pkg), path.basename(target));
+});
+
+test("an exclusive, private PID lock spans both file writes and rollback, and a failed write releases it", posix, t => {
+  const { pkg, module, run } = fixture(t);
+  const helper = path.join(root, "scripts", "manage-source-profile.py");
+  fs.writeFileSync(pkg, '{"dependencies":{},"dsh":{"profile":{"bundles":[]}}}\n', { mode: 0o600 });
+  const original = fs.readFileSync(pkg, "utf8");
+  const probe = String.raw`
+import os, pathlib, runpy, stat, sys
+from unittest.mock import patch
+helper, profile, checkout, action = sys.argv[1:]
+profile = pathlib.Path(profile); manifest = profile / "package.json"; lock = profile / "package.json.lock"
+manage = runpy.run_path(helper)["manage"]
+replace = os.replace
+observed = []
+def observe(src, dest):
+    assert lock.read_text() == str(os.getpid()) + "\n"
+    assert stat.S_IMODE(lock.stat().st_mode) == 0o600
+    try: competitor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError: pass
+    else:
+        os.close(competitor)
+        raise AssertionError("second writer was admitted during the transaction")
+    observed.append(pathlib.Path(dest))
+    if pathlib.Path(dest) == manifest.resolve(): raise OSError("injected publish failure")
+    return replace(src, dest)
+try:
+    with patch("os.replace", observe): manage(action, profile, pathlib.Path(checkout))
+except OSError as exc:
+    assert "injected publish failure" in str(exc)
+else: raise AssertionError("transaction did not reach manifest commit")
+assert observed[-1] == manifest.resolve() and not lock.exists()
+`;
+  const fail = action => {
+    const r = spawnSync("python3", ["-c", probe, helper, path.dirname(pkg), root, action], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr || r.error?.message);
+  };
+  fail("install"); assert.equal(fs.readFileSync(pkg, "utf8"), original);
+  assert.equal(fs.existsSync(module), false); assert.equal(fs.existsSync(pkg + ".lock"), false);
+  assert.equal(run("install.sh").status, 0);
+  const installed = fs.readFileSync(pkg, "utf8"), link = fs.readlinkSync(module);
+  fail("uninstall"); assert.equal(fs.readFileSync(pkg, "utf8"), installed);
+  assert.equal(fs.readlinkSync(module), link); assert.equal(fs.existsSync(pkg + ".lock"), false);
+  assert.equal(run("uninstall.sh").status, 0);
+});
+
+
+test("source commands never claim or uninstall another installation under a DSH profile", posix, t => {
+  const { pkg, module, backup, run } = fixture(t);
+  const profile = path.dirname(pkg), foreign = path.join(profile, "separate checkout");
+  fs.mkdirSync(foreign); fs.mkdirSync(path.dirname(module));
+  for (const [spec, target] of [
+    ["^0.12.0", null], ["0.12.1", foreign], ["0.12.1", root], ["git+https://example.invalid/kanban", null],
+    ["file:../package.tgz", null], ["link:./separate checkout", null], ["link:./separate checkout", foreign],
+    ["link:" + root, foreign], [null, foreign],
+  ]) {
+    const raw = JSON.stringify({ dependencies: spec === null ? { other: "1" } : { other: "1", "dsh-super-kanban": spec },
+      dsh: { profile: { bundles: ["other", "dsh-super-kanban"] } } });
+    fs.writeFileSync(pkg, raw); if (target) fs.symlinkSync(target, module);
+    const inode = fs.statSync(pkg).ino;
+    for (const script of ["install.sh", "uninstall.sh"]) {
+      const r = run(script); assert.notEqual(r.status, 0, JSON.stringify({ spec, target, script }));
+      assert.match(r.stderr, /different installation/i);
+      assert.equal(fs.readFileSync(pkg,"utf8"), raw); assert.equal(fs.statSync(pkg).ino, inode);
+      assert.equal(fs.existsSync(backup), false);
+      assert.equal(fs.lstatSync(module,{ throwIfNoEntry: false }) ? fs.readlinkSync(module) : null, target);
+    }
+    if (target) fs.unlinkSync(module);
+  }
+});
+
+test("source ownership follows the profile directory (not symlinked manifest) and allows same-source repairs", posix, t => {
+  const { pkg, module, run } = fixture(t);
+  const profile = path.dirname(pkg), otherDir = path.join(profile,"nested");
+  fs.mkdirSync(otherDir); fs.mkdirSync(path.dirname(module));
+  const target = path.join(otherDir,"actual.json");
+  fs.symlinkSync(target,pkg);
+  const relativeTarget = path.join(profile, "our checkout");
+  fs.symlinkSync(fs.realpathSync(root), relativeTarget, "dir");
+  const homeSpec = path.relative(os.homedir(), root);
+  const specs = ["link:./our checkout", "link:" + path.relative(profile,root), "link:" + fs.realpathSync(root)];
+  if (!homeSpec.startsWith("..") && !path.isAbsolute(homeSpec)) specs.push("link:~/" + homeSpec);
+  for (const spec of specs) {
+    fs.writeFileSync(target, JSON.stringify({dependencies:{"dsh-super-kanban":spec},dsh:{profile:{bundles:["dsh-super-kanban"]}}}));
+    // A moved module link can be repaired only when this checkout is still declared.
+    if (spec.startsWith("link:./")) fs.symlinkSync("gone-module", module);
+    const install = run("install.sh"); assert.equal(install.status, 0, spec + ": " + install.stderr);
+    assert.equal(fs.realpathSync(module),fs.realpathSync(root));
+    fs.writeFileSync(target, JSON.stringify({dependencies:{"dsh-super-kanban":spec},dsh:{profile:{bundles:["dsh-super-kanban"]}}}));
+    const remove = run("uninstall.sh"); assert.equal(remove.status, 0, remove.stderr);
+    assert.equal(fs.existsSync(module), false);
+    assert.equal(fs.readlinkSync(pkg),target);
+  }
+});

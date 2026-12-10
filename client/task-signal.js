@@ -36,3 +36,28 @@ function taskSignal(task, index, now) {
   }
   return null;
 }
+
+
+// Manual Done and Accept share a backend completion basis. Only the most recent
+// status transition can certify the current result; later notes/edits do not supersede it.
+function manualCompletionInfo(task) {
+  if (!isAccepted(task)) return null;
+  const history = Array.isArray(task.history) ? task.history : [];
+  let verified = false;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const entry = history[i];
+    if (entry?.kind !== "status") continue;
+    // Old DSH histories used the same localized receipt notes as the timeline.
+    verified = entry.to === "done" && entry.by === "user" &&
+      (entry.action === "accept" || (!entry.action && ["确认验收", "Accept"].includes(entry.note)));
+    break;
+  }
+  return { verified, label: verified ? t("已人工验收") : t("手动标记完成") };
+}
+
+// A reading cue on the card, not an attention-queue entry or permission to accept.
+// Historical imports and records with no completion evidence don't claim a new delivery.
+function sessionCompletionLabel(task) {
+  if (task.status !== "done" || task.needsAcceptanceReview || isAccepted(task)) return "";
+  return ["session_goal", "session_todos"].includes(task.completionBasis) ? t("会话已完成，未经人工验收") : "";
+}

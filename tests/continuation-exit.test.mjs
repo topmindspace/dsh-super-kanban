@@ -101,6 +101,14 @@ test("a preserved destination is never treated as successful placement, even if 
   assert.equal(f.draft().props.value, "pending handoff");
 });
 
+test("superseding native navigation leaves the editable continuation alone and never writes the clipboard", async () => {
+  const f = await mount({ placeDraft: async () => ({ ok: false, reason: "superseded" }) });
+  f.edit("private draft");
+  await f.click("放入会话"); f.paint();
+  assert.deepEqual(f.state.clipboard, []); assert.equal(f.state.closed, 0); assert.equal(f.state.done, 0);
+  assert.equal(f.draft().props.value, "private draft");
+});
+
 test("confirmed, new-session placement still closes and leaves a retryable handoff if linking fails", async () => {
   const placed = [];
   const f = await mount({ target: "newSession", prepareSession: async (...args) => { placed.push(args); return { result: "applied", sessionId: "new" }; },
@@ -109,7 +117,25 @@ test("confirmed, new-session placement still closes and leaves a retryable hando
   await f.click("新建并放入");
   assert.deepEqual(placed, [["ws", "new session prompt"]]);
   assert.equal(f.env.pendingHandoff.targetId, "new"); assert.equal(f.env.pendingHandoff.id, "t");
+  assert.equal(f.env.pendingHandoff.expectedUpdatedAt, "r1");
   assert.equal(f.state.closed, 1); assert.equal(f.state.done, 1);
+});
+
+test("a changed task cannot be linked or retried by ID after the host already placed the draft", async () => {
+  for (const status of [404, 409]) {
+    const f = await mount({ target: "newSession", prepareSession: async () => ({ result: "applied", sessionId: "new" }),
+      onCommand: (op, payload) => {
+        assert.equal(op, "task.linkSession"); assert.equal(payload.expectedUpdatedAt, "r1");
+        throw Object.assign(new Error("fixture stale source"), { status });
+      } });
+    f.edit("retained after placement");
+    await f.click("新建并放入"); f.paint();
+    assert.equal(f.env.pendingHandoff, null);
+    assert.equal(f.state.closed, 0); assert.equal(f.state.done, 0);
+    assert.equal(f.draft().props.value, "retained after placement");
+    assert.ok(f.button("新建并放入").props.disabled);
+    assert.ok(!f.button("复制草稿").props.disabled);
+  }
 });
 
 test("only confirmed discard aborts a polish for an edited prompt, and a late answer cannot revive the draft or write to a host", async () => {

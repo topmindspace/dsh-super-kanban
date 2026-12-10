@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import vm from "node:vm";
 import { NOTES_LIMIT, notesText } from "../server/projects.mjs";
 
+const intentSource = fs.readFileSync(new URL("../client/task-create.js", import.meta.url), "utf8");
 const source = fs.readFileSync(new URL("../client/quick-chat.js", import.meta.url), "utf8");
 const noop = () => {};
 const trigger = { focus() {} };
@@ -37,14 +39,15 @@ function setup(answer, { command = async () => {}, clipboard = async () => true,
     modelLabel: noop, modelNameOf: noop, clip: (text, max) => text.slice(0, max),
     createStore(initial) { let value = initial; return { get: () => value, set: fn => { value = fn(value); } }; },
     useStore: store => store.get(),
-    command: async (op, payload) => { commands.push({ op, payload }); return command(); },
+    newCreationIntentId: randomUUID,
+    command: async (op, payload) => { commands.push({ op, payload }); await command(); return { data: { id: "t_" + payload.requestId } }; },
     copyToClipboard: async text => { copied.push(text); return clipboard(); },
   });
-  const { store, plan, limit, Chat, Preview } = vm.runInContext(source +
+  const { store, plan, limit, Chat, Preview } = vm.runInContext(intentSource + "\n" + source +
     "\n;({store: chatStore, plan:chatTaskNote, limit:CHAT_TASK_NOTE_LIMIT, Chat:QuickChat, Preview:ChatTaskSavePreview})", ctx);
   const turn = { mode: "ask", input: "Why?", answer };
   store.set(current => ({ ...current, turns: [turn] }));
-  const props = { workspaceId: "workspace", pushToast: (message, tone) => toasts.push({ message, tone }) };
+  const props = { board: { capabilities: { taskCreateReceipts: true }, storage: { savedAt: "original" } }, workspaceId: "workspace", pushToast: (message, tone) => toasts.push({ message, tone }) };
   function view() {
     const parent = [], child = [];
     const render = () => { hooks = parent; cursor = 0; return Chat(props); };

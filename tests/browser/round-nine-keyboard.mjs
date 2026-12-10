@@ -32,7 +32,7 @@ export async function verifyDrawerKeyboardScope(page, fixture) {
     await subtask.fill("未提交的合成子任务");
     await subtask.press("Alt+ArrowDown"); await heading(first).waitFor();
     assert.equal(await subtask.inputValue(), "未提交的合成子任务");
-    await drawer.locator(".sk-subtask-add button").focus();
+    await drawer.locator(".sk-subtask-add").getByRole("button", { name: "添加", exact: true }).focus();
     await page.keyboard.press("Alt+ArrowDown"); await heading(first).waitFor();
     assert.equal(await subtask.inputValue(), "未提交的合成子任务");
     await subtask.fill("");

@@ -510,3 +510,16 @@ test("readBackup rejects broken and cyclic task relations", (t) => {
   };
   assert.throws(() => store.readBackup(cyclic), /循环|cycle|关系|relation/i);
 });
+
+
+test("restored scan receipts accept only safe fallback categories and nonnegative failure counts", t => {
+  const home=tempHome(t), state=createEmptyState();
+  const done={...state.scan, state:"done", startedAt:new Date().toISOString(), resultKind:"complete"};
+  state.scan={...done, aiFallbackReason:"unknown provider diagnostic", aiFailures:-1};
+  state.scanHistory=[{scan:{...done, aiFallbackReason:"quota", aiFailures:2}}, {scan:done},
+    {scan:{...done, aiFallbackReason:{private:true}, aiFailures:"2"}}];
+  writeJsonFile(path.join(storeDir(home),"state.json"),state);
+  const loaded=createStore({dshHome:home}).load().state;
+  assert.deepEqual([loaded.scan.aiFallbackReason,loaded.scan.aiFailures],[null,0]);
+  assert.deepEqual(loaded.scanHistory.map(x=>[x.scan.aiFallbackReason,x.scan.aiFailures]),[["quota",2],[null,0],[null,0]]);
+});

@@ -79,10 +79,11 @@ function MaintenanceView({ data, reload, pushToast, startScan, onScanDetails, on
   const [historyError, setHistoryError] = React.useState("");
   const mountedRef = React.useRef(true);
   const pointsSeq = React.useRef(0);
-  const historySeq = React.useRef(0);
+  const historyOpen = React.useRef(false);
+  const historyRequest = React.useRef(null);
   React.useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => { mountedRef.current = false; historyRequest.current?.abort(); };
   }, []);
   const [resetDays, setResetDays] = React.useState(() => Number(data.settings?.initialDays) || DEFAULT_INITIAL_DAYS);
   const [resetPlan, setResetPlan] = React.useState(null);
@@ -116,16 +117,24 @@ function MaintenanceView({ data, reload, pushToast, startScan, onScanDetails, on
       if (mountedRef.current && seq === pointsSeq.current) setPointsError(error.message);
     }
   };
-  const readHistory = async () => {
-    const seq = ++historySeq.current;
+  const readHistory = React.useCallback(async () => {
+    historyRequest.current?.abort();
+    const request = new AbortController();
+    historyRequest.current = request;
+    const current = () => mountedRef.current && historyOpen.current &&
+      historyRequest.current === request && !request.signal.aborted;
     setHistoryError("");
     try {
-      const result = (await command("scan.history")).data;
-      if (mountedRef.current && seq === historySeq.current) setScanHistory(result);
+      const result = (await command("scan.history", {}, request.signal)).data;
+      if (current()) setScanHistory(result);
     } catch (error) {
-      if (mountedRef.current && seq === historySeq.current) setHistoryError(error.message);
+      if (current()) setHistoryError(error.message);
     }
-  };
+  }, []);
+  const scanFinishedAt = data.scan?.finishedAt;
+  React.useEffect(() => {
+    if (scanFinishedAt && historyOpen.current) void readHistory();
+  }, [scanFinishedAt, readHistory]);
   const clearPreview = () => {
     setBackup(null);
     setPreview(null);
@@ -178,7 +187,9 @@ function MaintenanceView({ data, reload, pushToast, startScan, onScanDetails, on
         data.scan?.message || t("尚未扫描")) : null,
       maintenance.parseFailures ? h("p", null, t("索引中有 {0} 个会话需要重新读取", [maintenance.parseFailures])) : null,
       h("details", { onToggle: (event) => {
-        if (event.currentTarget.open) void readHistory();
+        historyOpen.current = event.currentTarget.open;
+        if (historyOpen.current) void readHistory();
+        else historyRequest.current?.abort();
       } }, h("summary", null, t("最近扫描记录")),
         historyError ? h("div", { className: "sk-inline-actions" },
           h("p", { role: "alert" }, historyError),
@@ -186,7 +197,7 @@ function MaintenanceView({ data, reload, pushToast, startScan, onScanDetails, on
           h("span", null, `${entry.workspaceTitle || t("全部工作区")} · ${relTimeValue(entry.finishedAt)}`, h("small", { className: "sk-note-tiny" }, " · ", entry.message)),
           h("button", { className: "sk-btn", type: "button", onClick: () => onScanDetails(entry.startedAt) }, t("查看明细")))) :
           h("p", null, scanHistory ? t("暂无扫描记录") : t("正在读取扫描明细…"))),
-      h("p", null, data.storage?.requiresRestart ? t("无法读取看板存储，请检查后重启 DSH")
+      h("p", null, data.storage?.conflict === "state" ? t("其他 DSH 实例或本地工具已更新看板。本实例不会覆盖它；请关闭共用此目录的实例，再重启一个以载入最新数据。") : data.storage?.conflict === "cache" ? t("其他实例已更新会话缓存，本实例已暂停扫描。请关闭共用此目录的实例，再重启一个；任务仍可编辑。") : data.storage?.requiresRestart ? t("无法读取看板存储，请检查后重启 DSH")
         : data.storage?.writable === false ? t("存储暂不可写") : t("存储可用"),
         data.storage?.savedAt ? t(" · 最近保存 {0}", [relTimeValue(data.storage.savedAt)]) : ""),
       h("div", { className: "sk-batchbar" },

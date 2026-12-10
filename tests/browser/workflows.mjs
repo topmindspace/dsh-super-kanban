@@ -6,7 +6,7 @@ export async function verifyFirstUse(page, url) {
     if (phase === "ready") return route.continue();
     if (phase === "incomplete") return route.fulfill({ json: { ok: true } });
     await firstResponse.promise;
-    return route.fulfill({ status: 503, json: { ok: false, error: "offline" } });
+    return route.abort("failed");
   };
   await page.route(boardState, simulateLoadFailure);
   await page.setViewportSize({ width: 320, height: 630 });
@@ -16,6 +16,7 @@ export async function verifyFirstUse(page, url) {
     await page.keyboard.press("n");
   } finally { firstResponse.resolve(); }
   await page.getByText("Could not load board", { exact: true }).waitFor();
+  await page.getByRole("alert").filter({ hasText: "Could not connect to the board. Try again." }).waitFor();
   phase = "incomplete";
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await page.getByRole("alert").filter({ hasText: "The board response is missing its task list. Try again." }).waitFor();
@@ -23,7 +24,9 @@ export async function verifyFirstUse(page, url) {
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await page.unroute(boardState, simulateLoadFailure);
   const start = page.locator(".sk-start-card");
-  await start.getByRole("heading", { name: "No tasks yet" }).waitFor();
+  const heading = start.getByRole("heading", { name: "No tasks yet" });
+  await heading.waitFor();
+  if (!await heading.evaluate(el => el === document.activeElement)) throw new Error("Focus did not land on the recovered board");
   if (await page.getByRole("dialog").count()) throw new Error("A shortcut from the loading screen opened a dialog after recovery");
   const scan = start.getByRole("button", { name: "Scan recent sessions" });
   await scan.waitFor();
@@ -58,11 +61,24 @@ async function verifyContinuation(page, drawer) {
   await page.route(commandRoute, fakePolish);
   try {
     await page.setViewportSize({ width: 360, height: 660 });
+    const acceptance = drawer.getByRole("region", { name: "交付与验收" });
+    const confirm = drawer.getByRole("button", { name: "确认验收", exact: true });
+    if (!await acceptance.getByText("核对交付报告", { exact: true }).isVisible() ||
+        !await acceptance.getByText("report.md", { exact: true }).isVisible() ||
+        !await confirm.evaluate((el) => el.matches(".sk-drawer-foot .primary") && el.getBoundingClientRect().bottom <= innerHeight)) {
+      throw new Error("Delivery, acceptance criteria and the primary action must be visible on a narrow screen");
+    }
     const trigger = drawer.getByRole("button", { name: "生成核验草稿" });
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: "继续此任务" });
     const draft = dialog.getByRole("textbox", { name: "继续任务的提示词" });
     await page.waitForFunction(() => document.querySelector(".sk-continue-textarea")?.value.includes("核对交付报告"));
+    const options = dialog.locator(".sk-continue-options");
+    if (await options.evaluate((el) => el.open)) throw new Error("A known destination should keep continuation options collapsed");
+    await draft.fill("手动补充验收要求");
+    await options.locator("summary").click();
+    await options.getByRole("button", { name: "整理交接", exact: true }).click();
+    if (await draft.inputValue() !== "手动补充验收要求") throw new Error("Changing the purpose lost the edited draft");
     const polish = dialog.getByRole("button", { name: "AI 润色", exact: true });
     await polish.click();
     await dialog.getByRole("button", { name: "润色中…" }).waitFor();
@@ -119,8 +135,10 @@ async function verifyNavigation(page) {
 
   const viewport = page.viewportSize();
   try {
-    for (const width of [320, 390, 700]) {
+    for (const width of [320, 390, 700, 900]) {
       await page.setViewportSize({ width, height: 630 });
+      await button("项目").waitFor();
+      await page.getByRole("combobox", { name: "更多视图" }).waitFor();
       const filter = button(width < 700 ? "搜索与筛选任务" : "筛选任务");
       await filter.click();
       const panel = page.getByRole("group", { name: "筛选条件" });
@@ -272,7 +290,9 @@ export async function verifyBoard(page) {
   await drawer.getByText("report.md", { exact: true }).first().waitFor();
   await verifyContinuation(page, drawer);
   await drawer.getByRole("button", { name: "确认验收", exact: true }).click();
-  await drawer.getByRole("button", { name: "已人工验收" }).waitFor();
+  const accepted = drawer.getByRole("button", { name: "已人工验收" });
+  await accepted.waitFor();
+  if (!await accepted.evaluate((el) => document.activeElement === el)) throw new Error("Acceptance lost keyboard focus");
   await page.keyboard.press("Escape");
   const delivery = page.locator('.sk-card[data-task-id="t_delivery"]');
   await page.locator('.sk-card.is-done[data-task-id="t_delivery"]').waitFor();
@@ -362,6 +382,11 @@ export async function verifyBoard(page) {
     return r.left >= 0 && r.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1;
   })) throw new Error("Source dialog overflows at 405px");
 
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "展开项目概览" }).click();
+  const activity = page.getByRole("region", { name: "其他工具动态" });
+  await activity.getByText("已关联：验证交付", { exact: true }).click();
+  await drawer.getByRole("heading", { name: "验证交付" }).waitFor();
   await page.keyboard.press("Escape");
   await button("更多看板操作").click();
   await page.getByRole("menuitem", { name: "维护与备份" }).click();

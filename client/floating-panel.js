@@ -1,6 +1,7 @@
 function FloatingPanel({ host, prefs, open, sessionStatuses }) {
   const { data, loading, error, reload } = useBoardData();
-  const [category, setCategory] = React.useState(() => "");
+  const [category, setCategory] = React.useState("");
+  const autoLanding = React.useRef(false);
   const [limit, setLimit] = React.useState(0);
   const [continuation, setContinuation] = React.useState(() => null);
   const [approvalKey, setApprovalKey] = React.useState(() => null);
@@ -14,6 +15,7 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
   const [quickTitle, setQuickTitle] = React.useState("");
   const [menuAnchor, setMenuAnchor] = React.useState(false);
   const [quickAddBusy, setQuickAddBusy] = React.useState(false);
+  const createIntent = React.useRef(null);
   const notice = useStore(floatNoticeStore);
   const setNotice = floatNoticeStore.set;
   const [dragPosition, setDragPosition] = React.useState(() => null);
@@ -46,11 +48,9 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
   const liveApprovals = React.useMemo(() => collectLiveApprovals(tasks, sessionStatuses, host), [tasks, sessionStatuses, host]);
   // 当前打开的会话：它自己的待审批卡先收起，切到别的会话再露出来。
   const [currentSessionId, setCurrentSessionId] = React.useState(() => host.currentSession?.() || "");
-  const currentSessionGrace = React.useRef(0);
   React.useEffect(() => {
     const sync = () => {
       if (typeof document !== "undefined" && document.hidden) return;
-      if (Date.now() < currentSessionGrace.current) return;
       const id = host.currentSession?.() || "";
       setCurrentSessionId((previous) => (previous === id ? previous : id));
     };
@@ -121,12 +121,25 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
     const timer = setTimeout(() => setMessage(""), 6000);
     return () => clearTimeout(timer);
   }, [message]);
-  const preferred = metrics.find(({ count }) => count > 0)?.id || metrics[0].id;
+  const needsReply = unlinkedApprovals.length > 0 || summary.attention.some(({ signal }) => signal.rank === 0);
+  const preferred = needsReply ? "attention" : tabs.find(({ count }) => count > 0)?.id || "recent";
   const selected = Object.hasOwn(FLOAT_TABS, category) ? category : preferred;
-  const continueTask = continuation && data?.tasks?.find((task) => task.id === continuation.id && !task.archived);
-  React.useEffect(() => {
-    if (continuation && !continueTask) setContinuation(null);
-  }, [continuation, continueTask]);
+  // Pick a surface once per opening, after data arrives. Live updates never move
+  // the user's reading position; an explicit tab choice also survives reopening.
+  React.useLayoutEffect(() => {
+    if (open && !category && data && !loading) {
+      autoLanding.current = true;
+      setCategory(preferred);
+    } else if (!open && autoLanding.current) {
+      autoLanding.current = false;
+      setCategory("");
+    }
+  }, [open, category, data, loading, preferred]);
+  const selectCategory = id => { autoLanding.current = false; setCategory(id); setLimit(0); };
+  const continueSource = continuation && continuationSource(continuation.task, data?.tasks?.find((task) => task.id === continuation.task.id));
+  React.useLayoutEffect(() => {
+    if (continuation && !continuationTrigger.current?.isConnected) continuationTrigger.current = heading.current || trigger.current;
+  }, [continuation, continueSource?.unavailable]);
   const visibleMetrics = metrics.filter(({ count }) => count > 0);
   const showPanel = open && !onBoardPage;
   const approvalModalOpen = approvalKey !== null && liveApprovals.actionable.length > 0;
@@ -192,17 +205,32 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
     }
   };
   const navigate = (action, id) => {
-    if (action?.(id)) setFloatingOpen(false);
-    else setMessage(t("当前环境无法打开该入口。"));
+    if (action?.(id)) { setFloatingOpen(false); return true; }
+    setMessage(t("当前环境无法打开该入口。"));
+    return false;
+  };
+  // Ordinary Open never changes native archive state. A review signal by itself is not a card link.
+  const openFloatingSource = (id, sourceTask) => {
+    if (archiveSessionState(host, id) === "archived") {
+      const owner = sourceTask?.id && tasks.find(task => task.id === sourceTask.id && task.createdAt === sourceTask.createdAt);
+      const opened = owner && reviewedNativeLink(owner, id) && host.openTask?.(owner.id);
+      setNotice({ text: opened
+        ? t("来源会话已在 DSH 归档，可在这张卡的会话区核对并恢复。")
+        : t("DSH 会话已归档，请在 DSH 中核对。") });
+      return;
+    }
+    // A request to navigate is not proof of a mounted session. Keep pending review pins until DSH selects it.
+    if (navigate(host.openSession, id) && host.currentSession?.() === id) setCurrentSessionId(id);
   };
   // remember=true 时把所选形态记为会话页头的默认形态；点悬浮入口本身不改默认值。
-  const switchSurface = (surface, remember = true) => {
+  const switchSurface = async (surface, remember = true) => {
     const session = host.currentSession?.();
-    if (host.openSurface?.(surface, session)) {
+    const opened = await host.openSurface?.(surface, session);
+    if (opened) {
       if (remember) updatePrefs({ surface });
-    } else if (surface === "side" && host.openSurface?.("page")) {
-      if (remember) updatePrefs({ surface: "page" });
-    } else setMessage(t("当前环境无法打开此看板形态。"));
+    } else if (opened !== null) {
+      setNotice({ text: surface === "side" ? t("无法打开右侧看板。请先打开一个会话，再重试。") : t("当前环境无法打开此看板形态。") });
+    }
   };
   const openChat = () => host.openChat?.({ sessionId: host.currentSession?.() });
   const quickAdd = async (event) => {
@@ -213,11 +241,10 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
     setQuickAddBusy(true);
     setMessage("");
     try {
-      await command("task.create", quickCapturePayload(title, data?.tasks || [], host.currentSession?.()));
+      await createManualCard(createIntent, quickCapturePayload(title, data?.tasks || [], host.currentSession?.()), data);
       setQuickTitle((current) => current.trim() === title ? "" : current);
       setQuery("");
-      setLimit(0);
-      setCategory("recent");
+      selectCategory("recent");
       await reload(true);
       setMessage(t("已记入待办「{0}」", [clip(title, 24)]));
     } catch (cause) {
@@ -282,19 +309,24 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
     reviewCount ? t("待查看 {0}", [reviewCount]) : "",
     ...metrics.map(({ label, count }) => `${label} ${count}`)].filter(Boolean).join(listSeparator());
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = summary[selected].filter(({ task }) => !terms.length ||
-    terms.every((term) => [task.title, task.workspaceTitle, task.projectName, ...(task.tags || [])].filter(Boolean).join(" ").toLowerCase().includes(term)));
+  const matchesTask = ({ task }) => {
+    const text = [task.title, task.workspaceTitle, task.projectName, ...(task.tags || [])].filter(Boolean).join(" ").toLowerCase();
+    return terms.every(term => text.includes(term));
+  };
+  const rows = terms.length ? summary[selected].filter(matchesTask) : summary[selected];
   const visibleUnlinkedApprovals = selected === "attention"
     ? unlinkedApprovals.filter((item) => !terms.length ||
         terms.every((term) => [item.title, item.toolName, item.subject?.name, item.headline, item.label].filter(Boolean).join(" ").toLowerCase().includes(term)))
     : [];
+  const recentMatches = terms.length && selected !== "recent" && !rows.length && !visibleUnlinkedApprovals.length
+    ? summary.recent.reduce((count, row) => count + Number(matchesTask(row)), 0) : 0;
   const visibleLimit = limit || (selected === "running" ? 3 : FLOAT_PAGE_SIZE);
   const side = dragPosition?.side || prefs.floatPosition;
   const offset = dragPosition?.offset ?? prefs.floatOffset;
   const badge = liveApprovalCount || reviewCount || (visibleMetrics[0] || metrics[0]).count;
   const iconButton = (icon, label, onClick, extra) => h("button", { type: "button", className: "sk-float-icon", title: label, "aria-label": label, onClick, ...extra },
     h(Icon, { name: icon, size: 15 }));
-  const panel = showPanel ? h("section", { id: panelId, className: cx("sk-float-panel", "is-" + prefs.floatSize), role: "dialog", "aria-labelledby": titleId, inert: inertProp(Boolean(continueTask || approvalModalOpen)) },
+  const panel = showPanel ? h("section", { id: panelId, className: cx("sk-float-panel", "is-" + prefs.floatSize), role: "dialog", "aria-labelledby": titleId, inert: inertProp(Boolean(continueSource || approvalModalOpen)) },
     h("header", null,
       h("h2", { ref: heading, tabIndex: -1, id: titleId }, h(Icon, { name: "board", size: 15 }), t("任务看板")),
       h("span", { className: "sk-float-tools" },
@@ -308,9 +340,9 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
         iconButton("close", t("收起悬浮看板"), () => setFloatingOpen(false)))),
     h("div", { className: "sk-float-metrics", role: "group", "aria-label": t("任务类别") },
       tabs.map(({ id, label, count }) => h("button", { key: id, type: "button", className: "sk-btn", "aria-pressed": selected === id,
-        onClick: () => { setCategory(id); setLimit(0); } }, label, " ", h("b", null, count))),
+        onClick: () => selectCategory(id) }, label, " ", h("b", null, count))),
       h("label", { className: "sk-float-search" }, h(Icon, { name: "search", size: 13 }),
-        h("input", { ref: searchRef, type: "search", value: query, placeholder: t("筛选任务"), "aria-label": t("筛选当前类别的任务"),
+        h("input", { ref: searchRef, type: "search", value: query, placeholder: t("筛选当前类别"), "aria-label": t("筛选当前类别的任务"),
           onChange: (event) => { setQuery(event.target.value); setLimit(0); } }))),
     h("div", { className: "sk-float-content" },
       error ? h("p", { role: "alert" }, t("连接异常。"), h("button", { type: "button", className: "sk-text", onClick: () => reload(false) }, t("重试"))) : null,
@@ -318,16 +350,21 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
         ? h("div", { className: "sk-float-approvals" },
             h("div", { className: "sk-float-approvals-head" }, t("活跃会话待审批（{0}）", [visibleUnlinkedApprovals.length])),
             renderPendingInteractions(visibleUnlinkedApprovals, {
-              openSession: (id) => navigate(host.openSession, id),
+              openSession: (id) => openFloatingSource(id),
               pushToast: (text) => setMessage(text),
               compact: true,
             }))
         : null,
-      !rows.length && !(selected === "attention" && visibleUnlinkedApprovals.length > 0) ? h("p", { className: "sk-float-empty" }, loading ? t("正在加载任务…") : terms.length ? t("没有匹配的任务。") :
-        selected === "recent" ? t("近期还没有任务。在下方随手记一条，或到会话里开始工作。") : t("暂无{0}任务。", [FLOAT_TABS[selected]]),
-        !loading && terms.length > 0 ? h("button", { type: "button", className: "sk-text", onClick: () => {
-          setQuery(""); setLimit(0); searchRef.current?.focus();
-        } }, t("清除搜索")) : null) : null,
+      !rows.length && !visibleUnlinkedApprovals.length ? h("div", { className: "sk-float-empty" },
+        h("p", { role: "status" }, loading ? t("正在加载任务…") : terms.length ? t("当前类别没有匹配项。") :
+          selected === "recent" ? t("近期还没有任务。在下方随手记一条，或到会话里开始工作。") : t("暂无{0}任务。", [FLOAT_TABS[selected]])),
+        !loading && terms.length > 0 ? h("div", { className: "sk-inline-actions" },
+          recentMatches > 0 ? h("button", { type: "button", className: "sk-btn", onClick: () => {
+            selectCategory("recent"); searchRef.current?.focus();
+          } }, t("在「最近」查看匹配项（{0}）", [recentMatches])) : null,
+          h("button", { type: "button", className: "sk-text", onClick: () => {
+            setQuery(""); setLimit(0); searchRef.current?.focus();
+          } }, t("清除搜索"))) : null) : null,
       rows.slice(0, visibleLimit).map(({ task, signal, artifact }) => {
         const mainSession = task.primarySessionId || sessionContextOf(task).sessionId;
         const pending = task.pendingSessions || [];
@@ -346,12 +383,12 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
           h("div", { className: "sk-float-row-head" },
             h("span", { className: cx("sk-dot", "is-" + status), title: STATUS_META[status].label }),
             h("button", { type: "button", className: "sk-text sk-float-task", title: t("查看任务详情（⌘/Alt + 点击打开主会话）"), onClick: (event) =>
-              mainSession && (event.metaKey || event.altKey) ? navigate(host.openSession, mainSession) : navigate(host.openTask, task.id) }, task.title)),
+              mainSession && (event.metaKey || event.altKey) ? openFloatingSource(mainSession, task) : navigate(host.openTask, task.id) }, task.title)),
           h("p", null, [taskScopeLabel(task), ...detail].filter(Boolean).join(" · ")),
           ready && task.acceptanceCriteria ? h("p", { className: "sk-float-criteria", title: task.acceptanceCriteria }, t("验收条件 · "), task.acceptanceCriteria) : null,
           h("div", { className: "sk-inline-actions" },
             source && (selected === "running" || !pending.length) ? h("button", { type: "button", className: "sk-btn ghost",
-              onClick: () => navigate(host.openSession, source) },
+              onClick: () => openFloatingSource(source, task) },
               selected === "running" ? t("打开运行会话") : selected === "recent" ? t("打开会话") : t("打开来源")) : null,
             ready && deliverable?.path && (deliverable.sessionId || mainSession) && host.openResource
               ? h("button", { type: "button", className: "sk-btn ghost", onClick: async () => {
@@ -362,14 +399,14 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
               onClick: (event) => {
                 continuationTrigger.current = event.currentTarget;
                 setMessage("");
-                setContinuation({ id: task.id, sessionId: deliverable?.sessionId || mainSession, purpose: ready ? "verify" : status === "blocked" ? "unblock" : "continue" });
+                setContinuation({ task, sessionId: deliverable?.sessionId || mainSession, purpose: ready ? "verify" : status === "blocked" ? "unblock" : "continue" });
               } }, t("继续")) : null,
             ready
               ? h("button", { type: "button", className: "sk-btn", disabled: Boolean(busyId || error || unfinishedSubtasks(task)),
                   onClick: () => accept(task) }, busyId === task.id ? t("正在验收…") : t("确认验收")) : null,
             ready && unfinishedSubtasks(task) > 0 ? h("span", { className: "sk-note-tiny" }, t("还需完成 {0} 个子任务", [unfinishedSubtasks(task)])) : null),
           renderPendingInteractions(pending, {
-            openSession: (id) => navigate(host.openSession, id),
+            openSession: (id) => openFloatingSource(id, task),
             pushToast: (text) => setMessage(text),
             compact: true,
           }));
@@ -392,11 +429,7 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
   const strip = showTrigger && dialogs === 0 && reviews.length
     ? h(ReviewStrip, {
         rows: reviews, busyId, error: Boolean(error), expanded: stripExpanded, message,
-        onOpen: (row) => {
-          currentSessionGrace.current = Date.now() + 1500;
-          setCurrentSessionId(row.sessionId);
-          navigate(host.openSession, row.sessionId);
-        },
+        onOpen: (row) => openFloatingSource(row.sessionId, row.task),
         onAccept: (task) => accept(task, true),
         onExpand: () => setStripExpanded((value) => !value),
       })
@@ -445,19 +478,23 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
     activeCheck,
     entry,
     notice ? h("div", { className: "sk-float-notice", role: "status" }, h("span", null, notice.text),
-      h("button", { type: "button", className: "sk-text", onClick: () => { notice.undo(); setNotice(null); } }, t("撤销")),
+      notice.undo ? h("button", { type: "button", className: "sk-text", onClick: () => { notice.undo(); setNotice(null); } }, t("撤销")) : null,
       h("button", { type: "button", className: "sk-text", "aria-label": t("关闭提示"), onClick: () => setNotice(null) }, t("知道了"))) : null,
     menuAnchor ? h(QuickMenu, { anchor: menuAnchor, items: entryMenu, label: t("悬浮入口操作"), onClose: () => setMenuAnchor(false) }) : null,
     approvalModalOpen ? h(ApprovalModal, {
       items: liveApprovals.actionable,
       initialKey: approvalKey,
-      openSession: (id) => navigate(host.openSession, id),
+      openSession: (id) => {
+        // A queue item has no explicit source card. Handoff only when exactly one card links the session.
+        const owners = tasks.filter(task => reviewedNativeLink(task, id));
+        openFloatingSource(id, owners.length === 1 ? owners[0] : null);
+      },
       pushToast: (text) => setMessage(text),
       returnFocus: trigger,
       onClose: () => setApprovalKey(null),
     }) : null,
-    showPanel && continueTask ? h(ContinueTaskModal, {
-      task: continueTask, initialTarget: "session", initialPurpose: continuation.purpose || "verify", initialSessionId: continuation.sessionId,
+    showPanel && continueSource ? h(ContinueTaskModal, {
+      ...continueSource, initialTarget: "session", initialPurpose: continuation.purpose || "verify", initialSessionId: continuation.sessionId,
       ctxProps: { host }, workspaces: data?.workspaces, pushToast: setMessage, feedback: message,
       returnFocus: continuationTrigger,
       onClose: () => setContinuation(null), onDone: () => { setFloatingOpen(false); void reload(true); },

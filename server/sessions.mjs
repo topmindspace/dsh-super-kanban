@@ -1,5 +1,4 @@
-import { currentLanguage, runWithLanguage, t } from "./i18n.mjs";
-import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
+import { currentLanguage, t } from "./i18n.mjs";
 /**
  * Super Kanban — session source.
  *
@@ -37,35 +36,6 @@ const PROJCACHE_DIR = ["storages", "session_projcache", "sessions"];
 const PARSED_CACHE_LIMIT = 6;
 const MAX_COMPRESSED_SESSION_BYTES = 64 * 1024 * 1024;
 const MAX_DECODED_SESSION_BYTES = 128 * 1024 * 1024;
-export const SCAN_PARSE_WORKER_THRESHOLD = 1024 * 1024;
-
-const SCAN_READ_TIMEOUT_MS = 30_000;
-
-export function readScanSource(dshHome, task, signal) {
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const worker = new Worker(new URL(import.meta.url), {
-      workerData: { scanSource: true, dshHome, task, language: currentLanguage() },
-    });
-    const finish = (fn, value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal.removeEventListener("abort", abort);
-      fn(value);
-    };
-    const abort = () => { void worker.terminate(); finish(reject, signal.reason); };
-    const timer = setTimeout(() => { void worker.terminate(); finish(reject, new Error("scan-read-timeout")); }, SCAN_READ_TIMEOUT_MS);
-    signal.addEventListener("abort", abort, { once: true });
-    worker.once("message", ({ data, error }) => {
-      if (error) finish(reject, new Error(error));
-      else finish(resolve, data);
-    });
-    worker.once("error", (error) => finish(reject, error));
-    worker.once("exit", () => finish(reject, new Error("scan-read-worker-ended")));
-  });
-}
 /** Injected user-role events that are useful context but not human requests. */
 const ASYNC_SIGNAL_KINDS = new Set(["agent-message", "subagent-settled", "tool-jobs", "model-selection"]);
 
@@ -89,18 +59,66 @@ const DELEGATED_TASK_LIMIT = 60;
 /* Low level: zstd + JSONL                                             */
 /* ------------------------------------------------------------------ */
 
+// zlib returns a view into a 16 KiB (or larger) backing allocation even
+// for a 40-byte event. Do not retain one such allocation per native frame.
+// Keep bytes (not per-frame strings): UTF-8 characters may cross frames.
+function frameCollector() {
+  const chunks = [], chunkSize = 32 * 1024;
+  let page = null, used = 0;
+  return {
+    append(bytes) {
+      let pos = 0;
+      while (pos < bytes.length) {
+        if (!page && bytes.length - pos >= chunkSize) {
+          chunks.push(bytes.subarray(pos));
+          return;
+        }
+        page ||= Buffer.allocUnsafeSlow(chunkSize);
+        const n = Math.min(page.length - used, bytes.length - pos);
+        bytes.copy(page, used, pos, pos + n);
+        pos += n; used += n;
+        if (used === page.length) { chunks.push(page); page = null; used = 0; }
+      }
+    },
+    text(byteLength) {
+      if (used) chunks.push(page.subarray(0, used));
+      return chunks.length === 1 ? chunks[0].toString("utf8") : Buffer.concat(chunks, byteLength).toString("utf8");
+    },
+  };
+}
+
 /**
  * Decompress an append-only DSH session buffer.
  * Returns "" for an empty buffer; throws only when nothing could be decoded.
  * A truncated final frame degrades to the events that are still decodable.
  */
-export function decompressSessionBuffer(buf) {
+export function decompressSessionBuffer(buf, { complete = false } = {}) {
   if (!buf || buf.length === 0) return "";
   if (!Buffer.isBuffer(buf)) {
     if (buf instanceof Uint8Array) buf = Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength);
     else return "";
   }
   if (buf.length > MAX_COMPRESSED_SESSION_BYTES) throw new Error("session-log-too-large");
+  if (complete) {
+    // Normal scans salvage readable frames. An archive preflight must consume
+    // every byte: Node's one-shot decoder otherwise ignores an unfinished tail.
+    const frames = frameCollector();
+    // A truncated last frame may produce a prefix and report all supplied
+    // bytes consumed. A trailing probe byte distinguishes it from a completed
+    // frame, whose decoder stops before the probe.
+    const probe = Buffer.concat([buf, Buffer.alloc(1)]);
+    let offset = 0, size = 0, count = 0;
+    while (offset < buf.length) {
+      if (++count > 65_536 || !buf.subarray(offset, offset + ZSTD_MAGIC.length).equals(ZSTD_MAGIC)) throw new Error("incomplete-session-log");
+      const { buffer, engine } = zlib.zstdDecompressSync(probe.subarray(offset),
+        { info: true, maxOutputLength: Math.max(1, MAX_DECODED_SESSION_BYTES - size) });
+      if (!(engine.bytesWritten > 0) || offset + engine.bytesWritten > buf.length ||
+          (size += buffer.length) > MAX_DECODED_SESSION_BYTES) throw new Error("invalid-session-frame");
+      frames.append(buffer);
+      offset += engine.bytesWritten;
+    }
+    return frames.text(size);
+  }
   const decompress = (input, remaining = MAX_DECODED_SESSION_BYTES) =>
     zlib.zstdDecompressSync(input, { maxOutputLength: Math.max(1, remaining) });
   let start = buf.indexOf(ZSTD_MAGIC);
@@ -111,8 +129,8 @@ export function decompressSessionBuffer(buf) {
     return decompress(buf).toString("utf8");
   }
 
-  const outputs = [];
-  let decodedBytes = 0;
+  const outputs = frameCollector();
+  let decodedBytes = 0, sawFrame = false;
   let lastError = null;
   const nextFrame = (offset) => buf.indexOf(ZSTD_MAGIC, offset + ZSTD_MAGIC.length);
   while (start !== -1) {
@@ -135,13 +153,14 @@ export function decompressSessionBuffer(buf) {
     if (out) {
       decodedBytes += out.length;
       if (decodedBytes > MAX_DECODED_SESSION_BYTES) throw new Error("session-log-too-large");
-      outputs.push(out);
+      sawFrame = true;
+      outputs.append(out);
       start = boundary;
     } else {
       start = firstBoundary;
     }
   }
-  if (outputs.length === 0) {
+  if (!sawFrame) {
     // Empty/corrupt file: fall back to the first-frame-only decoder.
     try {
       return decompress(buf).toString("utf8");
@@ -149,7 +168,7 @@ export function decompressSessionBuffer(buf) {
       throw lastError || new Error("zstd-decompress-failed");
     }
   }
-  return Buffer.concat(outputs, decodedBytes).toString("utf8");
+  return outputs.text(decodedBytes);
 }
 
 /** Parse JSONL text into events; malformed lines are counted, not fatal. */
@@ -515,6 +534,32 @@ function recentWritesOf(parsed, now) {
   return [...writes.values()];
 }
 
+function sessionTodoId(sessionId, seq, index) {
+  return `s_${shortHash(`${sessionId}:todo:${seq}:${index}`)}`;
+}
+
+/** Legacy imports do not carry sessionId. Their bounded original IDs still
+ * prove their source after a relink or card merge; arbitrary IDs prove nothing. */
+export function sessionOwnsTodo(item, sessionId) {
+  if (!sessionId || item?.source !== "todo") return false;
+  if (item.sessionId != null) return item.sessionId === sessionId;
+  if (!Number.isSafeInteger(item.seq) || item.seq < 1 || !/^s_[0-9a-f]{10}$/.test(item.id)) return false;
+  for (let index = 0; index < LOCAL_SUBTASK_LIMIT; index++) {
+    if (sessionTodoId(sessionId, item.seq, index) === item.id) return true;
+  }
+  return false;
+}
+
+/** Absence from a partial or historical projection cannot certify deletion.
+ * Never ship the full log or every unbounded todo just to prove membership. */
+export function completeTodoSeq(parsed, { forceAll = false, pendingUserSeq = 0 } = {}) {
+  const last = parsed.todoSnapshots?.at(-1);
+  if (!last || !Number.isSafeInteger(last.seq) || last.seq < 1 ||
+      last.incomplete || last.todos.length > LOCAL_SUBTASK_LIMIT) return null;
+  if (!forceAll && last.seq <= Math.max(parsed.turnStarts?.at(-1)?.seq || 0, pendingUserSeq)) return null;
+  return last.seq;
+}
+
 /**
  * Latest todo snapshot → subtasks. A snapshot written before the current turn
  * started is stale (the plan often changes); import it only when fully done.
@@ -528,7 +573,8 @@ export function extractSubtasks(parsed, { max = LOCAL_SUBTASK_LIMIT, forceAll = 
   const allDone = last.todos.every((todo) => todo.status === "completed");
   if (!forceAll && !fresh && !allDone) return [];
   return last.todos.slice(0, max).map((todo, index) => ({
-    id: `s_${shortHash(`${parsed.id}:todo:${last.seq}:${index}`)}`,
+    id: sessionTodoId(parsed.id, last.seq, index),
+    sessionId: parsed.id,
     text: clip(todo.content, 40),
     done: todo.status === "completed",
     source: "todo",
@@ -800,7 +846,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
    * Walk $DSH_HOME/sessions. Cheap: only stats files and reads small projcache
    * JSON blobs — no zstd work here (that happens lazily in loadParsed).
    */
-  function discover() {
+  function discover({ verifyUniqueId } = {}) {
+    let duplicateId = false;
     const registry = readWorkspaceRegistry();
     const diagnostics = [...registry.diagnostics];
     const discovered = new Map();
@@ -839,6 +886,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
         }
         if (!stat.isFile()) continue;
         const previous = discovered.get(entry.name);
+        if (previous && entry.name === verifyUniqueId) duplicateId = true;
         if (previous && (previous.sig.mtimeMs > stat.mtimeMs ||
             (previous.sig.mtimeMs === stat.mtimeMs && previous.file <= file))) continue;
         const cache = projcache.has(entry.name) ? projcache.get(entry.name) : readProjcache(entry.name);
@@ -967,7 +1015,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       workspace.sessionCount = mainCounts.get(workspace.id) || 0;
     }
     workspaces.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || a.title.localeCompare(b.title, "zh"));
-    return { workspaces, sessions, diagnostics, childToParent, complete: !inaccessible, inaccessible };
+    return { workspaces, sessions, diagnostics, childToParent, complete: !inaccessible, inaccessible,
+      ...(verifyUniqueId ? { duplicateId } : {}) };
   }
 
   /** Current `${size}:${mtimeMs}` signature of a session file ("" when unreadable). */
@@ -1034,7 +1083,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
    * again. Failures are never cached, so a corrupt log can be retried after it
    * is rewritten.
    */
-  function loadParsed(meta) {
+  function loadParsed(meta, { complete = false } = {}) {
     const file = typeof meta?.file === "string" ? meta.file : "";
     const sigKey = typeof meta?.sigKey === "string" ? meta.sigKey : "";
     let actualSig = "";
@@ -1043,7 +1092,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       actualSig = fileSigKey(file);
       metaKey = metaFingerprint(meta);
       const cached = parsedCache.get(file);
-      if (cached && actualSig && cached.actualSig === actualSig && cached.metaKey === metaKey) {
+      if (!complete && cached && actualSig && cached.actualSig === actualSig && cached.metaKey === metaKey) {
         // LRU touch: re-insert so the hottest session survives eviction.
         parsedCache.delete(file);
         parsedCache.set(file, cached);
@@ -1052,14 +1101,22 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       }
     }
     const diagnostics = [];
-    let text = "";
+    let bytes, text;
     let readSig = actualSig;
     try {
       const stat = fs.lstatSync(meta.file);
       if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("invalid-session-file");
       if (stat.size > MAX_COMPRESSED_SESSION_BYTES) throw new Error("session-log-too-large");
       readSig = `${stat.size}:${stat.mtimeMs}`;
-      text = decompressSessionBuffer(fs.readFileSync(meta.file));
+      bytes = fs.readFileSync(meta.file);
+    } catch (error) {
+      if (["invalid-session-file", "session-log-too-large"].includes(error?.message)) throw error;
+      // A temporary inability to open or stat the file says nothing about
+      // its bytes. Keep the historical public error text, flag for rescans.
+      throw Object.assign(new Error(`decompress-failed: ${String(error?.message || error)}`), { retryableRead: true });
+    }
+    try {
+      text = decompressSessionBuffer(bytes, { complete });
     } catch (error) {
       const code = String(error?.message || error);
       if (["invalid-session-file", "session-log-too-large", "zstd-decompress-failed"].includes(code)) throw error;
@@ -1216,6 +1273,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
             todoSnapshots.push({
               seq: event.seq,
               time: event.time,
+              ...(data.todos.some(todo => typeof todo?.content !== "string" || !todo.content.trim()) ? { incomplete: true } : {}),
               todos: data.todos
                 .filter((todo) => todo && typeof todo.content === "string")
                 .map((todo) => ({ content: todo.content, status: String(todo.status || "pending") })),
@@ -1332,6 +1390,10 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       sig: meta.sig,
       sigKey: meta.sigKey,
       origin: delegationDepth > 0 ? "subagent" : "main",
+      // Ordinary readers tolerate legacy/missing headers. A native archive
+      // recommendation cannot infer identity or lineage from a directory name.
+      archiveHeader: { id: sessionInfo.id, depth: sessionInfo.delegationDepth, version: sessionInfo.version,
+        seeded: sessionInfo.isSeeded, lastSeedSeq, parent: sessionInfo.parentSession, origin: sessionInfo.origin },
       parentSession,
       delegationDepth,
       // Machine work with no human requester: the marker names the plugin
@@ -1638,6 +1700,44 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     return events.slice(-capped);
   }
 
+  /** Read-only, worker-only preflight. Never use an imported cache/path or a cached default "main"/"idle". */
+  function nativeArchiveReason(id) {
+    try {
+      const found = discover({ verifyUniqueId: id });
+      if (!found.complete || found.duplicateId) return "unverified";
+      const meta = found.sessions.find(row => row.id === id);
+      if (!meta) return "unverified";
+      const before = fs.lstatSync(meta.file);
+      // This decision crosses into another app's state. Do not reuse a previous
+      // HTTP parse: copy/restore can replace equal-size bytes with the same mtime.
+      const parsed = loadParsed(meta, { complete: true });
+      const header = parsed.archiveHeader;
+      if (meta.sigKey !== parsed.sigKey || fileSigKey(meta.file) !== parsed.sigKey ||
+          parsed.diagnostics.length || header.id !== id || header.version !== 4 ||
+          typeof header.seeded !== "boolean") return "unverified";
+      if (meta.parentSession || meta.delegationDepth > 0 || parsed.parentSession ||
+          header.origin === "subagent" || header.depth > 0 || parsed.delegatedTask) return "subordinate";
+      // Native roots have an explicit numeric zero depth, no parent and no origin.
+      if (header.depth !== 0 || header.parent !== undefined || header.origin !== undefined) return "unverified";
+      if (parsed.hasOpenTurn || parsed.isLive) return "active";
+      const end = parsed.lastTurnEnd;
+      if (!(Number.isSafeInteger(end?.seq) && end.seq > 0) ||
+          !["completed", "error", "interrupted", "aborted"].includes(end.kind) ||
+          (header.seeded && (!header.lastSeedSeq || end.seq <= header.lastSeedSeq))) return "unverified";
+      // Even a brief new owner message may be starting a turn not yet on disk.
+      if (parsed.users.some(row => row.seq > end.seq)) return "active";
+      // Unlike ordinary activity badges, an unreadable/malformed lock is not evidence of idle.
+      try {
+        const lock = fs.lstatSync(path.join(meta.dir, "session.lock"));
+        if (!lock.isFile()) return "unverified";
+        if (Date.now() - lock.mtimeMs < 5 * 60_000) return "active";
+      } catch (error) { if (error?.code !== "ENOENT") return "unverified"; }
+      const after = fs.lstatSync(meta.file);
+      return after.isFile() && after.ino === before.ino && after.dev === before.dev && after.ctimeMs === before.ctimeMs &&
+        after.mtimeMs === before.mtimeMs && after.size === before.size ? null : "unverified";
+    } catch { return "unverified"; }
+  }
+
   /** Locate one correlated tool call by callId in a parsed session log. */
   function findToolCall(parsed, callId) {
     if (!parsed || typeof callId !== "string" || !callId) return null;
@@ -1652,6 +1752,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
 
   return {
     discover,
+    nativeArchiveReason,
     fileSigKey,
     readWorkspaceRegistry,
     loadParsed,
@@ -1673,15 +1774,3 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
 }
 
 export { readableTitle, shortHash, clip };
-
-if (!isMainThread && workerData?.scanSource) {
-  runWithLanguage(workerData.language, () => {
-    try {
-      const source = createSessionSource({ dshHome: workerData.dshHome });
-      const data = workerData.task.meta ? source.loadParsed(workerData.task.meta) : source.discover();
-      parentPort.postMessage({ data });
-    } catch (error) {
-      parentPort.postMessage({ error: String(error?.message || error) });
-    }
-  });
-}

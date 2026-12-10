@@ -4,7 +4,7 @@ WEBVTT
 Multiple DSH sessions run in parallel. Click Task board in the sidebar to see everything at once.
 
 00:00:06.280 --> 00:00:12.800
-On first open, it scans your DSH workspaces, runs AI analysis, and populates task cards live.
+New boards scan with local rules. Here, AI analysis is on and creates cards from sessions.
 
 00:00:13.280 --> 00:00:20.800
 When a session needs permission, inspect the full command and sandbox scope right in the board before approving.

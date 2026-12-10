@@ -17,9 +17,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { MARKET_INDEX_PATH, deriveIndexUrl, normalizeRepositoryUrl, validateMarketIndex } from "./validate.mjs";
+import { MARKET_INDEX_PATH, deriveIndexUrl, dshReleaseRangeProblem, normalizeRepositoryUrl, validateMarketIndex } from "./validate.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const INDEX_TITLE = { en: "TopMindSpace DSH plugins", zh: "TopMindSpace DSH 插件索引" };
@@ -91,13 +92,21 @@ export function compareSemver(left, right) {
   return 0;
 }
 
-/** Existing versions of this plugin from a previously generated index. */
-function previousVersions(previous, name) {
-  try {
-    const entry = (previous?.plugins ?? []).find((plugin) => plugin?.name === name);
-    return Array.isArray(entry?.versions) ? entry.versions.filter((version) => version && typeof version === "object") : [];
-  } catch {
-    return [];
+/** Validate before building; never turn malformed or unrelated history into an empty index. */
+function existingVersions(previous, name, indexUrl) {
+  validateMarketIndex(previous, indexUrl); // validate, but keep the raw (unnormalized) records
+  if (previous.plugins.length !== 1 || previous.plugins[0].name !== name) {
+    throw new Error(`existing index must contain only ${name}; refusing to discard unrelated release history`);
+  }
+  return previous.plugins[0].versions;
+}
+
+function confirmPublished(pkg, published, source, commit, timestamp) {
+  if ((source !== null && source !== published.source.type)
+    || (commit !== null && (published.source.type !== "git" || commit !== published.source.commit))
+    || (timestamp !== null && timestamp !== published.publishTimestamp)
+    || pkg.engines?.dsh !== published.engines?.dsh) {
+    throw new Error(`${pkg.name}@${pkg.version} is already indexed; its source, timestamp and engines.dsh are immutable. Publish changes as a new version.`);
   }
 }
 
@@ -109,8 +118,7 @@ function previousVersions(previous, name) {
  * @param {"git"|"npm"} [options.source]
  * @param {string|null} [options.commit] 40-hex commit for the git source.
  * @param {number|null} [options.publishTimestamp] Unix seconds; when omitted the
- *   previous timestamp is reused for an unchanged version/source, otherwise the
- *   current time is used.
+ *   existing records retain their original timestamp; new ones default to the current time.
  * @param {object|null} [options.previous] previously generated index (versions are preserved).
  * @param {string} [options.root] repository containing the package's locale files.
  * @param {string} [options.repositoryUrl] canonical repository URL.
@@ -118,46 +126,38 @@ function previousVersions(previous, name) {
  */
 export function buildMarketIndex({
   pkg,
-  source = "git",
+  source = null,
   commit = null,
   publishTimestamp = null,
   previous = null,
   root = ROOT,
   repositoryUrl = normalizeRepositoryUrl(pkg),
+  indexUrl = deriveIndexUrl(pkg),
 }) {
   if (!pkg || typeof pkg !== "object") throw new Error("buildMarketIndex requires a package.json object");
   if (!repositoryUrl) throw new Error("package.json repository URL is missing or not an https URL");
   if (publishTimestamp !== null && (!Number.isInteger(publishTimestamp) || publishTimestamp < 0)) {
     throw new Error(`publishTimestamp must be a non-negative integer number of Unix seconds, got ${String(publishTimestamp)}`);
   }
-  if (source === "git" && !COMMIT.test(String(commit || ""))) {
-    throw new Error(`git source requires a lowercase 40-hex commit SHA, got ${JSON.stringify(commit)}`);
+  const history = previous === null ? [] : existingVersions(previous, pkg.name, indexUrl);
+  const published = history.find((entry) => entry.version === pkg.version);
+  const kind = source ?? published?.source.type ?? "git";
+  if (!["git", "npm"].includes(kind)) throw new Error(`unknown source "${kind}" (expected "git" or "npm")`);
+  const sha = commit ?? published?.source.commit;
+  if (published) confirmPublished(pkg, published, source, commit, publishTimestamp);
+  if (kind === "git" && !COMMIT.test(String(sha ?? ""))) {
+    throw new Error(`git source requires a lowercase 40-hex commit SHA, got ${JSON.stringify(sha ?? null)}`);
   }
-  if (source !== "git" && source !== "npm") throw new Error(`unknown source "${source}" (expected "git" or "npm")`);
+  if (kind === "npm" && commit !== null) throw new Error("an npm source cannot pin a git commit");
+  const rangeProblem = dshReleaseRangeProblem(pkg);
+  if (rangeProblem) throw new Error(rangeProblem);
 
-  // Reuse the previous timestamp when version and source are unchanged so a
-  // repeated generation does not produce a spurious diff.
-  const previousSameVersion = previousVersions(previous, pkg.name).find((version) => version.version === pkg.version);
-  const sameSource =
-    previousSameVersion &&
-    (source === "git"
-      ? previousSameVersion.source?.type === "git" && previousSameVersion.source.commit === commit
-      : previousSameVersion.source?.type === "npm");
-  const timestamp =
-    publishTimestamp ??
-    (sameSource && Number.isInteger(previousSameVersion.publishTimestamp)
-      ? previousSameVersion.publishTimestamp
-      : Math.floor(Date.now() / 1000));
-
-  const currentVersion = {
+  const versions = published ? [...history] : [...history, {
     version: pkg.version,
-    publishTimestamp: timestamp,
-    source: source === "git" ? { type: "git", url: repositoryUrl, commit } : { type: "npm" },
-    engines: pkg.engines?.dsh ? { dsh: pkg.engines.dsh } : {},
-  };
-
-  const versions = previousVersions(previous, pkg.name).filter((version) => version.version !== pkg.version);
-  versions.push(currentVersion);
+    publishTimestamp: publishTimestamp ?? Math.floor(Date.now() / 1000),
+    source: kind === "git" ? { type: "git", url: repositoryUrl, commit: sha } : { type: "npm" },
+    engines: { dsh: pkg.engines.dsh },
+  }];
   versions.sort((left, right) => compareSemver(right.version, left.version));
 
   const plugin = {
@@ -208,7 +208,7 @@ export function syncIcon(root = ROOT, indexFile = path.join(root, MARKET_INDEX_P
 }
 
 function parseArgs(argv) {
-  const options = { root: ROOT, source: "git", commit: null, timestamp: null, out: null, indexUrl: null, print: false, check: false };
+  const options = { root: ROOT, source: null, commit: null, timestamp: null, out: null, indexUrl: null, print: false, check: false };
   for (const arg of argv) {
     if (arg === "--help" || arg === "-h") return { help: true };
     if (arg === "--print") options.print = true;
@@ -261,88 +261,86 @@ function main() {
     return 1;
   }
 
+  const indexUrl = options.indexUrl ?? deriveIndexUrl(pkg);
+  let previous = null;
+  let history = [];
+  try {
+    // Only ENOENT means first generation. Invalid JSON, bad encoding/shape,
+    // unreadable files and unsupported formats all leave the file untouched.
+    let raw;
+    try {
+      raw = new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(outputFile));
+    } catch (error) {
+      if (error.code !== "ENOENT" || fs.lstatSync(outputFile, { throwIfNoEntry: false })) throw error;
+    }
+    if (raw !== undefined) {
+      previous = JSON.parse(raw);
+      history = existingVersions(previous, pkg.name, indexUrl);
+    }
+  } catch (error) {
+    console.error(`market:index: cannot use existing index: ${error.message}. Restore verified release history before retrying; nothing was written.`);
+    return 1;
+  }
+  const published = history.find((entry) => entry.version === pkg.version);
+  const rangeProblem = dshReleaseRangeProblem(pkg);
+  if (rangeProblem) {
+    console.error(`market:index: ${rangeProblem}`);
+    return 1;
+  }
+  const hasPublishedIcon = path.basename(outputFile) === "index.json" && path.basename(path.dirname(outputFile)) === "docs";
+  if (options.check) {
+    if (!previous || history[0]?.version !== pkg.version) {
+      console.error(`market:index: committed index latest version is ${String(history[0]?.version)}, expected ${pkg.version}; run "npm run market:index"`);
+      return 1;
+    }
+    try {
+      confirmPublished(pkg, published, options.source, options.commit, options.timestamp);
+    } catch (error) {
+      console.error(`market:index: ${error.message}`);
+      return 1;
+    }
+    if (hasPublishedIcon) {
+      const sourceIcon = path.join(root, "icon.svg");
+      const publishedIcon = path.join(path.dirname(outputFile), "icon.svg");
+      if (!fs.existsSync(publishedIcon) || !fs.readFileSync(sourceIcon).equals(fs.readFileSync(publishedIcon))) {
+        console.error('market:index: docs/icon.svg is missing or differs from icon.svg; run "npm run market:index"');
+        return 1;
+      }
+    }
+    console.log(`✓ committed market index is valid for ${pkg.name}@${pkg.version} (${published.source.type} source)`);
+    return 0;
+  }
+
+  const source = options.source ?? published?.source.type ?? "git";
   let commit = options.commit;
-  if (options.source === "git" && !commit) {
+  if (source === "git" && commit === null && !published) {
     try {
       commit = gitHead(root);
     } catch (error) {
-      console.error("market:index: no git commit available for the git source.");
-      console.error(`  ${error.message}`);
-      console.error("  Create the repository commit first (git init && git add -A && git commit),");
-      console.error("  or pass --commit=<40-hex-sha>. Use --source=npm for an npm-registry source.");
+      console.error(`market:index: no git commit for the new version: ${error.message}. Pass a release --commit=<40-hex-sha> or --source=npm.`);
       return 1;
     }
   }
-
-  let previous = null;
-  try {
-    if (fs.existsSync(outputFile)) previous = readJson(outputFile);
-  } catch {
-    previous = null;
-  }
-
   let index;
   try {
     index = buildMarketIndex({
-      pkg,
-      root,
-      source: options.source,
-      commit,
-      publishTimestamp: resolveTimestamp(options),
-      previous,
+      pkg, root, indexUrl, source, commit, previous,
+      // A build system's SOURCE_DATE_EPOCH must not redetermine a released timestamp.
+      publishTimestamp: published && options.timestamp === null ? null : resolveTimestamp(options),
     });
-    validateMarketIndex(index, options.indexUrl ?? deriveIndexUrl(pkg));
+    validateMarketIndex(index, indexUrl);
   } catch (error) {
-    console.error(`market:index: generated index is invalid: ${error.message}`);
+    console.error(`market:index: ${error.message}`);
     return 1;
   }
-
   const json = `${JSON.stringify(index, null, 2)}\n`;
-  const version = index.plugins[0].versions[0];
+  const version = index.plugins[0].versions.find((entry) => entry.version === pkg.version);
   const summary = [
     `  plugin          : ${pkg.name}@${pkg.version}`,
     `  source          : ${version.source.type}${version.source.commit ? ` ${version.source.url}@${version.source.commit}` : " (npm registry)"}`,
     `  publishTimestamp: ${version.publishTimestamp} (${new Date(version.publishTimestamp * 1000).toISOString()})`,
     `  versions        : ${index.plugins[0].versions.map((entry) => entry.version).join(", ")}`,
   ];
-  if (options.check) {
-    if (!fs.existsSync(outputFile)) {
-      console.error(`market:index: ${path.relative(root, outputFile) || outputFile} is missing; run "npm run market:index"`);
-      return 1;
-    }
-    let existing;
-    try {
-      existing = readJson(outputFile);
-      validateMarketIndex(existing, options.indexUrl ?? deriveIndexUrl(pkg));
-    } catch (error) {
-      console.error(`market:index: committed index is invalid: ${error.message}`);
-      return 1;
-    }
-    const existingPlugin = existing.plugins?.find((plugin) => plugin.name === pkg.name);
-    const existingLatest = existingPlugin?.versions?.[0];
-    if (!existingPlugin || existingLatest?.version !== pkg.version) {
-      console.error(
-        `market:index: committed index latest version is ${String(existingLatest?.version)}, expected ${pkg.version}; run "npm run market:index"`,
-      );
-      return 1;
-    }
-    if ((existingLatest.engines?.dsh ?? undefined) !== (pkg.engines?.dsh ?? undefined)) {
-      console.error(
-        `market:index: committed index engines.dsh (${String(existingLatest.engines?.dsh)}) differs from package.json (${String(pkg.engines?.dsh)})`,
-      );
-      return 1;
-    }
-    if (path.basename(outputFile) === "index.json" && path.basename(path.dirname(outputFile)) === "docs") {
-      const sourceIcon = path.join(root, "icon.svg");
-      const publishedIcon = path.join(path.dirname(outputFile), "icon.svg");
-      if (!fs.existsSync(publishedIcon) || !fs.readFileSync(sourceIcon).equals(fs.readFileSync(publishedIcon))) {
-        console.error(`market:index: docs/icon.svg is missing or differs from icon.svg; run "npm run market:index"`);
-        return 1;
-      }
-    }
-    console.log(`✓ committed market index is valid for ${pkg.name}@${pkg.version} (${existingLatest.source?.type || options.source} source)`);
-    return 0;
-  }
   if (options.print) {
     process.stdout.write(json);
     console.error(`✓ market index printed to stdout (not written)`);
@@ -350,12 +348,25 @@ function main() {
     return 0;
   }
   fs.mkdirSync(path.dirname(outputFile), { recursive: true });
-  fs.writeFileSync(outputFile, json);
+  // A no-op should leave even the original indentation and mtime alone.
+  const changed = !isDeepStrictEqual(previous, index);
+  if (changed) {
+    const target = previous ? fs.realpathSync(outputFile) : outputFile;
+    const temp = fs.mkdtempSync(path.join(path.dirname(target), ".market-index-"));
+    try {
+      const staged = path.join(temp, "index.json");
+      fs.writeFileSync(staged, json);
+      if (previous) fs.chmodSync(staged, fs.statSync(target).mode & 0o777);
+      fs.renameSync(staged, target);
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  }
   let iconCopied = false;
-  if (path.basename(outputFile) === "index.json" && path.basename(path.dirname(outputFile)) === "docs") {
+  if (hasPublishedIcon) {
     iconCopied = syncIcon(root, outputFile);
   }
-  console.log(`✓ wrote ${path.relative(root, outputFile) || outputFile}`);
+  console.log(`✓ ${changed ? "wrote" : "unchanged"} ${path.relative(root, outputFile) || outputFile}`);
   for (const line of summary) console.log(line);
   console.log(`  icon            : ${iconCopied ? "synced docs/icon.svg" : "docs/icon.svg already up to date"}`);
   return 0;
