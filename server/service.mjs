@@ -285,6 +285,7 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
   let turnScanSettledAt = 0;
   let turnScanDeadline = 0;
   let lastScanStartedAt = 0;
+  let lastGlobalScanFinishedAt = null; // Local scheduling clock; not a last-success timestamp.
   let offSessionEvents = null;
   let saveTimer = null;
   let queuedStateSave = false;
@@ -762,7 +763,7 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
   function boardMetadata(projection = textProjection, summary = false) {
     return {
       ok: true,
-      capabilities: { projectCreateReceipts: true, taskCreateReceipts: true, ideaCreateReceipts: true },
+      capabilities: { projectCreateReceipts: true, projectCreateMissingGuard: true, taskCreateReceipts: true, ideaCreateReceipts: true },
       projects: state.projects,
       ideas: state.ideas,
       localSources: localSources.metadataSources(),
@@ -1693,8 +1694,9 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
     else if (!scanHasConclusion) {
       setScanMessage((t) => t("扫描完成：{0}/{1} 个会话", [state.scan.processed, state.scan.total]));
     }
-    if (!failure && !scanCancel && !state.scan.workspaceId && !state.scan.retryOf) {
-      state.settings.lastScanAt = finishedAt.toISOString();
+    if (!state.scan.workspaceId && !state.scan.retryOf) {
+      lastGlobalScanFinishedAt = finishedAt.getTime();
+      if (!failure && !scanCancel) state.settings.lastScanAt = finishedAt.toISOString();
     }
     state.activity = computeActivity();
     const durationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
@@ -2890,6 +2892,23 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
     return ids.slice(0, MAX_SESSIONS_PER_TASK);
   }
 
+  // A new binding must refer to the observed native log. The scan cache may
+  // retain last-good data after a move, replacement or failed decode.
+  function observedBindingMetas(discovery, ids, allowOffline = false) {
+    if (!discovery.complete && !allowOffline) {
+      throw Object.assign(new Error("session-read-unavailable"), { code: "session-read-unavailable" });
+    }
+    const wanted = new Set(ids), metas = new Map();
+    for (const row of discovery.sessions) if (wanted.has(row.id)) {
+      const cached = cache.sessions[row.id];
+      const current = cached?.meta && !cached.unparsed && !cached.meta.parseError &&
+        cached.sigKey === row.sigKey && cached.meta.file === row.file;
+      metas.set(row.id, current ? hydrateMeta(row) : row);
+      if (metas.size === wanted.size) break;
+    }
+    return metas;
+  }
+
   async function bindNativeSources(op, payload, signal) {
     const initial = requireTask(payload);
     checkRevision(initial, payload.expectedUpdatedAt);
@@ -2905,14 +2924,7 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
     // metadata. An unavailable previously observed index is not an empty one.
     const emptyOfflineHome = op === "task.relink" && discovery.missingRoot && !sessionsById.size &&
       !Object.keys(cache.sessions).length;
-    if (!discovery.complete && !emptyOfflineHome) {
-      throw Object.assign(new Error("session-read-unavailable"), { code: "session-read-unavailable" });
-    }
-    const wanted = new Set(ids), metas = new Map();
-    for (const row of discovery.sessions) if (wanted.has(row.id)) {
-      const cached = cache.sessions[row.id];
-      metas.set(row.id, cached?.sigKey === row.sigKey && cached.meta?.file === row.file ? hydrateMeta(row) : row);
-    }
+    const metas = observedBindingMetas(discovery, ids, emptyOfflineHome);
     if (op === "task.linkSession" && !metas.has(ids[0])) throw notFound(t("会话不可用，请先打开或刷新 DSH 会话"));
     return commitState(() => {
       checkRevision(requireTask(payload), revision);
@@ -2999,9 +3011,8 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
       // while discovery ran. Never fall back to an old sessions-cache row.
       const saved = receipt?.replay();
       if (saved) return saved;
-      const row = discovery.sessions.find(item => item.id === id);
-      if (!row) throw notFound(t("会话不可用，请先打开或刷新 DSH 会话"));
-      meta = hydrateMeta(row);
+      meta = observedBindingMetas(discovery, [id]).get(id);
+      if (!meta) throw notFound(t("会话不可用，请先打开或刷新 DSH 会话"));
     }
     // No await from the final ownership / idea revision check to the disk write.
     const created = commitState(() => op === "idea.promote" ? ops[op](payload, meta)
@@ -3043,6 +3054,9 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
         }
         return existing; // An exact replay needs no disk write, revision bump or change event.
       }
+      if (keyed && Object.hasOwn(payload, "ifMissingAt") && state.savedAt !== payload.ifMissingAt) {
+        throw Object.assign(new Error(t("无法核对这次创建，不会再次提交。请返回项目列表检查。")), { code: "revision-conflict" });
+      }
       // No await between the receipt check and this synchronous transaction.
       return commitState(() => {
         const project = updateProject({ id, name: "", notes: "", dueDate: null, workspaceId: null, archived: false }, input);
@@ -3050,6 +3064,15 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
         state.projects.push(project);
         return project;
       }, "settings", { skipTaskTruncation: true });
+    },
+
+    // A distinct op makes an already-open client fail closed if HMR replaces
+    // the host with an older version that ignores ifMissingAt on project.create.
+    "project.retryCreate"(payload) {
+      if (typeof payload.requestId !== "string" || typeof payload.ifMissingAt !== "string" || !payload.ifMissingAt) {
+        throw badRequest(t("项目创建标识无效，请重新打开新建窗口。"));
+      }
+      return ops["project.create"](payload);
     },
 
     "project.update"(payload) {
@@ -4436,7 +4459,7 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
         const handler = ops[op];
         try {
           const payload = body.payload && typeof body.payload === "object" ? body.payload : {};
-          const direct = ["idea.add", "project.create", "source.activity", "source.matches", "source.suggest", "source.directories", "source.preview", "source.list", "task.continuePrompt", "backup.preview", "backup.points", "board.resetPreview"].includes(op) || op.startsWith("scan.");
+          const direct = ["idea.add", "project.create", "project.retryCreate", "source.activity", "source.matches", "source.suggest", "source.directories", "source.preview", "source.list", "task.continuePrompt", "backup.preview", "backup.points", "board.resetPreview"].includes(op) || op.startsWith("scan.");
           const modelSettings = (scanModelAbort || explicitAiAbort) && ["settings.model", "settings.update"].includes(op) ? state.settings : null;
           const reason = op.startsWith("task.") || op === "idea.promote" || ["source.apply", "source.attachFile", "source.removeFile", "source.unlink", "backup.restore", "board.reset"].includes(op)
             ? "task"
@@ -4603,7 +4626,7 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
       return;
     }
     const now = Date.now();
-    const last = Date.parse(state.settings.lastScanAt || "") || 0;
+    const last = Math.max(lastGlobalScanFinishedAt ?? 0, Date.parse(state.settings.lastScanAt || "") || 0);
     const interval = (state.settings.scanIntervalSeconds || 120) * 1000;
     const turnDue = turnScanDeadline && now >= Math.min(turnScanSettledAt, turnScanDeadline) &&
       now - lastScanStartedAt >= TURN_SCAN_MIN_INTERVAL_MS;
@@ -4678,7 +4701,7 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
     startupTimer = setTimeout(() => {
       startupTimer = null;
       if (stopped || scanPromise || aiBusy || loaded.stateWriteBlocked || loaded.cacheWriteBlocked) return;
-      if (state.settings.autoScan) startScan("incremental");
+      if (state.settings.autoScan && lastGlobalScanFinishedAt === null) startScan("incremental");
     }, 3000);
     if (typeof startupTimer.unref === "function") startupTimer.unref();
     autoTimer = setInterval(() => { maybeAutoScan(); if (!scanPromise) void localSources.refreshNextSource(); }, 5000);

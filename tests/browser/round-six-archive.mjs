@@ -32,8 +32,9 @@ export async function verifyArchivedTaskStatus(page, fixture) {
 
   await card.locator(".sk-card-open").click();
   const drawer = page.locator(".sk-drawer");
+  assert.ok(await drawer.getByRole("combobox", { name: "状态", exact: true }).isDisabled());
+  assert.equal(await drawer.locator("footer .primary").innerText(), "恢复任务");
   const pills = drawer.getByRole("group", { name: "状态", exact: true });
-  assert.ok(await pills.getByRole("button", { name: "受阻", exact: true }).isDisabled());
   await drawer.getByRole("button", { name: "编辑", exact: true }).click();
   assert.ok(await pills.getByRole("button", { name: "受阻", exact: true }).isDisabled());
   await drawer.getByText("请先恢复归档任务再更改状态", { exact: true }).waitFor();
@@ -41,17 +42,41 @@ export async function verifyArchivedTaskStatus(page, fixture) {
   const saved = page.waitForResponse(res => res.url().endsWith("/super-kanban/api/command") &&
     res.request().postDataJSON()?.op === "task.update");
   await drawer.getByRole("button", { name: "保存", exact: true }).click();
-  assert.ok((await saved).ok());
+  const saveResponse = await saved;
+  assert.ok(saveResponse.ok(), "Save " + saveResponse.status() + ": " + await saveResponse.text());
   assert.equal(read().title, "可以编辑归档标题");
   assert.equal(read().status, "backlog");
+  // A write receipt is not a rendered board revision. An overlapping SSE/read may still
+  // show the original title; its guarded restore would correctly return a conflict.
+  await drawer.getByRole("heading", { name: "可以编辑归档标题", exact: true }).waitFor();
+  await drawer.locator(".sk-summary-edit:not(:disabled)").waitFor();
   await drawer.getByRole("button", { name: "关闭任务详情", exact: true }).click();
-  await card.getByRole("button", { name: /^任务操作：/ }).click();
-  const menu = page.getByRole("menu");
+  await drawer.waitFor({ state: "detached" });
+  const menuName = "任务操作：可以编辑归档标题";
+  const trigger = card.getByRole("button", { name: menuName, exact: true });
+  // Menus intentionally close on a board scroll. With a long column, finish bringing the
+  // new revision's trigger into view before opening it, not while clicking its menu item.
+  await trigger.scrollIntoViewIfNeeded();
+  await trigger.evaluate(el => new Promise(resolve => {
+    const win = el.ownerDocument.defaultView;
+    win.requestAnimationFrame(() => win.requestAnimationFrame(resolve));
+  }));
+  await trigger.click();
+  const menu = page.getByRole("menu", { name: menuName, exact: true });
+  const restore = menu.getByRole("menuitem", { name: "恢复任务", exact: true });
+  await restore.waitFor();
   assert.equal(await menu.getByRole("menuitem", { name: /移至/ }).count(), 0);
-  const restored = page.waitForResponse(res => res.url().endsWith("/super-kanban/api/command") &&
-    res.request().postDataJSON()?.op === "task.archive");
-  await menu.getByRole("menuitem", { name: "恢复任务", exact: true }).click();
-  assert.ok((await restored).ok());
+  const revision = read().updatedAt;
+  const [restoreResponse] = await Promise.all([
+    page.waitForResponse(res => {
+      const req = res.request();
+      if (req.method() !== "POST" || !res.url().endsWith("/super-kanban/api/command")) return false;
+      const cmd = req.postDataJSON(); return cmd?.op === "task.archive" && cmd.payload.id === created.id;
+    }),
+    restore.click(),
+  ]);
+  assert.deepEqual(restoreResponse.request().postDataJSON().payload, {id:created.id, archived:false, expectedUpdatedAt:revision});
+  assert.ok(restoreResponse.ok(), "Restore " + restoreResponse.status() + ": " + await restoreResponse.text());
   await page.waitForFunction(id => document.querySelector('article[data-task-id="' + id + '"]')?.draggable === true, created.id);
   const moved = page.waitForResponse(res => res.url().endsWith("/super-kanban/api/command") &&
     res.request().postDataJSON()?.op === "task.move");

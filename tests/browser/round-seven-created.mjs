@@ -47,7 +47,9 @@ export async function verifyCreatedTaskReceipt(page, fixture) {
   assert.ok(await go.evaluate(b => { const r=b.getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth; }));
   await go.focus(); await page.keyboard.press("Enter");
   const drawer = page.locator(".sk-drawer[role=dialog]");
-  await drawer.getByText("Exact newly created twin",{ exact:true }).waitFor();
+  const context = drawer.locator(".sk-context-fold");
+  await context.locator("summary").filter({ hasText: /^任务说明$/ }).click();
+  await context.getByText("Exact newly created twin",{ exact:true }).waitFor();
   assert.equal(await drawer.getByText("Old twin only",{ exact:true }).count(),0);
   await drawer.getByRole("button",{ name:"关闭任务详情",exact:true }).click();
   await drawer.waitFor({ state:"hidden" }); await go.waitFor();
@@ -59,7 +61,7 @@ export async function verifyCreatedTaskReceipt(page, fixture) {
   // Inline capture under a P0 filter writes a P2 task. The new action must not steal the next title.
   await page.setViewportSize({width:1200,height:810});
   await route({ project:project.id, activity:"all", priority:"P0" },"board","en");
-  const col=page.locator(".sk-col").filter({has:page.getByRole("button",{name:/Create in .*To do.* task/})});
+  const col=page.locator(".sk-col").filter({has:page.getByRole("button",{name:"Create task in “To do”", exact:true})});
   await col.locator(".sk-col-add").click();
   const fast=col.locator(".sk-col-quickadd input");
   await fast.fill("Hidden inline capture"); await fast.press("Enter");

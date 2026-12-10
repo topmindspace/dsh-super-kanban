@@ -195,7 +195,7 @@ function ModelModal({ settings, onClose, onSave, onRefresh, returnFocus }) {
       } else setError(cause.message);
     } finally { pending.current = false; setSaving(false); }
   };
-  return h("div", { className: "sk-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && close() },
+  return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "", onMouseDown: (event) => event.target === event.currentTarget && close() },
     h("form", { className: "sk-modal sk-model-modal", ref: dialogRef, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, onSubmit: save },
       h("h3", { id: titleId }, h(Icon, { name: "spark", size: 15 }), t("选择模型")),
       h("div", { className: "sk-modal-body" },
@@ -249,6 +249,30 @@ function settingsPrefChanges(before, next, latest) {
     ? a.length === b.length && a.every((id) => b.includes(id)) : Object.is(a, b);
   return Object.fromEntries(Object.entries(next).filter(([key, value]) =>
     !same(value, before[key]) && !same(value, latest[key])));
+}
+
+// Native selects keep the current value readable without showing every alternative at once.
+function settingsChoice(label, value, options, onChange) {
+  return h("label", { className: "sk-setting-choice" },
+    h("span", null, label), h("select", { className: "sk-select", "aria-label": label, value,
+      onChange: event => onChange(event.target.value) },
+    options.map(option => h("option", { key: option.value, value: option.value }, option.label))));
+}
+
+// An in-flow disclosure works with the keyboard, touch and screen readers; no hover dependency.
+function settingsHelp(label, ...notes) {
+  return h("details", { className: "sk-settings-help" },
+    h("summary", null, h("span", { className: "sk-settings-info", "aria-hidden": true }, "i"), label),
+    h("div", null, notes.filter(Boolean).map((note, index) => h("p", { key: index }, note))));
+}
+
+function settingsModelState(route) {
+  if (route?.ok !== false) return route?.model ? modelLabel(route.provider, route.model) : selectedModelLabel(route);
+  // The host can have produced its message in a different language than this board surface.
+  if (route.reason === "llm-unavailable") return t("DSH 模型服务不可用，请检查 DSH 的版本和模型设置。");
+  if (route.reason === "no-default-model") return t("还没有默认模型。请选择一个模型。");
+  if (route.reason === "provider-unavailable" && route.provider) return t("提供方 {0} 不可用。请更换模型或检查 DSH 设置。", [providerLabel(route.provider)]);
+  return route.message || t("AI 模型不可用");
 }
 
 function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs, usage, onPrefsChange, onClose, onSave, onRefresh, onMaintenance, pushToast }) {
@@ -380,111 +404,75 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
   };
   return h(
     "div",
-    { className: "sk-modal-mask", inert: inertProp(modelOpen), onMouseDown: (event) => {
+    { className: "sk-modal-mask", "data-window-drag-exclude": "", inert: inertProp(modelOpen), onMouseDown: (event) => {
       if (event.target === event.currentTarget) { event.preventDefault(); close(); }
     } },
     h(
       "div",
       {
-        className: "sk-modal",
+        className: "sk-modal sk-settings-panel",
         ref: dialogRef,
         role: "dialog",
         "aria-modal": modelOpen ? undefined : "true",
         "aria-labelledby": titleId,
       },
       h("h3", { id: titleId }, h(Icon, { name: "settings", size: 15 }), exitTo ? t("有未保存的设置") : t("看板设置")),
+      !exitTo && (conflictBox || saveError) ? h("div", { className: "sk-settings-feedback" },
+        conflictBox, saveError ? h("p", { role: "alert", className: "sk-error-detail" }, saveError) : null) : null,
       h(
         "div",
         { className: "sk-modal-body", inert: inertProp(saving || Boolean(exitTo)), style: exitTo ? { display: "none" } : undefined },
-        h("h4", { className: "sk-settings-heading" }, t("AI 与扫描")),
-        h(
-          "div",
-          { className: "sk-settings-row" },
-          h("div", { className: "label" }, h("b", null, t("AI 联网研判")), h("span", null, t("开启后，所选模型服务会收到纳入扫描的会话摘要和相关任务标题。默认使用本地规则。"))),
-          h("button", { type: "button", className: cx("sk-switch", draft.aiEnabled && "on"), onClick: () => set({ aiEnabled: !draft.aiEnabled }), "aria-label": t("AI 联网研判"), role: "switch", "aria-checked": draft.aiEnabled }, h("i")),
-        ),
-        h("div", { className: "sk-settings-row" },
-          h("div", { className: "label" }, h("b", null, t("模型")), h("span", null, route?.message || selectedModelLabel(route))),
-          h("button", { className: "sk-btn", type: "button", onClick: (event) => { if (!frozen()) onModel(event); } }, t("切换模型"))),
-        h(
-          "div",
-          { className: "sk-settings-row" },
-          h("div", { className: "label" }, h("b", null, t("自动扫描")), h("span", null, t("按间隔增量扫描有变化的会话"))),
-          h("button", { type: "button", className: cx("sk-switch", draft.autoScan && "on"), onClick: () => set({ autoScan: !draft.autoScan }), "aria-label": t("自动扫描"), role: "switch", "aria-checked": draft.autoScan }, h("i")),
-        ),
-        draft.autoScan ? h(
-          "div",
-          { className: "sk-settings-row is-stack" },
-          h("div", { className: "label" }, h("b", null, t("扫描间隔")), h("span", null, t("会话轮次结束时可提前更新，定时扫描补齐遗漏"))),
-          h(OptionPills, {
-            label: t("扫描间隔"),
-            value: draft.scanIntervalSeconds,
-            compact: true,
-            onChange: (value) => set({ scanIntervalSeconds: Number(value) }),
-            options: [...new Set([60, 120, 300, 600, draft.scanIntervalSeconds])].sort((a, b) => a - b)
-              .map((seconds) => ({ value: seconds, label: seconds % 60 ? t("{0} 秒", [seconds]) : t("{0} 分钟", [seconds / 60]) })),
-          }),
-        ) : null,
-        h(
-          "div",
-          { className: "sk-settings-row is-stack" },
-          h("div", { className: "label" }, h("b", null, t("活跃周期")), h("span", null, t("近期视图和增量扫描使用此周期。旧任务保留在历史，会话更新后重新纳入。"))),
-          h(OptionPills, {
-            label: t("活跃周期"),
-            value: draft.initialDays,
-            compact: true,
-            onChange: (value) => set({ initialDays: Number(value) }),
-            options: [...new Set([3, 7, 14, 30, 90, 180, 365, draft.initialDays])].sort((a, b) => a - b)
-              .map((days) => ({ value: days, label: t("最近 {0} 天", [days]) })),
-          }),
-        ),
-        draft.aiEnabled ? h("details", { className: "sk-settings-group" },
-          h("summary", null, dailyRemaining > 0 || !usage ? t("研判额度和用量") : t("今日研判额度已用完")),
-          h("div", { className: "sk-settings-group-body" },
-            h(
-              "div",
-              { className: "sk-settings-row is-stack" },
-              h(
-                "div",
-                { className: "label" },
-                h("b", null, t("AI 预算 · 单次扫描上限")),
-                h(
-                  "span",
-                  null,
-                  isAutoBudgetMode(draft.aiBudgetMode)
-                    ? t("自动使用当日剩余额度，单次最多约 10 分钟；超出后剩余会话下次扫描继续")
-                    : t("超出后本次其余会话用规则卡，下次扫描继续研判"),
-                ),
-              ),
-              h(OptionPills, {
-                label: t("单次扫描 AI 调用上限"),
-                value: isAutoBudgetMode(draft.aiBudgetMode) ? "auto" : String(draft.maxAiCallsPerScan),
-                compact: true,
-                onChange: (value) => {
-                  if (value === "auto") set({ aiBudgetMode: "auto" });
-                  else set({ aiBudgetMode: "fixed", maxAiCallsPerScan: Number(value) });
-                },
-                options: [
-                  { value: "auto", label: t("自动（推荐）") },
-                  ...withAiCallOptions(draft.maxAiCallsPerScan).map((value) => ({ value: String(value), label: t("固定 {0} 次", [value]) })),
-                ],
-              }),
-            ),
-            h(
-              "div",
-              { className: "sk-settings-row is-stack" },
-              h("div", { className: "label" }, h("b", null, t("每日研判额度")), h("span", null, t("每次研判占 1 个额度，失败也计入。模型重试可能产生多个请求，快聊由提供方另行计量。"))),
-              h(OptionPills, {
-                label: t("每日 AI 调用上限"),
-                value: draft.dailyAiCallLimit,
-                compact: true,
-                onChange: (value) => set({ dailyAiCallLimit: Number(value) }),
-                options: withDailyAiCallOptions(draft.dailyAiCallLimit).map((value) => ({
-                  value,
-                  label: DAILY_AI_CALL_OPTIONS.includes(value) ? t("{0} 次", [value]) : t("{0} 次（当前值）", [value]),
-                })),
-              }),
-            ),
+        h("section", { className: "sk-settings-section", "aria-labelledby": titleId + "-scan" },
+          h("h4", { id: titleId + "-scan" }, t("更新看板")),
+          h("div", { className: "sk-setting-line" }, h("b", null, t("自动扫描")),
+            h("button", { type: "button", className: cx("sk-switch", draft.autoScan && "on"), role: "switch",
+              "aria-label": t("自动扫描"), "aria-checked": draft.autoScan, onClick: () => set({ autoScan: !draft.autoScan }) }, h("i"))),
+          draft.autoScan ? settingsChoice(t("扫描间隔"), draft.scanIntervalSeconds,
+            [...new Set([60, 120, 300, 600, draft.scanIntervalSeconds])].sort((a, b) => a - b)
+              .map(seconds => ({ value: seconds, label: seconds % 60 ? t("{0} 秒", [seconds]) : t("{0} 分钟", [seconds / 60]) })),
+            value => set({ scanIntervalSeconds: Number(value) })) : null,
+          settingsChoice(t("近期任务范围"), draft.initialDays,
+            [...new Set([3, 7, 14, 30, 90, 180, 365, draft.initialDays])].sort((a, b) => a - b)
+              .map(days => ({ value: days, label: t("最近 {0} 天", [days]) })), value => set({ initialDays: Number(value) })),
+          h("details", { className: "sk-settings-group" },
+            h("summary", null, draft.excludeWorkspaces.length ? t("扫描范围 · 已排除 {0} 个工作区", [draft.excludeWorkspaces.length]) : t("扫描范围")),
+            h("div", { className: "sk-settings-group-body" },
+              h("p", { className: "sk-settings-hint" }, t("近期视图和增量扫描使用此周期。旧任务保留在历史，会话更新后重新纳入。")),
+              (workspaces || []).length ? h("div", { className: "sk-field" },
+                h("span", { className: "sk-field-label", id: titleId + "-exclude" }, t("排除工作区")),
+                h("div", { className: "sk-ws-pick", role: "group", "aria-labelledby": titleId + "-exclude" },
+                  workspaces.map(workspace => h("button", { key: workspace.id, type: "button",
+                    "aria-pressed": draft.excludeWorkspaces.includes(workspace.id),
+                    className: cx("sk-chip", draft.excludeWorkspaces.includes(workspace.id) && "on"), title: workspace.path,
+                    onClick: () => toggleWorkspace(workspace.id) },
+                  draft.excludeWorkspaces.includes(workspace.id) ? t("已排除 · ") : "", workspace.title))))
+                : h("p", { className: "sk-settings-hint" }, t("没有可选择的工作区。")),
+              draft.autoScan ? h("p", { className: "sk-settings-hint" }, t("会话轮次结束时可提前更新，定时扫描补齐遗漏")) : null))),
+        h("section", { className: "sk-settings-section", "aria-labelledby": titleId + "-ai" },
+          h("h4", { id: titleId + "-ai" }, t("AI 与模型")),
+          h("div", { className: "sk-setting-line" },
+            h("div", null, h("b", null, t("AI 联网研判")), h("p", { id: titleId + "-privacy" },
+              t("开启后，会话摘要和相关任务标题将发给所选模型。"))),
+            h("button", { type: "button", className: cx("sk-switch", draft.aiEnabled && "on"), role: "switch",
+              "aria-checked": draft.aiEnabled, "aria-label": t("AI 联网研判"), "aria-describedby": titleId + "-privacy",
+              onClick: () => set({ aiEnabled: !draft.aiEnabled }) }, h("i"))),
+          h("div", { className: "sk-setting-line" },
+            h("div", null, h("b", null, t("模型")), h("p", { className: route?.ok === false && draft.aiEnabled ? "sk-setting-warn" : undefined }, settingsModelState(route))),
+            h("button", { className: "sk-btn", type: "button", onClick: event => { if (!frozen()) onModel(event); } }, t("切换模型"))),
+          settingsHelp(t("数据与隐私"), t("关闭 AI 研判时，扫描只使用本地规则。看板数据留在本机，模型和凭证由 DSH 管理。"),
+            t("点击「AI 润色」会把当前草稿发给所选模型。")),
+          draft.aiEnabled ? h("details", { className: "sk-settings-group" },
+            h("summary", null,
+              h("span", null, usage && dailyRemaining === 0 ? t("今日研判额度已用完") : t("研判额度和用量")),
+              h("small", null, !usage ? t("暂时无法读取研判用量") : dailyRemaining === 0 ? t("本机午夜重置") : t("今日剩余 {0} 次", [dailyRemaining]))),
+            h("div", { className: "sk-settings-group-body" },
+              settingsChoice(t("每日研判额度"), draft.dailyAiCallLimit, withDailyAiCallOptions(draft.dailyAiCallLimit)
+                .map(value => ({ value, label: DAILY_AI_CALL_OPTIONS.includes(value) ? t("{0} 次", [value]) : t("{0} 次（当前值）", [value]) })),
+                value => set({ dailyAiCallLimit: Number(value) })),
+              settingsChoice(t("单次扫描 AI 调用上限"), isAutoBudgetMode(draft.aiBudgetMode) ? "auto" : String(draft.maxAiCallsPerScan),
+                [{ value: "auto", label: t("自动（推荐）") }, ...withAiCallOptions(draft.maxAiCallsPerScan)
+                  .map(value => ({ value: String(value), label: t("固定 {0} 次", [value]) }))],
+                value => set(value === "auto" ? { aiBudgetMode: "auto" } : { aiBudgetMode: "fixed", maxAiCallsPerScan: Number(value) })),
             usage
               ? h(
                   "div",
@@ -493,73 +481,39 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
                     "div",
                     { className: "sk-usage-row" },
                     h("span", null, t("今日研判预算 "), h("b", null, usage.budgetUsed), " / ", h("b", null, dailyLimit), t(" 次")),
-                    h("span", null, t("成功研判 {0} 次", [usage.calls])),
-                    h("span", null, t("模型尝试 {0} 次", [usage.attempts])),
                     h("span", { className: "sk-usage-rest" }, t("剩余 "), h("b", null, dailyRemaining), t(" 次")),
-                    h("span", null, "tokens ", h("b", null, fmtTokens(usage.tokens))),
-                  ),
-                  h(
-                    "div",
-                    { className: "sk-usage-row" },
-                    h("span", null, t("上次扫描："), h("b", null, usage.lastScan.calls), t(" 次调用 · "), h("b", null, fmtTokens(usage.lastScan.tokens)), " tokens · ", h("b", null, fmtDuration(usage.lastScan.durationMs))),
                   ),
                   draft.dailyAiCallLimit !== dailyLimit ? h("div", { className: "sk-usage-note", role: "status" },
                     t("保存后，本地每日上限为 {0} 次；按今天的用量，还剩 {1} 次。", [draft.dailyAiCallLimit, Math.max(0, draft.dailyAiCallLimit - usage.budgetUsed)])) : null,
                   // 用量不足 / 耗尽只用安静的琥珀文字，不做彩色盒子或进度条。
                   dailyRemaining === 0
                     ? h("div", { className: "sk-usage-warn" }, t("看板的本地额度已用完。可调高并保存上限，或在本机午夜重置后再扫描；服务商额度另计。"))
-                    : isAutoBudgetMode(liveSettings.aiBudgetMode)
-                      ? h("div", { className: "sk-usage-note" }, t("单次上限：自动（本次最多 {0} 次，AI 阶段最多 10 分钟）", [dailyRemaining]))
-                      : dailyRemaining < fixedLimit
+                    : !isAutoBudgetMode(liveSettings.aiBudgetMode) && dailyRemaining < fixedLimit
                         ? h("div", { className: "sk-usage-warn" }, t("今日剩余仅 {0} 次，本次最多 {1} 次", [dailyRemaining, dailyRemaining]))
                         : null,
-                  h(
-                    "p",
-                    { className: "sk-usage-note" },
-                    t("每日上限按本机日历日 0 点重置（今日 {0}）。首次全量扫描会话较多时可能需要几分钟；可随时取消，已完成部分会保留。", [usage.date || t("今天")]),
-                  ),
+                  settingsHelp(t("用量明细"),
+                    [t("成功研判 {0} 次", [usage.calls]), t("模型尝试 {0} 次", [usage.attempts]), fmtTokens(usage.tokens) + " tokens"].join(" · "),
+                    t("上次扫描 {0} 次调用", [usage.lastScan.calls]) + " · " + fmtTokens(usage.lastScan.tokens) + " tokens · " + fmtDuration(usage.lastScan.durationMs)),
                 )
-              : h("div", { className: "sk-usage" }, h("div", { className: "sk-usage-row" }, t("暂时无法读取研判用量"))))) : null,
-        h("details", { className: "sk-settings-group" },
-          h("summary", null, draft.excludeWorkspaces.length ? t("扫描范围 · 已排除 {0} 个工作区", [draft.excludeWorkspaces.length]) : t("扫描范围")),
-          h("div", { className: "sk-settings-group-body" },
-            h(
-              "div",
-              { className: "sk-field" },
-              h("span", { className: "sk-field-label", id: "sk-settings-exclude-label" }, t("排除工作区")),
-              h(
-                "div",
-                { className: "sk-ws-pick", role: "group", "aria-labelledby": "sk-settings-exclude-label" },
-                (workspaces || []).map((workspace) =>
-                  h(
-                    "button",
-                    {
-                      key: workspace.id,
-                      type: "button",
-                      "aria-pressed": draft.excludeWorkspaces.includes(workspace.id),
-                      className: cx("sk-chip", draft.excludeWorkspaces.includes(workspace.id) && "on"),
-                      onClick: () => toggleWorkspace(workspace.id),
-                      title: workspace.path,
-                    },
-                    draft.excludeWorkspaces.includes(workspace.id) ? t("已排除 · ") : "",
-                    workspace.title,
-                  ),
-                ),
-              ),
-            ))),
+              : null,
+              settingsHelp(t("额度说明"), t("每次研判占 1 个额度，失败也计入。模型重试可能产生多个请求，快聊由提供方另行计量。"),
+                isAutoBudgetMode(draft.aiBudgetMode)
+                  ? t("自动使用当日剩余额度，单次最多约 10 分钟；超出后剩余会话下次扫描继续")
+                  : t("超出后本次其余会话用规则卡，下次扫描继续研判"),
+                t("每日上限按本机日历日 0 点重置（今日 {0}）。首次全量扫描会话较多时可能需要几分钟；可随时取消，已完成部分会保留。", [usage?.date || t("今天")])))) : null),
         h("details", { className: "sk-settings-group" }, h("summary", null, t("显示与入口")),
           h("div", { className: "sk-settings-group-body" },
             h("div", { className: "sk-settings-row is-stack" },
-              h("div", { className: "label" }, h("b", null, t("默认看板形态")), h("span", null, t("点击会话页头的看板图标时打开。全局、右侧、悬浮三种形态同一时刻只显示一种"))),
+              h("div", { className: "label" }, h("b", null, t("会话页头默认打开方式"))),
               h(SurfacePicker, { value: entryDraft.surface, label: t("会话页头默认打开方式"),
                 onChange: (surface) => changeEntry({ surface }) })),
             h("div", { className: "sk-settings-row" },
-              h("div", { className: "label" }, h("b", null, t("悬浮入口")), h("span", null, t("在会话界面常驻，可拖动调整位置，右键可隐藏。进入全局看板时自动让位"))),
+              h("div", { className: "label" }, h("b", null, t("悬浮入口"))),
               h("button", { type: "button", className: cx("sk-switch", entryDraft.floatEnabled && "on"), role: "switch", "aria-checked": entryDraft.floatEnabled,
                 "aria-label": t("常驻悬浮入口"), onClick: () => changeEntry({ floatEnabled: !entryDraft.floatEnabled }) }, h("i"))),
             entryDraft.floatEnabled ? h(React.Fragment, null,
               h("div", { className: "sk-settings-row is-stack" },
-                h("div", { className: "label" }, h("b", null, t("入口样式与位置")), h("span", null, t("圆形图标最不占地方，胶囊和状态条直接显示数量"))),
+                h("div", { className: "label" }, h("b", null, t("入口样式与位置"))),
                 h("div", { className: "sk-inline-actions" },
                   h(OptionPills, {
                     label: t("悬浮样式"),
@@ -576,7 +530,7 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
                     options: [{ value: "left", label: t("左侧") }, { value: "right", label: t("右侧") }],
                   }))),
               h("div", { className: "sk-settings-row" },
-                h("div", { className: "label" }, h("b", null, t("入口上的数量")), h("span", null, t("选择入口提示哪些类别。展开后的面板始终包含全部类别"))),
+                h("div", { className: "label" }, h("b", null, t("入口上的数量"))),
                 h("fieldset", { className: "sk-float-options", "aria-label": t("悬浮摘要") },
                   Object.entries(FLOAT_SUMMARIES).map(([id, label]) => {
                     const checked = entryDraft.floatSummaries.includes(id);
@@ -585,11 +539,11 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
                       onChange: () => changeEntry({ floatSummaries: checked ? entryDraft.floatSummaries.filter((item) => item !== id) : [...entryDraft.floatSummaries, id] }) }), label);
                   }))),
               h("div", { className: "sk-settings-row" },
-                h("div", { className: "label" }, h("b", null, t("空闲时隐藏入口")), h("span", null, t("所选类别的数量都为零时暂时隐藏，有新事项时再出现"))),
+                h("div", { className: "label" }, h("b", null, t("空闲时隐藏入口"))),
                 h("button", { type: "button", className: cx("sk-switch", entryDraft.floatHideEmpty && "on"), role: "switch", "aria-checked": entryDraft.floatHideEmpty,
                   "aria-label": t("所选摘要都为零时隐藏入口"), onClick: () => changeEntry({ floatHideEmpty: !entryDraft.floatHideEmpty }) }, h("i"))),
               h("div", { className: "sk-settings-row" },
-                h("div", { className: "label" }, h("b", null, t("悬浮面板")), h("span", null, t("大面板适合宽屏。固定后点击面板外不会收起"))),
+                h("div", { className: "label" }, h("b", null, t("悬浮面板"))),
                 h("span", { className: "sk-settings-controls" },
                   h(OptionPills, {
                     label: t("悬浮面板大小"),
@@ -599,14 +553,10 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
                     options: [{ value: "normal", label: t("标准") }, { value: "large", label: t("大") }],
                   }),
                   h("label", { className: "sk-settings-check" }, h("input", { type: "checkbox", checked: entryDraft.floatPinned,
-                    onChange: (event) => changeEntry({ floatPinned: event.target.checked }) }), t("固定"))))) : null)),
-        h(
-          "p",
-          { className: "sub" },
-          t("看板数据保存在本机，模型和凭证由 DSH 管理。AI 研判发送压缩摘要及少量相关任务信息。点击「AI 润色」时会发送当前草稿。"),
-        ),
-        !exitTo ? conflictBox : null,
-        saveError ? h("p", { role: "alert", className: "sk-error-detail" }, saveError) : null,
+                    onChange: (event) => changeEntry({ floatPinned: event.target.checked }) }), t("固定")))),
+              settingsHelp(t("悬浮入口说明"), t("在会话界面常驻，可拖动调整位置，右键可隐藏。进入全局看板时自动让位"),
+                t("圆形图标最不占地方，胶囊和状态条直接显示数量"), t("选择入口提示哪些类别。展开后的面板始终包含全部类别"),
+                t("所选类别的数量都为零时暂时隐藏，有新事项时再出现"), t("大面板适合宽屏。固定后点击面板外不会收起"))) : null)),
       ),
       h(
         "div",

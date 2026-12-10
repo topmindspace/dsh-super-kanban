@@ -542,7 +542,7 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
     setNotice(""); setError(""); setDirectories(null); setCheckedTools(selection);
     if (importing) requestId.current = null;
   };
-  const maskProps = { ref: mask, popover: topLayer ? "manual" : undefined, className: "sk-modal-mask sk-source-mask",
+  const maskProps = { ref: mask, popover: topLayer ? "manual" : undefined, className: "sk-modal-mask sk-source-mask", "data-window-drag-exclude": "",
     onMouseDown: (event) => { if (event.target === event.currentTarget) { event.preventDefault(); close(); } } };
   const dialogProps = { className: "sk-modal sk-source-modal", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, ref: dialog };
   if (review) return h("div", maskProps, h("section", dialogProps,
@@ -863,19 +863,16 @@ function ProjectsView({ onSources, connections = [], projects, workspaces, tasks
       h("div", { className: "sk-project-title" },
         h(Icon, { name: "folder", size: 16 }),
         h("h4", { title: project.name }, project.name),
-        h("span", {
-          className: cx("sk-project-ratio", group.length > 0 && done === group.length && "is-complete"),
-          title: group.length ? t("全部任务 {0}/{1} 已完成", [done, group.length]) : t("暂无任务"),
-        }, group.length ? `${done}/${group.length}` : "0")),
-      h("div", { className: cx("sk-project-progress", group.length === 0 && "is-empty"), "aria-hidden": "true" },
-        h("i", { style: { width: `${progressPct}%` } })),
+        group.length ? h("span", {
+          className: cx("sk-project-ratio", done === group.length && "is-complete"),
+          title: t("全部任务 {0}/{1} 已完成", [done, group.length]),
+        }, t("完成 {0}/{1}", [done, group.length])) : null),
+      group.length ? h("div", { className: "sk-project-progress", "aria-hidden": true },
+        h("i", { style: { width: `${progressPct}%` } })) : null,
       h("div", { className: "sk-project-body" },
         h("p", { className: "sk-project-metrics", title: aiTooltip || coreMetrics }, coreMetrics),
-        h("p", {
-          className: cx("sk-project-focus", focusLine ? "is-" + focusLine.tone : "is-blank"),
-          title: focusLine?.text || undefined,
-        }, focusLine ? focusLine.text : "\u00a0"),
-        h("div", { className: "sk-project-tools-slot" },
+        focusLine ? h("p", { className: cx("sk-project-focus", "is-" + focusLine.tone), title: focusLine.text }, focusLine.text) : null,
+        connectedTools.length || detectedList?.length ? h("div", { className: "sk-project-tools-slot" },
           connectedTools.slice(0, 3).map((label) => h("span", { key: label, className: "sk-project-tool-tag" }, label)),
           connectedTools.length > 3 ? h("span", { className: "sk-project-tool-tag is-more", title: connectedTools.join(" · ") }, `+${connectedTools.length - 3}`) : null,
           detectedList?.length ? h("button", {
@@ -889,7 +886,7 @@ function ProjectsView({ onSources, connections = [], projects, workspaces, tasks
               setCardMenu(folderMenu && cardMenu.id === scope ? null : { kind: "folders", id: scope, name: project.name, anchor, discovery,
                 fallback: anchor.trigger.closest(".sk-project-card")?.querySelector(".sk-project-foot button") });
             },
-          }, "+ " + (single ? t("接入 {0}", [detectedToolsText]) : t("接入工具（{0} 个目录）", [detectedList.length]))) : null)),
+          }, "+ " + (single ? t("接入 {0}", [detectedToolsText]) : t("接入工具（{0} 个目录）", [detectedList.length]))) : null) : null),
       h("div", { className: "sk-inline-actions sk-project-foot" },
         h("button", { type: "button", className: "sk-btn primary", "aria-label": t("查看项目看板 {0}", [project.name]), onClick: () => open("board") }, t("打开项目")),
         waiting ? h("button", { type: "button", className: "sk-btn", onClick: () => open("attention") }, t("{0} 项待处理", [waiting])) : null,

@@ -25,12 +25,13 @@ function conversationShell() {
 export async function verifyOverlayAiRecovery(page, fixture) {
   const baseline = await baseState(page, fixture);
   const [a,b,c] = ["a","b","c"].map(id => ({provider:"fixture-" + id, model:"model-" + id}));
-  let stateOffline = true, selected = a, picked = 0, requests = 0, settingsConflict = false;
+  let selected = a, picked = 0, requests = 0, settingsConflict = false;
   const bodies = [], dispatched = [];
   await page.route("**/host.js", r => r.fulfill({contentType:"application/javascript", body:"(" + conversationShell.toString() + ")()"}));
-  await page.route(stateUrl, r => {
+  await page.route(stateUrl, async r => {
     requests++;
-    return stateOffline ? r.fulfill({status:503,json:{error:"offline",message:"offline fixture"}})
+    const online = await page.evaluate(() => window.__fixtureModelOnline === true);
+    return !online ? r.fulfill({status:503,json:{error:"offline",message:"offline fixture"}})
       : r.fulfill({json:{...baseline,settings:{...baseline.settings,aiProvider:selected.provider,aiModel:selected.model},aiRoute:{ok:true,...selected}}});
   });
   await page.route("**/super-kanban/api/ai/models*", r => r.fulfill({json:{catalogAvailable:true,
@@ -61,7 +62,11 @@ export async function verifyOverlayAiRecovery(page, fixture) {
   await page.keyboard.press("Escape");await chat.waitFor({state:"hidden"});await open();
   assert.equal(await field.inputValue(),"本地草稿，不能发给未确认的服务商");
   const reloadModel=button(chat,"重新读取模型");await reloadModel.waitFor();
-  stateOffline=false;await reloadModel.click();await choose.filter({hasText:"model-a"}).waitFor();
+  // Keep background refreshes offline until the retry click actually reaches the UI.
+  await reloadModel.evaluate(button => button.addEventListener("click", () => {
+    window.__fixtureModelOnline = true;
+  }, { capture: true, once: true }));
+  await reloadModel.click();await choose.filter({hasText:"model-a"}).waitFor();
   await field.press("Enter");await chat.getByRole("alert").filter({hasText:"未发送"}).waitFor();
   await choose.filter({hasText:"fixture-b / model-b"}).waitFor();
   assert.equal(await field.inputValue(),"本地草稿，不能发给未确认的服务商");
@@ -110,10 +115,10 @@ export async function verifyManualAiScanAndQuota(page,fixture) {
   if(await direct.isVisible()) await direct.click();
   else {await button(page,"更多看板操作").click();await page.getByRole("menuitem",{name:"设置",exact:true}).click();}
   const form=page.getByRole("dialog",{name:"看板设置",exact:true});await form.getByText("今日研判额度已用完",{exact:true}).click();
-  const usage=form.locator(".sk-usage"), limit=form.getByRole("group",{name:"每日 AI 调用上限",exact:true});
+  const usage=form.locator(".sk-usage"), limit=form.getByRole("combobox",{name:"每日研判额度",exact:true});
   const counts=()=>usage.locator(".sk-usage-row").first().innerText();
   assert.match(await counts(),/10\s*\/\s*10/);assert.match(await counts(),/剩余\s*0/);
-  await button(limit,"50 次").click();
+  await limit.selectOption("50");
   assert.match(await counts(),/10\s*\/\s*10/);assert.match(await counts(),/剩余\s*0/);
   await usage.getByText(/保存后.*50.*40/).waitFor();assert.doesNotMatch(await usage.innerText(),/明日继续/);
   assert.equal(writes,0,"reviewing a possible budget must not change it");

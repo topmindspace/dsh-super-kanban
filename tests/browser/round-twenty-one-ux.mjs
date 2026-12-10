@@ -9,7 +9,7 @@ export async function verifyIssueDraftIncarnation(page, fixture) {
   await card.click();
   const drawer = page.locator(".sk-drawer");
   const panel = drawer.locator("details").filter({has:page.locator('input[aria-label="新增问题"]')});
-  await drawer.getByText("问题记录",{exact:true}).click();
+  await drawer.getByText("记录问题",{exact:true}).click();
   const field = drawer.getByRole("textbox",{name:"新增问题",exact:true});
   const gate=Promise.withResolvers(), arrived=Promise.withResolvers(), ended=Promise.withResolvers();
   const hold = async route => {

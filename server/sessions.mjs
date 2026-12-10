@@ -26,6 +26,7 @@ import crypto from "node:crypto";
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 export const SESSION_FILE_NAME = "session.v4.jsonl.zstd";
 export const RECENT_WRITE_MS = 15 * 60_000;
+const MAX_LINEAGE_DEPTH = 8;
 const PROJCACHE_DIR = ["storages", "session_projcache", "sessions"];
 /**
  * Bounded LRU capacity for parsed session logs. /session polling, task.analyze
@@ -904,17 +905,18 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
 
     // Parent/child: DSH records spawned subagents in the parent's projcache
     // (subagentCatalog / agentTeam). Build the reverse index once.
-    const childToParent = new Map();
+    const childToParent = new Map(), ambiguousParents = new Set();
     for (const [parentId, cache] of projcache) {
       for (const childId of cache?.children || []) {
         if (!childToParent.has(childId)) childToParent.set(childId, parentId);
+        else if (childToParent.get(childId) !== parentId) ambiguousParents.add(childId);
       }
     }
     const depthOf = (sessionId) => {
       let depth = 0;
       let current = sessionId;
       const seen = new Set();
-      while (childToParent.has(current) && depth < 8 && !seen.has(current)) {
+      while (childToParent.has(current) && depth < MAX_LINEAGE_DEPTH && !seen.has(current)) {
         seen.add(current);
         current = childToParent.get(current);
         depth += 1;
@@ -928,23 +930,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     const sessionWorkspace = registry.sessionWorkspace;
     const synthetic = new Map(); // path -> workspace
 
-    const workspaceFor = (sessionId, cwd) => {
-      const registered = sessionWorkspace.get(sessionId);
-      if (registered) return registered;
-      if (cwd) {
-        const match = byPath.get(path.resolve(cwd));
-        if (match) return match;
-      }
-      const parentId = childToParent.get(sessionId);
-      if (parentId) {
-        const parentCache = projcache.get(parentId);
-        const parentCwd = parentCache?.cwd;
-        if (parentCwd) {
-          const parentMatch = byPath.get(path.resolve(parentCwd));
-          if (parentMatch) return parentMatch;
-          if (synthetic.has(path.resolve(parentCwd))) return synthetic.get(path.resolve(parentCwd));
-        }
-      }
+    const fallbackWorkspace = (cwd) => {
       if (!cwd) return null;
       const key = path.resolve(cwd);
       if (!synthetic.has(key)) {
@@ -959,6 +945,28 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
         });
       }
       return synthetic.get(key);
+    };
+
+    const registeredFor = (id, cwd) => sessionWorkspace.get(id) || (cwd && byPath.get(path.resolve(cwd))) || null;
+    const workspaceFor = (sessionId, cwd) => {
+      const direct = registeredFor(sessionId, cwd);
+      if (direct) return direct;
+      // The directory walk is unordered. Resolve from the actual bounded
+      // lineage, never from whether a synthetic parent was already rendered.
+      let current = sessionId, nearestRegistry = null, nearestCwd = null;
+      const seen = new Set([current]);
+      while (childToParent.has(current)) {
+        const parent = childToParent.get(current);
+        if (seen.size > MAX_LINEAGE_DEPTH || ambiguousParents.has(current) || seen.has(parent) || !discovered.has(parent)) {
+          return fallbackWorkspace(cwd); // no inferred attribution across an untrustworthy chain
+        }
+        seen.add(parent);
+        const parentCwd = projcache.get(parent)?.cwd;
+        nearestRegistry ||= registeredFor(parent, parentCwd);
+        nearestCwd ||= parentCwd;
+        current = parent;
+      }
+      return nearestRegistry || fallbackWorkspace(cwd || nearestCwd);
     };
 
     /** @type {SessionMeta[]} */

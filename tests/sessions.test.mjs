@@ -1385,3 +1385,42 @@ test("session digest and deliverables follow directory changes and only files en
   assert.deepEqual(toolBrief(parsed, { workspacePath:root }).files, ["checkout/result.txt"]);
   assert.deepEqual(extractArtifacts(parsed, { workspacePath:root }).map((f) => f.path), ["checkout/result.txt"]);
 });
+
+test("workspace-scoped discovery includes nested children even before their parent or a cwd projection is seen", t => {
+  const home = tempDir(t), registered = "/synthetic/registered", other = "/synthetic/explicit";
+  const ids = ["00-grandchild", "01-child", "02-own", "03-known-cwd", "99-parent"];
+  for (const id of ids) writeSessionAt(home, "scope", id, framesOf([evt("session", 1, T0, { id })]));
+  writeWorkspaceRegistry(home, { workspaces: [
+    { id: "ws-a", path: registered, sessionIds: ["99-parent"] },
+    { id: "ws-b", path: other, sessionIds: ["02-own"] },
+  ] });
+  writeProjcache(home, "99-parent", projcacheRecord({ children: ["01-child", "02-own", "03-known-cwd"] }));
+  writeProjcache(home, "01-child", projcacheRecord({ children: ["00-grandchild"] }));
+  writeProjcache(home, "03-known-cwd", projcacheRecord({ cwd: other }));
+  const result = createSessionSource({ dshHome: home }).discover();
+  const ws = new Map(result.sessions.map(row => [row.id, row.workspaceId]));
+  assert.deepEqual(ids.map(id => ws.get(id)), ["ws-a", "ws-a", "ws-b", "ws-b", "ws-a"]);
+  assert.equal(result.workspaces.find(row => row.id === "ws-a").sessionCount, 1, "only the main session is counted");
+});
+
+test("synthetic workspace inheritance is traversal independent and does not guess across ambiguous or cyclic parents", t => {
+  const home = tempDir(t), cwd = "/synthetic/unregistered";
+  const graph = [
+    ["00-leaf", {}], ["01-child", { children: ["00-leaf"] }], ["02-ambiguous", {}],
+    ["03-cycle-a", { children: ["04-cycle-b"] }], ["04-cycle-b", { cwd, children: ["03-cycle-a"] }],
+    ["98-other", { cwd: "/synthetic/other", children: ["02-ambiguous"] }],
+    ["99-parent", { cwd, children: ["01-child", "02-ambiguous"] }],
+  ];
+  for (const [id, row] of graph) {
+    writeSessionAt(home, "scope", id, framesOf([evt("session", 1, T0, { id })]));
+    writeProjcache(home, id, projcacheRecord(row));
+  }
+  const result = createSessionSource({ dshHome: home }).discover();
+  const byId = new Map(result.sessions.map(row => [row.id, row]));
+  assert.ok(byId.get("99-parent").workspaceId);
+  assert.equal(byId.get("01-child").workspaceId, byId.get("99-parent").workspaceId);
+  assert.equal(byId.get("00-leaf").workspaceId, byId.get("99-parent").workspaceId);
+  assert.equal(byId.get("02-ambiguous").workspaceId, null);
+  assert.equal(byId.get("03-cycle-a").workspaceId, null);
+  assert.equal(byId.get("04-cycle-b").workspaceId, byId.get("99-parent").workspaceId, "own cwd survives a cycle");
+});

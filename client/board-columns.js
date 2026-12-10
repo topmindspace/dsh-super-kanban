@@ -1,9 +1,8 @@
 /* ================================ cards =============================== */
 
 function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDragStart, onDragEnd, dragging, freshKind = "", enterIndex = 0 }) {
-  const progress = progressOf(task);
   const subtasks = subtasksOf(task);
-  const issueList = Array.isArray(task.issues) ? task.issues : [];
+  const issueList = Array.isArray(task.issues) ? task.issues.filter(Boolean) : [];
   const issues = issueList.length;
   const artifacts = artifactsOf(task);
   const primaryArtifact = primaryArtifactOf(artifacts);
@@ -13,7 +12,10 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
   const highIssue = issueList.some((issue) => issue && issue.severity === "high");
   const subtaskDone = subtasks.filter((item) => item.done).length;
   const allSubtasksDone = subtasks.length > 0 && subtaskDone === subtasks.length;
-  const waitingForProgress = awaitsFreshSessionProgress(task);
+  // Checklist counts from a previous turn are context, never evidence of current progress.
+  const previousChecklist = hasPendingSessionTurn(task);
+  const progress = taskOverviewProgress(task, subtasks);
+  const checklistText = t(previousChecklist ? "历史子任务：{0}/{1}" : "子任务 {0}/{1}", [subtaskDone, subtasks.length]);
   const lockedCount = Array.isArray(task.lockedFields) ? task.lockedFields.length : 0;
   const prioClass = priority === "P0" ? "is-p0" : priority === "P1" ? "is-p1" : "is-rest";
   const summary = signal && signal.kind !== "due"
@@ -30,7 +32,9 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
   const scope = taskScopeLabel(task), activity = timeValue(task.lastActivityAt);
   const supporting = Boolean(urgent || readyToAccept || firstApproval || (completion && !running));
   const dueMeta = supporting && task.dueDate ? dueLabel(task) : "";
-  const showMetrics = priority !== "P2" || (!done && (issues || artifacts.length || subtasks.length));
+  const reviewIssue = Boolean(urgent?.kind === "issue" && issues && !firstApproval && !readyToAccept);
+  const showChecklistMetric = !done && subtasks.length > 0 && !progress?.checklist;
+  const showMetrics = priority !== "P2" || (!done && ((!reviewIssue && issues) || artifacts.length || showChecklistMetric));
 
   const externalTools = task.externalRefs?.length || task.localFiles?.length
     ? taskTools(task).filter((k) => k !== "dsh").map((k) => toolNameOf(k)).join(" · ")
@@ -94,14 +98,15 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
         "span",
         { className: "sk-card-metrics" },
         priority !== "P2" ? h("span", { className: cx("sk-prio-text", prioClass), title: t("优先级") }, priority) : null,
-        issues > 0
+        !reviewIssue && issues > 0
           ? h("span", { className: cx("sk-card-metric", "is-warn", highIssue && "is-error"), title: t("{0} 个问题{1}", [issues, highIssue ? t("（含高优先级）") : ""]) }, h(Icon, { name: "alert", size: 10 }), issues)
           : null,
         artifacts.length > 0
           ? h("span", { className: "sk-card-metric", title: t("{0} 个产物", [artifacts.length]) }, h(Icon, { name: "file", size: 10 }), artifacts.length)
           : null,
-        subtasks.length > 0
-          ? h("span", { className: cx("sk-card-metric", allSubtasksDone && !waitingForProgress && "is-done"), title: t(waitingForProgress ? "历史子任务：{0}/{1}" : "{0}/{1} 子任务", [subtaskDone, subtasks.length]) }, h(Icon, { name: "check", size: 10 }), `${subtaskDone}/${subtasks.length}`)
+        showChecklistMetric
+          ? h("span", { className: cx("sk-card-metric", previousChecklist && "is-history", allSubtasksDone && !previousChecklist && "is-done"), title: checklistText },
+              h(Icon, { name: previousChecklist ? "clock" : "check", size: 10 }), checklistText)
           : null,
       ),
     ) : null,
@@ -146,7 +151,14 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
                 },
               }, remainingSubtasks ? t("查看子任务") : acceptanceActionLabel(task)))
           : urgent ? h("div", { className: "sk-card-action-line", title: summary },
-              h("strong", null, urgent.label), urgent.text ? h("span", null, urgent.text) : null)
+              reviewIssue ? h("button", { type: "button", className: "sk-card-issue-link", "aria-haspopup": "dialog",
+                "aria-label": t("查看问题") + " · " + task.title,
+                onClick: (event) => {
+                  event.stopPropagation();
+                  event.currentTarget.focus({ preventScroll: true });
+                  onOpen(task.id, "issues");
+                } }, t("查看问题"), issues > 1 ? ` (${issues})` : "", h(Icon, { name:"chevron", size:11 })) : h("strong", null, urgent.label),
+              urgent.text ? h("span", null, urgent.text) : null)
           : completion && !running ? h("span", { className: cx("sk-card-receipt", manual?.verified && "is-accepted") },
               h(Icon, { name: manual?.verified ? "check" : "file", size: 12 }), completion)
           : (running || task.dueDate)
@@ -156,10 +168,10 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
             : summary
               ? h("div", { className: "sk-card-summary", title: summary }, summary)
               : null),
-    h("div", {
-      className: cx("sk-card-progress-v3", (waitingForProgress || !(task.progress != null || subtasks.length || done)) && "is-placeholder"),
-      title: task.progress != null || subtasks.length ? taskProgressLabel(task) : undefined,
-    }, h("i", { style: { width: `${done ? 100 : (task.progress != null || subtasks.length ? progress : 0)}%` } })),
+    progress ? h("div", { className: "sk-card-progress-readout", role: "progressbar", "aria-label": t("事项进度"),
+      "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": progress.value, "aria-valuetext": progress.label },
+      h("span", { className: "sk-card-progress-label", "aria-hidden": true }, progress.label),
+      h("span", { className: "sk-card-progress-v3", "aria-hidden": true }, h("i", { style: { width: `${progress.value}%` } }))) : null,
   );
 }
 
@@ -356,7 +368,7 @@ function NarrowBoard({ status, setStatus, byStatus, signals, highlights, onOpen,
       { type: "button", className: "sk-narrow-add", disabled: quick.busy, onClick: () => quick.title
         ? onAdd(status, quick.title, () => draft.set({ open: false, title: "" }), draft.intent) : onAdd(status) },
       h(Icon, { name: "plus", size: 13 }),
-      quick.busy ? t("保存中…") : quick.title ? t("继续填写任务草稿") : t("新建任务"),
+      quick.busy ? t("保存中…") : quick.title ? t("继续填写任务草稿") : t("在「{0}」新建任务", [STATUS_META[status].label]),
     ) : null,
   );
 }

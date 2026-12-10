@@ -16,7 +16,7 @@ function taskSignal(task, index, now) {
     const failure = task.issues?.find((item) => item.sessionId === sessionId) || (issue?.sessionId ? null : issue);
     return { label: t("执行失败"), text: failure?.text || task.ai?.reason, sessionId, rank: 1 };
   }
-  if (task.status === "blocked" || issue) return { label: t("待处理问题"), text: issue?.text || task.nextSteps?.[0], rank: 1 };
+  if (task.status === "blocked" || issue) return { kind: issue ? "issue" : "blocked", label: t("待处理问题"), text: issue?.text || task.nextSteps?.[0], rank: 1 };
   if (revised) return revised;
   if (!running && ["review", "acceptance"].includes(task.attention)) {
     const delivery = primaryArtifactOf(artifactsOf(task));
@@ -37,6 +37,18 @@ function taskSignal(task, index, now) {
   return null;
 }
 
+
+// A board card and a list row must report the same evidence. A fresh turn can have
+// its own numeric estimate, but the previous turn's checklist cannot stand in for it.
+function taskOverviewProgress(task, items = subtasksOf(task)) {
+  if (statusOf(task) === "done") return null;
+  const number = pct(task.progress);
+  if (items.length && !hasPendingSessionTurn(task) && !(number !== null && task.lockedFields?.includes("progress"))) {
+    const done = items.filter(item => item.done).length;
+    return { value: Math.round(100 * done / items.length), label: t("子任务 {0}/{1}", [done, items.length]), checklist: true };
+  }
+  return number === null ? null : { value: number, label: taskProgressLabel(task), checklist: false };
+}
 
 // Manual Done and Accept share a backend completion basis. Only the most recent
 // status transition can certify the current result; later notes/edits do not supersede it.

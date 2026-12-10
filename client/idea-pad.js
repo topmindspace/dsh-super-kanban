@@ -225,7 +225,7 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
           onClick: () => clearDelete(true) }, t("取消")) : null) : null);
   };
 
-  return h("div", { className: "sk-modal-mask sk-idea-mask", inert: inertProp(blocked), onMouseDown: (event) => !blocked && event.target === event.currentTarget && close() },
+  return h("div", { className: "sk-modal-mask sk-idea-mask", "data-window-drag-exclude": "", inert: inertProp(blocked), onMouseDown: (event) => !blocked && event.target === event.currentTarget && close() },
     h("section", { ref: dialogRef, className: "sk-modal sk-idea-pad", role: "dialog", "aria-modal": blocked ? undefined : "true", "aria-labelledby": labelId },
       discardTarget ? h(React.Fragment, null,
         h("h3", { id: labelId }, t("放弃这次便签修改？")),

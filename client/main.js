@@ -842,14 +842,20 @@ window.__ModuleLoader__.load({
     function TaskIssues({ task, text, change, submit, busy, clear, inputRef, openSourceSession, panelRef }) {
       const severity = { high: 0, medium: 1, low: 2 };
       const issues = [...(task.issues || [])].sort((a, b) => (severity[a.severity] ?? 9) - (severity[b.severity] ?? 9));
-      return h("details", { className: "sk-drawer-sec sk-relation-editor", ref: panelRef },
-        h("summary", null, issues.length ? t("问题 · {0} 待处理", [issues.length]) : t("问题记录")),
-        issues.map((issue, index) => h("div", { className: "sk-management-row", key: issue.id || index },
+      const hasIssues = issues.length > 0;
+      const [showAll, setShowAll] = React.useState(false);
+      // Native disclosure remains under the reader's control across same-task refreshes.
+      React.useLayoutEffect(() => { if (hasIssues && panelRef.current) panelRef.current.open = true; }, [hasIssues, panelRef]);
+      return h("details", { className: cx("sk-drawer-sec sk-relation-editor sk-work-issues", hasIssues && "has-issues"), ref: panelRef },
+        h("summary", null, issues.length ? t("问题 · {0} 待处理", [issues.length]) : t("记录问题")),
+        (showAll ? issues : issues.slice(0, 3)).map((issue, index) => h("div", { className: "sk-management-row", key: issue.id || index },
           h("span", null, issue.text),
           issue.sessionId ? h("button", { className: "sk-text", type: "button", onClick: () => openSourceSession(issue.sessionId) },
             issue.seq ? t("来源 #{0}", [issue.seq]) : t("打开来源")) : null,
           h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: () => submit(issue.text, true) }, t("标记解决")))),
-        h("form", { className: "sk-batchbar", onSubmit: (event) => { event.preventDefault(); submit(text, false); } },
+        issues.length > 3 ? h("button", { type: "button", className: "sk-text sk-issues-more", "aria-expanded": showAll,
+          onClick: () => setShowAll(value => !value) }, showAll ? t("收起") : t("展开全部 {0} 项", [issues.length])) : null,
+        h("form", { className: "sk-issue-add", onSubmit: (event) => { event.preventDefault(); submit(text, false); } },
           h("input", { ref: inputRef, className: "sk-input", "aria-label": t("新增问题"), placeholder: t("记录需要处理的问题"), maxLength: TEXT_LIMITS.issueText,
             value: text, onChange: (event) => change(event.target.value) }),
           h("button", { type: "submit", className: "sk-btn", disabled: Boolean(busy) || !text.trim() }, t("添加")),
@@ -1044,10 +1050,11 @@ window.__ModuleLoader__.load({
           archiveSessionState(host, entry.id) === "archived" && reviewArchivedSession ?
             h("span", { className:"sk-inline-actions" }, h("small", null, t("DSH 会话已归档")),
               h("button", { className:"sk-btn", type:"button", onClick:() => reviewArchivedSession("restore", entry.id) }, t("恢复并打开 DSH 会话"))) :
-            h("button", { className: "sk-btn", type: "button", onClick: () => {
+            h("button", { className: "sk-btn", type: "button", onClick: async () => {
               if (beforeOpenSession && !beforeOpenSession()) return;
               if (archiveSessionState(host, entry.id) === "archived" && reviewArchivedSession) return reviewArchivedSession("restore", entry.id);
-              if (!host.openSession?.(entry.id)) pushToast(t("当前无法打开会话"), "error");
+              const opened = await host.openSession?.(entry.id);
+              if (!opened && opened !== null && mountedRef.current) pushToast(t("当前无法打开会话"), "error");
             } }, t("打开")),
           entry.id !== task.primarySessionId ? h("button", { className: "sk-btn", type: "button", disabled: busy,
             onClick: () => call("task.linkSession", { sessionId: entry.id, primary: true, expectedUpdatedAt: task.updatedAt }, t("主会话已更新")) }, t("设为主会话")) : null,
@@ -1358,7 +1365,7 @@ window.__ModuleLoader__.load({
 
       return h(
         "div",
-        { className: "sk-modal-mask", onMouseDown: (event) => {
+        { className: "sk-modal-mask", "data-window-drag-exclude": "", onMouseDown: (event) => {
           if (event.target !== event.currentTarget) return;
           event.preventDefault();
           if (!confirming.current) close();
@@ -1668,7 +1675,8 @@ window.__ModuleLoader__.load({
         buttons[target]?.focus();
       };
 
-      return h("div", { ref: menuRef, popover: "manual", className: "sk-menu sk-quick-menu", role: "menu", "aria-label": label, onKeyDown,
+      return h("div", { ref: menuRef, popover: "manual", className: "sk-menu sk-quick-menu", "data-window-drag-exclude": "",
+        role: "menu", "aria-label": label, onKeyDown,
         onContextMenu: (event) => { event.preventDefault(); event.stopPropagation(); } },
         items.filter(Boolean).map((item, index) => item === "divider"
           ? h("div", { key: `divider${index}`, className: "sk-menu-sep", role: "separator" })
@@ -1763,7 +1771,7 @@ window.__ModuleLoader__.load({
       }, [rows]);
       const visible = expanded ? rows : rows.slice(0, REVIEW_STRIP_LIMIT);
       const hidden = rows.length - visible.length;
-      return h("div", { ref: stack, className: "sk-pin-stack", role: "group", "aria-label": t("待查看的会话结果") },
+      return h("div", { ref: stack, className: "sk-pin-stack", "data-window-drag-exclude": "", role: "group", "aria-label": t("待查看的会话结果") },
         visible.map((row) => {
           const busy = busyId === row.task.id;
           return h("article", { key: row.task.id, className: "sk-pin-card is-review" },
@@ -1855,7 +1863,7 @@ window.__ModuleLoader__.load({
       return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
     }
 
-    function ProjectModal({ project, workspaces, supportsCreateReceipt = false, onClose, onSave, onChanged }) {
+    function ProjectModal({ project, workspaces, supportsCreateReceipt = false, guardedCreateAt, onClose, onSave, onChanged }) {
       const values = {
         name: project?.name || "", notes: project?.notes || "", dueDate: project?.dueDate || "",
         workspaceId: project?.workspaceId || "", archived: project?.archived === true,
@@ -1918,10 +1926,15 @@ window.__ModuleLoader__.load({
         pending.current = true; setBusy(true); setError("");
         try {
           if (!project) {
-            intent.current ||= { ...draft, ...(supportsCreateReceipt ? { requestId: newCreationIntentId() } : {}) };
-            const { data } = await command("project.create", intent.current);
+            intent.current ||= { payload: { ...draft, ...(supportsCreateReceipt ? { requestId: newCreationIntentId() } : {}) },
+              baseline: guardedCreateAt };
+            const { payload, baseline } = intent.current;
+            const retry = outcomeRef.current === "uncertain";
+            if (retry && !guardedCreateAt) { outcomeRef.current = "collision"; setOutcome("collision"); return; }
+            const { data } = retry ? await command("project.retryCreate", { ...payload, ifMissingAt: baseline }) :
+              await command("project.create", payload);
             if (!data?.id) throw new Error(t("未能确认项目创建结果。"));
-            if (intent.current.requestId && data.id !== "p_" + intent.current.requestId) {
+            if (payload.requestId && data.id !== "p_" + payload.requestId) {
               // A host without this receipt contract may already have written
               // the project. Do not send it another create.
               outcomeRef.current = "collision"; setOutcome("collision");
@@ -1937,7 +1950,9 @@ window.__ModuleLoader__.load({
             const rejected = ["invalid-input", "storage-conflict", "storage-busy"].includes(cause.code) || (cause.status === 409 && cause.code === "busy");
             if (rejected && !outcomeRef.current) intent.current = null; // Definitive failure: allow corrections.
             else {
-              const next = !intent.current.requestId || cause.code === "revision-conflict" ? "collision" : "uncertain";
+              const retryable = intent.current.payload.requestId && intent.current.baseline && guardedCreateAt &&
+                !["revision-conflict", "unknown-op"].includes(cause.code);
+              const next = retryable ? "uncertain" : "collision";
               outcomeRef.current = next; setOutcome(next);
             }
           }
@@ -1945,7 +1960,7 @@ window.__ModuleLoader__.load({
           if (project && cause.code === "revision-conflict") await onChanged();
         } finally { pending.current = false; setBusy(false); }
       };
-      return h("div", { className: "sk-modal-mask", onMouseDown: (event) => {
+      return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "", onMouseDown: (event) => {
         if (event.target === event.currentTarget) { event.preventDefault(); closeModal(); }
       } },
         h("form", { className: "sk-modal", ref: dialogRef, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, onSubmit: save },
@@ -2164,7 +2179,7 @@ window.__ModuleLoader__.load({
         "update-failed": t("任务更新未应用"), busy: t("正在读取本地会话，请稍后重试"),
         changed: t("来源设置已变化，请重新扫描"), unavailable: t("本次未能刷新，请稍后重试"),
       };
-      return h("div", { className: "sk-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && onClose() },
+      return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "", onMouseDown: (event) => event.target === event.currentTarget && onClose() },
         h("section", { className: "sk-modal sk-scan-details", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, ref: dialog },
           h("h3", { id: titleId }, t("扫描明细")),
           h("div", { className: "sk-modal-body" }, error ? h("p", { role: "alert" }, error) : detail ? h(React.Fragment, null,

@@ -37,6 +37,24 @@ export async function verifyTaskDraftSource(page,fixture) {
   await form.getByText("项目、到期日与备注",{exact:true}).click(); await notes.fill("要给 A，不要给 B");
   await page.evaluate(()=>window.draftSession("draft-b"));
   const displayedOriginal = await link.count()===1 && await link.isChecked();
+  // A typed session-reader refusal is not a lost write. Keep the draft editable,
+  // including the reviewed source, and let the user submit the same task normally.
+  await page.evaluate(() => {
+    const original = window.fetch.bind(window);
+    let refused = false;
+    window.fetch = (url, init) => {
+      if (!refused && init?.method === "POST" && JSON.parse(init.body).op === "task.create") {
+        refused = true;
+        return Promise.resolve(Response.json({ok:false, error:"session-read-unavailable", message:"暂时无法读取会话，请稍后重试。"}, {status:503}));
+      }
+      return original(url, init);
+    };
+  });
+  await button(form,"创建任务").click();
+  await side.getByText("创建失败：暂时无法读取会话，请稍后重试。", {exact:true}).waitFor();
+  assert.equal(fixture.readState().tasks.some(task => task.title === "在原会话写好的草稿"), false);
+  assert.equal(await notes.inputValue(),"要给 A，不要给 B");
+  await link.uncheck(); await link.check();
   await button(form,"创建任务").click(); await form.waitFor({state:"detached"});
   const first=fixture.readState().tasks.find(task=>task.title==="在原会话写好的草稿");
   assert.equal(first?.primarySessionId,"draft-a","a reused sidebar must not silently attach an existing draft to the next conversation");

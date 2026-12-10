@@ -48,9 +48,8 @@ export async function verifyReviewedSettingsAndIdeaClear(page, fixture) {
     if (await direct.isVisible()) await direct.click();
     else { await more.click(); await page.getByRole("menuitem", { name: "设置", exact: true }).click(); }
     const form = page.getByRole("dialog", { name: "看板设置", exact: true });
-    const period = form.getByRole("group", { name: "活跃周期", exact: true });
-    const days = n => b(period, "最近 " + n + " 天");
-    await days(choose).click();
+    const period = form.getByRole("combobox", { name: "近期任务范围", exact: true });
+    await period.selectOption(String(choose));
     const command = "**/super-kanban/api/command";
     let raced = false;
     const handler = async route => {
@@ -68,10 +67,10 @@ export async function verifyReviewedSettingsAndIdeaClear(page, fixture) {
     } finally { await page.unroute(command, handler); }
     await b(form, "保留我的修改").waitFor(); assert.ok(await b(form, "保存设置").isDisabled());
     assert.equal(fixture.readState().settings.initialDays, other);
-    assert.equal(await days(choose).getAttribute("aria-pressed"), "true", "keep local draft after the raced write");
+    assert.equal(await period.inputValue(), String(choose), "keep local draft after the raced write");
     await b(form, "采用当前设置").click();
-    assert.equal(await days(other).getAttribute("aria-pressed"), "true");
-    await days(choose).click();
+    assert.equal(await period.inputValue(), String(other));
+    await period.selectOption(String(choose));
     await external("settings.update", { patch: { initialDays: baseDays } });
     await b(form, "保留我的修改").waitFor(); await b(form, "保留我的修改").click();
     assert.equal(fixture.readState().settings.initialDays, baseDays, "review alone never issues a write");

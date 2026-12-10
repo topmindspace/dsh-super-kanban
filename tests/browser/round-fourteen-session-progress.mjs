@@ -59,9 +59,7 @@ export async function verifyPendingTurnProgress(page, fixture) {
   const card = page.locator('.sk-card[data-task-id="' + changed.id + '"]');
   await card.waitFor();
   assert.match(await card.getAttribute("class"), /is-in_progress/);
-  const bar = card.locator(".sk-card-progress-v3");
-  assert.equal(await bar.getAttribute("title"), "进度未知");
-  assert.equal(await bar.locator("i").evaluate(node => node.style.width), "0%");
-  await card.getByText("2/2", { exact: true }).waitFor();
-  assert.equal(await card.getByText("2/2", { exact: true }).getAttribute("title"), "历史子任务：2/2");
+  assert.equal(await card.getByRole("progressbar").count(), 0, "unknown progress must not read as zero or complete");
+  assert.equal(await card.locator(".sk-card-progress-v3").count(), 0);
+  await card.getByText("历史子任务：2/2", { exact: true }).waitFor();
 }

@@ -66,8 +66,8 @@ function apply(ctx) {
 
   let resourceRequest = 0;
   // A sidebar belongs to one mounted conversation, not to the global layout.
-  let sideHandoff = null;
-  const cancelSide = () => { const old = sideHandoff; sideHandoff = null; old?.wake?.(); };
+  let sideHandoff = null, openAttempt = 0;
+  const cancelSide = () => { ++openAttempt; const old = sideHandoff; sideHandoff = null; old?.wake?.(); };
   const mountedSession = (sidebar) => typeof sidebar?.mounted?.getSnapshot === "function"
     ? sidebar.mounted.getSnapshot() : sidebar?.screen?.()?.sessionId;
   const selectedSession = () => {
@@ -106,9 +106,9 @@ function apply(ctx) {
   // archives. Never infer them from a card, a filtered session list or a disk file.
   const changingArchive = new Set();
   const archiveOutcome = (ok, reason) => ({ ok, reason });
-  const validArchiveId = id => typeof id === "string" && !!id && id.trim() === id;
+  const validSessionId = id => typeof id === "string" && !!id && id.trim() === id;
   function nativeArchiveState(id) {
-    if (!lifetime.active || !validArchiveId(id)) return "unknown";
+    if (!lifetime.active || !validSessionId(id)) return "unknown";
     try {
       const snapshot = ctx.get("workspaces")?.list?.getSnapshot?.();
       const ids = snapshot?.archivedSessionIds;
@@ -188,7 +188,7 @@ function apply(ctx) {
       } catch { return () => {}; }
     },
     async changeNativeArchive(id, archived) {
-      if (!validArchiveId(id) || typeof archived !== "boolean") return archiveOutcome(false, "unavailable");
+      if (!validSessionId(id) || typeof archived !== "boolean") return archiveOutcome(false, "unavailable");
       if (changingArchive.has(id)) return archiveOutcome(false, "busy");
       const want = archived ? "archived" : "active";
       let started = false;
@@ -239,17 +239,26 @@ function apply(ctx) {
       } catch (error) { return archiveError(error); }
     },
     openSession(sessionId) {
+      if (!lifetime.active || !validSessionId(sessionId)) return false;
       cancelSide();
+      const attempt = openAttempt;
       try {
         const workspace = ctx.get("uiWorkspace");
-        if (workspace && typeof workspace.openSession === "function") {
-          workspace.openSession(sessionId);
-          return true;
-        }
-      } catch {
-        /* navigation service unavailable */
-      }
-      return false;
+        if (typeof workspace?.openSession !== "function") return false;
+        const panel = hostApi.activePanel(), before = hostApi.currentSession();
+        const accepted = value => value !== false && value?.ok !== false;
+        const result = workspace.openSession(sessionId);
+        // rc.5 returns void synchronously. Other adapters may refuse or reject
+        // later. Never report a late receipt into a newer navigation or lifetime.
+        if (typeof result?.then !== "function") return accepted(result);
+        const finish = ok => {
+          if (!lifetime.active || attempt !== openAttempt) return null;
+          const now = hostApi.activePanel(), current = hostApi.currentSession();
+          if ((now != null && now !== panel) || (current && current !== before && current !== sessionId)) return null;
+          return ok;
+        };
+        return Promise.resolve(result).then(value => finish(accepted(value)), () => finish(false));
+      } catch { return false; }
     },
     // true = openTab accepted, false = not available, null = superseded by a later choice.
     async openSide(sessionId, from) {
@@ -329,10 +338,10 @@ function apply(ctx) {
       }
       return false;
     },
-    openTask(id) {
+    openTask(id, section = null) {
       if (!hostApi.openPage()) return false;
       setFloatingOpen(false);
-      requestedPageTask = id;
+      requestedPageTask = { id, section };
       for (const listener of pageTaskListeners) listener();
       return true;
     },
@@ -367,7 +376,18 @@ function apply(ctx) {
     /** 当前在前台的会话 id（悬浮形态用它决定「放入会话」的目标）。 */
     currentSession() {
       try {
-        return mountedSession(ctx.get("sidebarRight")) || null;
+        const panel = hostApi.activePanel();
+        if (!lifetime.active || panel != null) return null; // a global panel can cover a retained conversation
+        const sidebar = ctx.get("sidebarRight");
+        if (typeof sidebar?.mounted?.getSnapshot === "function" || typeof sidebar?.screen === "function") {
+          return mountedSession(sidebar) || null;
+        }
+        // A missing optional sidebar is fine, but a retained session alone
+        // cannot prove that the conversation is in front on an unknown layout.
+        const list = panel === null ? ctx.get("sessions")?.list?.getSnapshot?.() : null;
+        if (list?.phase !== "ready" || !list.byId) return null;
+        const main = Object.keys(list.byId).filter(id => list.byId[id]?.retainedBy?.mainView > 0);
+        return main.length === 1 ? main[0] : null;
       } catch {
         return null;
       }
@@ -425,20 +445,37 @@ function apply(ctx) {
       return true;
     },
     async prepareSession(workspaceId, prompt) {
+      const superseded = { reason: "superseded" };
+      if (!lifetime.active) return superseded;
       const ui = ctx.get("uiWorkspace");
       const sessions = ctx.get("sessions");
       const input = ctx.get("conversation")?.input;
       if (!workspaceId || typeof ui?.openWorkspace !== "function" || typeof sessions?.binding !== "function" ||
           typeof input?.requestDraftInitialization !== "function") return null;
+      cancelSide();
+      const attempt = openAttempt, current = () => lifetime.active && attempt === openAttempt;
       let placement = null;
-      await ui.openWorkspace(workspaceId, (sessionId) => {
-        const binding = sessions.binding(sessionId);
-        if (!binding) throw new Error(t("新会话输入框尚未就绪"));
-        const result = input.requestDraftInitialization(binding, { prompt, whenDraftExists: "keep" });
-        if (result === "blocked") throw new Error(t("新会话输入框暂不可写"));
-        placement = { sessionId, result };
-      });
-      return placement;
+      try {
+        const receipt = await ui.openWorkspace(workspaceId, (sessionId) => {
+          // rc.5 releases its temporary reference if this callback throws before selection.
+          if (!current()) throw new Error("superseded workspace navigation");
+          const binding = sessions.binding(sessionId);
+          if (!binding) throw new Error(t("新会话输入框尚未就绪"));
+          const result = input.requestDraftInitialization(binding, { prompt, whenDraftExists: "keep" });
+          if (result === "blocked") throw new Error(t("新会话输入框暂不可写"));
+          placement = { sessionId, result };
+        });
+        if (!current()) return superseded;
+        if (receipt === false || receipt?.ok === false) return null;
+        // rc.5 resolves without calling beforeOpen when another navigation wins.
+        return placement || superseded;
+      } catch (error) {
+        if (!current()) return superseded;
+        throw error;
+      }
+    },
+    canOpenResource() {
+      return Boolean(sidebarSurface("openResource"));
     },
     async openResource(sessionId, path) {
       const sid = String(sessionId || "");

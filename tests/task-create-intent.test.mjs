@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmdirSync, statSync } from "node:fs";
 import { createKanbanService } from "../server/service.mjs";
@@ -85,4 +86,59 @@ test("a storage rejection rolls back the keyed creation and never leaves a phant
   } finally { rmdirSync(path); renameSync(held, path); }
   assert.equal((await create(f, draft)).status, 200);
   assert.equal(f.disk().tasks.length, 1); assert.equal(f.disk().tasks[0].id, "t_" + draft.requestId);
+});
+
+function browserCreate(command) {
+  const source = readFileSync(new URL("../client/task-create.js", import.meta.url), "utf8");
+  return vm.runInNewContext(source + "\ncreateManualCard", { command, newCreationIntentId: randomUUID, t: key => key });
+}
+
+test("a definite session-read refusal keeps the native-linked draft retryable, even without receipts", async () => {
+  for (const supported of [true, false]) {
+    const slot = { current: null }, draft = { title: "Same draft", sessionId: "native-session" };
+    const calls = [], board = { capabilities: { taskCreateReceipts: supported }, storage: { savedAt: "old" } };
+    const save = browserCreate(async (_op, payload) => {
+      calls.push(payload);
+      const code = ["session-read-unavailable", "session-read-busy"][calls.length - 1];
+      if (code) throw Object.assign(new Error("Read refused"), { code, status: 503 });
+      return { data: { id: supported ? "t_" + payload.requestId : "legacy-card" } };
+    });
+    for (const code of ["session-read-unavailable", "session-read-busy"]) {
+      await assert.rejects(() => save(slot, draft, board), { code });
+      assert.equal(slot.current, null, "a definite first-attempt denial must not lock the source or the legacy submit button");
+    }
+    assert.ok((await save(slot, draft, board)).data.id);
+    assert.equal(calls.length, 3);
+    for (const payload of calls) {
+      assert.equal(Object.hasOwn(payload, "requestId"), supported);
+      assert.equal(Object.hasOwn(payload, "ifMissingAt"), false);
+      assert.equal(payload.sessionId, draft.sessionId);
+    }
+  }
+});
+
+test("an ambiguous task creation keeps its original receipt through later definite rejections", async t => {
+  const f = start(t, 0), board = (await f.board()).data, slot = { current: null };
+  const draft = { title: "Do not duplicate" }, posted = [];
+  const save = browserCreate(async (_op, payload) => {
+    posted.push(payload);
+    // The first write committed; a lost response and rejected reads/writes do not undo it.
+    const refusal = [null, "storage-busy", "session-read-busy"][posted.length - 1];
+    if (refusal) throw Object.assign(new Error("Busy"), { code: refusal });
+    const result = await create(f, payload);
+    assert.equal(result.status, 200);
+    if (posted.length === 1) throw new TypeError("Acknowledgement lost");
+    return result.data;
+  });
+  await assert.rejects(() => save(slot, draft, board));
+  for (const code of ["storage-busy", "session-read-busy"]) {
+    await assert.rejects(() => save(slot, draft, board), { code });
+    assert.equal(slot.current?.uncertain, true);
+  }
+  const currentBoard = (await f.board()).data;
+  const result = await save(slot, draft, currentBoard);
+  assert.deepEqual(posted.map(p => p.requestId), Array(4).fill(posted[0].requestId));
+  assert.deepEqual(posted.slice(1).map(p => p.ifMissingAt), Array(3).fill(board.storage.savedAt));
+  assert.deepEqual(f.disk().tasks.map(card => card.id), [result.data.id]);
+  assert.equal(slot.current, null);
 });

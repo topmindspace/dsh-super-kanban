@@ -40,10 +40,8 @@ export async function verifyDisconnectReviewed(page, fixture, language = "zh") {
   await page.route(commandPath, handle);
   try {
     await page.goto(fixture.url + "/?lang=" + language);
-    const projectButton = pick(page.locator(".sk-scope-bar"), project.name);
-    const selector = page.getByRole("combobox", { name: en ? "Filter by project" : "按项目筛选", exact: true });
-    await projectButton.or(selector).first().waitFor();
-    if (await projectButton.isVisible()) await projectButton.click(); else await selector.selectOption(project.id);
+    const selector = page.getByRole("combobox", { name: en ? "Filter by workspace or custom project" : "按工作区或自建项目筛选", exact: true });
+    await selector.selectOption(project.id);
     await pick(page, names.sessions).first().click();
     await sourceModal.getByRole("button", { name: names.setup }).click();
 

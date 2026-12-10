@@ -231,7 +231,7 @@ type Priority = "P0" | "P1" | "P2" | "P3";
   },
   "settings": {
     "autoScan": true,
-    "scanIntervalSeconds": 120,             // 自动增量扫描间隔
+    "scanIntervalSeconds": 120,             // 自动增量扫描的兜底间隔；全局失败/取消后也从结束时起计，不影响手动重试或新会话轮次触发
     "aiEnabled": false,                     // 新看板默认仅用本地规则
     "model": "deepseek-flash",              // deprecated：不权威、不用于研判，仅为旧状态/旧客户端兼容保留（v0.6 移除）
     "aiProvider": "",                       // 与 aiModel 成对，空串表示跟随 DSH 默认
@@ -352,6 +352,7 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 | `task.restore` | `{id}` | 按原任务 ID 恢复已删除的卡片及仍适用的关系，或撤销合并；成功响应的 `data` 是任务，仅在有关系未能恢复时附 `skippedRelations` 数量 |
 | `task.batch` | `{ids, status?, accept?, archived?, priority?, projectId?}` | 批量操作（最多 200 项） |
 | `project.create` / `project.update` | `{name, ...}` / `{id, patch, expectedUpdatedAt?}` | 创建或更新自建项目 |
+| `project.retryCreate` | 原始创建字段、相同 `requestId`、`ifMissingAt` | 仅在支持保护性重试的 Host 上核对回执，旧 Host 不补建 |
 | `session.ignore` / `session.unignore` | `{sessionId}` | 跳过或恢复自动扫描，在会话关系与维护视图操作 |
 | `settings.update` | `{patch?: {...settings}, expectedFields?: {...reviewedScalars}, workspaceChanges?: [{id, excluded}]}` | 只更新改动字段；可使用同名标量的原值做逐字段比对（见 §6.1）。工作区差量在最新排除集合上应用。未传预期值时仍接受旧全量排除清单。 |
 | `settings.model` | `{provider, model, expectedRoute?: {provider, model}}` | 原子保存模型对，均为空串时跟随 DSH 默认。若传入的原显式模型对与当前保存值不同，返回 409 `revision-conflict`，不改路由；无关的设置更新不冲突。省略前置条件兼容旧客户端。成功返回 `{settings, aiRoute}`；缺字段、格式错误或半对返回 400。 |
@@ -474,6 +475,7 @@ Host 优先从 `ctx.on("session/event")` 维护的有界内存 LRU（最多 200 
 - `GET /state` 和导出的 `state` 含 `projects[]`，每项为 `{ id, name, notes, dueDate, workspaceId, archived, updatedAt }`。兼容 v2 旧数据，缺少项目时按空列表加载。
 - 工作区项目由客户端按 `workspaces[]` 和任务的 `workspaceId` 派生。自建项目沿用 `projectId`，同一任务可同时出现在所属工作区和自建项目视图。项目时间线使用任务历史、证据和交付物已有时间戳，并按会话、类型和事件序号合并重复来源。
 - `project.create` 接受 `{ name, notes?, dueDate?, workspaceId?, requestId? }`。仅在 `GET /state.capabilities.projectCreateReceipts` 为 true 时，手动新建窗口为一次意图生成 UUID；旧 Host 上仍可新建，但结果不明时不提供重试。请求标识和规范化创建字段的摘要与项目一起持久化。相同标识与内容重试仅返回现有项目（即使后来已编辑），不重复写盘；同 ID 异内容或未记录该意图的旧/导入项目返回 409 `revision-conflict`。不同标识可有意创建同名项目；省略标识保留旧客户端行为。`project.update` 接受 `{ id, patch, expectedUpdatedAt? }`，`patch` 可同时修改规划字段与 `archived`。项目名称最多 60 字。
+- 如果项目创建响应丢失，只有 Host 声明 `GET /state.capabilities.projectCreateMissingGuard: true` 时，新客户端才调用 `project.retryCreate`。它复用第一次提交的创建字段和 UUID；`ifMissingAt` 必须是第一次提交前所见的 `storage.savedAt`，不能用重试时的版本替换。匹配的回执优先只读返回；项目不存在且版本仍相同时才补建，否则返回 409，不会把刚从备份恢复掉的项目重新建回来。仅支持旧回执或没有回执的 Host 仍可正常新建，结果不明时返回项目列表核对；热更新换回旧 Host 时，新命令会被拒绝，不降级为重发创建。
 - 到期日是当地日历日期，格式 `YYYY-MM-DD`。备注为纯文本，项目和任务各最多 4,000 字。可用 `null` 或空字符串清除到期日。
 - `task.create` 载荷和 `task.update` 的 `patch` 接受 `projectId`、`dueDate`、`notes`。`task.batch` 支持 `projectId`，传 `null` 移出项目。用户保存后由扫描更新研判字段。
 - `GET /state.capabilities.taskCreateReceipts` 为 true 时，界面可用 `requestId`（UUID）安全重试同一份未确认的建卡意图。收到相同请求时返回已保存的任务，不新建、不覆盖后来修改；卡已删除或合并时不复活。修改草稿或有意新建同名任务会使用新标识。回执找不到时，客户端可用 `ifMissingAt` 传首次提交前的看板修订；修订已变化就返回 409，而不是再建一张。旧客户端可省略这两个字段。

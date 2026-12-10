@@ -25,6 +25,7 @@ export async function verifyDrawerKeyboardScope(page, fixture) {
   try {
     await heading(first).waitFor();
     assert.ok(await drawer.getByRole("button", { name: "下一项任务", exact: true }).isEnabled());
+    await drawer.locator(".sk-props-fold > summary").click();
     await project.focus();
     await project.press("Alt+ArrowDown"); // The OS may open a native option picker, but never a different card.
     await heading(first).waitFor();

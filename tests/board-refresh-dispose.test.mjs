@@ -7,7 +7,7 @@ import vm from "node:vm";
 // Timer/event callbacks are kept by the fixture so events already queued before disposal can be replayed.
 const source = readFileSync(new URL("../client.js", import.meta.url), "utf8")
   .replace("return { apply, inject:", "return { apply, subscribeBoardRefresh, requestBoardState, inject:");
-function fixture() {
+function fixture({ honorAbort = false } = {}) {
   let plugin, serial = 0;
   const streams = [], timers = new Map(), listeners = new Set(), requests = [];
   const document = { hidden: false, body: { style: {} }, baseURI: "http://fixture.invalid/",
@@ -20,10 +20,11 @@ function fixture() {
     close() { this.readyState = 2; this.closes++; }
   }
   const window = { __ModuleLoader__: { load({factory}) { plugin = factory(() => ({ Component: class {} })); } } };
-  vm.runInNewContext(source, { window, document, URL, AbortSignal, EventSource: Events,
+  vm.runInNewContext(source, { window, document, URL, AbortController, AbortSignal, EventSource: Events,
     setTimeout(fn, delay) { const id = ++serial; timers.set(id, {fn, delay}); return id; }, clearTimeout(id) { timers.delete(id); },
-    fetch(_url, options) { const {promise, resolve} = Promise.withResolvers();
-      requests.push({headers: options.headers, finish(tag) { resolve({ ok: true, status: 200, headers: {get: () => tag},
+    fetch(_url, options) { const {promise, resolve, reject} = Promise.withResolvers();
+      if (honorAbort) options.signal.addEventListener("abort", () => reject(options.signal.reason), {once: true});
+      requests.push({headers: options.headers, signal: options.signal, finish(tag) { resolve({ ok: true, status: 200, headers: {get: () => tag},
         json: async () => ({ tasks: [{ id: tag }] }) }); } }); return promise; } });
   function apply() {
     let cleanup;
@@ -63,6 +64,8 @@ test("old host, same-callback cleanup and queued SSE/poll cannot retire the new 
   const sideOff = f.plugin.subscribeBoardRefresh(() => { other++; });
   const current = f.plugin.requestBoardState();
   assert.notEqual(current, stale, "the previous host's in-flight request may not become the new host's state");
+  assert.equal(f.requests[0].signal.aborted, true, "reapplying the host ends its old transport");
+  assert.equal(f.requests[1].signal.aborted, false);
   assert.equal(f.streams.length, 2);
   oldHost(); oldPage(); oldSide(); oldPage();
   for (const fire of queued) fire();
@@ -93,4 +96,19 @@ test("same-host duplicate callback registration has a new lease; genuine last re
   f.requests[0].finish("abandoned"); await previous.promise;
   obsolete(); latest(); f.notify(); assert.equal(calls, 2);
   close(); stopHost(); assert.deepEqual(f.streams.map(s => s.closes), [1, 1]);
+});
+
+test("shared transport stops at the last live surface, not on stale or sibling cleanup; reopening starts a fresh read", async () => {
+  const f = fixture({ honorAbort: true }), stopHost = f.apply();
+  const pageOff = f.plugin.subscribeBoardRefresh(() => {}), sideOff = f.plugin.subscribeBoardRefresh(() => {});
+  const old = f.plugin.requestBoardState();
+  const aborted = assert.rejects(old.promise, { name: "AbortError" });
+  pageOff(); pageOff();
+  assert.equal(f.plugin.requestBoardState(), old); assert.equal(f.requests[0].signal.aborted, false);
+  sideOff();
+  assert.equal(f.requests[0].signal.aborted, true); await aborted;
+  const nextOff = f.plugin.subscribeBoardRefresh(() => {}), next = f.plugin.requestBoardState();
+  pageOff(); sideOff(); assert.equal(f.requests[1].signal.aborted, false);
+  f.requests[1].finish("fresh"); assert.equal((await next.promise).tasks[0].id, "fresh");
+  nextOff(); stopHost(); assert.equal(f.timers.size, 0);
 });

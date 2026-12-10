@@ -58,7 +58,7 @@ export async function verifyManualTaskCreateRetry(page, fixture, language = "zh"
   d = await open(page, base); await btn(d, words.create).click(); await d.waitFor({ state: "hidden" });
   assert.notEqual((await writes())[2].requestId, first.requestId); assert.equal(matching(base).length, 1);
 
-  const col = page.locator(".sk-col").filter({ has: page.getByRole("button", { name: en ? /Create in .*To do.* task/ : "在「待办」新建任务" }) });
+  const col = page.locator(".sk-col").filter({ has: page.getByRole("button", { name: en ? "Create task in “To do”" : "在「待办」新建任务", exact: true }) });
   await col.locator(".sk-col-add").click();
   const field = col.locator(".sk-col-quickadd input");
   const quick = base + " quick";

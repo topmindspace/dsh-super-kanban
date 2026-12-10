@@ -33,9 +33,11 @@ function createManualCard(slot, draft, board) {
       if (slot.current === intent) slot.current = null;
       return result;
     } catch (error) {
-      // A diagnosed rejection did not commit. A transport error might have.
-      if (["invalid-input", "busy", "storage-unavailable", "storage-conflict", "storage-busy", "not-found"].includes(error?.code)) {
-        if (slot.current === intent) slot.current = null;
+      // These responses reject this attempt before a card is saved. A rejected
+      // retry cannot prove that the original request never committed.
+      if (["invalid-input", "busy", "storage-unavailable", "storage-conflict", "storage-busy", "not-found",
+        "session-read-unavailable", "session-read-busy"].includes(error?.code)) {
+        if (!intent.uncertain && slot.current === intent) slot.current = null;
         throw error;
       }
       if (!intent.id || error?.code === "revision-conflict") intent.blocked = true;

@@ -56,7 +56,7 @@ function loadClient(services, { snapshot, view = "attention", filters, prefs, cl
     navigator: { clipboard },
     document: { baseURI: "http://plugin.local/" },
     fetch, URL,
-    AbortSignal,
+    AbortController, AbortSignal,
     setTimeout, clearTimeout,
     ...browser,
   };
@@ -430,7 +430,7 @@ test("superseded workspace navigation cannot report a placed draft", async () =>
     sessions: { binding: () => { throw new Error("no session was opened"); } },
     conversation: { input: { requestDraftInitialization() {} } },
   });
-  assert.equal(await host.prepareSession("workspace", "Draft text"), null);
+  assert.equal((await host.prepareSession("workspace", "Draft text")).reason, "superseded");
 });
 
 test("artifact preview enters its source session from the global panel and preserves session scope for absolute paths", async () => {
@@ -534,10 +534,8 @@ test("the main toolbar keeps views and filters in one row and scan details in th
   const view = board.type(board.props);
   const toolbar = [...elements(view)].find((node) => node.props?.className === "sk-slimbar");
   assert.ok([...elements(toolbar)].some((node) => node.props?.["aria-label"] === "任务视图"));
-  assert.ok([...elements(toolbar)].some((node) => node.props?.["aria-label"] === "按项目筛选") ||
-    [...elements(view)].some((node) => node.type?.name === "OptionPills" && node.props?.label === "按项目筛选"));
-  assert.ok([...elements(toolbar)].some((node) => node.props?.["aria-label"] === "任务时间范围" ||
-    (node.type?.name === "OptionPills" && node.props?.label === "任务时间范围")));
+  assert.ok([...elements(toolbar)].some((node) => node.type === "select" && node.props?.["aria-label"] === "按工作区或自建项目筛选"));
+  assert.ok([...elements(toolbar)].some((node) => node.type === "select" && node.props?.["aria-label"] === "任务时间范围"));
   const scan = [...elements(view)].find((node) => node.props?.["aria-label"] === "扫描会话");
   assert.match(scan.props.title, /低价值跳过 1/);
   assert.doesNotMatch(renderedText(view), /低价值跳过 1/);
@@ -895,36 +893,40 @@ test("floating acceptance orders by delivery time even after a recent manual edi
   assert.deepEqual(Array.from(result.acceptance, ({ task }) => task.id), ["recent-delivery", "older-delivery"]);
 });
 
-test("floating review and continuation use the delivery source while title modifiers use the primary session", async () => {
+test("floating preview uses the delivery source while title modifiers use the primary session", async () => {
   const opened = [];
   const resources = [];
-  const changes = [];
   const task = { id: "ready", title: "待验收任务", status: "in_progress", attention: "acceptance",
     primarySessionId: "primary", workspaceTitle: "工作区一", acceptanceCriteria: "检查报告",
     sessions: [{ id: "primary" }, { id: "delivery" }],
     artifacts: [{ kind: "deliverable", path: "report.md", sessionId: "delivery" }] };
+  const missing = { ...task, id: "missing", title: "缺少文件的任务",
+    artifacts: [{ ...task.artifacts[0], missing: true }] };
   const { host, registrations } = loadClient({
     uiWorkspace: { openSession: (id) => opened.push(id) },
     sidebarRight: { mounted: { getSnapshot: () => "delivery" }, openResource: (address) => resources.push(address) },
   }, {
-    snapshot: { tasks: [task] },
-    onState: (value) => changes.push(value),
+    snapshot: { tasks: [task, missing] },
   });
   host.openSurface("float");
   const entry = registrations.get("shell.overlay").render({}).children[0];
   const panel = entry.type(entry.props);
   const view = panel.type(panel.props);
   assert.match(renderedText(view), /工作区一.*report\.md.*检查报告/);
-  const buttons = Array.from(elements(view)).filter((node) => node.type === "button");
-  buttons.find((button) => renderedText(button) === "继续").props.onClick({ currentTarget: {} });
-  const choice = changes.find((value) => value?.task?.id === "ready");
-  assert.equal(choice.task.primarySessionId, "primary");
-  assert.equal(choice.sessionId, "delivery");
+  const row = (title) => [...elements(view)].find((node) => node.type === "article" && renderedText(node).includes(title));
+  const buttons = [...elements(row(task.title))].filter((node) => node.type === "button");
+  const preview = buttons.find((button) => renderedText(button) === "查看交付物");
+  assert.equal(preview.props.className, "sk-btn primary");
+  assert.ok(row(missing.title));
+  const missingButtons = [...elements(row(missing.title))].filter((node) => node.type === "button");
+  assert.ok(!missingButtons.some((button) => renderedText(button) === "查看交付物"));
+  assert.ok([...elements(row(task.title))].some((node) =>
+    node.type?.name === "QuickMenuButton" && node.props.label === "更多交付操作"));
   buttons.find((button) => renderedText(button) === task.title).props.onClick({ metaKey: true });
   buttons.find((button) => renderedText(button) === task.title).props.onClick({ altKey: true });
-  buttons.find((button) => renderedText(button) === "打开来源").props.onClick();
+  missingButtons.find((button) => renderedText(button) === "打开来源").props.onClick();
   assert.deepEqual(opened, ["primary", "primary", "delivery"]);
-  await buttons.find((button) => renderedText(button) === "查看交付物").props.onClick();
+  await preview.props.onClick();
   assert.deepEqual(resources, ["dsh-resource://file/session/delivery/report.md"]);
 });
 
@@ -1152,9 +1154,8 @@ test("a session absent from the native snapshot stops showing a stale running ma
   const task = { id: "task", title: "正在处理", status: "in_progress", primarySessionId: "session",
     sessionContext: { isLive: true, lastActivityAt: Date.now() }, attention: "review" };
   const running = renderAttention([task], new Map([["session", { running: true }]]));
-  assert.match(renderedText(running.view), /1 运行中/);
+  assert.doesNotMatch(renderedText(running.rows), /待确认进度/);
   const idle = renderAttention([task], new Map());
-  assert.doesNotMatch(renderedText(idle.view), /1 运行中/);
   assert.match(renderedText(idle.rows), /待确认进度/);
 });
 
@@ -1265,10 +1266,9 @@ test("an incomplete refresh preserves the last usable board and its ETag for ret
 
 test("a state response that stalls shows a retryable timeout and frees the shared request", async () => {
   const updates = [];
-  const controller = new AbortController();
-  let calls = 0;
+  let expire, calls = 0;
   const { plugin } = loadClient({}, { inspect: true, onState: (value) => updates.push(value),
-    browser: { AbortSignal: { timeout: () => controller.signal } },
+    browser: { AbortSignal: {}, setTimeout(fn, ms) { assert.equal(ms, 12_000); expire = fn; return 1; }, clearTimeout() {} },
     fetch: async (_url, { signal }) => ++calls === 1 ? { ok: true, status: 200, json: () => new Promise((resolve, reject) => {
       if (signal.aborted) reject(signal.reason);
       else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
@@ -1277,7 +1277,7 @@ test("a state response that stalls shows a retryable timeout and frees the share
   const board = plugin.useBoardData();
   const initial = board.reload(true);
   await Promise.resolve();
-  controller.abort(new DOMException("timed out", "TimeoutError"));
+  expire();
   assert.equal(await initial, null);
   assert.ok(updates.includes("看板连接超时，请重试"));
   assert.deepEqual((await board.reload(false)).tasks, []);
@@ -1676,8 +1676,8 @@ test("attention offers bulk review organization and list supports review filter 
     },
   });
   const tasks = [
-    { id: "r1", title: "Review 1", status: "in_progress", attention: "review", archived: false, updatedAt: "review-rev-1" },
-    { id: "r2", title: "Review 2", status: "in_progress", attention: "acceptance", archived: false, updatedAt: "review-rev-2" },
+    { id: "r1", title: "Review 1", status: "in_progress", attention: "review", acceptanceCriteria: "Verify result 1", archived: false, updatedAt: "review-rev-1" },
+    { id: "r2", title: "Review 2", status: "in_progress", attention: "acceptance", acceptanceCriteria: "Verify result 2", archived: false, updatedAt: "review-rev-2" },
     { id: "d1", title: "Done 1", status: "done", attention: null, archived: false },
   ];
   const signals = new Map([
@@ -1704,6 +1704,11 @@ test("attention offers bulk review organization and list supports review filter 
       reload: async () => {}, pushToast: message => notices.push(message),
     });
   };
+  // A review label is not permission to accept a live task or one without acceptance evidence.
+  for (const blocked of [{ runningSessions: 1 }, { pendingSessions: [{ id: "waiting" }] }, { acceptanceCriteria: "" }]) {
+    const mixed = selectedList(tasks.map(task => task.id === "r2" ? { ...task, ...blocked } : task));
+    assert.ok(![...elements(mixed)].some(n => n.type === "button" && renderedText(n) === "批量验收"));
+  }
   const listView = selectedList(tasks);
   const listText = renderedText(listView);
   assert.match(listText, /仅显示待确认（2）/);
@@ -1757,9 +1762,9 @@ test("maintenance view confirms and dispatches board.reset with the chosen windo
     prefs: { surface: "page", floatEnabled: false, floatStyle: "badge", floatPosition: "right", floatSummaries: ["acceptance"], floatHideEmpty: false, floatSize: "normal", floatPinned: false },
     usage: null, onPrefsChange: () => {}, onClose: () => {}, onSave: async () => {}, onScan: () => {}, pushToast: () => {},
   });
-  const windowPills = [...elements(settingsView)].find((node) => node.type?.name === "OptionPills" && node.props?.label === "活跃周期");
-  assert.equal(windowPills.props.value, 7);
-  assert.ok(windowPills.props.options.some((option) => option.value === 3), "activity window includes 3 days");
+  const windowSelect = [...elements(settingsView)].find(node => node.type === "select" && node.props?.["aria-label"] === "近期任务范围");
+  assert.equal(windowSelect.props.value, 7);
+  assert.ok([...elements(windowSelect)].some(node => node.type === "option" && node.props.value === 3), "activity window includes 3 days");
 });
 
 test("analyzeErrorToast respects structured busy codes in both English and Chinese", () => {
@@ -2199,15 +2204,8 @@ test("local tool scope selects mixed cards once, combines with project scope, an
   assert.deepEqual(ids(board(tasks,{project:"p",tool:"opencode"})),["external","mixed"]);
   assert.deepEqual(ids(board(tasks,{project:"p",tool:"dsh"})),["dsh","mixed"]);
   assert.deepEqual(ids(board(tasks,{project:"p"})),["dsh","external","mixed"]);
-  assert.ok(!board([tasks[2]],{}).some((e)=>e.props?.["aria-label"] === "按工具筛选"));
-  const otherProject = { ...tasks[3], externalRefs:[{ ...ref, tool:"claude" }] };
-  const projectPicker = board([...tasks, otherProject], {project:"p"}).find((e) => e.props?.["aria-label"] === "按工具筛选");
-  assert.doesNotMatch(renderedText(projectPicker), /Claude Code/);
-  const sidePicker = board(tasks, {tool:"opencode"}, "side").find((e)=>e.props?.["aria-label"] === "按工具筛选");
-  const pressed = [...elements(sidePicker)].filter((node) => node.props?.["aria-pressed"]).map(renderedText);
-  assert.deepEqual(pressed, ["OpenCode"]);
+  assert.ok(!board(tasks,{}).some((e)=>e.props?.["aria-label"] === "按工具筛选"), "extra filters are disclosed on demand");
   assert.deepEqual(ids(board(tasks,{project:"p",tools:["opencode","dsh","unknown","opencode"]})),["dsh","external","mixed"]);
-  assert.match(renderedText(sidePicker), /全部工具.*DSH.*OpenCode/);
 });
 
 test("project discovery belongs to a scoped full board and first-time users can start from Projects", () => {
@@ -2343,7 +2341,7 @@ test("manual workspace scan results name their scope, retry that scope and organ
   assert.deepEqual(requests[0], { op:"scan.start", payload:{ mode:"incremental", workspaceId:"ws" } });
 });
 
-test("board defaults to board view, expands scope pills for small workspace sets, and hides zero-change scan banners", () => {
+test("board defaults to board view, groups scopes in one selector, and hides zero-change scan banners", () => {
   const workspaces = [
     { id: "ws-1", title: "Aurora", included: true },
     { id: "ws-2", title: "Nimbus", included: true },
@@ -2357,8 +2355,8 @@ test("board defaults to board view, expands scope pills for small workspace sets
   const tree = [...elements(page.type(page.props))];
   const boardTab = tree.find((node) => node.type === "button" && renderedText(node) === "看板");
   assert.equal(boardTab.props["aria-pressed"], true, "default landing view should be board");
-  const scopePills = tree.find((node) => node.type?.name === "OptionPills" && node.props?.label === "按项目筛选");
-  assert.deepEqual(Array.from(scopePills.props.options, (o) => o.label), ["全部范围", "Aurora", "Nimbus"]);
+  const scope = tree.find((node) => node.type === "select" && node.props?.["aria-label"] === "按工作区或自建项目筛选");
+  assert.deepEqual([...elements(scope)].filter((node) => node.type === "option").map(renderedText), ["全部范围", "Aurora", "Nimbus"]);
   assert.ok(!tree.some((node) => node.props?.className === "sk-board-notice sk-scan-result"), "zero-change manual scan should not occupy a full banner");
 });
 
@@ -2449,7 +2447,7 @@ test("list view groups and handles attention, serializes batch edits, and requir
   assert.deepEqual(requests.slice(2), [["/super-kanban/api/command", { op: "task.batch", payload: { ids: ["t1"], delete: true, revisions } }]]);
 });
 
-test("TaskDrawer allows one-click inline status/priority edits, shows lock badge, and exposes prev/next navigation", async () => {
+test("TaskDrawer offers compact inline edits, the lock badge, and prev/next navigation", async () => {
   const requests = [];
   const { plugin } = loadClient({}, {
     inspect: true,
@@ -2472,8 +2470,9 @@ test("TaskDrawer allows one-click inline status/priority edits, shows lock badge
   assert.ok(nodes.some((n) => n.type === "button" && renderedText(n).includes("已锁定 1 项")));
   nodes.find((n) => n.type === "button" && n.props?.["aria-label"] === "下一项任务").props.onClick();
   assert.deepEqual(nav, ["t3"]);
-  const prioPills = nodes.find((n) => n.type?.name === "OptionPills" && n.props?.label === "优先级");
-  await prioPills.props.onChange("P0");
+  assert.ok(!nodes.some((n) => n.props?.className === "sk-session-line"), "an unlinked task has no empty source section");
+  const priority = nodes.find((n) => n.type === "select" && n.props?.value === "P2");
+  await priority.props.onChange({ target: { value: "P0" } });
   assert.deepEqual(requests[0], {
     op: "task.update",
     payload: { id: "t2", patch: { priority: "P0" }, lockFields: ["priority"], expectedUpdatedAt: task.updatedAt },
@@ -2631,7 +2630,7 @@ test("v0.14 UX standardization: uniform project cards, folded project header str
   const { plugin } = loadClient({}, { inspect: true });
   const now = Date.now();
 
-  // 1. ProjectsView cards use uniform 4-section layout (h4 title, ratio badge, always-present progress rail, QuickMenuButton instead of <details>)
+  // 1. ProjectsView cards use uniform 4-section layout (h4 title, evidence-backed completion ratio, QuickMenuButton instead of <details>)
   const workspaces = [
     { id: "w1", title: "dsh-super-kanban", path: "/demo/a", included: true },
     { id: "w2", title: "empty-ws", path: "/demo/b", included: true },
@@ -2647,7 +2646,10 @@ test("v0.14 UX standardization: uniform project cards, folded project header str
     onOpen: () => {}, onWorkspace: () => {}, onEdit: () => {}, onNew: () => {}, today: "2026-12-06",
   }))];
   assert.equal(projNodes.filter((n) => n.type === "h4").length, 2, "project card headings use h4 under h3 section");
-  assert.equal(projNodes.filter((n) => n.props?.className?.includes("sk-project-progress")).length, 2, "every project card reserves the progress rail for height alignment");
+  assert.equal(projNodes.filter((n) => n.props?.className === "sk-project-progress").length, 1, "an empty project has no implied progress");
+  const ratio = projNodes.filter((n) => n.props?.className?.includes("sk-project-ratio"));
+  assert.equal(ratio.length, 1);
+  assert.equal(renderedText(ratio[0]), "完成 1/2");
   assert.ok(!projNodes.some((n) => n.props?.className === "sk-project-more"), "no layout-breaking <details class='sk-project-more'> inside grid cards");
   assert.equal(projNodes.filter((n) => n.type?.name === "QuickMenuButton").length, 2, "each project card uses uniform QuickMenuButton");
 
@@ -2667,7 +2669,7 @@ test("v0.14 UX standardization: uniform project cards, folded project header str
   assert.equal(toggle.props["aria-expanded"], false, "project top overview is collapsed by default when board already has tasks");
   assert.ok(scopedTree.some((n) => n.props?.id === toggle.props["aria-controls"] && n.props.hidden));
 
-  // 3. TaskCard renders standardized origin, focus, and bottom progress slots
+  // 3. A task with unknown progress has a structured origin, but no fake progress value or rail.
   const card = plugin.TaskCard({
     task: {
       id: "ext-1", title: "Codex refactor task", status: "backlog", priority: "P2",
@@ -2681,7 +2683,7 @@ test("v0.14 UX standardization: uniform project cards, folded project header str
   const cardNodes = [...elements(card)];
   assert.ok(cardNodes.some((n) => n.props?.className === "sk-card-origin"));
   assert.ok(cardNodes.some((n) => n.props?.className === "sk-card-focus"));
-  assert.ok(cardNodes.some((n) => n.props?.className?.includes("sk-card-progress-v3")));
+  assert.ok(!cardNodes.some((n) => n.props?.className?.includes("sk-card-progress-v3") || n.props?.role === "progressbar"));
 
   // 4. Floating summary includes external-tool-only tasks instead of hiding them
   const extOnlyTask = {

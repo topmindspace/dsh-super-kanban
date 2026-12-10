@@ -45,12 +45,23 @@ function invalidateBoardState() {
   boardRefresh?.notify();
 }
 
+// Cancel the obsolete reader, not the other active surfaces sharing the current entry.
+function abortBoardRequest() {
+  const entry = sharedStateRequest;
+  sharedStateRequest = null;
+  entry?.abort();
+}
+
 function requestBoardState() {
   const language = activeLanguage();
   if (sharedStateRequest?.generation !== stateGeneration || sharedStateRequest.language !== language) {
-    const entry = { generation: stateGeneration, language };
+    abortBoardRequest();
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 12_000);
+    const entry = { generation: stateGeneration, language, abort() { clearTimeout(timer); controller.abort(); } };
     const cached = previousBoardResponse?.language === language ? { ...previousBoardResponse } : { language };
-    entry.promise = apiRequest("/state?maintenance=summary", { signal: AbortSignal.timeout(12_000),
+    entry.promise = apiRequest("/state?maintenance=summary", { signal: controller.signal,
       ...(cached.etag ? { headers: { "If-None-Match": cached.etag } } : {}) }, cached)
       .then((payload) => {
         if (!Array.isArray(payload?.tasks)) throw new Error(t("未收到任务列表，请重试。"));
@@ -60,11 +71,12 @@ function requestBoardState() {
         return payload;
       })
       .catch((error) => {
-        if (error?.name === "TimeoutError") throw new Error(t("看板连接超时，请重试"));
+        if (timedOut || error?.name === "TimeoutError") throw new Error(t("看板连接超时，请重试"));
         if (error?.name === "TypeError") throw new Error(t("暂时无法连接看板，请重试。"));
         throw error;
       })
       .finally(() => {
+        clearTimeout(timer);
         if (sharedStateRequest === entry) sharedStateRequest = null;
       });
     sharedStateRequest = entry;
@@ -81,7 +93,7 @@ function retireBoardLifetime(lifetime) {
   if (lifetime !== boardLifetime || !lifetime.active) return;
   lifetime.active = false;
   stateGeneration += 1;
-  sharedStateRequest = null;
+  abortBoardRequest();
   previousBoardResponse = null;
   const controller = boardRefresh;
   boardRefresh = null;
@@ -171,7 +183,7 @@ function subscribeBoardRefresh(load, lifetime = boardLifetime) {
     if (controller.subscribers.size) return controller.schedule();
     boardRefresh = null;
     // A hidden/detached surface must catch up, without invalidating a newer controller's reads.
-    if (sharedStateRequest) { stateGeneration += 1; sharedStateRequest = null; }
+    if (sharedStateRequest) { stateGeneration += 1; abortBoardRequest(); }
     controller.dispose();
   };
   release.setScanning = scanning => {

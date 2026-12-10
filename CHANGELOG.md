@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.3] - 2026-12-11
+
+- 修复 macOS DSH 桌面版的任务详情和悬浮看板按钮落入窗口拖拽区后无法点击的问题。浮层只在实际交互区域排除拖拽。见 [Issue #27](https://github.com/topmindspace/dsh-super-kanban/issues/27)。
+- 任务详情可直接改状态、跳到首个未完成子任务，并从底栏恢复归档任务。深色主题的状态下拉沿用统一配色。待处理、看板和列表优先显示阻塞原因、可执行操作与有依据的进度。
+- 简化看板和设置。窄屏保留文字新建入口，项目范围与时间范围独立切换。高级设置按需展开，保留数据发送、额度和保存反馈。
+- 项目创建结果丢失时按原请求和原版本核对回执，避免备份恢复后补建旧项目。绑定会话时验证当前原生日志与缓存，按实际会话谱系归属跨目录子会话。
+- 快速调整任务状态与归档共用写入保护。全局扫描失败或取消后遵守补扫间隔，迟到的侧栏导航结果不会覆盖当前目标。
+
+**English.** Restore pointer access to the task drawer and floating board over macOS title bars. This patch puts status and checklist actions at the top of task details, preserves readable dark-theme selectors, simplifies settings, and hardens scan timing, project creation retries, and native session binding.
+
 ## [0.12.2] - 2026-12-10
 
 - 任务菜单可确认归档任务及其 DSH 主会话。会话须已结束且没有其他任务关联。已归档的会话可从卡片核对、恢复并打开；普通归档、恢复及批量操作只改卡片。见 [Issue #26](https://github.com/topmindspace/dsh-super-kanban/issues/26)。
@@ -636,7 +646,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.2...HEAD
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.3...HEAD
+[0.12.3]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.2...v0.12.3
 [0.12.2]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.11.1...v0.12.0

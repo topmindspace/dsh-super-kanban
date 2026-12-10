@@ -48,7 +48,7 @@ export async function verifyTimelineDrawerOrder(page, fixture) {
   // Manual tasks stay in the board's recent bucket forever, but their old events belong in history.
   await page.clock.setFixedTime(new Date(Date.now() + 400 * 86400_000));
   await page.reload();
-  await page.getByRole("button", { name: "历史", exact: true }).click();
+  await page.getByRole("combobox", { name: "任务时间范围", exact: true }).selectOption("history");
   await card(c.id).first().click(); await heading(c.title).waitFor();
   await next.click(); await heading(a.title).waitFor();
   assert.ok(await next.isDisabled());

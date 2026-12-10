@@ -22,7 +22,7 @@ const first = (node, predicate) => {
 };
 const button = (node, label) => first(node, n => n.type === "button" && n.children.includes(label));
 const field = (node, label) => first(node, n => n.props?.["aria-label"] === label);
-const click = node => { assert.ok(node && !node.props.disabled); return node.props.onClick(); };
+const click = node => { assert.ok(node && !node.props.disabled); return node.props.onClick({ currentTarget: node }); };
 
 function mount({ command = async () => {}, copy = async () => true, pager = {} } = {}) {
   const board = [], commands = [], copies = [], messages = [];
@@ -109,6 +109,23 @@ test("a clean editor can Escape; a missing clean card never becomes a recovery d
   f.select().open("a"); f.paint(); f.setIndex([]);
   assert.equal(f.paint(), null);
   assert.deepEqual(f.commands, []);
+});
+
+test("quick status changes send only one write while its reviewed revision is pending", async () => {
+  let finish;
+  const f = mount({ command: () => new Promise(resolve => { finish = resolve; }) });
+  click(button(f.paint(), "取消"));
+  const picker = field(f.paint(), "状态");
+  picker.props.onChange({ target: { value: "blocked" } });
+  picker.props.onChange({ target: { value: "done" } });
+  assert.equal(f.commands.length, 1);
+  assert.equal(f.commands[0].op, "task.update");
+  assert.equal(f.commands[0].payload.expectedUpdatedAt, "rev-1");
+  assert.equal(f.commands[0].payload.patch.status, "blocked");
+  assert.equal(field(f.paint(), "状态").props.disabled, true);
+  finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(!field(f.paint(), "状态").props.disabled);
 });
 
 test("delete, merge-away or ID reuse retains every field; copy failure permits manual copy; discard is explicit", async () => {

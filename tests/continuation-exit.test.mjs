@@ -15,7 +15,7 @@ function* walk(value) {
 // are provided. In particular, no DSH session is opened or sent a message.
 async function mount({ target = "session", placeDraft, prepareSession, onCommand, clipboard = async () => false } = {}) {
   let index, effects, layout, root, escape;
-  const cells = [], state = { closed: 0, done: 0, clipboard: [], calls: [], focus: null };
+  const cells = [], state = { closed: 0, done: 0, clipboard: [], calls: [], toasts: [], focus: null };
   const task = { id: "t", updatedAt: "r1", title: "Fixture", workspaceId: "ws", sessions: [{ id: "old", title: "Fixture session" }] };
   const effect = (list, fn, deps) => {
     const n = index++, old = cells[n];
@@ -49,7 +49,7 @@ async function mount({ target = "session", placeDraft, prepareSession, onCommand
   const paint = () => {
     index = 0; effects = []; layout = [];
     root = renderComponent({ task, initialTarget: target, ctxProps: { host: { placeDraft, prepareSession } },
-      workspaces: [{ id: "ws", title: "Test" }], pushToast: noop, onClose: () => { state.closed++; }, onDone: () => { state.done++; } });
+      workspaces: [{ id: "ws", title: "Test" }], pushToast: (...args) => state.toasts.push(args), onClose: () => { state.closed++; }, onDone: () => { state.done++; } });
     for (const n of walk(root)) if (n.props.ref) {
       n.props.ref.current = { focus() { state.focus = n.props["aria-label"] || n.children[0]; } };
     }
@@ -150,4 +150,16 @@ test("only confirmed discard aborts a polish for an edited prompt, and a late an
   assert.equal(f.state.closed, 1); assert.equal(f.state.done, 0);
   assert.equal(f.draft().props.value, "manual");
   assert.equal(f.find(n => n.props["aria-label"] === "AI 润色稿"), undefined);
+});
+
+test("a superseded new-workspace handoff does not overwrite the clipboard or link a session; genuinely unavailable placement can still be copied", async () => {
+  const cancelled = await mount({ target: "newSession", prepareSession: async () => ({ reason: "superseded" }) });
+  cancelled.edit("keep my clipboard"); await cancelled.click("新建并放入"); cancelled.paint();
+  assert.deepEqual(cancelled.state.clipboard, []); assert.deepEqual(cancelled.state.toasts, []);
+  assert.equal(cancelled.state.closed, 0); assert.equal(cancelled.state.done, 0);
+  assert.equal(cancelled.draft().props.value, "keep my clipboard");
+  assert.equal(cancelled.state.calls.some(call => call.op === "task.linkSession"), false);
+  const unavailable = await mount({ target: "newSession", prepareSession: async () => null, clipboard: async () => true });
+  unavailable.edit("explicit fallback"); await unavailable.click("新建并放入");
+  assert.deepEqual(unavailable.state.clipboard, ["explicit fallback"]); assert.equal(unavailable.state.closed, 0);
 });

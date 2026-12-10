@@ -38,7 +38,9 @@ export async function verifyContinuationSourceLoss(page, fixture) {
       await page.locator(".sk-drawer").getByRole("button", { name: "生成核验草稿" }).click();
     } else if (entry === "floating") {
       await page.locator(".sk-float-trigger").click();
-      await page.locator(".sk-float-panel").getByRole("button", { name: "继续", exact: true }).click();
+      const panel = page.locator(".sk-float-panel");
+      await panel.getByRole("button", { name: "更多交付操作", exact: true }).click();
+      await panel.getByRole("menuitem", { name: "生成核验草稿", exact: true }).click();
     } else {
       await page.getByRole("button", { name: /^待处理(?:\s*\d+)?$/ }).click();
       await page.getByRole("button", { name: "继续", exact: true }).click();

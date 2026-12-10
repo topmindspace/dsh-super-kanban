@@ -56,3 +56,31 @@ test("known-invalid new-project fields do not reserve the intention; requests wi
   assert.ok(res.every(r => r.status === 200));
   assert.equal(new Set(f.disk().projects.map(project => project.id)).size, 3);
 });
+
+test("an uncertain project create cannot resurrect a project removed by a confirmed backup restore", async t => {
+  const f = fixture(t), requestId = randomUUID(), backup = { state: f.disk() };
+  const originalRevision = (await f.board()).data.storage.savedAt;
+  const draft = { requestId, name: "Recovered workspace project" };
+  assert.equal((await f.command("project.create", draft)).status, 200);
+  // The first reply was lost. A second window deliberately restored the previous board.
+  const { data: { data: confirmation } } = await f.command("backup.preview", { backup });
+  assert.equal((await f.command("backup.restore", { backup, ...confirmation })).status, 200);
+  const before = f.disk();
+  assert.equal(before.projects.length, 0);
+  const retry = await f.command("project.retryCreate", { ...draft, ifMissingAt: originalRevision });
+  assert.equal(retry.status, 409);
+  assert.equal(retry.data.error, "revision-conflict");
+  assert.deepEqual(f.disk(), before, "a refused replay does not rewrite the confirmed restore");
+  for (const payload of [draft, { ...draft, ifMissingAt: null }, { name: draft.name, ifMissingAt: before.savedAt }]) {
+    assert.equal((await f.command("project.retryCreate", payload)).status, 400);
+  }
+  assert.deepEqual(f.disk(), before, "the retry route cannot turn into an anonymous or unguarded create");
+  const board = (await f.board()).data;
+  assert.equal(board.capabilities.projectCreateMissingGuard, true);
+  // A request that never reached the host can fill in the missing project if the board is unchanged.
+  assert.equal((await f.command("project.retryCreate", { ...draft, ifMissingAt: board.storage.savedAt })).status, 200);
+  const after = f.disk();
+  assert.equal((await f.command("project.retryCreate", { ...draft, ifMissingAt: originalRevision })).status, 200,
+    "an already-saved request is confirmed read-only regardless of the board revision");
+  assert.deepEqual(f.disk(), after);
+});

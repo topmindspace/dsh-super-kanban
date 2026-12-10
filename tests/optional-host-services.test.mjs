@@ -269,3 +269,85 @@ test("terminal reveals a covered retained source and uses the current tab kind a
   assert.equal(await f.host.openTerminal("late"), false);
   assert.deepEqual(calls, [["source", "terminal", []]], "must not open a removed terminal provider");
 });
+
+test("ordinary session opening preserves the rc.5 void contract without turning refusals or rejections into success", async () => {
+  const calls = [];
+  const ui = { openSession(id) { calls.push(id); } };
+  const { host } = fixture({ uiWorkspace: ui });
+  assert.equal(host.openSession("s"), true, "synchronous void is an accepted dispatch, not a mount guarantee");
+  assert.equal(host.openSession(" "), false);
+  assert.deepEqual(calls, ["s"]);
+  for (const value of [false, { ok: false }]) {
+    ui.openSession = () => value;
+    assert.equal(host.openSession("s"), false);
+    ui.openSession = async () => value;
+    assert.equal(await host.openSession("s"), false);
+  }
+  ui.openSession = () => { throw Error("fixture refusal"); };
+  assert.equal(host.openSession("s"), false);
+  ui.openSession = async () => { throw Error("fixture refusal"); };
+  assert.equal(await host.openSession("s"), false);
+  ui.openSession = async () => {};
+  assert.equal(await host.openSession("s"), true);
+});
+
+test("ordinary open receipts cannot act on a later board navigation, different native foreground or retired plugin", async () => {
+  for (const action of ["panel", "ordinary", "native", "dispose"]) {
+    const pending = Promise.withResolvers();
+    let panel = null, current = "before", count = 0;
+    const f = fixture({ layout: { panelInfo: { getSnapshot: () => ({activePanelId: panel}) },
+      selectPanel(value) { panel = value; } }, sidebarRight: { mounted: { getSnapshot: () => current } },
+      uiWorkspace: { openSession(id) { ++count; return id === "first" ? pending.promise : undefined; } } });
+    const opening = f.host.openSession("first");
+    if (action === "panel") f.host.openPage();
+    if (action === "ordinary") assert.equal(f.host.openSession("newer"), true);
+    if (action === "native") current = "other";
+    if (action === "dispose") f.unload();
+    pending.resolve({ ok: true });
+    assert.equal(await opening, null, action);
+    if (action === "dispose") { assert.equal(f.host.openSession("again"), false); assert.equal(count, 1); }
+  }
+});
+
+test("current session excludes covered conversations; without a sidebar only one ready foreground mainView qualifies", () => {
+  let panel = "preferences", mounted = "previous", phase = "ready";
+  let rows = { previous: { retainedBy: {mainView: 1} }, background: { retainedBy: {other: 1} } };
+  const { host, services } = fixture({ layout: {panelInfo: {getSnapshot: () => ({activePanelId: panel})}},
+    sessions: { list: {getSnapshot: () => ({phase, byId: rows})} },
+    sidebarRight: {mounted: {getSnapshot: () => mounted}, screen: () => ({sessionId:"stale"})} });
+  assert.equal(host.currentSession(), null, "a visible global panel covers the retained sidebar conversation");
+  panel = null; assert.equal(host.currentSession(), "previous");
+  mounted = null; assert.equal(host.currentSession(), null, "an explicitly empty mount must win over stale screen/retains");
+  delete services.sidebarRight;
+  assert.equal(host.currentSession(), "previous", "optional sidebar absent");
+  panel = "settings"; assert.equal(host.currentSession(), null);
+  panel = undefined; assert.equal(host.currentSession(), null, "unknown layout cannot prove a retained conversation is visible");
+  panel = null; phase = "pending"; assert.equal(host.currentSession(), null);
+  phase = "ready"; rows = { ...rows, alternative: {retainedBy: {mainView: 1}} };
+  assert.equal(host.currentSession(), null, "no arbitrary first session");
+  panel = undefined; services.sidebarRight = {screen: () => ({sessionId: "legacy-screen"})};
+  assert.equal(host.currentSession(), "legacy-screen", "a legacy host's visible screen still works");
+});
+
+test("new-workspace drafts remain owned by the active request and plugin; a real host refusal is not a cancellation", async () => {
+  let release = Promise.withResolvers(), mode = "delay";
+  const written = [];
+  const f = fixture({ uiWorkspace: { async openWorkspace(id, prepare) {
+    if (mode === "refuse") return {ok:false};
+    if (mode === "error") throw new Error("workspace unavailable");
+    if (id === "old") await release.promise;
+    prepare(id);
+  } }, sessions: { binding: id => ({ id }) }, conversation: { input: { requestDraftInitialization(binding, { prompt }) {
+    written.push([binding.id, prompt]); return "applied";
+  } } } });
+  const old = f.host.prepareSession("old", "abandoned");
+  assert.equal((await f.host.prepareSession("new", "current")).sessionId, "new");
+  release.resolve(); assert.equal((await old).reason, "superseded");
+  mode = "refuse"; assert.equal(await f.host.prepareSession("refused", "no"), null);
+  mode = "error"; await assert.rejects(f.host.prepareSession("missing", "no"), /workspace unavailable/);
+  mode = "delay"; release = Promise.withResolvers();
+  const retired = f.host.prepareSession("old", "after unload"); f.unload(); release.resolve();
+  assert.equal((await retired).reason, "superseded");
+  assert.equal((await f.host.prepareSession("retired", "no")).reason, "superseded");
+  assert.deepEqual(written, [["new", "current"]]);
+});

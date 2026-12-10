@@ -183,6 +183,7 @@ function ApprovalModal({ items, initialKey, openSession, pushToast, returnFocus,
   };
   return h("div", {
     className: "sk-modal-mask",
+    "data-window-drag-exclude": "",
     onClick: (event) => { if (event.target === event.currentTarget) onClose(); },
   },
     h("div", {
@@ -204,9 +205,10 @@ function ApprovalModal({ items, initialKey, openSession, pushToast, returnFocus,
         h(PendingInteractionCard, {
           key: current.key,
           item: current,
-          openSession: (sid) => {
-            onClose();
-            openSession(sid);
+          openSession: async (sid) => {
+            const origin = dialogRef.current, entry = origin?.querySelector(".sk-modal-body > *");
+            const opened = await openSession(sid);
+            if (opened && dialogRef.current === origin && origin?.querySelector(".sk-modal-body > *") === entry) onClose();
           },
           pushToast,
           showContext: true,
@@ -221,7 +223,7 @@ function ApprovalStrip({ items, onApprove }) {
   if (!items.length) return null;
   const visible = items.slice(0, REVIEW_STRIP_LIMIT);
   const hidden = items.length - visible.length;
-  return h("div", { className: "sk-pin-stack", role: "group", "aria-label": t("待审批权限请求") },
+  return h("div", { className: "sk-pin-stack", "data-window-drag-exclude": "", role: "group", "aria-label": t("待审批权限请求") },
     visible.map((item) => h("article", {
       key: item.key,
       className: "sk-pin-card is-approval",

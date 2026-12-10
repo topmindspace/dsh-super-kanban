@@ -39,8 +39,9 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
     const panel = issuePanel.current;
     if (!panel) return;
     panel.open = true;
-    panel.scrollIntoView({ block: "nearest" });
-    panel.querySelector("summary")?.focus({ preventScroll: true });
+    const target = panel.querySelector("summary");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest" });
   };
   const currentEditValues = () => ({
     title: task.title || "",
@@ -56,12 +57,12 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
   const [draft, setDraft] = React.useState(currentEditValues);
   const [editing, setEditing] = React.useState(() => Boolean(initialEditing));
   const [quickBusy, setQuickBusy] = React.useState("");
+  const quickPending = React.useRef(false);
   const [planningFocus, setPlanningFocus] = React.useState(null);
   const [saving, setSaving] = React.useState(false);
   const pendingSave = React.useRef(false);
   const saveOrigin = React.useRef(null);
   const editButton = React.useRef(null);
-  const [factsExpanded, setFactsExpanded] = React.useState(false);
   const [subtasksExpanded, setSubtasksExpanded] = React.useState(initialSection === "remaining");
   const firstIncompleteRef = React.useRef(null), checklistHeading = React.useRef(null);
   const deliveryRef = React.useRef(null);
@@ -132,9 +133,17 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
   const reviewDelivery = ready || Boolean(sessionCompletion && !taskRunningLabel(task) && !pending.length);
   const showAcceptance = reviewDelivery || accepted || task.needsAcceptanceReview === true;
   const focusAcceptance = reviewDelivery && canAccept && !accepted;
-  const overviewSignal = showAcceptance && ready ? null : signal;
+  const issueSignal = signal?.kind === "issue";
+  const focusIssues = issueSignal && !focusAcceptance && !pending.length && !task.archived;
+  const overviewSignal = (showAcceptance && ready) || issueSignal ? null : signal;
   const remainingSubtasks = unfinishedSubtasks(task);
   const nextSteps = Array.isArray(task.nextSteps) ? task.nextSteps : [];
+  // Match the board: concrete checklist counts, a recorded percentage, or no fabricated progress.
+  const value = pct(task.progress);
+  const useChecklist = subtasks.length > 0 && !hasPendingSessionTurn(task) && !(locked.includes("progress") && value !== null);
+  const progressText = useChecklist ? t("子任务 {0}/{1}", [subtaskDone, subtasks.length]) :
+    value === null ? "" : locked.includes("progress") ? t("手动 {0}%", [value]) :
+    task.ai?.engine === "llm" ? t("估计 {0}%", [value]) : t("进度 {0}%", [value]);
   const aiInfo = aiInfoOf(task);
   // 新旧兼容：有 provider 时显示「provider 显示名 / model」；旧任务只有 model 时保持单模型名样式。
   const aiModelText =
@@ -300,10 +309,14 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
   React.useEffect(() => {
     if (!focusChecklist.current || !subtasksExpanded) return;
     focusChecklist.current = false;
-    const target = firstIncompleteRef.current || checklistHeading.current;
+    const first = firstIncompleteRef.current;
+    const target = first && !first.disabled ? first : checklistHeading.current;
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "nearest" });
   }, [subtasksExpanded, checklistRequest]);
+  React.useEffect(() => {
+    if (initialSection === "issues") openIssues();
+  }, [initialSection]);
   // Opening a file from a card or a list only reviews its record. Preview is a separate user action.
   React.useEffect(() => {
     if (initialSection !== "delivery") return;
@@ -369,8 +382,9 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
       pushToast(ok ? t("{0}已复制", [t("未保存的任务草稿")]) : t("浏览器拦截了剪贴板，请手动复制"), ok ? "info" : "error");
     };
     return h(React.Fragment, null,
-      h("div", { className: "sk-mask", onClick: requestClose, "aria-hidden": "true" }),
-      h("aside", { className: "sk-drawer sk-drawer-v3", ref: dialogRef, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId },
+      h("div", { className: "sk-mask", "data-window-drag-exclude": "", onClick: requestClose, "aria-hidden": "true" }),
+      h("aside", { className: "sk-drawer sk-drawer-v3", ref: dialogRef, "data-window-drag-exclude": "",
+        role: "dialog", "aria-modal": "true", "aria-labelledby": titleId },
         h("header", { className: "sk-drawer-head" }, h("h2", { className: "sk-drawer-title-v3", id: titleId }, t("未保存的任务草稿"))),
         h("div", { className: "sk-drawer-body" }, h("div", { className: "sk-drawer-sec" },
           h("p", { role: "alert" }, t("原任务已移出看板，未保存的草稿仍在这里。")),
@@ -417,20 +431,34 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
     }
   };
 
-  const quickPatch = async (patch, label) => {
-    if (quickBusy) return;
-    const keys = Object.keys(patch);
-    const lockFields = keys.filter((field) => EDITABLE_FIELDS.includes(field));
-    setQuickBusy(keys[0] || "patch");
+  const quickAction = async (operation, work) => {
+    if (quickPending.current) return;
+    quickPending.current = true;
+    setQuickBusy(operation);
     try {
+      await work();
+    } finally {
+      quickPending.current = false;
+      setQuickBusy("");
+    }
+  };
+
+  const quickPatch = (patch, label) => quickAction(Object.keys(patch)[0], async () => {
+    try {
+      const lockFields = Object.keys(patch).filter((field) => EDITABLE_FIELDS.includes(field));
       await command("task.update", { id: task.id, patch, ...(lockFields.length ? { lockFields } : {}), expectedUpdatedAt: task.updatedAt });
       if (label) pushToast(label, "info");
       await onChanged();
     } catch (cause) {
       pushToast(t("更新失败：") + cause.message, "error");
       if (cause.status === 409) await onChanged();
-    } finally {
-      setQuickBusy("");
+    }
+  });
+
+  const changeStatus = (event) => {
+    const next = event.target.value;
+    if (!task.archived && next !== statusOf(task)) {
+      void quickPatch({ status: next }, t("已移动到「{0}」", [STATUS_META[next].label]));
     }
   };
 
@@ -509,19 +537,18 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
     nativeTrigger.current = document.activeElement;
     setNativeReview(createNativeReview(mode, id));
   };
-  const openSourceSession = (id) => {
+  const openSourceSession = async (id) => {
     if (!beforeLeave()) return;
     if (archiveSessionState(host, id) === "archived") {
       if (reviewedNativeLink(task, id)) reviewNative("restore", id);
       else pushToast(t("DSH 会话已归档，请在 DSH 中核对。"), "info");
       return;
     }
-    const fn = ctxProps && ctxProps.openSession;
-    if (typeof fn === "function" && fn(id)) {
-      onClose();
-      return;
-    }
-    pushToast(t("当前环境不支持跳转会话"), "error");
+    const origin = dialogRef.current;
+    const opened = await ctxProps?.openSession?.(id);
+    if (opened === null || dialogRef.current !== origin) return;
+    if (opened) onClose();
+    else pushToast(t("当前无法打开会话"), "error");
   };
   const openSession = () => openSourceSession(session.sessionId);
 
@@ -534,8 +561,8 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
     h("h3", { tabIndex: primaryArtifact.kind === "deliverable" ? -1 : undefined }, primaryArtifact.kind === "deliverable" ? t("主交付物") : t("最近修改文件")),
     artifactButton(primaryArtifact),
     artifactSource ? h("span", { className: "sk-note-tiny" }, t("来源 · {0}", [artifactSource.title || t("关联会话")])) : null) : null;
-  const acceptanceCriteria = h("div", { className: "sk-overview-item" },
-    h("h3", null, t("验收条件")), h("p", { className: "sk-preserve-lines" }, task.acceptanceCriteria || t("待补充")));
+  const acceptanceCriteria = task.acceptanceCriteria ? h("div", { className: "sk-overview-item" },
+    h("h3", null, t("验收条件")), h(EvidenceQuote, { text: task.acceptanceCriteria })) : null;
   const acceptanceHint = task.needsAcceptanceReview === true
     ? task.archived ? t("验收条件已变更，恢复归档任务后可重新验收。") : t("验收条件已变更，需重新验收。")
     : ready && signal?.text && signal.text !== primaryArtifact?.name ? signal.text : "";
@@ -607,30 +634,35 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
     }
   };
 
+  const changeArchive = () => {
+    if (quickPending.current || (!task.archived && !beforeLeave())) return;
+    return quickAction("archive", () => run(task.archived ? t("恢复") : t("归档"), async () => {
+      await command("task.archive", { id: task.id, archived: !task.archived, expectedUpdatedAt: task.updatedAt });
+      if (!task.archived) onClose();
+    }, task.archived ? t("仅恢复任务卡，DSH 会话未改动。") : t("仅归档任务卡，DSH 会话未改动。")));
+  };
+
   const drawerMenuItems = [
     { label: task.pinned ? t("取消置顶") : t("置顶任务"), icon: "arrow", run: () => run(t("置顶"), () => command("task.pin", { id: task.id, pinned: !task.pinned, expectedUpdatedAt: task.updatedAt }), task.pinned ? t("已取消置顶") : t("已置顶")) },
-    { label: t("编辑详情"), icon: "edit", run: () => { resetDraft(); setEditing(true); } },
+    { label: t("编辑详情"), icon: "edit", run: () => editPlanning("title") },
     { label: t("复制任务标题"), icon: "copy", run: () => copyWithToast(task.title, t("任务标题"), pushToast) },
     { label: analyzeBusy ? t("重新研判中…") : t("重新研判"), icon: "spark", disabled: Boolean(task.archived) || analyzeBusy, run: analyzeNow },
     { label: locked.length ? t("解锁字段") : t("锁定字段"), icon: locked.length ? "unlock" : "lock", run: toggleLock },
     "divider",
-    { label: task.archived ? t("恢复任务") : t("归档任务"), icon: "archive", run: () => {
-      if (!task.archived && !beforeLeave()) return;
-      return run(task.archived ? t("恢复") : t("归档"), async () => {
-        await command("task.archive", { id: task.id, archived: !task.archived, expectedUpdatedAt: task.updatedAt });
-        if (!task.archived) onClose();
-      }, task.archived ? t("仅恢复任务卡，DSH 会话未改动。") : t("仅归档任务卡，DSH 会话未改动。"));
-    } },
+    { label: task.archived ? t("恢复任务") : t("归档任务"), icon: "archive", disabled: Boolean(quickBusy), run: changeArchive },
     ...(!task.archived && canOfferLinkedArchive(task, host) ?
       [{ label: t("归档任务和主会话…"), icon: "archive", run: () => reviewNative("archive-task", task.primarySessionId) }] : []),
     // S10：删除二次确认在菜单内原位完成（keepOpen），菜单一关闭就复位，避免下次打开直接显示「确认删除任务」。
     { id: "delete-task", label: deletion.busy ? t("处理中…") : deletion.confirmed ? t("确认删除任务") : t("删除任务"), icon: "trash", danger: true, keepOpen: true, disabled: deletion.busy, run: removeTask },
   ];
   const footerMenuItems = [
+    onAskChat && { label: t("就此任务快聊"), icon: "chat", run: () => { if (beforeLeave()) onAskChat(task); } },
     { label: t("新会话继续"), icon: "spark", run: () => startContinue("newSession", "continue") },
     { label: session.sessionId ? t("打开终端") : t("打开终端（未关联会话）"), icon: "tool", disabled: !session.sessionId, run: openTerminal },
     { label: t("复制会话 ID"), icon: "copy", disabled: !session.sessionId, run: copySessionId },
   ];
+  const visibleProjects = projects.filter((project) => !project.archived || project.id === task.projectId);
+  const scopeLabel = taskScopeLabel(task);
 
   const subtaskRows = (subtasksExpanded ? subtasks : subtasks.slice(0, 8)).map((item) =>
     h(
@@ -663,6 +695,7 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
     null,
     h("div", {
       className: "sk-mask",
+      "data-window-drag-exclude": "",
       onClick: requestClose,
       "aria-hidden": "true",
     }),
@@ -670,6 +703,7 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
       "aside",
       {
         className: "sk-drawer sk-drawer-v3",
+        "data-window-drag-exclude": "",
         ref: dialogRef,
         role: "dialog",
         "aria-modal": continueOpen || nativeReview ? undefined : "true",
@@ -700,10 +734,12 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
         { className: "sk-drawer-head" },
         h(
           "button",
-          { type: "button", className: "sk-iconbtn-v3 sk-drawer-back", title: t("返回（Esc）"), "aria-label": t("关闭任务详情"), onClick: requestClose },
-          h(Icon, { name: "back", size: 16 }),
+          { type: "button", className: "sk-iconbtn-v3 sk-drawer-back", title: t("关闭任务详情"), "aria-label": t("关闭任务详情"), onClick: requestClose },
+          h(Icon, { name: "close", size: 16 }),
         ),
-        h("div", { className: "sk-drawer-head-text" }, h("div", { className: "sk-drawer-kicker" }, taskScopeLabel(task) || t("任务")), h("h2", { className: "sk-drawer-title-v3", id: titleId, title: task.title }, task.title)),
+        h("div", { className: "sk-drawer-head-text" },
+          scopeLabel ? h("div", { className: "sk-drawer-kicker", title: scopeLabel }, scopeLabel) : null,
+          h("h2", { className: "sk-drawer-title-v3", id: titleId, title: task.title }, task.title)),
         (prevTaskId || nextTaskId) && onOpenTask ? h("div", { className: "sk-drawer-pager" },
           h("button", { type: "button", className: "sk-iconbtn-v3", disabled: editing || !prevTaskId, title: t("上一项任务（Alt+↑）"), "aria-label": t("上一项任务"),
             onClick: () => prevTaskId && onOpenTask(prevTaskId) }, h(Icon, { name: "chevronDown", size: 13, className: "sk-icon-flip" })),
@@ -717,33 +753,13 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
         { className: "sk-drawer-body" },
         h(
           "div",
-          { className: "sk-drawer-sec" },
-          h(
-            "div",
-            { className: "sk-drawer-sec-head" },
-            h("h3", { className: "sk-drawer-sec-title" }, editing ? t("编辑任务") : t("任务概览")),
-            locked.length > 0 && !editing ? h("button", {
-              type: "button",
-              className: "sk-lock-badge",
-              title: t("已手动锁定：{0}，点击解锁并交还 AI 自动维护", [locked.map((field) => lockedFieldLabel(field)).join(listSeparator())]),
-              onClick: toggleLock,
-            }, h(Icon, { name: "lock", size: 11 }), t("已锁定 {0} 项", [locked.length])) : null,
-            h("span", { className: "sk-grow" }),
-            !editing ? h(
-              "button",
-              {
-                type: "button",
-                className: "sk-text", ref: editButton, disabled: saving,
-                onClick: () => { resetDraft(); setEditing(true); },
-              },
-              t("编辑"),
-            ) : null,
-          ),
+          { className: "sk-drawer-sec sk-drawer-lead" },
+          editing ? h("h3", { className: "sk-drawer-sec-title" }, t("编辑任务")) : null,
           editing
             ? h(
                 "fieldset",
                 { className: "sk-edit-fields", disabled: saving, "aria-busy": saving, "aria-label": t("编辑任务") },
-                h("div", { className: "sk-edit-row" }, h("span", { className: "sk-edit-label" }, t("标题")), h("input", { className: "sk-input", "aria-label": t("标题"), value: draft.title, maxLength: TEXT_LIMITS.title, onChange: (event) => update({ title: event.target.value }) })),
+                h("div", { className: "sk-edit-row" }, h("span", { className: "sk-edit-label" }, t("标题")), h("input", { className: "sk-input", "aria-label": t("标题"), "data-planning-field": "title", value: draft.title, maxLength: TEXT_LIMITS.title, onChange: (event) => update({ title: event.target.value }) })),
                 h("div", { className: "sk-edit-row" }, h("span", { className: "sk-edit-label" }, t("目标")), h("textarea", { className: "sk-textarea", "aria-label": t("目标"), value: draft.goal, maxLength: TEXT_LIMITS.goal, rows: 3, onChange: (event) => update({ goal: event.target.value }) })),
                 h("label", { className: "sk-field" }, t("验收条件"),
                   h("textarea", { className: "sk-textarea", value: draft.acceptanceCriteria, maxLength: TEXT_LIMITS.acceptanceCriteria,
@@ -795,6 +811,19 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
             : h(
                 React.Fragment,
                 null,
+                h("div", { className: "sk-drawer-at-a-glance" },
+                  h("span", { className: "sk-drawer-status" },
+                    h("span", { className: "sk-dot is-" + statusOf(task), "aria-hidden": true }),
+                    h("select", { className: "sk-select", "aria-label": t("状态"), value: statusOf(task),
+                      disabled: Boolean(quickBusy) || task.archived, onChange: changeStatus },
+                      STATUS_ORDER.map(status => h("option", { key: status, value: status }, STATUS_META[status].label)))),
+                  task.archived ? h("span", { className: "sk-note-tiny" }, t("已归档")) : null,
+                  progressText ? useChecklist && firstIncomplete ? h("button", { type: "button", className: "sk-text sk-drawer-progress",
+                    "aria-label": t("查看子任务") + " · " + progressText, onClick: openRemaining }, progressText, h(Icon, { name: "chevron", size: 12 })) :
+                    h("span", { className: "sk-drawer-progress" }, progressText) : null,
+                  h("button", { type: "button", className: "sk-text sk-summary-edit", ref: editButton, disabled: saving,
+                    onClick: () => editPlanning("title") }, h(Icon, { name: "edit", size: 12 }), t("编辑"))),
+                pending.length ? renderPendingInteractions(pending, { openSession: openSourceSession, pushToast }) : null,
                 showAcceptance ? h("section", {
                   className: cx("sk-acceptance-summary", manual?.verified && "is-accepted"),
                   "aria-label": t("交付与验收"),
@@ -804,167 +833,38 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
                     accepted ? h("div", { className: "sk-overview-actions" }, acceptanceButton) :
                       ready || sessionCompletion ? h("span", { className: "sk-acceptance-state" }, ready ? signal.label : sessionCompletion) : null),
                   acceptanceHint ? h("p", { className: "sk-note-tiny" }, acceptanceHint) : null,
-                  acceptanceCriteria,
                   deliveryDetails,
+                  acceptanceCriteria,
                   focusAcceptance && remainingSubtasks > 0 ? h("span", { className:"sk-note-tiny" }, t("还需完成 {0} 个子任务", [remainingSubtasks])) : remainingHint()) : null,
                 h("div", { className: "sk-task-overview" },
-                  pending.length ? renderPendingInteractions(pending, { openSession: openSourceSession, pushToast }) :
-                    !task.writeOverlap && (overviewSignal || nextSteps[0]) ? h("div", { className: cx("sk-overview-item", "sk-drawer-next", overviewSignal?.rank === 1 && "is-urgent") },
+                  !pending.length && !task.writeOverlap && !issueSignal && (overviewSignal?.text || overviewSignal?.sessionId || overviewSignal?.taskId || nextSteps[0]) ? h("div", { className: cx("sk-overview-item", "sk-drawer-next", overviewSignal?.rank === 1 && "is-urgent") },
                       h("h3", null, overviewSignal?.label || t("下一步")),
                       overviewSignal?.taskId && tasks.some((item) => item.id === overviewSignal.taskId)
                         ? h("div", null, h("button", { type: "button", className: "sk-text sk-link-text", onClick: () => onOpenTask(overviewSignal.taskId) }, overviewSignal.text))
-                        : h("p", null, overviewSignal?.text || nextSteps[0] || t("查看任务详情")),
+                        : overviewSignal?.text || nextSteps[0] ? h(EvidenceQuote, { text: overviewSignal?.text || nextSteps[0] }) : null,
                       overviewSignal?.sessionId ? h("div", null, h("button", { type: "button", className: "sk-text sk-link-text", onClick: () => openSourceSession(overviewSignal.sessionId) }, t("打开失败会话"))) : null) : null,
                   task.writeOverlap ? h("div", { className: "sk-overview-item" },
                     h("h3", null, t("可能同时修改")), h("p", null, task.writeOverlap.path),
                     renderSessionActions(task.writeOverlap.sessions.map((item) => ({
                       ...item, label: t("写入 {0}{1}", [relTime(item.at), item.seq ? ` · #${item.seq}` : ""]),
                     })), openSourceSession, t("近期写入的会话"))) : null,
-                  goal?.text ? h("div", { className: "sk-overview-item" }, h("h3", null, t("目标")), h("p", null, goal.text)) : null,
-                  !showAcceptance && task.acceptanceCriteria ? acceptanceCriteria : null,
-                  task.notes ? h("div", { className: "sk-overview-item" }, h("h3", null, t("备注")), h("p", { className: "sk-preserve-lines" }, task.notes)) : null,
                   !showAcceptance ? deliveryDetails : null,
                   !focusAcceptance && !accepted && acceptanceButton ? h("div", { className: "sk-overview-actions" },
                     !showAcceptance ? remainingHint() : null, acceptanceButton) : null),
-                h("section", { className: "sk-drawer-inline-props", "aria-label": t("任务属性") },
-                  h("div", { className: "sk-drawer-prop-row" },
-                    h("span", { className: "sk-drawer-prop-label" }, t("状态")),
-                    h(OptionPills, {
-                      label: t("状态"),
-                      value: statusOf(task),
-                      compact: true,
-                      disabled: Boolean(quickBusy) || task.archived,
-                      onChange: (nextStatus) => {
-                        if (nextStatus !== statusOf(task)) void quickPatch({ status: nextStatus }, t("已移动到「{0}」", [STATUS_META[nextStatus].label]));
-                      },
-                      options: STATUS_ORDER.map((status) => ({ value: status, label: STATUS_META[status].label, dot: "is-" + status })),
-                    })),
-                  h("div", { className: "sk-drawer-prop-row" },
-                    h("span", { className: "sk-drawer-prop-label" }, t("优先级")),
-                    h(OptionPills, {
-                      label: t("优先级"),
-                      value: task.priority || "P2",
-                      compact: true,
-                      disabled: Boolean(quickBusy),
-                      onChange: (nextPriority) => {
-                        if (nextPriority !== (task.priority || "P2")) void quickPatch({ priority: nextPriority }, t("优先级已设为 {0}", [nextPriority]));
-                      },
-                      options: PRIORITY_ORDER.map((priority) => ({ value: priority, label: priority })),
-                    }),
-                    Number.isFinite(task.progress) ? h("span", { className: "sk-note-tiny sk-drawer-progress" }, taskProgressLabel(task)) : null,
-                    task.completionBasis && task.status === "done" && subtasks.length ? h("span", { className: "sk-note-tiny" }, COMPLETION_LABELS[task.completionBasis]) : null),
-                  (() => {
-                    const visibleProjects = projects.filter((project) => !project.archived || project.id === task.projectId);
-                    return visibleProjects.length ? h("div", { className: "sk-drawer-prop-row" },
-                      h("span", { className: "sk-drawer-prop-label" }, t("项目")),
-                      h("select", {
-                        className: "sk-select sk-select-compact",
-                        "aria-label": t("所属项目"),
-                        value: task.projectId || "",
-                        disabled: Boolean(quickBusy),
-                        onChange: (event) => {
-                          const projectId = event.target.value || null;
-                          if ((task.projectId || null) !== projectId) void quickPatch({ projectId }, t("已更新项目归属"));
-                        },
-                      }, h("option", { value: "" }, t("未归属项目")),
-                      visibleProjects.map((project) => h("option", { key: project.id, value: project.id },
-                        project.name + (project.archived ? t("（已归档）") : ""))))) : null;
-                  })(),
-                  h("div", { className: "sk-drawer-prop-row" },
-                    h("span", { className: "sk-drawer-prop-label" }, t("到期日")),
-                    h("div", { className: "sk-drawer-prop-inline" },
-                          h("input", {
-                            type: "date",
-                            className: "sk-drawer-date",
-                            "aria-label": t("到期日"),
-                            title: t("设置或修改到期日"),
-                            value: task.dueDate || "",
-                            disabled: Boolean(quickBusy),
-                            onChange: (event) => {
-                              const nextDue = event.target.value || null;
-                              if ((task.dueDate || null) !== nextDue) void quickPatch({ dueDate: nextDue }, nextDue ? t("到期日已设为 {0}", [nextDue]) : t("已清除到期日"));
-                            },
-                          }),
-                          h("button", { type: "button", className: "sk-text sk-planning-action", onClick: () => editPlanning("notes") }, task.notes ? t("编辑备注") : t("添加备注")),
-                          h("button", { type: "button", className: "sk-text sk-planning-action", onClick: openIssues },
-                            task.issues?.length ? t("处理 {0} 个问题", [task.issues.length]) : t("记录问题"))))),
-                aiInfo
-                  ? h(
-                      "details",
-                      { className: cx("sk-ai-review", analyzeBusy && "is-analyzing") },
-                      h(
-                        "summary",
-                        { className: "sk-ai-review-head" },
-                        h(Icon, { name: "chevron", size: 12, className: "sk-ai-review-chevron" }),
-                        h("span", { className: "sk-ai-review-title" }, analyzeBusy ? t("重新研判中…") : aiInfo.engine === "llm" ? t("AI 研判") : t("规则推断")),
-                        aiModelText
-                          ? h("span", { className: "sk-ai-review-meta sk-ai-review-model", title: aiModelText }, aiModelText)
-                          : null,
-                        aiInfo.engine === "llm" && aiInfo.confidence !== null ? h("span", { className: "sk-ai-review-meta" }, `${aiInfo.confidence}%`) : null,
-                        aiInfo.analyzedAt ? h("span", { className: "sk-ai-review-meta" }, relTime(aiInfo.analyzedAt)) : null,
-                        aiStale ? h("span", { className: "sk-ai-review-stale" }, t("可能已过期")) : null,
-                      ),
-                      h("p", { className: "sk-ai-review-reason is-open" }, aiInfo.reason || t("本次未给出研判理由")),
-                    )
-                  : null,
               ),
           editing && !saving && changes.conflicts.length
             ? h(DraftConflict, { fields: changes.conflicts, onResolve: rebaseDraft })
             : null,
         ),
-        task.externalRefs?.length ? h("section", { className: "sk-drawer-sec" }, h("strong", { className: "sk-drawer-sec-title" }, t("本地工具")),
-          task.externalRefs.map((ref) => h("article", { key: ref.tool + ref.nativeId, className: "sk-source-row" },
-            h("strong", null, ref.title), h("small", null, toolNameOf(ref.tool), " · ", new Date(ref.at).toLocaleString(displayLocale())),
-            h("small", null, ref.directory, " · ", ref.nativeId),
-            !task.archived ? h(AttachLocalFile, { task, source: ref, onChanged, pushToast }) : null,
-            h("div", { className: "sk-inline-actions" }, h("button", { type: "button", className: "sk-text",
-              onClick: () => copyWithToast(ref.nativeId, t("会话 ID"), pushToast) }, t("复制会话 ID")),
-            h("button", { type: "button", className: "sk-text", onClick: () => run(t("解除关联"), () =>
-              command("source.unlink", { id: task.id, tool: ref.tool, nativeId: ref.nativeId, expectedUpdatedAt: task.updatedAt }), t("已解除关联")) }, t("解除关联")))))) : null,
-        task.localFiles?.length ? h("section", { className: "sk-drawer-sec" }, h("strong", { className: "sk-drawer-sec-title" }, t("文件凭据")),
-          task.localFiles.map((file) => h(FileSnapshot, { key: file.id, file, onRemove: () => run(t("移除凭据"), () =>
-            command("source.removeFile", { id: task.id, fileId: file.id, expectedUpdatedAt: task.updatedAt }), t("已移除凭据")) }))) : null,
-        facts.length ? h(
-          "div",
-          { className: "sk-drawer-sec" },
-          h(
-            "div",
-            { className: "sk-drawer-sec-head" },
-            h("span", { className: "sk-drawer-sec-title" }, t("关键事实")),
-            h("span", { className: "sk-grow" }),
-            facts.length > 3 ? h("button", { type: "button", className: "sk-text", onClick: () => setFactsExpanded((value) => !value) }, factsExpanded ? t("收起") : t("展开全部 {0} 条", [facts.length])) : null,
-          ),
-          h(
-                "div",
-                { className: "sk-facts" },
-                (factsExpanded ? facts : facts.slice(0, 3)).map((fact) => {
-                  const meta = factMeta(fact.kind);
-                  const tone =
-                    fact.kind === "progress"
-                      ? "var(--sk-brand-accent)"
-                      : fact.kind === "issue"
-                        ? "var(--dsw-alias-state-warn-primary,#f59e0b)"
-                        : fact.kind === "artifact"
-                          ? "color-mix(in srgb,var(--dsw-alias-state-success-primary,#22c55e) 80%,transparent)"
-                          : "color-mix(in srgb,var(--sk-ink) 45%,transparent)";
-                  return h(
-                    "div",
-                    { key: fact.id, className: "sk-fact" },
-                    h("span", { className: "sk-fact-icon", style: { "--fact-tone": tone } }, h(Icon, { name: meta.icon, size: 14 })),
-                    h("span", { className: "sk-fact-text" }, fact.text),
-                  );
-                }),
-              ),
-        ) : null,
         h(TaskIssues, { task, text: issueText, change: changeIssue, submit: submitIssue, busy: issueBusy, inputRef: issueInput,
           clear: () => { changeIssue(""); issueInput.current?.focus(); }, openSourceSession, panelRef: issuePanel }),
         h(
           "div",
-          { className: "sk-drawer-sec" },
+          { className: "sk-drawer-sec sk-work-checklist" },
           h(
             "div",
             { className: "sk-drawer-sec-head" },
-            h("span", { className: "sk-drawer-sec-title", ref: checklistHeading, tabIndex: -1 }, t("子任务")),
+            h("h3", { className: "sk-drawer-sec-title", ref: checklistHeading, tabIndex: -1 }, t("子任务")),
             subtasks.length ? h("span", { className: "sk-note-tiny" }, `${subtaskDone}/${subtasks.length}`) : null,
             h("span", { className: "sk-grow" }),
             session.sessionId ? h("button", { type: "button", className: "sk-text", onClick: importTodos, disabled: Boolean(subtaskBusy) }, subtaskBusy === "import" ? t("导入中…") : t("从会话导入待办")) : null,
@@ -993,19 +893,128 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
                 if (event.key === "Enter" && !isComposingKey(event) && !subtaskPending.current && !archivedCompletion) addSubtask();
               },
             }),
-            h("button", { type: "button", className: "sk-text", onClick: addSubtask, disabled: !newSubtask.trim() || Boolean(subtaskBusy) || Boolean(archivedCompletion) }, t("添加")),
+            h("button", { type: "button", className: "sk-btn", onClick: addSubtask, disabled: !newSubtask.trim() || Boolean(subtaskBusy) || Boolean(archivedCompletion) }, t("添加")),
             newSubtask.trim() ? h("button", { type: "button", className: "sk-text", disabled: subtaskBusy === "add", "aria-label": t("清空子任务输入"),
               onClick: () => { subtaskDraftVersion.current++; setNewSubtask(""); subtaskInput.current?.focus(); } }, t("清空")) : null,
           ),
         ),
         archivedCompletion ? h("p", { className: "sk-note-tiny" }, t("任务已归档且已完成。请先恢复任务，再新增子任务或取消勾选。")) : null,
+        !editing ? h(React.Fragment, null,
+          h("details", { className: "sk-drawer-sec sk-drawer-fold sk-props-fold" },
+            h("summary", null, t("任务属性")),
+            h("div", { className: "sk-drawer-inline-props" },
+              h("label", { className: "sk-drawer-prop-row" },
+                h("span", { className: "sk-drawer-prop-label" }, t("优先级")),
+                h("select", { className: "sk-select",
+                  value: task.priority || "P2",
+                  disabled: Boolean(quickBusy),
+                  onChange: (event) => {
+                    const nextPriority = event.target.value;
+                    if (nextPriority !== (task.priority || "P2")) void quickPatch({ priority: nextPriority }, t("优先级已设为 {0}", [nextPriority]));
+                  },
+                }, PRIORITY_ORDER.map((priority) => h("option", { key: priority, value: priority }, priority)))),
+              visibleProjects.length ? h("label", { className: "sk-drawer-prop-row" },
+                h("span", { className: "sk-drawer-prop-label" }, t("项目")),
+                h("select", { className: "sk-select",
+                  "aria-label": t("所属项目"),
+                  title: visibleProjects.find((project) => project.id === task.projectId)?.name,
+                  value: task.projectId || "",
+                  disabled: Boolean(quickBusy),
+                  onChange: (event) => {
+                    const projectId = event.target.value || null;
+                    if ((task.projectId || null) !== projectId) void quickPatch({ projectId }, t("已更新项目归属"));
+                  },
+                }, h("option", { value: "" }, t("未归属项目")),
+                visibleProjects.map((project) => h("option", { key: project.id, value: project.id },
+                  project.name + (project.archived ? t("（已归档）") : ""))))) : null,
+              h("label", { className: "sk-drawer-prop-row" },
+                h("span", { className: "sk-drawer-prop-label" }, t("到期日")),
+                h("input", { type: "date", className: "sk-drawer-date", title: t("设置或修改到期日"),
+                  value: task.dueDate || "", disabled: Boolean(quickBusy),
+                  onChange: (event) => {
+                    const nextDue = event.target.value || null;
+                    if ((task.dueDate || null) !== nextDue) void quickPatch({ dueDate: nextDue }, nextDue ? t("到期日已设为 {0}", [nextDue]) : t("已清除到期日"));
+                  },
+                })),
+              h("div", { className: "sk-drawer-plan" },
+                locked.length > 0 ? h("button", {
+                  type: "button",
+                  className: "sk-lock-badge",
+                  title: t("已手动锁定：{0}，点击解锁并交还 AI 自动维护", [locked.map((field) => lockedFieldLabel(field)).join(listSeparator())]),
+                  onClick: toggleLock,
+                }, h(Icon, { name: "lock", size: 11 }), t("已锁定 {0} 项", [locked.length])) : null,
+                h("button", { type: "button", className: "sk-text sk-planning-action", onClick: () => editPlanning("notes") },
+                  task.notes ? t("编辑备注") : t("添加备注"))))),
+          goal?.text || task.notes || (!showAcceptance && acceptanceCriteria) ? h("details", { className: "sk-drawer-sec sk-drawer-fold sk-context-fold" },
+            h("summary", null, t("任务说明")),
+            goal?.text ? h("div", { className: "sk-overview-item" }, h("h3", null, t("目标")), h("p", null, goal.text)) : null,
+            !showAcceptance ? acceptanceCriteria : null,
+            task.notes ? h("div", { className: "sk-overview-item" }, h("h3", null, t("备注")), h("p", { className: "sk-preserve-lines" }, task.notes)) : null) : null,
+          aiInfo
+            ? h(
+                "details",
+                { className: cx("sk-ai-review", analyzeBusy && "is-analyzing") },
+                h(
+                  "summary",
+                  { className: "sk-ai-review-head" },
+                  h(Icon, { name: "chevron", size: 12, className: "sk-ai-review-chevron" }),
+                  h("span", { className: "sk-ai-review-title" }, analyzeBusy ? t("重新研判中…") : aiInfo.engine === "llm" ? t("AI 研判") : t("规则推断")),
+                  aiModelText
+                    ? h("span", { className: "sk-ai-review-meta sk-ai-review-model", title: aiModelText }, aiModelText)
+                    : null,
+                  aiInfo.engine === "llm" && aiInfo.confidence !== null ? h("span", { className: "sk-ai-review-meta" }, `${aiInfo.confidence}%`) : null,
+                  aiInfo.analyzedAt ? h("span", { className: "sk-ai-review-meta" }, relTime(aiInfo.analyzedAt)) : null,
+                  aiStale ? h("span", { className: "sk-ai-review-stale" }, t("可能已过期")) : null,
+                ),
+                h("p", { className: "sk-ai-review-reason is-open" }, aiInfo.reason || t("本次未给出研判理由")),
+              )
+            : null,
+        ) : null,
+        task.externalRefs?.length ? h("details", { className: "sk-drawer-sec sk-drawer-fold" }, h("summary", null, t("本地工具")),
+          task.externalRefs.map((ref) => h("article", { key: ref.tool + ref.nativeId, className: "sk-source-row" },
+            h("strong", null, ref.title), h("small", null, toolNameOf(ref.tool), " · ", new Date(ref.at).toLocaleString(displayLocale())),
+            h("small", null, ref.directory, " · ", ref.nativeId),
+            !task.archived ? h(AttachLocalFile, { task, source: ref, onChanged, pushToast }) : null,
+            h("div", { className: "sk-inline-actions" }, h("button", { type: "button", className: "sk-text",
+              onClick: () => copyWithToast(ref.nativeId, t("会话 ID"), pushToast) }, t("复制会话 ID")),
+            h("button", { type: "button", className: "sk-text", onClick: () => run(t("解除关联"), () =>
+              command("source.unlink", { id: task.id, tool: ref.tool, nativeId: ref.nativeId, expectedUpdatedAt: task.updatedAt }), t("已解除关联")) }, t("解除关联")))))) : null,
+        task.localFiles?.length ? h("details", { className: "sk-drawer-sec sk-drawer-fold" }, h("summary", null, t("文件凭据")),
+          task.localFiles.map((file) => h(FileSnapshot, { key: file.id, file, onRemove: () => run(t("移除凭据"), () =>
+            command("source.removeFile", { id: task.id, fileId: file.id, expectedUpdatedAt: task.updatedAt }), t("已移除凭据")) }))) : null,
+        facts.length ? h(
+          "details",
+          { className: "sk-drawer-sec sk-drawer-fold" },
+          h("summary", null, t("关键事实"), h("span", { className: "sk-fold-count" }, t("{0} 条", [facts.length]))),
+          h(
+                "div",
+                { className: "sk-facts" },
+                facts.map((fact) => {
+                  const meta = factMeta(fact.kind);
+                  const tone =
+                    fact.kind === "progress"
+                      ? "var(--sk-brand-accent)"
+                      : fact.kind === "issue"
+                        ? "var(--dsw-alias-state-warn-primary,#f59e0b)"
+                        : fact.kind === "artifact"
+                          ? "color-mix(in srgb,var(--dsw-alias-state-success-primary,#22c55e) 80%,transparent)"
+                          : "color-mix(in srgb,var(--sk-ink) 45%,transparent)";
+                  return h(
+                    "div",
+                    { key: fact.id, className: "sk-fact" },
+                    h("span", { className: "sk-fact-icon", style: { "--fact-tone": tone } }, h(Icon, { name: meta.icon, size: 14 })),
+                    h("span", { className: "sk-fact-text" }, fact.text),
+                  );
+                }),
+              ),
+        ) : null,
         nextSteps.length
           ? h("details", { className: "sk-drawer-sec sk-relation-editor" },
               h("summary", null, t("建议下一步 · {0} 项", [nextSteps.length])),
               h("ul", { className: "sk-overview-steps" },
                 nextSteps.map((step, index) => h("li", { key: index }, step))))
           : null,
-        h(
+        session.sessionId ? h(
           "div",
           { className: "sk-drawer-sec" },
           h(
@@ -1013,14 +1022,14 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
             { className: "sk-drawer-sec-head" },
             h("span", { className: "sk-drawer-sec-title" }, t("会话")),
             h("span", { className: "sk-grow" }),
-            session.sessionId ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: openSession }, nativeState === "archived" ? t("恢复并打开 DSH 会话") : t("打开会话")) : null,
+            h("button", { type: "button", className: "sk-text sk-link-text", onClick: openSession }, nativeState === "archived" ? t("恢复并打开 DSH 会话") : t("打开会话")),
           ),
           h(
             "div",
             { className: "sk-session-line" },
             h(Icon, { name: "chat", size: 14, className: "sk-session-icon" }),
             h("span", { className: cx("sk-live-dot", !session.isLive && "off", session.isLive && !task.sessionContext?.estimated && "is-live") }),
-            h("span", { className: "sk-session-title", title: session.title }, session.title || t("未关联会话")),
+            h("span", { className: "sk-session-title", title: session.title }, session.title),
           ),
           h(
             "div",
@@ -1030,11 +1039,11 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
               h("button", { type:"button", className:"sk-text", onClick:() => reviewNative("archive", task.primarySessionId) }, t("核对主会话归档")) : null,
             nativeState === "archived" ? null : h("span", null, pending.find((item) => item.id === session.sessionId)?.label || (session.isLive
               ? task.sessionContext?.estimated ? t("可能运行中") : t("会话运行中")
-              : session.lastTurnEnd === "error" ? t("会话出错") : session.lastTurnEnd === "interrupted" ? t("会话中断") : session.sessionId ? t("会话空闲") : "")),
+              : session.lastTurnEnd === "error" ? t("会话出错") : session.lastTurnEnd === "interrupted" ? t("会话中断") : t("会话空闲"))),
             session.turnCount ? h("span", null, t("第 {0} 轮", [session.turnCount])) : null,
             session.todoTotal ? h("span", null, t("待办 {0}/{1}", [session.todoDone, session.todoTotal])) : null,
           ),
-        ),
+        ) : null,
         h(TaskLinks, { task, tasks, host, run, onOpenTask, beforeOpenSession: beforeLeave, reviewArchivedSession: reviewNative, pushToast }),
         otherArtifacts.length
           ? h(
@@ -1102,15 +1111,21 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
               React.Fragment,
               null,
               h("button", { type: "button", className: "sk-btn primary", onClick: save, disabled: saving || changes.conflicts.length > 0 }, saving ? t("保存中…") : t("保存")),
-              h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: () => { if (!pendingSave.current) { resetDraft(); setEditing(false); } } }, t("取消")),
+              h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: event => {
+                if (pendingSave.current) return;
+                saveOrigin.current = event.currentTarget;
+                resetDraft();
+                setEditing(false);
+              } }, t("取消")),
             )
           : h(
               React.Fragment,
               null,
               h("div", { className: "sk-drawer-action-row" },
-                focusAcceptance ? (remainingSubtasks > 0 ? remainingHint(true) : acceptanceButton) : null,
-                h("button", { type: "button", className: cx("sk-btn", focusAcceptance ? "ghost" : "primary"), onClick: () => startContinue("session", reviewDelivery ? "verify" : task.status === "blocked" ? "unblock" : "continue") }, reviewDelivery ? t("生成核验草稿") : t("继续此任务")),
-                onAskChat ? h("button", { type: "button", className: "sk-btn ghost", onClick: () => { if (beforeLeave()) onAskChat(task); } }, h(Icon, { name: "chat", size: 13 }), t("快聊")) : null),
+                task.archived ? h("button", { type: "button", className: "sk-btn primary", disabled: Boolean(quickBusy), onClick: changeArchive }, t("恢复任务")) :
+                  focusAcceptance ? (remainingSubtasks > 0 ? remainingHint(true) : acceptanceButton) :
+                  focusIssues ? h("button", { type: "button", className: "sk-btn primary", onClick: openIssues }, t("查看问题")) : null,
+                h("button", { type: "button", className: cx("sk-btn", (task.archived || focusAcceptance || focusIssues) ? "ghost" : "primary"), onClick: () => startContinue("session", reviewDelivery ? "verify" : task.status === "blocked" ? "unblock" : "continue") }, reviewDelivery ? t("生成核验草稿") : t("继续此任务"))),
               h(QuickMenuButton, { label: t("更多继续操作"), expanded: Boolean(footerAnchor), onOpen: setFooterAnchor }),
               footerAnchor ? h(QuickMenu, { anchor: footerAnchor, label: t("更多继续操作"), items: footerMenuItems, onClose: () => setFooterAnchor(null) }) : null,
             ),

@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 // Hold a completed *old* lookup to prove even a transport ignoring abort is safe.
 export async function verifyProjectDirectoryChanges(page, fixture, language = "zh") {
   const en = language === "en";
-  const s = en ? { scope: "Filter by project", directory: "Project directory", find: "Find matching tools",
+  const s = en ? { scope: "Filter by workspace or custom project", directory: "Project directory", find: "Find matching tools",
     auto: "Auto-detect tools in this folder", sync: "Auto-sync linked sessions (every 5 min)", connect: "Connect selected (1)" }
-    : { scope: "按项目筛选", directory: "项目目录", find: "查找同目录工具", auto: "自动发现同目录工具",
+    : { scope: "按工作区或自建项目筛选", directory: "项目目录", find: "查找同目录工具", auto: "自动发现同目录工具",
       sync: "自动同步已关联会话（每 5 分钟）", connect: "接入所选工具（1）" };
   const state = fixture.readState(), project = state.projects[0];
   const { scope, directory, tool } = state.localSources[0];
@@ -52,9 +52,7 @@ export async function verifyProjectDirectoryChanges(page, fixture, language = "z
     [...document.querySelectorAll(".sk-project-discovery select option")].some(o => o.value === dir) === value, { dir, value });
   try {
     await page.goto(fixture.url + "/?lang=" + language);
-    const scopeButton = btn(page.locator(".sk-scope-bar"), project.name), scopePicker = page.getByRole("combobox", { name: s.scope, exact: true });
-    await scopeButton.or(scopePicker).first().waitFor();
-    if (await scopeButton.isVisible()) await scopeButton.click(); else await scopePicker.selectOption(project.id);
+    await page.getByRole("combobox", { name: s.scope, exact: true }).selectOption(project.id);
     const toggle = page.locator(".sk-project-strip-meta");
     if (await toggle.getAttribute("aria-expanded") === "false") await toggle.press("Enter");
     await open(section);

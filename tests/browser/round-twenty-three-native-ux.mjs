@@ -47,6 +47,32 @@ const hostRoute = route => route.fulfill({contentType:"application/javascript",b
 const button = (where,name) => where.getByRole("button",{name,exact:true});
 const calls = page => page.evaluate(()=>window.nativeUX.calls);
 
+export async function verifyFloatingChecklistHandoff(page, fixture) {
+  await page.route("**/host.js", hostRoute);
+  const initial = fixture.readState().tasks.find(task => task.id === "t_delivery");
+  const response = await page.request.post(fixture.url + "/super-kanban/api/command", {
+    headers: { Origin: fixture.url }, data: { op: "task.addSubtask", payload: {
+      id: initial.id, text: "复核报告中的失败用例", expectedUpdatedAt: initial.updatedAt,
+    } },
+  });
+  assert.ok(response.ok(), await response.text());
+  const reviewed = fixture.readState().tasks.find(task => task.id === initial.id);
+  await page.goto(fixture.url);
+  await page.locator(".sk-float-trigger").click();
+  const row = page.locator(".sk-float-row").filter({ hasText: "验证交付" });
+  const review = button(row, "查看剩余 1 项子任务");
+  await review.waitFor();
+  assert.equal(await row.locator("button.primary").count(), 1);
+  assert.equal(await button(row, "确认验收").count(), 0);
+  await review.press("Enter");
+  const drawer = page.locator(".sk-drawer");
+  const checklist = drawer.getByRole("button", { name: "标记完成：复核报告中的失败用例", exact: true });
+  await drawer.locator(".sk-subtask-toggle:focus").waitFor();
+  assert.equal(await checklist.getAttribute("aria-pressed"), "false");
+  assert.equal(fixture.readState().tasks.find(task => task.id === initial.id).updatedAt, reviewed.updatedAt);
+  assert.deepEqual(await calls(page), []);
+}
+
 export async function verifyFloatingArchivedSource(page,fixture) {
   await page.route("**/host.js",hostRoute);
   // Present two real board rows with fresh review signals. Only the first actually links the archived session.

@@ -129,9 +129,10 @@ async function verifyNavigation(page) {
   await deliveryCard.waitFor();
   await search.fill("示例待办");
   await deliveryCard.waitFor({ state: "hidden" });
-  await button("测试项目").click();
+  const scope = page.getByRole("combobox", { name: "按工作区或自建项目筛选" });
+  await scope.selectOption({ label: "测试项目" });
   if (await search.inputValue() !== "示例待办") throw new Error("Switching scope lost the search");
-  await button("全部范围").click();
+  await scope.selectOption("");
 
   const viewport = page.viewportSize();
   try {
@@ -212,12 +213,8 @@ export async function verifyBoard(page) {
   await verifyNavigation(page);
   const button = (name) => page.getByRole("button", { name, exact: true });
   const trigger = page.locator(".sk-idea-trigger");
-  await trigger.getByText("记灵感", { exact: true }).waitFor();
-  if (!await trigger.evaluate((el) => {
-    const label = el.querySelector("span").getBoundingClientRect();
-    const button = el.getBoundingClientRect();
-    return label.left >= button.left && label.right <= button.right && label.bottom <= button.bottom;
-  })) throw new Error("Idea label overflows its button");
+  await trigger.waitFor();
+  if (!(await trigger.getAttribute("aria-label"))?.startsWith("灵感便签")) throw new Error("Missing Idea pad label");
   await trigger.focus();
   await page.keyboard.press("i");
   const pad = page.locator(".sk-idea-pad");
@@ -316,7 +313,7 @@ export async function verifyBoard(page) {
     await page.getByText(/移动失败.*任务已更新/).waitFor();
     await page.locator('.sk-card.is-in_progress[data-task-id="t_delivery"]').waitFor();
   } finally { await page.unroute(commandRoute, updateBeforeMove); }
-  await button("测试项目").click();
+  await page.getByRole("combobox", { name: "按工作区或自建项目筛选" }).selectOption({ label: "测试项目" });
   await page.setViewportSize({ width: 405, height: 780 });
   await button("更多看板操作").click();
   await page.getByRole("menuitem", { name: "选择模型" }).waitFor();

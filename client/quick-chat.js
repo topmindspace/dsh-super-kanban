@@ -533,7 +533,7 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
       onConfirm: () => saveTask(turn, taskPreview.plan), onCancel: cancelPreview,
     }) : null);
   const empty = !turns.length && !attempt;
-  return h("div", { className: "sk-modal-mask", inert: inertProp(modelOpen), onMouseDown: (event) => event.target === event.currentTarget && onClose() },
+  return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "", inert: inertProp(modelOpen), onMouseDown: (event) => event.target === event.currentTarget && onClose() },
     h("form", { className: "sk-modal sk-chat-modal", ref: dialogRef, role: "dialog", "aria-modal": modelOpen ? undefined : "true", "aria-labelledby": titleId, onSubmit: send },
       h("header", { className: "sk-chat-head" },
         h("h3", { id: titleId }, h(Icon, { name: "chat", size: 15 }), t("快聊")),

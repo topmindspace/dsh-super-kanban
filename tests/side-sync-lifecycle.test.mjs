@@ -29,14 +29,14 @@ function fixture() {
       return cell.fn; },
   };
   const ctx = vm.createContext({ React, document: doc, API: "/api", URL, POLL_MS: 4000, POLL_SCAN_MS: 1200,
-    AbortSignal, t: (key) => key, activeLanguage: () => language, useActiveLanguage: () => language,
+    AbortController, t: (key) => key, activeLanguage: () => language, useActiveLanguage: () => language,
     setTimeout(fn, delay) { const key = ++id; timers.set(key, { at: now + delay, fn }); return key; },
     clearTimeout: (key) => timers.delete(key),
     EventSource: class { constructor() { opens++; } addEventListener() {} close() { closes++; } },
-    apiRequest(_route, _opts, cached) {
+    apiRequest(_route, { signal }, cached) {
       let release;
       const promise = new Promise((resolve) => { release = resolve; });
-      pending.push({ finish(title, scanning = false) {
+      pending.push({ signal, finish(title, scanning = false) {
         cached.etag = "tag:" + title; cached.notModified = false;
         release(cached.payload = { tasks: [{ id: title }], scan: { state: scanning ? "running" : "done" } });
       } });
@@ -73,6 +73,7 @@ test("collapsed side stops HTTP/SSE, ignores its abandoned reply, and catches up
   assert.equal(side.render(true).data.tasks[0].id, "previous");
   f.tick(1200); assert.equal(f.pending.length, 2, "visible scan polls faster");
   assert.equal(side.render(false).data.tasks[0].id, "previous");
+  assert.equal(f.pending[1].signal.aborted, true, "last surface cancels its pending transport immediately");
   assert.deepEqual(f.streams(), [1, 1]); assert.equal(f.listeners.size, 0);
   f.locale("en"); await side.render(false).reload(true); f.tick(20_000);
   assert.equal(f.pending.length, 2, "no read from locale changes, callbacks, or timers while hidden");
@@ -91,7 +92,8 @@ test("main and visible side share one catch-up; a hidden side does not interrupt
   f.pending[0].finish("both"); await settle();
   assert.equal(main.render(true).data.tasks[0].id, "both"); assert.equal(side.render(true).data.tasks[0].id, "both");
   f.tick(4000); assert.equal(f.pending.length, 2);
-  side.render(false); f.pending[1].finish("main-only"); await settle();
+  side.render(false); assert.equal(f.pending[1].signal.aborted, false, "the main board still uses this read");
+  f.pending[1].finish("main-only"); await settle();
   assert.equal(main.render(true).data.tasks[0].id, "main-only");
   assert.equal(side.render(false).data.tasks[0].id, "both");
   assert.deepEqual(f.streams(), [1, 0]);

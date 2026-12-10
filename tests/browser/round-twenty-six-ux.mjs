@@ -5,7 +5,7 @@ const button = (root, name) => root.getByRole("button", { name, exact: true });
 export async function verifyColumnDraftLifetime(page, fixture, language = "zh") {
   const en = language === "en", board = en ? "Board" : "看板", list = en ? "List" : "列表";
   const project = fixture.readState().projects[0];
-  const whole = button(page, en ? "All scopes" : "全部范围"), projectScope = button(page, project.name);
+  const scope = page.getByRole("combobox", { name: en ? "Filter by workspace or custom project" : "按工作区或自建项目筛选" });
   const col = page.locator(".sk-col").first(), field = col.locator(".sk-col-quickadd input"), add = col.locator(".sk-col-add");
   // The actual service commits once; only the first HTTP acknowledgement is lost.
   await page.addInitScript(() => {
@@ -39,9 +39,9 @@ export async function verifyColumnDraftLifetime(page, fixture, language = "zh") 
   assert.equal(await field.inputValue(), title);
   await button(page, list).click(); await button(page, board).click();
   assert.equal(await field.inputValue(), title, "same destination restores after changing views");
-  await projectScope.click(); assert.equal(await field.count(), 0, "the editor cannot leak another scope's title");
+  await scope.selectOption(project.id); assert.equal(await field.count(), 0, "the editor cannot leak another scope's title");
   await add.click(); const scoped = "Project draft " + language; await field.fill(scoped);
-  await whole.click(); assert.equal(await field.inputValue(), title);
+  await scope.selectOption(""); assert.equal(await field.inputValue(), title);
   await page.evaluate(() => { window.__columnQA.drop = true; });
   await field.press("Enter");
   await page.waitForFunction(() => window.__columnQA.writes.length === 1 && !window.__columnQA.drop && !document.querySelector(".sk-col-quickadd input")?.readOnly);
@@ -53,7 +53,7 @@ export async function verifyColumnDraftLifetime(page, fixture, language = "zh") 
   assert.equal(posted[0].requestId, posted[1].requestId);
   assert.ok(Object.hasOwn(posted[1], "ifMissingAt"));
   assert.equal(fixture.readState().tasks.filter(t => t.title === title).length, 1);
-  await projectScope.click(); assert.equal(await field.inputValue(), scoped);
+  await scope.selectOption(project.id); assert.equal(await field.inputValue(), scoped);
   await page.evaluate(() => { window.__columnQA.hold = true; });
   await field.press("Enter"); await page.waitForFunction(() => Boolean(window.__columnQA.release));
   await button(page, list).click(); await button(page, board).click();

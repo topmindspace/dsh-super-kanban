@@ -18,20 +18,33 @@ export async function verifyReadingHierarchy(page, fixture, lang) {
   const drawer = page.locator(".sk-drawer");
   const main = drawer.locator("footer .primary");
   await main.waitFor();
+  assert.equal(await drawer.getAttribute("data-window-drag-exclude"), "");
   assert.equal(await main.count(),1);
   assert.equal((await main.innerText()).trim(), en ? "Review checklist (1 remaining)" : "查看剩余 1 项子任务");
   assert.ok(await main.evaluate(el => { const r=el.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight; }));
   assert.ok(await drawer.locator(".sk-acceptance-summary").evaluate(el =>
-    Boolean(el.compareDocumentPosition(el.parentElement.querySelector(".sk-drawer-inline-props")) & Node.DOCUMENT_POSITION_FOLLOWING)));
+    Boolean(el.compareDocumentPosition(el.closest(".sk-drawer-body").querySelector(".sk-drawer-inline-props")) & Node.DOCUMENT_POSITION_FOLLOWING)));
   assert.equal(await drawer.getByText(en ? "No key facts yet" : "暂无关键事实",{exact:true}).count(),0);
   assert.equal(await drawer.getByRole("button",{name:en ? "Open session" : "打开会话",exact:true}).count(),1);
   await main.focus(); await page.keyboard.press("Enter");
   await drawer.locator(".sk-subtask-toggle:focus").waitFor();
   assert.equal(await drawer.locator(".sk-subtask-toggle:focus").getAttribute("aria-pressed"),"false");
+  await drawer.locator(".sk-props-fold > summary").click();
   const selector = drawer.getByRole("combobox",{ name: en ? "Project" : "所属项目", exact:true });
   await selector.selectOption(project.id);
-  await page.waitForFunction(id => document.querySelector(".sk-drawer-prop-row select")?.value === id,project.id);
+  await page.waitForFunction(id => [...document.querySelectorAll(".sk-drawer-prop-row select")].some((el) => el.value === id && !el.disabled),project.id);
   assert.equal(fixture.readState().tasks.find(task=>task.id===initial.id).projectId,project.id);
+  const priority = drawer.getByRole("combobox", { name: en ? "Priority" : "优先级", exact: true });
+  await priority.selectOption("P1");
+  await page.waitForFunction(() => [...document.querySelectorAll(".sk-drawer-prop-row select")].some((el) => el.value === "P1" && !el.disabled));
+  assert.equal(fixture.readState().tasks.find(task=>task.id===initial.id).priority,"P1");
+  assert.ok(await selector.evaluate((el) => {
+    const frame = el.closest(".sk-drawer").getBoundingClientRect();
+    return [...el.closest(".sk-drawer-inline-props").querySelectorAll("select,input")].every((field) => {
+      const box = field.getBoundingClientRect();
+      return box.left >= frame.left && box.right <= frame.right;
+    });
+  }));
   await page.keyboard.press("Escape");
   await drawer.waitFor({state:"detached"});
   const originalScope=initial.projectId;

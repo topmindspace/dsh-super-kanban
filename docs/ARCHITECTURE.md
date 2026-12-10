@@ -51,7 +51,7 @@ flowchart TD
 | `server/session-reads.mjs` | 限并发会话查询线程、磁盘查询超时与取消、短期共享发现索引 |
 | `server/session-exclusions.mjs` | 原生 DSH 忽略和删除后排除的去重、查找与持久保留；恢复记录仍独立限量 |
 | `server/store.mjs` | 持久化：`state.json` / `sessions-cache.json`，原子写、裁剪、版本迁移、损坏恢复 |
-| `server/auth.mjs` | owner 鉴权决策表：优先校验 DSH `>= 0.2.3` `WebServer` 传入的 `PeerScope`，旧版回退 `connection.admit()`；非 owner / 已中止 / 畸形输入一律 fail-closed |
+| `server/auth.mjs` | owner 鉴权决策表：优先校验 宿主 `WebServer` 传入的 `PeerScope`，旧版回退 `connection.admit()`；非 owner / 已中止 / 畸形输入一律 fail-closed |
 | `server/task-relations.mjs` | 任务关系原始校验、按类型线性检测备份关系环、问题文本标识 |
 | `server/http.mjs` | HTTP 公共设施：JSON 响应、受控请求体读取、错误分类、id / 载荷校验 |
 | `server/i18n.mjs` | 无依赖翻译器与请求级语言上下文，供服务端和 `scripts/build-client.mjs` 共用 |
@@ -63,7 +63,7 @@ flowchart TD
 | `cordis.patch.yml` | Cordis bundle patch：只把 host 插件 insert 进 profile，**不含 `config:` 块**；看板设置来自 `state.json`（设置页） |
 | `install.sh` / `uninstall.sh` | 把仓库链接进 DSH profile / 定向移除本插件的依赖与 bundle 条目 |
 | `scripts/` | i18n 嵌入检查、校验、文档检查、版本一致性、隐私扫描、市场索引生成、发布辅助 |
-| `tests/` | 零依赖 `node --test` 单元测试套件（24 个 `.test.mjs` 文件，覆盖 store / analyzer / sessions / service / client / i18n / locale / text-projection / http / auth / titles / host-entry / local-sources / scan-task-index / board-response / session-title / install / package / market-index / privacy）与 `tests/browser/` Chromium 端到端回归套件 |
+| `tests/` | 使用 `node --test` 的零依赖回归套件，覆盖存储、研判、会话、宿主适配、客户端、安装及发布等路径与 `tests/browser/` Chromium 端到端回归套件 |
 | `docs/` | 公开文档（含 `LOCALIZATION.md`、`plugin/` 详情页）、截图、GitHub Pages 落地页（`index.html`）与插件市场索引（`index.json`） |
 | `.github/` | CI、发布工作流、Dependabot、Issue/PR 模板 |
 | `CHANGELOG.md` | Keep a Changelog 格式的版本变更记录 |
@@ -78,7 +78,7 @@ flowchart TD
 
 1. 创建 `createKanbanService({ ctx })`，通过 `ctx.effect` 管理服务生命周期；
 2. `ctx.inject(["connection", "webServer"])` 后，把 `/super-kanban/api` 注册为 `auth: "required"` 的前缀路由；
-3. 每个请求先经过 `server/auth.mjs` 的 `ownerAdmission(connection, req, peer)`：在 DSH `>= 0.2.3` 中优先校验 `WebServer` 第 3 参数传入的 `peer`（要求 `principal.kind === "owner"` 且 `!peer.signal?.aborted`，非 owner 直接 403 且绝不回退），在旧版 2 参数 `WebServer`（`peer === undefined`）中回退调用 `connection.admit(req)`；admission 拒绝、抛错或返回非预期结构时统一 fail-closed 并附带本地化错误说明；
+3. 每个请求先经过 `server/auth.mjs` 的 `ownerAdmission(connection, req, peer)`：按实际宿主契约优先校验 `WebServer` 第 3 参数传入的 `peer`（要求 `principal.kind === "owner"` 且 `!peer.signal?.aborted`，非 owner 直接 403 且绝不回退），在旧版 2 参数 `WebServer`（`peer === undefined`）中回退调用 `connection.admit(req)`；admission 拒绝、抛错或返回非预期结构时统一 fail-closed 并附带本地化错误说明；
 4. 路由处理统一交给 `service.handle(req, res, { route, url, method })`，错误不会打穿 host。
 
 因为 DSH 的 API 只服务本机（回环地址），加上 owner 鉴权，看板 API 不会暴露给其他网络来源。
@@ -288,7 +288,7 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 | 边界 | 实现 |
 | --- | --- |
 | 网络监听 | 只由 DSH 的本地 web server 提供 API；无独立端口、无外部监听 |
-| API 鉴权 | `WebServer` 预准入 `peer`（DSH `>= 0.2.3`）或 `connection.admit` 回退（旧版 DSH）+ owner 身份校验；非 owner 一律 403 |
+| API 鉴权 | `WebServer` 预准入 `peer`（若宿主传入）或 `connection.admit` 回退（旧版 DSH）+ owner 身份校验；非 owner 一律 403 |
 | 出站请求 | 模型请求经 **DSH 原生 LLM 服务**发出，目标是「你在 DSH 中配置的模型服务商」（官方账号 / API Key / 第三方 provider）。研判可选、可关闭，发送压缩摘要及最多三张相关卡的简要信息；润色和快聊仅在用户使用时发送对应内容。看板自身无其它出站请求（无遥测、无更新检查、无远程配置） |
 | 凭证 | 不再由插件读取或保存：凭证由 DSH 的 credentials 机制解析，经 `ctx.llm` 使用；插件日志与导出中不含任何 token |
 | 请求内容 | system prompt + 压缩会话摘要（≤1.5KB/会话）及单列的相关卡提示。会话摘要包括标题、最近用户请求、最近回复、todo、错误、文件与工具摘要；不含全文、不含文件内容；不传 `sessionId`（不会附带官方会话日志扩展字段）、不传 tools / 图片 |

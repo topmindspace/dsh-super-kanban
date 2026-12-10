@@ -159,7 +159,7 @@ function NativeSessionReview({ receipt, task, host, guarded, returnFocus, onClos
     withTask ? t("先归档任务，再核对并归档下方的 DSH 主会话。主会话归档失败时，任务仍保留在归档中。") :
     archiving ? t("确认后只归档下面这个 DSH 会话，不改其他会话或任务。") :
       t("确认后先恢复这个 DSH 会话，再尝试打开；不会恢复或修改任务卡。");
-  return h("div", { className:"sk-modal-mask", onMouseDown:e => { if(e.target === e.currentTarget) close(); } },
+  return h("div", { className:"sk-modal-mask", "data-window-drag-exclude":"", onMouseDown:e => { if(e.target === e.currentTarget) close(); } },
     h("section", {ref:dialog,className:"sk-modal sk-native-review",role:"dialog","aria-modal":"true","aria-labelledby":titleId,"aria-describedby":noteId},
       h("h3",{id:titleId},withTask ? t("归档任务和主会话") : archiving ? t("核对主会话归档") : t("恢复并打开 DSH 会话")),
       h("div", {className:"sk-modal-body"},

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 
-const source = ["approvals-ui", "task-views"].map((name) =>
+const source = ["approvals-ui", "task-signal", "task-views"].map((name) =>
   fs.readFileSync(new URL("../client/" + name + ".js", import.meta.url), "utf8")).join("\n");
 const script = new vm.Script(source);
 const treat = (value) => typeof value === "function" ? value() : value;
@@ -38,6 +38,8 @@ function mount(component, globals = {}) {
     statusOf: (task) => task.status, goalInfoOf: () => null, artifactsOf: () => [],
     primaryArtifactOf: () => null, sessionContextOf: () => ({}), awaitsAcceptance: () => false,
     taskRunningLabel: () => "", taskScopeLabel: () => "", taskProgressLabel: () => "", dueLabel: () => "",
+    subtasksOf: task => task.subtasks || [], pct: value => value == null ? null : Number(value),
+    hasPendingSessionTurn: task => Boolean(task.sessionContext?.pendingUserSeq),
     unfinishedSubtasks: () => 0, ...globals,
   });
   script.runInContext(ctx);

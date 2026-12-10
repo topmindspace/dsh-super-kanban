@@ -42,13 +42,16 @@ export async function verifyProjectCreateRetry(page, fixture, language = "zh") {
       if (legacy && path.endsWith("/super-kanban/api/state")) {
         const real = await nativeFetch(input, init);
         if (real.status !== 200) return real;
-        const body = await real.json(); delete body.capabilities;
+        const body = await real.json();
+        if (legacy === "receipts-only") delete body.capabilities.projectCreateMissingGuard;
+        else delete body.capabilities;
         return Response.json(body);
       }
       const data = path.endsWith("/super-kanban/api/command") && init?.method === "POST" ? JSON.parse(init.body) : null;
-      if (data?.op !== "project.create") return nativeFetch(input, init);
+      if (!["project.create", "project.retryCreate"].includes(data?.op)) return nativeFetch(input, init);
+      if (data.op === "project.retryCreate" && !Object.hasOwn(data.payload, "ifMissingAt")) throw new Error("missing retry guard");
       control.writes.push(data.payload);
-      const kind = control.next; control.next = null;
+      const kind = control.next; control.next = null; control.release = null;
       if (kind === "after") {
         const actual = await nativeFetch(input, init);
         if (!actual.ok) return actual;
@@ -62,6 +65,11 @@ export async function verifyProjectCreateRetry(page, fixture, language = "zh") {
     };
   }, { legacy });
   const writes = (tab = page) => tab.evaluate(() => window.__testProjectReceipt.writes);
+  const guardedReplay = ([first, retry]) => {
+    const { ifMissingAt, ...original } = retry;
+    assert.ok(Number.isFinite(Date.parse(ifMissingAt)), "retry carries the initial board revision");
+    assert.deepEqual(original, first, "the first create had no guard, and the retry used the exact same intent");
+  };
   const failNext = next => page.evaluate(kind => { window.__testProjectReceipt.next = kind; }, next);
   await install(page, false);
   try {
@@ -79,7 +87,7 @@ export async function verifyProjectCreateRetry(page, fixture, language = "zh") {
     await command("project.update", { id: existing[0].id, patch: { notes: "Edited in another window" } });
     await v.retry.click(); await v.d.waitFor({ state: "hidden" });
     assert.equal(matches(title).length, 1); assert.equal(matches(title)[0].notes, "Edited in another window");
-    const first = await writes(); assert.deepEqual(first[0], first[1]); assert.equal(existing[0].id, "p_" + first[0].requestId);
+    const first = await writes(); guardedReplay(first); assert.equal(existing[0].id, "p_" + first[0].requestId);
 
     // A fresh intentionally identical form is a different project, not a title-based merge.
     v = await openDraft(page, title, notes); await v.save.click(); await v.d.waitFor({ state: "hidden" });
@@ -88,25 +96,41 @@ export async function verifyProjectCreateRetry(page, fixture, language = "zh") {
     await failNext("before"); v = await openDraft(page, "Never reached host", notes); await v.save.click();
     await v.retry.waitFor(); assert.equal(matches("Never reached host").length, 0);
     await v.retry.click(); await v.d.waitFor({ state: "hidden" });
-    assert.equal(matches("Never reached host").length, 1); const retried = await writes(); assert.deepEqual(retried[3], retried[4]);
+    assert.equal(matches("Never reached host").length, 1); const retried = await writes(); guardedReplay(retried.slice(3, 5));
     await failNext("invalid"); v = await openDraft(page, "Rejected fixture", notes); await v.save.click();
     await v.d.getByRole("alert").filter({ hasText: "fixture validation" }).waitFor();
     assert.equal(await v.field.isDisabled(), false); await v.field.fill("Corrected fixture"); await v.save.click();
     await v.d.waitFor({ state: "hidden" }); assert.equal(matches("Corrected fixture").length, 1);
     const corrected = await writes(); assert.notEqual(corrected[5].requestId, corrected[6].requestId);
 
-    // Mixed-version boundary: without an advertised receipt, a lost reply is
-    // not retryable. A clear acknowledgement from the same old contract works normally.
-    const old = await page.context().newPage();
-    try {
-      await install(old, true);
-      await openProjects(old);
-      const lost = await openDraft(old, "Old host lost", notes); await lost.save.click(); await lost.leave.waitFor();
-      assert.equal(await lost.retry.count(), 0); await old.keyboard.press("Escape"); assert.ok(await lost.d.isVisible());
-      await lost.leave.click(); await lost.d.waitFor({ state: "hidden" }); assert.equal(matches("Old host lost").length, 1);
-      const known = await openDraft(old, "Old host acknowledged", notes); await known.save.click(); await known.d.waitFor({ state: "hidden" });
-      assert.equal(matches("Old host acknowledged").length, 1);
-      assert.ok((await writes(old)).every(payload => !Object.hasOwn(payload, "requestId")));
-    } finally { await old.close(); }
+    // The owner restored an earlier board while the first success reply was in flight.
+    const backup = { state: fixture.readState() }, baseline = backup.state.savedAt;
+    await failNext("after"); v = await openDraft(page, "Restored away", notes); await v.save.click();
+    await page.waitForFunction(() => Boolean(window.__testProjectReceipt.release));
+    await command("backup.restore", { backup, ...await command("backup.preview", { backup }) });
+    assert.equal(matches("Restored away").length, 0);
+    await page.evaluate(() => window.__testProjectReceipt.release()); await v.retry.click();
+    await v.d.getByRole("alert").filter({ hasText: en ? "Nothing will be resubmitted" : "不会再次提交" }).waitFor();
+    assert.equal(await v.retry.count(), 0);
+    assert.equal((await writes()).at(-1).ifMissingAt, baseline);
+    assert.equal(matches("Restored away").length, 0, "a stale retry does not recreate the project");
+    await v.leave.click(); await v.d.waitFor({ state: "hidden" });
+
+    // Both pre-receipt and receipts-without-guard hosts still create normally;
+    // neither can safely retry a missing project when confirmation was lost.
+    for (const legacy of [true, "receipts-only"]) {
+      const old = await page.context().newPage();
+      try {
+        await install(old, legacy);
+        await openProjects(old);
+        const lostTitle = "Old host lost " + legacy, knownTitle = "Old host acknowledged " + legacy;
+        const lost = await openDraft(old, lostTitle, notes); await lost.save.click(); await lost.leave.waitFor();
+        assert.equal(await lost.retry.count(), 0); await old.keyboard.press("Escape"); assert.ok(await lost.d.isVisible());
+        await lost.leave.click(); await lost.d.waitFor({ state: "hidden" }); assert.equal(matches(lostTitle).length, 1);
+        const known = await openDraft(old, knownTitle, notes); await known.save.click(); await known.d.waitFor({ state: "hidden" });
+        assert.equal(matches(knownTitle).length, 1);
+        assert.ok((await writes(old)).every(payload => Object.hasOwn(payload, "requestId") === (legacy === "receipts-only")));
+      } finally { await old.close(); }
+    }
   } finally { await page.evaluate(() => window.__testProjectReceipt?.release?.()); }
 }

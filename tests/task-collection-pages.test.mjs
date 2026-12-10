@@ -47,10 +47,13 @@ function harness(globals = {}) {
     STATUS_ORDER: ["backlog"], PRIORITY_ORDER: ["P2"], STATUS_META: { backlog: { label: "待办" } },
     goalInfoOf: () => null, artifactsOf: () => [], primaryArtifactOf: () => null, sessionContextOf: () => ({}),
     taskRunningLabel: () => "", taskScopeLabel: () => "", taskProgressLabel: () => "",
+    subtasksOf: (task) => task.subtasks || [], pct: v => v == null ? null : Number(v),
+    hasPendingSessionTurn: task => Boolean(task.sessionContext?.pendingUserSeq),
+    canAcceptTask: task => !task.archived && Boolean(task.acceptanceCriteria),
     unfinishedSubtasks: () => 0, dueLabel: () => "", renderPendingInteractions: () => null,
     ...globals,
   });
-  vm.runInContext(source("task-views.js") + "\n" + source("board-page.js"), ctx);
+  vm.runInContext([source("task-signal.js"), source("task-views.js"), source("board-page.js")].join("\n"), ctx);
   return {
     ctx, render(fn) {
       cursor = 0;
@@ -262,7 +265,8 @@ test("every list batch action sends every displayed revision and refuses missing
     [v => v.click("恢复"), { archived: false }, { archived: true }],
     [v => v.click("批量验收"), { accept: true }],
   ]) {
-    const tasks = fixtures(3).map((task, i) => ({ ...task, updatedAt: "rendered-" + i, archived: options.archived === true }));
+    const tasks = fixtures(3).map((task, i) => ({ ...task, updatedAt: "rendered-" + i, archived: options.archived === true,
+      ...(patch.accept ? { acceptanceCriteria: "Review the deliverable" } : {}) }));
     const v = batchView(tasks, null, options.projects);
     v.check(0); v.check(1);
     // A change that is already visible before an ordinary one-click action

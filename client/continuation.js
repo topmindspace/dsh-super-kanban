@@ -261,7 +261,7 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
     try {
       if (target === "newSession") {
         const placement = await host.prepareSession?.(workspaceId, prompt);
-        if (!stillSelected()) return;
+        if (placement?.reason === "superseded" || !stillSelected()) return;
         if (!placement?.sessionId || placement.result !== "applied") {
           await toastCopiedOrManual(placement?.result === "preserved" ? t("新会话已有草稿") : t("未能确认草稿放置"));
           return;
@@ -341,7 +341,7 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
 
   return h(
     "div",
-    { className: "sk-modal-mask", onMouseDown: (event) => {
+    { className: "sk-modal-mask", "data-window-drag-exclude": "", onMouseDown: (event) => {
       if (event.target !== event.currentTarget) return;
       // Do not let the browser steal focus from Keep editing after the prompt opens.
       event.preventDefault();

@@ -57,7 +57,7 @@ import { verifyReviewedSettingsAndIdeaClear } from "./round-nineteen-reviewed-se
 import { verifyInlineSubtaskDraft, verifyDeliberateBatchDelete } from "./round-twenty-draft-and-batch.mjs";
 import { verifyIssueDraftIncarnation, verifyModalGenerationOverlap } from "./round-twenty-one-ux.mjs";
 import { verifyNativeSessionReview } from "./round-twenty-two-native-review.mjs";
-import { verifyFloatingArchivedSource, verifyNativeWaitingExit } from "./round-twenty-three-native-ux.mjs";
+import { verifyFloatingArchivedSource, verifyFloatingChecklistHandoff, verifyNativeWaitingExit } from "./round-twenty-three-native-ux.mjs";
 import { verifyTaskDraftSource, verifyBatchFilterSelection } from "./round-twenty-four-task-flow.mjs";
 import { verifyOverlayAiRecovery, verifyManualAiScanAndQuota } from "./round-twenty-five-ai-decisions.mjs";
 import { verifyColumnDraftLifetime, verifyExportResponse } from "./round-twenty-six-ux.mjs";
@@ -67,6 +67,10 @@ import { verifyBoardChrome } from "./round-twenty-seven-navigation.mjs";
 import { verifyReadingHierarchy } from "./round-twenty-eight-hierarchy.mjs";
 import { verifyDeliveryReview } from "./round-twenty-nine-delivery.mjs";
 import { verifyAttentionReading } from "./round-twenty-nine-attention.mjs";
+import { verifyBulkAcceptanceEligibility, verifyDrawerReceiptOwnership } from "./round-thirty-task-decisions.mjs";
+import { verifySettingsDecisions } from "./round-thirty-two-settings-ux.mjs";
+import { verifyOverviewChoices } from "./round-thirty-two-overview.mjs";
+import { verifyDetailWorkFirst } from "./round-thirty-two-detail.mjs";
 
 const { chromium, webkit } = createRequire(import.meta.url)("playwright");
 const engine = process.env.KANBAN_BROWSER_ENGINE === "webkit" ? webkit : chromium;
@@ -171,8 +175,9 @@ try {
     await run({ extraTasks: 0, linkedContinuation: true, alternateContinuation: true }, (page, _url, fixture) => verifyNativeSessionReview(page, fixture));
     console.log("Passed reviewed native DSH archive, explicit restore and independent card archive.");
     await run({ extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyFloatingArchivedSource(page, fixture));
+    await run({ extraTasks: 0, linkedContinuation: true }, (page, _url, fixture) => verifyFloatingChecklistHandoff(page, fixture));
     await run({ extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyNativeWaitingExit(page, fixture));
-    console.log("Passed floating archive entry and cancellable waiting without late navigation.");
+    console.log("Passed floating archive entry, unchecked checklist handoff and cancellable waiting without late navigation.");
     await run({ extraTasks: 0, nativeDraftSessions: true }, (page, _url, fixture) => verifyTaskDraftSource(page, fixture));
     await run({ extraTasks: 55 }, (page, _url, fixture) => verifyBatchFilterSelection(page, fixture));
     console.log("Passed explicit draft session ownership and batch selection bounded by current filters.");
@@ -203,6 +208,15 @@ try {
     await run({ extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyAttentionReading(page, fixture, language));
   }
   console.log("Passed bilingual deliverable review and actionable attention rows.");
+  await run({ extraTasks: 1 }, (page, _url, fixture) => verifyBulkAcceptanceEligibility(page, fixture));
+  await run({ extraTasks: 2 }, (page, _url, fixture) => verifyDrawerReceiptOwnership(page, fixture));
+  console.log("Passed consistent batch acceptance and instance-owned task receipts.");
+  await run({ extraTasks: 1 }, (page, _url, fixture) => verifySettingsDecisions(page, fixture));
+  for (const language of ["zh", "en"]) {
+    await run({ extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyOverviewChoices(page, fixture, language));
+    await run({ extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyDetailWorkFirst(page, fixture, language));
+  }
+  console.log("Passed bilingual settings clarity, board decisions and actionable details.");
   await run({ empty: true }, verifyFirstUse);
   console.log("Passed bilingual onboarding, failed-load recovery and first task creation.");
 } finally { await browser.close(); }

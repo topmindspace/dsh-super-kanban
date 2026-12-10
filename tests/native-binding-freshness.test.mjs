@@ -9,9 +9,15 @@ import { createSessionReadLane } from "../server/session-reads.mjs";
 import { SESSION_FILE_NAME } from "../server/sessions.mjs";
 import { cardFixture } from "./helpers/card-write-fixture.mjs";
 
-function fixture(t, hook, count=2) {
+function fixture(t, hook, count=2, seedCache) {
   let service;
   const f=cardFixture({createEmptyState,createStore,createKanbanService(opts) {
+    if (seedCache) {
+      const home = process.env.DSH_HOME, store = createStore({ dshHome: home });
+      const { cache } = store.load();
+      seedCache(cache, home);
+      store.saveCache(cache);
+    }
     service=createKanbanService({...opts,makeSessionReadLane(home,options) {
       const lane=createSessionReadLane(home,options);
       return hook?{...lane,read:(job,signal)=>hook(job,signal,()=>lane.read(job,signal))}:lane;
@@ -101,4 +107,56 @@ for (const mode of ["revision","claimant","disconnect"]) test("a source lookup i
   assert.equal(f.disk().tasks[0].primarySessionId??null,null);
   if(mode==="revision") assert.equal(f.disk().tasks[0].title,"Retain my edit");
   if(mode==="claimant") assert.equal(f.disk().tasks[1].primarySessionId,"native-0");
+});
+
+test("new cards and promoted ideas bind the current native source, not a replaced or relocated cached transcript", async t => {
+  const movedAt = new Date("2025-04-02T04:05:06Z");
+  const movedSig = Buffer.byteLength(JSON.stringify({ type: "session", id: "native-1" }) + "\n") + ":" + movedAt.getTime();
+  const f = fixture(t, null, 2, (cache, home) => {
+    for (const [id, scope] of [["native-0", "scope"], ["native-1", "old-location"]]) {
+      const sigKey = id === "native-1" ? movedSig : "superseded";
+      cache.sessions[id] = { sigKey, meta: {
+        id, sigKey, file: path.join(home, "sessions", scope, id, SESSION_FILE_NAME),
+        title: "Superseded transcript", turnCount: 99, lastEventSeq: 152, lastActivityAt: 123,
+        lastTurnEnd: { kind: "error", seq: 152 }, todoCounts: { total: 17, completed: 12 },
+      } };
+    }
+  });
+  const movedFile = path.join(f.root, "scope", "native-1", SESSION_FILE_NAME);
+  fs.utimesSync(movedFile, movedAt, movedAt);
+  const moved = fs.statSync(movedFile);
+  assert.equal(moved.size + ":" + moved.mtimeMs, movedSig, "relocation independently tests the path when size and mtime match");
+  const first = await f.command("task.create", { title: "New card", sessionId: "native-0" });
+  assert.equal(first.status, 200);
+  assert.equal(first.data.data.sessions[0].title, "Earlier live title", "use the current DSH projection, not the cache");
+  const idea = (await f.command("idea.add", { text: "Idea to promote" })).data.data;
+  const second = await f.command("idea.promote", { id: idea.id, sessionId: "native-1" });
+  assert.equal(second.status, 200);
+  for (const task of f.disk().tasks.filter(row => row.primarySessionId)) {
+    assert.notEqual(task.sessions[0].title, "Superseded transcript");
+    assert.equal(task.sessionContext.turnCount, 0);
+    assert.equal(task.sessionContext.lastTurnEnd, null);
+    assert.equal(task.sessionContext.lastEventSeq, 0);
+    assert.equal(task.sessionContext.todoTotal, 0);
+  }
+  assert.equal(f.disk().tasks.filter(row => row.primarySessionId).length, 2);
+});
+
+test("incomplete native discovery defers source-based creation and idea promotion without saving partial work", async t => {
+  // A real row in a partial index is no stronger than an absent one for a new native binding.
+  const f = fixture(t, async (job, signal, real) => {
+    const result = await real();
+    return job.kind === "discover" ? { ...result, complete: false, inaccessible: true } : result;
+  });
+  const idea = (await f.command("idea.add", { text: "Keep my note" })).data.data;
+  const before = fs.readFileSync(f.stateFile);
+  for (const [op, payload] of [
+    ["task.create", { title: "Do not create", sessionId: "native-0" }],
+    ["idea.promote", { id: idea.id, sessionId: "not-indexed" }],
+  ]) {
+    const response = await f.command(op, payload);
+    assert.equal(response.status, 503);
+    assert.equal(response.data.error, "session-read-unavailable");
+    assert.deepEqual(fs.readFileSync(f.stateFile), before);
+  }
 });

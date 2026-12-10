@@ -216,7 +216,8 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
     }
   }, [deleteReview, confirmBatchDelete, busy, pushToast]);
   const hasIncompleteSelection = selected.some((task) => unfinishedSubtasks(task) > 0);
-  const canBatchAccept = selected.length > 0 && selected.every((task) => !task.archived && (task.needsAcceptanceReview !== true || canAcceptTask(task))) && !hasIncompleteSelection && selected.some((task) => !isAccepted(task));
+  const unaccepted = selected.filter((task) => !isAccepted(task));
+  const canBatchAccept = unaccepted.length > 0 && !hasIncompleteSelection && selected.every((task) => canAcceptTask(task));
   const activeProjects = projects.filter((item) => !item.archived);
   const toggleRowCheck = (task, isChecked, shiftKey) => {
     setDeleteReview(null);
@@ -237,19 +238,21 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
     lastSelectedId.current = task.id;
     setChecked(isChecked ? [...active, task.id] : active.filter((id) => id !== task.id));
   };
-  const selectedRevisions = () => {
+  const selectedRevisions = (targets = selected) => {
     // Missing timestamps disappear in JSON. Never silently omit a guard for
     // a legacy or duplicated row, even when every other card has a revision.
-    if (selected.some((task) => typeof task.updatedAt !== "string" || !task.updatedAt.trim())) return null;
-    const revisions = Object.fromEntries(selected.map((task) => [task.id, task.updatedAt]));
-    return Object.keys(revisions).length === active.length ? revisions : null;
+    if (targets.some((task) => typeof task.updatedAt !== "string" || !task.updatedAt.trim())) return null;
+    const revisions = Object.fromEntries(targets.map((task) => [task.id, task.updatedAt]));
+    return Object.keys(revisions).length === targets.length ? revisions : null;
   };
   const batch = async (patch) => {
-    if (!active.length || pendingBatch.current || (patch.delete && !confirmBatchDelete)) return;
+    if (!active.length || pendingBatch.current || (patch.delete && !confirmBatchDelete) || (patch.accept && !canBatchAccept)) return;
     // Ordinary actions act on the rows as rendered at activation. Deletion
     // uses the earlier review. The host checks all revisions before any edit.
-    const ids = patch.delete ? deleteReview.ids : active;
-    const revisions = patch.delete ? deleteReview.revisions : selectedRevisions();
+    // Re-accepting an already accepted card would also acknowledge its newer, unread session result.
+    const targets = patch.accept ? unaccepted : selected;
+    const ids = patch.delete ? deleteReview.ids : targets.map((task) => task.id);
+    const revisions = patch.delete ? deleteReview.revisions : selectedRevisions(targets);
     if (!revisions) {
       pushToast(t("部分任务缺少可核对的版本。请刷新列表；若仍无法操作，请先打开并保存这些任务。"), "error");
       return;
@@ -385,8 +388,9 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
       : task.nextSteps?.[0] || goalInfoOf(task)?.text;
     const artifacts = artifactsOf(task), primaryArtifact = primaryArtifactOf(artifacts);
     const running = taskRunningLabel(task), status = STATUS_META[statusOf(task)].label;
-    const progress = task.status === "done" && task.completionBasis === "user"
-      ? manualCompletionInfo(task)?.label : taskProgressLabel(task);
+    const progress = task.status === "done"
+      ? (task.completionBasis === "user" ? manualCompletionInfo(task)?.label : taskProgressLabel(task))
+      : taskOverviewProgress(task)?.label;
     const rowMeta = [offPageParent ? t("父任务") + ": " + offPageParent.title : "",
       effectiveMode === "hierarchy" ? task.projectName : taskScopeLabel(task), task.archived ? t("已归档") : status,
       progress && progress !== t("进度未知") && progress !== status ? progress : "",
@@ -402,6 +406,7 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
       // Each row leads with a single useful next step. Reviewing evidence and
       // jumping to an unchecked item never write to the card or send a message.
       const checklist = remaining && onOpen ? ["checklist", t("查看剩余 {0} 项子任务", [remaining]), () => onOpen(task.id, "remaining")] : null;
+      const issue = signal?.kind === "issue" && onOpen ? ["issues", t("查看问题"), () => onOpen(task.id, "issues")] : null;
       const receipt = reviewDelivery ? ["delivery", t("查看交付物"), () => onOpen(task.id, "delivery")] : null;
       const preview = !receipt && primaryArtifact?.path && onPreviewArtifact
         ? ["preview", primaryArtifact.kind === "deliverable" ? t("查看交付物") : t("查看文件"), () => onPreviewArtifact(task, primaryArtifact)] : null;
@@ -409,7 +414,7 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
       const resume = onContinue && statusOf(task) !== "done"
         ? ["continue", t("继续"), () => onContinue(task, ready ? "verify" : statusOf(task) === "blocked" ? "unblock" : "continue")] : null;
       const accept = ready && !remaining && onAccept ? ["accept", acceptanceActionLabel(task), () => onAccept(task)] : null;
-      const lead = checklist || (failedId && session) || receipt || accept || resume || session || preview;
+      const lead = checklist || (failedId && session) || issue || receipt || accept || resume || session || preview;
       if (lead) actions.push(lead, ...[receipt || preview, session, resume, accept].filter(a => a && a !== lead));
     }
     return h("li", { key: task.id, className: cx("sk-task-row", (pending.length > 0 || actions.length > 0) && "has-session-actions"),
@@ -432,7 +437,7 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
       actions.length ? h("div", { className: "sk-attention-actions" },
         actions.map(([key, label, invoke], index) => h("button", {
           key, className: cx("sk-btn", index === 0 ? "primary" : "ghost"), type:"button", onClick: (event) => {
-            if (key === "delivery" || key === "checklist") event?.currentTarget?.focus({ preventScroll: true });
+            if (key === "delivery" || key === "checklist" || key === "issues") event?.currentTarget?.focus({ preventScroll: true });
             invoke();
           },
         }, label))) : null,
