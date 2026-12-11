@@ -13,7 +13,7 @@ async function readChatReply({ mode, input, context, reference, expectedRoute, s
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  let bytes = 0;
+  let bytes = 0, started = false, hasAnswer = false;
   try {
     while (true) {
       const { done, value } = await reader.read();
@@ -30,11 +30,14 @@ async function readChatReply({ mode, input, context, reference, expectedRoute, s
         } catch {
           throw new Error(t("快聊响应格式无效，请重试"));
         }
-        if (event?.type === "done") return;
         if (event?.type === "error" && typeof event.message === "string") throw new Error(event.message);
-        if ((event?.type === "start" && typeof event.model === "string") ||
-            (event?.type === "delta" && typeof event.text === "string")) onEvent(event);
-        else throw new Error(t("快聊响应格式无效，请重试"));
+        if (event?.type === "done" && started && hasAnswer) return;
+        if (event?.type === "start" && !started && typeof event.model === "string" && event.model.trim()) {
+          started = true; onEvent(event);
+        } else if (event?.type === "delta" && started && typeof event.text === "string") {
+          if (event.text.trim()) hasAnswer = true;
+          onEvent(event);
+        } else throw new Error(t("快聊响应格式无效，请重试"));
       }
     }
   } finally {
@@ -290,6 +293,7 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
   const [taskPreview, setTaskPreview] = React.useState(null);
   const taskTrigger = React.useRef(null);
   const request = React.useRef(null);
+  const handoff = React.useRef(null);
   const retainPartial = React.useRef(null);
   const dialogRef = React.useRef(null);
   const inputRef = React.useRef(null);
@@ -297,11 +301,12 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
   const followOutput = React.useRef(true);
   const titleId = React.useId();
   const meta = CHAT_MODES[mode] || CHAT_MODES.ask;
+  const close = () => { handoff.current = null; onClose(); };
   useDialogFocus(dialogRef, () => {
     if (taskPreview && turns.includes(taskPreview.turn) && !chatTaskSaves.has(taskPreview.turn)) cancelPreview();
-    else onClose();
+    else close();
   });
-  useBodyScrollLock();
+  useBodyScrollLock(dialogRef);
   React.useEffect(() => {
     if (seed?.reference || seed?.mode || seed?.input) {
       patchChat({
@@ -311,6 +316,7 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
       });
     }
     return () => {
+      handoff.current = null;
       const active = request.current;
       request.current = null;
       active?.abort();
@@ -334,6 +340,7 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
     // 先解除当前请求的归属，迟到的回调才不会把已清空的记录写回来。
     const active = request.current;
     ++chatGeneration;
+    if (handoff.current) { handoff.current = null; setSaving(""); }
     retainPartial.current = null;
     request.current = null;
     active?.abort();
@@ -446,24 +453,32 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
     focusInput();
   };
   const toSession = async (text) => {
+    if (handoff.current) return;
     const target = sessionId || host?.currentSession?.();
     if (!target || !host?.placeDraft) {
       pushToast(t("请先打开一个会话，再把内容放入输入框"), "error");
       return;
     }
+    const intent = {}, gen = chatGeneration;
+    handoff.current = intent;
+    const current = () => handoff.current === intent && gen === chatGeneration;
     setSaving("draft");
     try {
-      const result = await host.placeDraft(target, text);
-      if (result?.reason === "superseded") return; // do not copy or notify after another navigation
+      const result = await host.placeDraft(target, text, current);
+      if (!current() || result?.reason === "superseded") return;
       if (result?.ok && result.result === "applied") {
         pushToast(t("已放入会话输入框，确认后发送"), "info");
-        onClose();
+        close();
       } else {
         const copied = await copyToClipboard(text);
-        pushToast((result?.result === "preserved" ? t("输入框已有草稿") : t("会话输入框未就绪")) + (copied ? t("，内容已复制") : t("，请手动复制")), copied ? "info" : "error");
+        if (current()) pushToast((result?.result === "preserved" ? t("输入框已有草稿") : t("会话输入框未就绪")) + (copied ? t("，内容已复制") : t("，请手动复制")), copied ? "info" : "error");
       }
+    } catch {
+      // The host may reject after navigation. Never change the clipboard on
+      // an uncertain receipt; the original answer remains available to copy.
+      if (current()) pushToast(t("未能确认草稿放置") + t("，请手动复制"), "error");
     } finally {
-      setSaving("");
+      if (handoff.current === intent) { handoff.current = null; setSaving(""); }
     }
   };
   const saveTask = async (turn, plan) => {
@@ -533,7 +548,7 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
       onConfirm: () => saveTask(turn, taskPreview.plan), onCancel: cancelPreview,
     }) : null);
   const empty = !turns.length && !attempt;
-  return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "", inert: inertProp(modelOpen), onMouseDown: (event) => event.target === event.currentTarget && onClose() },
+  return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "", inert: inertProp(modelOpen), onMouseDown: (event) => event.target === event.currentTarget && close() },
     h("form", { className: "sk-modal sk-chat-modal", ref: dialogRef, role: "dialog", "aria-modal": modelOpen ? undefined : "true", "aria-labelledby": titleId, onSubmit: send },
       h("header", { className: "sk-chat-head" },
         h("h3", { id: titleId }, h(Icon, { name: "chat", size: 15 }), t("快聊")),
@@ -541,7 +556,7 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
           title: route?.message || modelLabel(route?.provider, route?.model) || currentModel },
           h(Icon, { name: "spark", size: 14 }), h("span", null, currentModel)),
         turns.length || attempt ? h("button", { className: "sk-btn ghost", type: "button", onClick: reset, title: t("清空当前记录，开始新对话") }, t("新对话")) : null,
-        h("button", { className: "sk-btn ghost icon", type: "button", "aria-label": t("关闭快聊"), title: t("关闭（Esc）· 记录保留到刷新窗口"), onClick: onClose },
+        h("button", { className: "sk-btn ghost icon", type: "button", "aria-label": t("关闭快聊"), title: t("关闭（Esc）· 记录保留到刷新窗口"), onClick: close },
           h(Icon, { name: "close", size: 14 }))),
       h("div", { className: "sk-chat-modes", role: "group", "aria-label": t("快聊模式") },
         Object.entries(CHAT_MODES).map(([id, item]) => h("button", { key: id, type: "button", className: "sk-chip", "aria-pressed": mode === id,

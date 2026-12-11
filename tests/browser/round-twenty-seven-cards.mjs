@@ -26,7 +26,7 @@ export async function verifyCardDecisionFlow(page, fixture) {
   const writes = [];
   page.on("request", req => {
     if (req.method()==="POST" && req.url().endsWith("/api/command")) {
-      const op = req.postDataJSON()?.op; if (["task.accept","task.update","task.toggleSubtask"].includes(op)) writes.push(op);
+      const op = req.postDataJSON()?.op; if (["task.accept","task.confirmCompleted","task.update","task.toggleSubtask"].includes(op)) writes.push(op);
     }
   });
   await page.route(url, route=>route.fulfill({ json:board }));
@@ -45,7 +45,9 @@ export async function verifyCardDecisionFlow(page, fixture) {
   }
   await card("later-manual").locator(".sk-card-open").click();
   const manualSummary=page.locator(".sk-drawer .sk-acceptance-summary");
-  await manualSummary.getByRole("button",{name:"手动标记完成",exact:true}).waitFor();
+  await manualSummary.getByText("手动标记完成",{exact:true}).waitFor();
+  await manualSummary.getByRole("button",{name:"确认验收",exact:true}).waitFor();
+  assert.equal(await manualSummary.getByRole("button",{name:"确认验收",exact:true}).count(),1);
   assert.equal(await manualSummary.locator(".is-accepted").count(),0);
   assert.equal(await manualSummary.getByText("已人工验收",{exact:true}).count(),0);
   await page.keyboard.press("Escape");

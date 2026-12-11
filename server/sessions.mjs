@@ -221,6 +221,23 @@ function textOfContent(content) {
   return parts.join("\n");
 }
 
+// DSH writes injected context as user-role content. Separate the known
+// leading envelope per text block, so a genuine instruction or an attachment
+// in the same event survives. An incomplete wrapper is not user evidence.
+function ownerMessageText(content) {
+  const parts = typeof content === "string" ? [content] : Array.isArray(content)
+    ? content.filter(item => item?.type === "text" && typeof item.text === "string").map(item => item.text) : [];
+  return parts.map(part => {
+    let text = part.trim();
+    while (/^<system-reminder[\s>]/i.test(text)) {
+      const end = /<\/system-reminder\s*>/i.exec(text);
+      if (!end) return "";
+      text = text.slice(end.index + end[0].length).trimStart();
+    }
+    return text;
+  }).filter(Boolean).join("\n").trim();
+}
+
 function clip(text, max) {
   const value = typeof text === "string" ? text : String(text ?? "");
   if (value.length <= max) return value;
@@ -293,6 +310,7 @@ function basenameOf(p) {
 
 export const LOCAL_SUBTASK_LIMIT = 12;
 export const LOCAL_ARTIFACT_LIMIT = 6;
+export const CASUAL_MESSAGES = /^(?:你好(?:呀|啊|吗)?|您好(?:呀|啊)?|嗨|哈[啰喽]|哈哈+|早安|早上好|晚上好|晚安|你是谁|在吗|谢谢(?:你|您)?(?:啦|了)?|多谢|感谢(?:你|您)?|再见|拜拜|hi|hey|hello|hello there|good (?:morning|evening|night)|how are you|who are you|are you there|thanks(?: a lot)?|thank you(?: very much)?|bye|goodbye)[\s\p{P}]*$/iu;
 const DIGEST_MAX_BYTES = 1500;
 const TOOL_CALL_COMMAND_LIMIT = 4000;
 const TOOL_CALL_SUMMARY_LIMIT = 2000;
@@ -573,20 +591,33 @@ export function extractSubtasks(parsed, { max = LOCAL_SUBTASK_LIMIT, forceAll = 
   const fresh = last.seq > lastTurnStartSeq;
   const allDone = last.todos.every((todo) => todo.status === "completed");
   if (!forceAll && !fresh && !allDone) return [];
-  return last.todos.slice(0, max).map((todo, index) => ({
-    id: sessionTodoId(parsed.id, last.seq, index),
-    sessionId: parsed.id,
-    text: clip(todo.content, 40),
-    done: todo.status === "completed",
-    source: "todo",
-    seq: last.seq,
-  }));
+  // In a long checklist make remaining actions reachable rather than showing
+  // only the first 12 checked boxes. Stable IDs use the native index.
+  const indices = [];
+  if (last.todos.length > max) {
+    for (let i = 0; i < last.todos.length && indices.length < max; i++) {
+      if (last.todos[i].status !== "completed") indices.push(i);
+    }
+    for (let i = 0; i < last.todos.length && indices.length < max; i++) {
+      if (last.todos[i].status === "completed") indices.push(i);
+    }
+    indices.sort((a,b) => a-b);
+  } else for (let i = 0; i < last.todos.length; i++) indices.push(i);
+  return indices.map(index => {
+    const todo = last.todos[index];
+    return {
+      id: sessionTodoId(parsed.id, last.seq, index), sessionId: parsed.id,
+      text: clip(todo.content, 40), done: todo.status === "completed",
+      source: "todo", seq: last.seq,
+    };
+  });
 }
 
 export function latestTodos(parsed) {
   const last = parsed.todoSnapshots?.[parsed.todoSnapshots.length - 1];
   const todos = last ? last.todos.map((todo) => ({ content: clip(todo.content, 80), status: todo.status })) : [];
-  return { todos, todoTotal: todos.length, todoDone: todos.filter((todo) => todo.status === "completed").length };
+  return { todos, todoTotal: todos.length, todoDone: todos.filter((todo) => todo.status === "completed").length,
+    ...(last?.incomplete ? { todoIncomplete: true } : {}) };
 }
 
 /** Files written/edited + tool names since `baselineSeq` (digest tool summary). */
@@ -625,81 +656,130 @@ export function toolBrief(parsed, { baselineSeq = 0, workspacePath = null } = {}
   return { files, commandNames: names.slice(0, 5) };
 }
 
-/**
- * Compact v2 digest (≤1.5KB UTF-8 ≈ 500-700 tokens). Only recent changes:
- * users/assistant tail, latest todos, tool/error summary since `baselineSeq`,
- * plus the bound task summary for mergeWith decisions.
- */
+/** Ignore DSH's injected owner-role reminders and greetings as intent anchors. */
+function digestOwnerText(message) {
+  const text = typeof message?.text === "string" ? message.text.trim() : "";
+  return text && !/^<system-reminder[\s>]/i.test(text) && !CASUAL_MESSAGES.test(text);
+}
+
+// DSH 0.2.2-rc.5 logs bash content and isError, not the executor's exitCode;
+// a nonzero exit can have isError:false. Only project a canonical Node TAP
+// footer on a correlated foreground call. This is a runner report, NOT proof
+// of task completion. Never copy the command, its arguments, cwd or output.
+function nodeTestReport(call, data, event, text) {
+  const message = data.message;
+  if (call?.name !== "bash" || !call.callId || call.seq >= event.seq ||
+      !call.nativeCall || message?.role !== "tool" || message.source?.kind !== "tool" ||
+      message.source.callId !== call.callId || message.toolCallId !== call.callId ||
+      (data.toolCallId !== undefined && data.toolCallId !== call.callId) ||
+      !Number.isSafeInteger(call.nativeTurn) || call.nativeTurn < 1 || call.nativeTurn !== data.turn ||
+      message.isError !== false || data.error || message.content?.length !== 1 ||
+      message.content[0]?.type !== "text" || typeof text !== "string" ||
+      (!Array.isArray(event.sourceEventSeqs) || event.sourceEventSeqs.length !== 1 || event.sourceEventSeqs[0] !== call.seq) ||
+      (typeof call.args === "string" && call.args.length > 2048)) return null;
+  const args = parseToolArgs(call);
+  // The limited grammar permits a simple relative test path, not a shell
+  // pipeline, custom script, changed directory, env override or a job handle.
+  const command = args.command;
+  if (typeof command !== "string" || command.length > 300 || /[\r\n]/.test(command) ||
+      !/^node --test(?: --test-reporter(?:=| )tap)?(?: (?:[\w-]+\/)*[\w.-]+\.test\.[cm]?js)*$/.test(command) ||
+      (args.run_in_background !== undefined && args.run_in_background !== false) ||
+      (args.workdir !== undefined && args.workdir !== call.cwd)) return null;
+  const tail = text.slice(-750).replace(/\r\n/g,"\n").trimEnd();
+  const footer = /(?:^|\n)1\.\.\d{1,8}\n# tests (\d{1,8})\n# suites \d{1,8}\n# pass (\d{1,8})\n# fail (\d{1,8})\n# cancelled (\d{1,8})\n# skipped (\d{1,8})\n# todo (\d{1,8})\n# duration_ms \d{1,12}(?:\.\d{1,9})?(?:\n\[exit code: ([1-9]\d{0,2})\])?$/.exec(tail);
+  if (!footer) return null;
+  const [total, passed, failed, cancelled, skipped, todo, exit] = footer.slice(1).map(Number);
+  if (!total || total !== passed + failed + cancelled + skipped + todo || cancelled || skipped || todo ||
+      (failed > 0) !== Boolean(exit)) return null;
+  return { outcome: failed ? "reported-fail" : "reported-pass", passed, failed };
+}
+
+/** Only use the latest foreground call after the current intent/turn/baseline.
+ * A new edit, an unknown outcome or a missing/ambiguous receipt invalidates
+ * any earlier green badge. No cross-file or cross-turn error-resolution guess. */
+function latestNodeReport(parsed, floor) {
+  const call = parsed.toolCalls?.at(-1);
+  if (!call?.callId || call.seq <= floor || !call.cwd || call.cwd !== parsed.session?.cwd) return null;
+  const results = parsed.toolResults || [];
+  const receipt = results.at(-1);
+  if (!receipt?.nodeReport || receipt.toolCallId !== call.callId || receipt.seq <= call.seq ||
+      receipt.callSeq !== call.seq || results.some((row) => row !== receipt && row.toolCallId === call.callId)) return null;
+  if (parsed.lastTurnEnd?.seq > receipt.seq && parsed.lastTurnEnd.kind !== "completed") return null;
+  if ((parsed.errors?.at(-1)?.seq || 0) > receipt.seq) return null;
+  return receipt;
+}
+
+/** Preserve intent and current evidence within the existing 1.5KB privacy
+ * budget. Per-section byte ceilings keep long CJK/emoji excerpts from starving
+ * another speaker. A caller can request a smaller ceiling, never a larger one. */
 export function buildDigest(
   parsed,
-  { workspaceTitle = null, existingTasks = [], baselineSeq = 0, maxBytes = DIGEST_MAX_BYTES } = {},
+  { workspaceTitle = null, baselineSeq = 0, maxBytes = DIGEST_MAX_BYTES } = {},
 ) {
-  const byteLen = (value) => Buffer.byteLength(value, "utf8");
   const pieces = [];
-  const budget = maxBytes;
+  const budget = Math.max(0, Math.min(DIGEST_MAX_BYTES, Number.isFinite(maxBytes) ? Math.floor(maxBytes) : DIGEST_MAX_BYTES));
   let used = 0;
-  /** Append a line if it fits (clipped to the remaining room when close). */
-  const add = (label, value, maxItemChars = 240) => {
-    const text = String(value || "").replace(/\s+/g, " ").trim();
-    if (!text) return false;
-    const line = label ? `${label}${clip(text, maxItemChars)}` : clip(text, maxItemChars);
-    const size = byteLen(line) + 1;
-    if (used + size <= budget) {
-      pieces.push(line);
-      used += size;
-      return true;
+  const add = (label, value, maxItemChars = 240, sectionBytes = budget) => {
+    const text = String(value || "").replace(/\s+/g, " ").trim().toWellFormed();
+    if (!text) return;
+    const bytes = Math.min(sectionBytes, budget - used) - Buffer.byteLength(label) - (pieces.length ? 1 : 0);
+    if (bytes < 4) return;
+    let excerpt = "", n = 0, truncated = false;
+    for (const point of text) {
+      const width = Buffer.byteLength(point);
+      if (excerpt.length + point.length > maxItemChars || n + width > bytes) { truncated = true; break; }
+      excerpt += point;
+      n += width;
     }
-    const room = budget - used - 1;
-    if (room > 120) {
-      // Clip by characters (UTF-8 CJK ≈3 bytes) until it fits.
-      let cut = Math.floor(room / 3);
-      let candidate = `${label}${text.slice(0, Math.max(20, cut))}…`;
-      while (byteLen(candidate) > room && cut > 20) {
-        cut -= 10;
-        candidate = `${label}${text.slice(0, cut)}…`;
-      }
-      if (byteLen(candidate) <= room) {
-        pieces.push(candidate);
-        used += byteLen(candidate) + 1;
-        return true;
-      }
+    if (truncated) {
+      // Drop whole Unicode characters (never one half of an emoji).
+      const points = [...excerpt];
+      while (points.length && n + 3 > bytes) n -= Buffer.byteLength(points.pop());
+      excerpt = points.join("") + "…";
     }
-    return false;
+    if (excerpt === "…" || !excerpt) return;
+    const line = label + excerpt;
+    used += Buffer.byteLength(line) + (pieces.length ? 1 : 0);
+    pieces.push(line);
   };
 
   const endKind = parsed.lastTurnEnd?.kind || "none";
-  const goal = parsed.goal?.text ? t(" | 目标:{0}", [clip(parsed.goal.text, 60)]) : "";
-  add(
-    "",
-    t("会话:{0} | 工作区:{1} | live:{2} | turns:{3} | end:{4}{5}", [clip(parsed.title, 36), workspaceTitle || "?", parsed.isLive ? 1 : 0, parsed.turnCount, endKind, goal]),
-    260,
-  );
-  const bound = (Array.isArray(existingTasks) ? existingTasks : [])
-    .slice(0, 3)
-    .map((task) => `${task.id}「${clip(task.title, 24)}」${task.status}`);
-  if (bound.length) add(t("已有任务:"), bound.join("；"), 160);
-
-  // Recent-change priority: latest user instruction, latest assistant summary,
-  // then todos/errors/tools, then older context.
-  const latestUser = [...(parsed.users || [])].reverse().find((message) => message.seq > baselineSeq) || parsed.users?.at(-1);
-  if (latestUser) add(`U[${latestUser.seq}] `, latestUser.text, 200);
-  const latestAssistant = parsed.assistants?.at(-1);
-  if (latestAssistant) add(`A[${latestAssistant.seq}] `, latestAssistant.text, 200);
-
-  const lastTodo = parsed.todoSnapshots?.[parsed.todoSnapshots.length - 1];
-  if (lastTodo) {
-    const mark = (status) => (status === "completed" ? "[x]" : status === "in_progress" ? "[~]" : "[ ]");
-    add(
-      t("待办:"),
-      lastTodo.todos
-        .slice(0, 6)
-        .map((todo) => `${mark(todo.status)}${clip(todo.content, 24)}`)
-        .join(" "),
-      300,
-    );
+  const users = parsed.users || [];
+  const firstUser = users.find(digestOwnerText);
+  const latestUser = users.findLast(digestOwnerText);
+  const startSeq = parsed.turnStarts?.at(-1)?.seq || 0;
+  // Image-only owner turns also supersede previous tests despite being omitted
+  // from a text-only model request.
+  const latestIntent = users.findLast((m) => m.images || digestOwnerText(m));
+  const latestIntentSeq = latestIntent?.seq || 0;
+  const goal = parsed.goal?.text ? t(" | 目标:{0}", [clip(parsed.goal.text, 45)]) : "";
+  const endSeq = parsed.lastTurnEnd?.seq;
+  const header = t("会话:{0} | 工作区:{1} | live:{2} | turns:{3} | end:{4}{5}",
+    [clip(parsed.title, 32), clip(workspaceTitle || "?", 20), parsed.isLive ? 1 : 0, parsed.turnCount || 0,
+    endKind + (Number.isSafeInteger(endSeq) ? `[${endSeq}]` : "") + (parsed.goal?.status === "done" ? " | goal:done" : ""), goal]);
+  add("", header, 240, 340);
+  if (latestIntent?.images && latestIntent !== latestUser) add("", `OWNER_IMAGE[${latestIntentSeq}] not included`);
+  if (latestUser) add(`U[${latestUser.seq}] `, latestUser.text, 200, firstUser === latestUser ? 440 : 340);
+  if (firstUser && firstUser !== latestUser) add(`ORIGIN U[${firstUser.seq}] `, firstUser.text, 120, 235);
+  const receipt = latestNodeReport(parsed, Math.max(baselineSeq, startSeq, latestIntentSeq, parsed.archiveHeader?.lastSeedSeq || 0));
+  if (receipt) {
+    const {outcome, passed, failed} = receipt.nodeReport;
+    add("", `NODE_TEST[${receipt.seq}] ${outcome}; # pass ${passed}; # fail ${failed}`);
   }
   const errors = (parsed.errors || []).filter((error) => error.seq > baselineSeq).slice(-2);
-  if (errors.length) add(t("错误:"), errors.map((error) => `[${error.seq}] ${clip(error.text.replace(/\s+/g, " "), 90)}`).join(" "), 260);
+  // Keep trace locations, not potentially sensitive command output or provider error messages.
+  if (errors.length) add(t("错误:"), errors.map((e) => `[${e.seq}] ${e.source === "turn" ? "turn-error" : "tool-error"}`).join(" "));
+  const latestAssistant = parsed.assistants?.at(-1);
+  if (latestAssistant && latestAssistant.seq > latestIntentSeq) add(`A[${latestAssistant.seq}] `, latestAssistant.text, 200, 335);
+
+  const lastTodo = parsed.todoSnapshots?.at(-1);
+  if (lastTodo?.todos?.length || lastTodo?.incomplete) {
+    const mark = (status) => (status === "completed" ? "[x]" : status === "in_progress" ? "[~]" : "[ ]");
+    const fresh = lastTodo.seq > Math.max(startSeq, latestIntentSeq);
+    const done = lastTodo.todos.filter((todo) => todo.status === "completed").length;
+    add(t("待办:"), `[${lastTodo.seq}] ${fresh ? "current" : "older"} ${lastTodo.incomplete ? "partial" : `${done}/${lastTodo.todos.length}`} ` +
+      lastTodo.todos.slice(0, 6).map((todo) => `${mark(todo.status)}${clip(todo.content, 24)}`).join(" "), 250, 290);
+  }
   const brief = toolBrief(parsed, { baselineSeq, workspacePath: parsed.session?.cwd });
   const deliverableNames = [];
   for (const item of parsed.deliverables || []) {
@@ -713,19 +793,18 @@ export function buildDigest(
   }
   const toolParts = [];
   if (deliverableNames.length) toolParts.push(t("交付物:{0}", [deliverableNames.join(",")]));
-  if (brief.files.length) toolParts.push(t("写入:{0}", [brief.files.slice(0, 5).join(",")]));
+  const relativeWrites = brief.files.filter((file) => !path.isAbsolute(file) && !path.win32.isAbsolute(file));
+  if (relativeWrites.length) toolParts.push(t("写入:{0}", [relativeWrites.slice(0, 5).join(",")]));
   if (brief.commandNames.length) toolParts.push(t("工具:{0}", [brief.commandNames.join(",")]));
   if (toolParts.length) add("", toolParts.join(" | "), 220);
 
-  // Fill remaining room with older context (never sacrifices the sections above).
-  const firstUser = parsed.users?.[0] || null;
-  if (baselineSeq === 0 && firstUser && firstUser !== latestUser) {
-    add(`U[${firstUser.seq}] `, firstUser.text, 120);
-  }
-  const olderUser = [...(parsed.users || [])].reverse().find((message) => message !== latestUser && message !== firstUser);
+  // Optional context is recent and from its actual speaker; no injected system text.
+  const olderUser = users.findLast((m) => m !== firstUser && m !== latestUser && m.seq > baselineSeq && digestOwnerText(m));
   if (olderUser) add(`U[${olderUser.seq}] `, olderUser.text, 120);
-  const previousAssistant = parsed.assistants?.length > 1 ? parsed.assistants[parsed.assistants.length - 2] : null;
-  if (previousAssistant && previousAssistant !== latestAssistant) add(`A[${previousAssistant.seq}] `, previousAssistant.text, 120);
+  const previousAssistant = parsed.assistants?.at(-2);
+  if (previousAssistant && previousAssistant.seq > Math.max(baselineSeq, latestIntentSeq)) {
+    add(`A[${previousAssistant.seq}] `, previousAssistant.text, 120);
+  }
 
   return pieces.join("\n");
 }
@@ -755,7 +834,10 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       const signature = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
       if (workspaceRegistryCache?.signature === signature) return workspaceRegistryCache.value;
       const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (!raw || typeof raw !== "object" || Array.isArray(raw) || !raw.tables || typeof raw.tables !== "object") {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw) || !raw.tables || typeof raw.tables !== "object" ||
+          Array.isArray(raw.tables) || (Array.isArray(raw.global?.workspaceIds) && raw.global.workspaceIds.length && !raw.tables.workspaces) ||
+          (Object.hasOwn(raw.tables, "workspaces") &&
+            (!raw.tables.workspaces || typeof raw.tables.workspaces !== "object" || Array.isArray(raw.tables.workspaces)))) {
         diagnostics.push({ kind: "workspace-registry", message: "workspace.json has an unexpected shape" });
         return { workspaces: [], sessionWorkspace: new Map(), diagnostics };
       }
@@ -784,6 +866,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     } catch (error) {
       diagnostics.push({
         kind: "workspace-registry",
+        ...(error?.code === "ENOENT" ? { missing: true } : {}),
         message: error?.code === "ENOENT" ? "workspace.json not found" : String(error?.message || error),
       });
     }
@@ -912,17 +995,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
         else if (childToParent.get(childId) !== parentId) ambiguousParents.add(childId);
       }
     }
-    const depthOf = (sessionId) => {
-      let depth = 0;
-      let current = sessionId;
-      const seen = new Set();
-      while (childToParent.has(current) && depth < MAX_LINEAGE_DEPTH && !seen.has(current)) {
-        seen.add(current);
-        current = childToParent.get(current);
-        depth += 1;
-      }
-      return depth;
-    };
+    const evidenceParents = new Map(childToParent);
+    for (const childId of ambiguousParents) evidenceParents.delete(childId);
 
     // Workspace mapping: registry session list first, then cwd, then parent.
     const byPath = new Map();
@@ -948,25 +1022,28 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     };
 
     const registeredFor = (id, cwd) => sessionWorkspace.get(id) || (cwd && byPath.get(path.resolve(cwd))) || null;
-    const workspaceFor = (sessionId, cwd) => {
+    const lineageFor = (sessionId, cwd) => {
       const direct = registeredFor(sessionId, cwd);
-      if (direct) return direct;
-      // The directory walk is unordered. Resolve from the actual bounded
-      // lineage, never from whether a synthetic parent was already rendered.
-      let current = sessionId, nearestRegistry = null, nearestCwd = null;
+      let current = sessionId, depth = 0, nearestRegistry = null, nearestCwd = null;
       const seen = new Set([current]);
       while (childToParent.has(current)) {
         const parent = childToParent.get(current);
-        if (seen.size > MAX_LINEAGE_DEPTH || ambiguousParents.has(current) || seen.has(parent) || !discovered.has(parent)) {
-          return fallbackWorkspace(cwd); // no inferred attribution across an untrustworthy chain
+        if (depth >= MAX_LINEAGE_DEPTH || ambiguousParents.has(current) || seen.has(parent) || !discovered.has(parent)) {
+          // The session is subordinate, but neither ancestor workspace nor
+          // parent card is established. Never send a child's evidence to the
+          // first claimant merely because its catalog was traversed first.
+          evidenceParents.delete(sessionId);
+          return { parentSession: null, depth: Math.max(1, depth), workspace: direct || fallbackWorkspace(cwd) };
         }
+        depth++;
         seen.add(parent);
         const parentCwd = projcache.get(parent)?.cwd;
         nearestRegistry ||= registeredFor(parent, parentCwd);
         nearestCwd ||= parentCwd;
         current = parent;
       }
-      return nearestRegistry || fallbackWorkspace(cwd || nearestCwd);
+      return { parentSession: childToParent.get(sessionId) || null, depth,
+        workspace: direct || nearestRegistry || fallbackWorkspace(cwd || nearestCwd) };
     };
 
     /** @type {SessionMeta[]} */
@@ -974,9 +1051,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       const cache = item.projcache;
       const createdAt = cache?.createdAt || 0;
       const cwd = cache?.cwd || null;
-      const parentSession = childToParent.get(item.id) || null;
-      const depth = depthOf(item.id);
-      const workspace = workspaceFor(item.id, cwd);
+      const { parentSession, depth, workspace } = lineageFor(item.id, cwd);
       return {
         id: item.id,
         file: item.file,
@@ -1023,7 +1098,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       workspace.sessionCount = mainCounts.get(workspace.id) || 0;
     }
     workspaces.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || a.title.localeCompare(b.title, "zh"));
-    return { workspaces, sessions, diagnostics, childToParent, complete: !inaccessible, inaccessible,
+    return { workspaces, sessions, diagnostics, childToParent: evidenceParents, complete: !inaccessible, inaccessible,
       ...(verifyUniqueId ? { duplicateId } : {}) };
   }
 
@@ -1149,6 +1224,9 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     // `session` events carry their payload as `{type, seq, time, data:{id,cwd,…}}`.
     // Keep a flat-event fallback for older logs written before that envelope.
     const sessionInfo = sessionEvent.data && typeof sessionEvent.data === "object" ? sessionEvent.data : sessionEvent;
+    // Missing IDs are valid in older logs. An explicit disagreement is not:
+    // never attribute a restored or misplaced transcript to its directory name.
+    if (sessionInfo.id != null && sessionInfo.id !== meta.id) throw new Error("session-identity-mismatch");
     const users = [];
     const assistants = [];
     const toolCallsById = new Map();
@@ -1173,7 +1251,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     let lastAssistantText = null;
     let assistantTexts = 0;
     let turnsSeen = 0;
-    let lastSeedSeq = 0;
+    let lastSeedSeq = 0, lastWakeEnvelopeSeq = 0;
     const initialCwd = typeof sessionInfo.cwd === "string" ? sessionInfo.cwd : meta.cwd;
     let workingDirectory = typeof initialCwd === "string" && path.isAbsolute(initialCwd) ? initialCwd : null;
 
@@ -1192,36 +1270,30 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
           if (typeof data.cwd === "string" && path.isAbsolute(data.cwd)) workingDirectory = data.cwd;
           break;
         case "user/message": {
-          const text = textOfContent(data.content).trim();
           const images = countImages(data.content);
           const sourceKind = data.source?.kind;
-          // Machine-delegated maintenance work carries a plugin marker as its
-          // opening prompt. It is not a human request: keep it out of `users`
-          // so the session is neither auto-carded nor folded into the board's
-          // "what did the owner ask for" evidence.
-          //
-          // DSH writes its own injected context (system reminders, tool lists)
-          // as owner-role messages ahead of the real prompt, so the marker is
-          // not necessarily the first one. However:
-          // - if a real human message already preceded the marker, or
-          // - if a human later continues the session after assistant replies,
-          // treat the session as a normal user conversation rather than pure
-          // machine maintenance so human work is never retired.
-          if ((text || images) && (sourceKind === undefined || sourceKind === "user")) {
-            const isSystemReminder = !images && /^<system-reminder[\s>]/i.test(text);
-            if (!conversationStarted && users.every((u) => !u.images && /^<system-reminder[\s>]/i.test(u.text))) {
+          // The host enqueues native reminders as user/message and may wake a
+          // reused session before its next turn/start is on disk. A wake is not
+          // an owner request: keep reminder text out of task/AI evidence.
+          if (sourceKind === "schedule") { lastWakeEnvelopeSeq = event.seq; break; }
+          if (sourceKind === undefined || sourceKind === "user") {
+            // Archive advice is separate: even an opaque native input after
+            // turn/end means we cannot certify that the host session is idle.
+            const text = ownerMessageText(data.content);
+            if (text || images || textOfContent(data.content).trim()) lastWakeEnvelopeSeq = event.seq;
+            if (!text && !images) break;
+            if (!conversationStarted && !users.length) {
               const marker = DELEGATED_TASK_MARKER.exec(text);
               if (marker !== null) {
                 delegatedTask = marker[1].slice(0, DELEGATED_TASK_LIMIT);
                 break;
               }
             }
-            if (delegatedTask && conversationStarted && !isSystemReminder) delegatedTask = null;
+            if (delegatedTask && conversationStarted) delegatedTask = null;
             users.push({ seq: event.seq, time: event.time, text, images });
-          } else if (text && ASYNC_SIGNAL_KINDS.has(sourceKind)) {
-            // Injected context (team mail, background-job notices, model switch…)
-            // is not a user request but can explain state changes in the digest.
-            signals.push({ seq: event.seq, time: event.time, kind: sourceKind, text });
+          } else if (ASYNC_SIGNAL_KINDS.has(sourceKind)) {
+            const text = textOfContent(data.content).trim();
+            if (text) signals.push({ seq: event.seq, time: event.time, kind: sourceKind, text });
           }
           break;
         }
@@ -1257,6 +1329,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
               time: event.time,
               name: String(data.name),
               callId: data.callId || null,
+              ...(data.name === "bash" ? { nativeCall: true, nativeTurn: data.turn } : {}),
               cwd: workingDirectory,
               args: typeof data.arguments === "string" ? data.arguments : JSON.stringify(data.arguments ?? ""),
             });
@@ -1266,24 +1339,32 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
         case "tool/result": {
           const isError = data.message?.isError === true || Boolean(data.error);
           const text = textOfContent(data.message?.content);
+          const toolCallId = data.toolCallId || data.message?.source?.callId || null;
+          const call = toolCallsById.get(toolCallId);
+          const report = nodeTestReport(call, data, event, text);
           toolResults.push({
             seq: event.seq,
             time: event.time,
             isError,
             text,
-            toolCallId: data.toolCallId || data.message?.source?.callId || null,
+            toolCallId,
+            ...(report ? { callSeq: call.seq, nodeReport: report } : {}),
           });
           if (isError) errors.push({ seq: event.seq, time: event.time, source: "tool", text });
           break;
         }
         case "todo/write": {
-          if (Array.isArray(data.todos)) {
+          if (!Array.isArray(data.todos)) {
+            // A damaged current write supersedes the earlier snapshot; it is
+            // not proof that the earlier plan is still complete or now empty.
+            todoSnapshots.push({ seq: event.seq, time: event.time, todos: [], incomplete: true });
+          } else {
             todoSnapshots.push({
               seq: event.seq,
               time: event.time,
               ...(data.todos.some(todo => typeof todo?.content !== "string" || !todo.content.trim()) ? { incomplete: true } : {}),
               todos: data.todos
-                .filter((todo) => todo && typeof todo.content === "string")
+                .filter((todo) => typeof todo?.content === "string" && todo.content.trim())
                 .map((todo) => ({ content: todo.content, status: String(todo.status || "pending") })),
             });
           }
@@ -1369,11 +1450,10 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       for (const item of list) if (!timeBySeq.has(item.seq)) timeBySeq.set(item.seq, item.time);
     }
     const parentSession = typeof sessionInfo.parentSession === "string" ? sessionInfo.parentSession : meta.parentSession;
-    const delegationDepth = Number.isFinite(sessionInfo.delegationDepth)
-      ? Number(sessionInfo.delegationDepth)
-      : parentSession
-        ? Math.max(1, meta.delegationDepth || 1)
-        : 0;
+    // A contradictory/legacy zero-depth header never promotes work listed
+    // by a DSH parent to a top-level user session.
+    const delegationDepth = Math.max(Number.isFinite(sessionInfo.delegationDepth) ? sessionInfo.delegationDepth : 0,
+      parentSession || sessionInfo.origin === "subagent" ? 1 : 0, meta.delegationDepth || 0);
     const createdAt = Number(sessionInfo.createdAt) || meta.createdAt || (events[0]?.time ?? 0);
     const cwd = typeof sessionInfo.cwd === "string" ? sessionInfo.cwd : meta.cwd;
     // Prefer the latest usable session/title event. The discovery / projcache
@@ -1385,7 +1465,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     if (!fromEvent) titleSource = null;
     const resolvedTitle =
       fromEvent ||
-      readableTitle(meta.title, users[0]?.text) ||
+      readableTitle(meta.title, users.find(digestOwnerText)?.text) ||
       t("会话 {0}", [meta.id.slice(-6)]);
     const lastTurnEnd = turnEnds[turnEnds.length - 1] || null;
     const hasOpenTurn = (turnStarts.at(-1)?.seq || 0) > Math.max(lastTurnEnd?.seq || 0, lastSeedSeq);
@@ -1400,6 +1480,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       origin: delegationDepth > 0 ? "subagent" : "main",
       // Ordinary readers tolerate legacy/missing headers. A native archive
       // recommendation cannot infer identity or lineage from a directory name.
+      lastWakeEnvelopeSeq,
       archiveHeader: { id: sessionInfo.id, depth: sessionInfo.delegationDepth, version: sessionInfo.version,
         seeded: sessionInfo.isSeeded, lastSeedSeq, parent: sessionInfo.parentSession, origin: sessionInfo.origin },
       parentSession,
@@ -1478,6 +1559,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       parentSession: parsed.parentSession,
       delegationDepth: parsed.delegationDepth,
       origin: parsed.origin,
+      nativeIdentityRev: 1, // available only after the header has been checked against this ID
       delegatedTask: parsed.delegatedTask || null,
       lastActivityAt: parsed.lastActivityAt,
       eventCount: parsed.eventCount,
@@ -1487,12 +1569,14 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       lastEventType: parsed.lastEvent?.type || null,
       lastEventSeq: parsed.lastEvent?.seq ?? 0,
       lastTurnEnd: parsed.lastTurnEnd,
+      lastOwnerIntentSeq: parsed.users.findLast(m => m.images || digestOwnerText(m))?.seq || 0,
       userCount: parsed.users.length,
       hasUserMessages: parsed.users.length > 0,
       signalCount: parsed.signals.length,
       deliverableCount: parsed.deliverables.reduce((sum, item) => sum + item.files.length, 0),
       errorCount: parsed.errors.length,
       todoCounts,
+      todoSnapshotIncomplete: Boolean(lastTodoSnapshot?.incomplete),
       lastTodoSeq: lastTodoSnapshot?.seq ?? null,
       lastTurnStartSeq: parsed.turnStarts[parsed.turnStarts.length - 1]?.seq ?? 0,
       goalText: parsed.goal?.text || null,
@@ -1732,8 +1816,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       if (!(Number.isSafeInteger(end?.seq) && end.seq > 0) ||
           !["completed", "error", "interrupted", "aborted"].includes(end.kind) ||
           (header.seeded && (!header.lastSeedSeq || end.seq <= header.lastSeedSeq))) return "unverified";
-      // Even a brief new owner message may be starting a turn not yet on disk.
-      if (parsed.users.some(row => row.seq > end.seq)) return "active";
+      // A new owner input or a native scheduled delivery can start a turn not yet on disk.
+      if (parsed.lastWakeEnvelopeSeq > end.seq) return "active";
       // Unlike ordinary activity badges, an unreadable/malformed lock is not evidence of idle.
       try {
         const lock = fs.lstatSync(path.join(meta.dir, "session.lock"));

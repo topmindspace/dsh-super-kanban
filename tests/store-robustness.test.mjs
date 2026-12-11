@@ -523,3 +523,22 @@ test("restored scan receipts accept only safe fallback categories and nonnegativ
   assert.deepEqual([loaded.scan.aiFallbackReason,loaded.scan.aiFailures],[null,0]);
   assert.deepEqual(loaded.scanHistory.map(x=>[x.scan.aiFallbackReason,x.scan.aiFailures]),[["quota",2],[null,0],[null,0]]);
 });
+
+test("scan trigger survives reload without guessing how old scans were started", (t) => {
+  const home = tempHome(t);
+  const startedAt = new Date().toISOString();
+  const raw = createEmptyState();
+  raw.scanHistory = [
+    { scan: { startedAt, trigger: "automatic", manual: false } },
+    { scan: { startedAt, trigger: "manual", manual: true } },
+    { scan: { startedAt, manual: true } },
+    { scan: { startedAt, manual: false } },
+    { scan: { startedAt } },
+    { scan: { startedAt, trigger: "automatic", manual: true } },
+  ];
+  writeJsonFile(path.join(storeDir(home), "state.json"), raw);
+  const { state } = createStore({ dshHome: home }).load();
+  assert.deepEqual(state.scanHistory.map(({ scan }) => [scan.trigger, scan.manual]), [
+    ["automatic", false], ["manual", true], [null, true], [null, false], [null, false], [null, true],
+  ]);
+});

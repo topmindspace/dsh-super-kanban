@@ -17,7 +17,7 @@ Super Kanban 把 DeepSeek Harness（DSH）会话整理成任务卡，集中查�
 ### 安装
 
 - **插件市场** · 在 DSH 的 **插件 → 发现** 添加索引源 `https://topmindspace.github.io/dsh-super-kanban/index.json`，打开 **Super Kanban**，选择版本并安装。找不到「发现」时，按[安装指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#方式-a插件市场索引推荐)开启实验性插件市场。
-- **npm** · 在 **插件 → 添加插件** 输入 `dsh-super-kanban@0.12.3`。这里以 `0.12.3` 为例，可换成目标版本。
+- **npm** · 在 **插件 → 添加插件** 输入 `dsh-super-kanban@0.12.4`。这里以 `0.12.4` 为例，可换成目标版本。
 - **Git 或本地目录** · 在插件页添加仓库地址或选择本地目录。需要固定版本时，先检出对应标签，再按[源码安装步骤](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#方式-d本地目录源码脚本)安装。
 
 安装后启用插件并刷新 DSH。[验证版本、升级、回滚与卸载](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
@@ -90,7 +90,7 @@ Super Kanban 把 DeepSeek Harness（DSH）会话整理成任务卡，集中查�
 
 扫描默认每天最多 150 个研判单位。可调整单次预算，未处理完的会话会在后续扫描继续。[预算与扫描进度](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/TROUBLESHOOTING.md#ai-预算与剩余会话)
 
-任务和项目备注保存在本机 `~/.dsh/storages/super-kanban/`，插件无遥测。启用 AI 研判时，所选模型服务接收压缩会话摘要和少量相关任务信息。主动使用润色或快聊时会发送对应输入。[安全与隐私说明](https://github.com/topmindspace/dsh-super-kanban/blob/main/SECURITY.md)
+任务和项目备注保存在本机 `~/.dsh/storages/super-kanban/`，插件无遥测。启用 AI 研判时，所选模型服务接收压缩会话摘要；若会话已有对应卡片，会附上该卡片的简短标题和状态。不发送其他卡片信息或看板任务 ID。主动使用润色或快聊时会发送对应输入。[安全与隐私说明](https://github.com/topmindspace/dsh-super-kanban/blob/main/SECURITY.md)
 
 ## 兼容性
 

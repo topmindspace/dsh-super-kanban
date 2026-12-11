@@ -221,3 +221,12 @@ test("malformed admission shapes fail closed", async (t) => {
     assert.equal(status, 403, `admission ${JSON.stringify(admission)} must be rejected`);
   }
 });
+
+test("native schedule summaries remain owner-only and do not turn a missing provider into an empty catalog", async (t) => {
+  const { captured } = setup(t, () => owner);
+  const url = API_PREFIX + "/native-schedules";
+  const guest = await callHandler(captured.registered, {url,peer:{principal:{kind:"guest"}}});
+  assert.equal(guest.status,403);
+  const response = await callHandler(captured.registered, {url,peer:owner.peer});
+  assert.deepEqual(response.json,{ok:true,availability:"unavailable"});
+});

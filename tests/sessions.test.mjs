@@ -774,7 +774,87 @@ test("buildDigest: prioritizes recent changes, todos, errors and tool summary", 
   assert.match(digest, /错误:\[13\]/);
   assert.match(digest, /交付物:report\.pdf/);
   assert.match(digest, /写入:tests\/a\.test\.mjs/);
-  assert.match(digest, /已有任务:t_abc「已有卡片」in_progress/);
+  assert.doesNotMatch(digest, /t_abc|已有卡片/);
+});
+
+test("digest reserves both human intents in UTF-8 even on incremental, multilingual and very long turns", () => {
+  const parsed = digestFixture({
+    users: [
+      {seq:1, text:"<system-reminder>private-injected-setting</system-reminder>"},
+      {seq:2, text:"你好！"},
+      {seq:3, text:"初始委托：" + "🧩设计".repeat(200)},
+      {seq:20, text:"最新修改：" + "🧩细节".repeat(200)},
+      {seq:21, text:"<system-reminder>private-after-owner</system-reminder>"},
+    ],
+    assistants: [{seq:18, text:"obsolete result"}, {seq:22, text:"当前回复：" + "🧩".repeat(500)}],
+    errors:[{seq:24,source:"turn",text:"do-not-copy-secret"}, {seq:25,source:"tool",text:"do-not-copy-cli-output"}],
+    todoSnapshots:[{seq:23,todos:[{status:"completed",content:"🧩".repeat(500)}]}],
+    title:"🧩".repeat(500),goal:{status:"done",text:"🧩".repeat(500)},
+    toolCalls:[{seq:24,name:"write",args:{path:"/outside/private-folder/hidden-file"}}],
+  });
+  for (const maxBytes of [1500, 100000]) {
+    const digest = buildDigest(parsed,{baselineSeq:19,maxBytes,workspaceTitle:"🧩".repeat(500)});
+    assert.match(digest,/U\[20\] 最新修改/);
+    assert.match(digest,/ORIGIN U\[3\] 初始委托/);
+    assert.match(digest,/A\[22\] 当前回复/);
+    assert.match(digest, /\[24\] turn-error \[25\] tool-error/);
+    assert.doesNotMatch(digest,/system-reminder|private-|obsolete result|do-not-copy|hidden-file/);
+    assert.ok(digest.isWellFormed());
+    assert.ok(Buffer.byteLength(digest) <= 1500);
+  }
+  assert.doesNotMatch(buildDigest({...parsed,assistants:[{seq:7,text:"stale success"}]}),/stale success/);
+  const updated = buildDigest(digestFixture({users:[{seq:19,text:"Change scope"}],
+    todoSnapshots:[{seq:15,todos:[{content:"Earlier task",status:"completed"}]}]}));
+  assert.match(updated,/\[15\] older 1\/1/);
+});
+
+test("digest shows only fresh, correlated native Node runner reports, not commands, output or inferred acceptance", (t) => {
+  const home = tempDir(t);
+  const source = createSessionSource({dshHome:home});
+  const footer=(failed=0,skipped=0)=> [
+    "private output and paths must not leave the machine", "1..3", "# tests 3", "# suites 0",
+    `# pass ${3-failed-skipped}`, `# fail ${failed}`, "# cancelled 0", `# skipped ${skipped}`, "# todo 0", "# duration_ms 8.25",
+    ...(failed ? ["[exit code: 1]"] : []),
+  ].join("\n");
+  let n=0;
+  function parse({command="node --test --test-reporter=tap tests/hidden-target.test.mjs", args={}, text=footer(), message={}, receipt={}, seqs=[4], later=[]}={}) {
+    const id=`report-test-${++n}`;
+    const rows=[
+      evt("session",1,T0,{id,cwd:"/projects/report"}),
+      evt("user/message",2,T0+1,{content:"Check the application"}),
+      evt("turn/start",3,T0+2,{turn:1}),
+      evt("tool/call",4,T0+3,{turn:1,step:1,callId:"runner",name:"bash",arguments:{command,...args}}),
+      {...evt("tool/result",5,T0+4,{turn:1,step:1,message:{role:"tool",source:{kind:"tool",callId:"runner"},toolCallId:"runner",
+        isError:false,content:[{type:"text",text}],...message},...receipt}),sourceEventSeqs:seqs}, ...later,
+    ];
+    const at=writeSessionAt(home,"fixture",id,framesOf(rows)),st=fs.statSync(at.file);
+    return source.loadParsed({id,...at,sigKey:`${st.size}:${st.mtimeMs}`});
+  }
+  const pass=parse();
+  assert.match(buildDigest(pass),/NODE_TEST\[5\] reported-pass; # pass 3; # fail 0/);
+  assert.doesNotMatch(buildDigest(pass),/hidden-target|private output|node --test|\/projects\/report|已验收/);
+  assert.match(buildDigest(parse({text:footer(1)})),/NODE_TEST\[5\] reported-fail; # pass 2; # fail 1/);
+  for (const options of [
+    {command:"npm test"}, {command:"node --test | cat"}, {command:"node --test\n"}, {args:{run_in_background:true}},
+    {args:{workdir:"/other"}}, {message:{role:"assistant"}}, {message:{isError:true}},
+    {message:{source:{kind:"tool",callId:"other"}}}, {message:{toolCallId:"other"}}, {receipt:{turn:2}},
+    {seqs:[]}, {seqs:[3]}, {text:footer(0,1)}, {text:footer().replace("# tests 3","# tests 40")},
+    {text:footer()+"\n[timed out after 300ms]"}, {text:footer()+"\n[exit code: 1]"},
+    {text:footer(1).replace("\n[exit code: 1]","")}, {text:"Tests passed!"},
+    {later:[evt("user/message",6,T0+5,{content:"Check a different change"})]},
+    {later:[evt("user/message",6,T0+5,{content:[{type:"image",url:"opaque"}]})]},
+    {later:[evt("turn/start",6,T0+5,{turn:2})]}, {later:[evt("session/end-seed",6,T0+5)]},
+    {later:[evt("turn/end",6,T0+5,{turn:1,reason:{kind:"interrupted"}})]},
+    {later:[evt("tool/call",6,T0+5,{name:"edit",callId:"changed",arguments:{path:"src/changed.js"}})]},
+    {later:[evt("tool/result",6,T0+5,{message:{source:{kind:"tool",callId:"runner"}}})]},
+  ]) {
+    assert.doesNotMatch(buildDigest(parse(options)),/NODE_TEST/,JSON.stringify(options));
+  }
+  assert.doesNotMatch(buildDigest(pass,{baselineSeq:4}),/NODE_TEST/);
+  const afterComment = parse({later:[evt("assistant/message",6,T0+5,{turn:1,message:{content:[{type:"text",text:"My summary"}]}})]});
+  assert.match(buildDigest(afterComment),/NODE_TEST\[5\] reported-pass/);
+  assert.match(buildDigest(afterComment),/A\[6\] My summary/);
+  assert.match(buildDigest(parse({later:[evt("user/message",6,T0+5,{content:[{type:"image",url:"opaque"}]})]})),/OWNER_IMAGE\[6\] not included/);
 });
 
 test("buildDigest: a bare parsed view still yields a bounded header line", () => {
@@ -1202,18 +1282,16 @@ test("loadParsed: injected context ahead of the marker still counts as delegated
   const parsed = source.loadParsed({ id: "sess-review02", dir, file, title: null, sigKey: `${stat.size}:${stat.mtimeMs}` });
 
   assert.equal(parsed.delegatedTask, "[dsh-mnemon:delegated review]");
-  // The reminder itself still counts as an owner-role message (pre-existing
-  // behaviour); what matters is that the delegated prompt never joins it.
-  assert.equal(parsed.users.length, 1);
-  assert.match(parsed.users[0].text, /system-reminder/);
+  assert.equal(parsed.users.length, 0, "neither the host preamble nor the marker is a human request");
+  assert.equal(source.metaFromParsed(parsed).hasUserMessages, false);
 });
 
 test("loadParsed: an ordinary conversation keeps its user messages", (t) => {
   const home = tempDir(t);
-  const { dir, file } = writeSessionAt(home, "demo", "sess-human01", framesOf(mainSessionEvents()));
+  const { dir, file } = writeSessionAt(home, "demo", "sess-alpha", framesOf(mainSessionEvents()));
   const source = createSessionSource({ dshHome: home });
   const stat = fs.statSync(file);
-  const parsed = source.loadParsed({ id: "sess-human01", dir, file, title: null, sigKey: `${stat.size}:${stat.mtimeMs}` });
+  const parsed = source.loadParsed({ id: "sess-alpha", dir, file, title: null, sigKey: `${stat.size}:${stat.mtimeMs}` });
 
   assert.equal(parsed.delegatedTask, null);
   assert.equal(parsed.users.length, 1);

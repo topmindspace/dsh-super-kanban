@@ -46,26 +46,6 @@ jobs:
           fi
           echo "Tag $GITHUB_REF_NAME matches package.json version."
 
-      - name: Unit tests
-        run: npm test
-
-      - name: Check generated browser client
-        run: npm run check:client
-
-      - name: Repository validation
-        run: npm run validate
-
-      - name: Privacy scan
-        run: npm run check:privacy
-
-      - name: Documentation links, screenshots and structure
-        run: npm run check:docs
-
-      # Blocks a tag when package.json, CHANGELOG.md, docs/index.json, SECURITY.md
-      # or the documented compatibility ranges disagree with each other.
-      - name: Version, changelog and compatibility consistency
-        run: npm run check:version
-
       - name: Ensure the plugin-market index is committed
         run: |
           if [ ! -f docs/index.json ]; then
@@ -73,41 +53,18 @@ jobs:
             exit 1
           fi
           node scripts/build-market-index.mjs --check
-          pin="$(node -p 'require("./docs/index.json").plugins[0].versions[0].source.commit || ""')"
-          if [ -n "$pin" ]; then
-            git merge-base --is-ancestor "$pin" HEAD
-            pinned_version="$(git show "$pin:package.json" | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).version')"
-            test "v$pinned_version" = "$GITHUB_REF_NAME"
-          fi
+          node scripts/release.mjs --verify-pin
 
-      - name: Package contents (npm pack --dry-run)
-        run: |
-          npm pack --dry-run --json > pack-dry-run.json
-          node --input-type=module - <<'NODE'
-          import fs from "node:fs";
-          import { REQUIRED_SERVER_FILES } from "./scripts/validate.mjs";
-          const report = JSON.parse(fs.readFileSync("pack-dry-run.json", "utf8"))[0];
-          const files = report.files.map((file) => file.path);
-          const pluginDetails = ["docs/plugin/en.md", "docs/plugin/zh.md"];
-          const required = ["index.mjs", "client.js", "cordis.patch.yml", "icon.svg", "CHANGELOG.md", "LICENSE", "README.md", "package.json", ...REQUIRED_SERVER_FILES, "locale/en.json", "locale/zh.json", "locales/en.mjs", ...pluginDetails];
-          const missing = required.filter((entry) => !files.includes(entry));
-          if (missing.length > 0) {
-            console.error(`npm pack is missing required files: ${missing.join(", ")}`);
-            process.exit(1);
-          }
-          const allowedDocs = new Set([...pluginDetails, "docs/icon.svg"]);
-          const forbidden = ["client/", "dev/", "internal/", "tests/", "scripts/", "docs/", ".github/", "node_modules/", "dist/", "out/", ".playwright-mcp/"];
-          const leaked = files.filter((entry) => !allowedDocs.has(entry) && forbidden.some((prefix) => entry.startsWith(prefix)));
-          if (leaked.length > 0) {
-            console.error(`npm pack must not contain repository-only files: ${leaked.join(", ")}`);
-            process.exit(1);
-          }
-          console.log(`npm pack contains ${files.length} files; verified.`);
-          NODE
+  # The tag, not an independent push of main, must pass Windows, Linux and
+  # browser checks before we publish an immutable npm version.
+  quality:
+    name: Tagged CI
+    needs: verify
+    uses: ./.github/workflows/ci.yml
 
   publish:
     name: Publish to npm
-    needs: verify
+    needs: quality
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -131,28 +88,25 @@ jobs:
           package="$(node -p "require('./package.json').name")"
           version="$(node -p "require('./package.json').version")"
           commit="$(git rev-parse HEAD)"
-          registry_error="$(mktemp)"
-          trap 'rm -f "$registry_error"' EXIT
-          if published="$(npm view "$package@$version" gitHead --json 2>"$registry_error")"; then
-            if [ "$published" != "\"$commit\"" ]; then
-              echo "::error::$package@$version already exists with an unverified commit. Check the registry before retrying."
-              exit 1
-            fi
-            echo "$package@$version already points at the release commit."
+          report="$RUNNER_TEMP/release-pack.json"
+          npm pack --dry-run --ignore-scripts --json > "$report"
+          status="$(node scripts/verify-registry-release.mjs "$report" "$commit")"
+          if [ "$status" = "verified" ]; then
+            echo "$package@$version already matches the reviewed tarball."
             exit 0
           fi
-          if ! grep -q 'E404' "$registry_error"; then
-            echo "::error::Could not check whether $package@$version is already published."
-            exit 1
-          fi
+          test "$status" = absent
           if [ -z "${NODE_AUTH_TOKEN}" ]; then
             echo "::error::NPM_TOKEN secret is missing. Configure a granular access token with publish rights, then re-run this workflow."
             exit 1
           fi
-          if ! npm publish --provenance --access public; then
+          if ! npm publish --registry=https://registry.npmjs.org --provenance --access public; then
             echo "::error::npm publish failed for dsh-super-kanban@$version. Check that NPM_TOKEN still has publish rights, that the token is not expired, and that this version is not already published on npm."
             exit 1
           fi
+
+      - name: Verify public npm tarball before creating the release
+        run: node scripts/verify-registry-release.mjs "$RUNNER_TEMP/release-pack.json" "$(git rev-parse HEAD)" --required
 
       - name: Create GitHub Release
         env:
@@ -175,10 +129,10 @@ jobs:
             --notes-file "$notes" \
             --verify-tag
 
-      # Keep the public Releases page short: only the three newest release
-      # pages are kept. Tags and commits are NOT deleted, so historical version
-      # pins (plugin market index) and changelog tag links keep working.
-      - name: Prune old releases (keep the newest three)
+      # Retain release pages unless the repository explicitly opts in.
+      # When enabled, this removes pages, not their tags or commits.
+      - name: Prune old releases (explicit opt-in)
+        if: vars.PRUNE_OLD_RELEASE_PAGES == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

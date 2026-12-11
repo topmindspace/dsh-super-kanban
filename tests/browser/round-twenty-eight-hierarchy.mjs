@@ -35,8 +35,14 @@ export async function verifyReadingHierarchy(page, fixture, lang) {
   await page.waitForFunction(id => [...document.querySelectorAll(".sk-drawer-prop-row select")].some((el) => el.value === id && !el.disabled),project.id);
   assert.equal(fixture.readState().tasks.find(task=>task.id===initial.id).projectId,project.id);
   const priority = drawer.getByRole("combobox", { name: en ? "Priority" : "优先级", exact: true });
-  await priority.selectOption("P1");
-  await page.waitForFunction(() => [...document.querySelectorAll(".sk-drawer-prop-row select")].some((el) => el.value === "P1" && !el.disabled));
+  if (en) {
+    await priority.selectOption("P1");
+    await page.waitForFunction(() => [...document.querySelectorAll(".sk-drawer-prop-row select")].some((el) => el.value === "P1" && !el.disabled));
+  } else {
+    const field = drawer.getByRole("group", { name: "优先级", exact: true });
+    await field.getByRole("button", { name: "P1", exact: true }).click();
+    await field.locator('button[aria-pressed="true"]:not(:disabled)').filter({ hasText: /^P1$/ }).waitFor();
+  }
   assert.equal(fixture.readState().tasks.find(task=>task.id===initial.id).priority,"P1");
   assert.ok(await selector.evaluate((el) => {
     const frame = el.closest(".sk-drawer").getBoundingClientRect();

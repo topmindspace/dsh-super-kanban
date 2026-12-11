@@ -64,6 +64,7 @@ export async function verifyNativeSessionReview(page, fixture) {
     const restore=button(source,"恢复并打开 DSH 会话");
     await source.getByText("DSH 会话已归档",{exact:true}).waitFor();
     const draft=drawer.getByRole("textbox",{name:"新增子任务",exact:true});
+    await drawer.locator(".sk-checklist-start").click();
     await draft.fill("不允许切换时丢掉这条草稿"); await restore.click();
     assert.equal(await recovery.count(),0); assert.equal(await draft.inputValue(),"不允许切换时丢掉这条草稿");
     await button(drawer,"清空子任务输入").click();

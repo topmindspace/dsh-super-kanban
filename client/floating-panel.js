@@ -1,3 +1,22 @@
+// Fit the actual floating panel, not the window behind it. At most one control per action is mounted.
+function FloatingLayoutTools({ anchor, setAnchor, isLarge, switchSurface }) {
+  const groupRef = React.useRef(null), roomy = useRoomyPanel(groupRef, ".sk-float-panel");
+  const label = t("更多悬浮看板操作");
+  const resize = { id:"size", label:isLarge ? t("还原面板大小") : t("放大面板"), icon:isLarge ? "shrink" : "expand",
+    run:() => updatePrefs({floatSize:isLarge ? "normal" : "large"}) };
+  const locations = [
+    { id:"side", label:t("停靠到会话右侧"), icon:SURFACE_ICONS.side, run:() => switchSurface("side") },
+    { id:"page", label:t("打开全局看板"), icon:SURFACE_ICONS.page, run:() => switchSurface("page") },
+  ];
+  React.useLayoutEffect(() => { if (roomy && anchor) setAnchor(null); }, [roomy, anchor, setAnchor]);
+  return h("span", { ref:groupRef, className:"sk-float-layout-tools", "data-sk-reflow":"" },
+    roomy ? [...locations, resize].map(item => h("button", { key:item.id, type:"button", className:"sk-float-icon",
+      "aria-label":item.label, "data-sk-tip":item.label, "data-sk-reflow-default":item === resize ? "" : undefined,
+      onClick:item.run }, h(Icon, {name:item.icon, size:15})))
+    : h(React.Fragment, null, h(QuickMenuButton, {label, expanded:Boolean(anchor), onOpen:setAnchor}),
+      anchor && h(QuickMenu, {anchor, items:[resize, "divider", ...locations], label, onClose:() => setAnchor(null)})));
+}
+
 function FloatingPanel({ host, prefs, open, sessionStatuses }) {
   const { data, loading, error, reload } = useBoardData();
   const [category, setCategory] = React.useState("");
@@ -51,17 +70,30 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
   // 当前打开的会话：它自己的待审批卡先收起，切到别的会话再露出来。
   const [currentSessionId, setCurrentSessionId] = React.useState(() => host.currentSession?.() || "");
   React.useEffect(() => {
+    const visible = () => typeof document === "undefined" || !document.hidden;
+    let timer = null, observed = false;
     const sync = () => {
-      if (typeof document !== "undefined" && document.hidden) return;
+      if (!visible()) return;
       const id = host.currentSession?.() || "";
       setCurrentSessionId((previous) => (previous === id ? previous : id));
     };
-    sync();
-    const timer = setInterval(sync, 600);
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", sync);
+    const retime = () => {
+      if (timer !== null) { clearInterval(timer); timer = null; }
+      if (!observed && visible() && typeof host.currentSession === "function") timer = setInterval(sync, 2000);
+    };
+    const visibility = () => { sync(); retime(); };
+    const unsubscribe = host.watchCurrentSession?.(sync, (available) => {
+      observed = available === true;
+      retime();
+    });
+    visibility();
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", visibility);
+    if (typeof window !== "undefined") window.addEventListener("focus", sync);
     return () => {
-      clearInterval(timer);
-      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", sync);
+      unsubscribe?.();
+      if (timer !== null) clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", visibility);
+      if (typeof window !== "undefined") window.removeEventListener("focus", sync);
     };
   }, [host]);
   const titleOf = (row) => host.sessionTitle?.(row.sessionId) || row.task.title;
@@ -194,10 +226,10 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
     setBusyId(task.id);
     setMessage("");
     try {
-      await command(acknowledge ? "task.acknowledgeReview" : "task.accept", {
-        id: task.id, expectedUpdatedAt: task.updatedAt,
-        ...(acknowledge ? { sessionId: task.review.sessionId, seq: task.review.seq, at: task.review.at } : {}),
-      });
+      const receipt = { id: task.id, expectedUpdatedAt: task.updatedAt };
+      if (acknowledge) await command("task.acknowledgeReview", { ...receipt,
+        sessionId: task.review.sessionId, seq: task.review.seq, at: task.review.at });
+      else await submitAcceptance(task, receipt);
       await reload(true);
       setMessage(acknowledge ? t("已标记本轮已查看「{0}」", [task.title]) : t("已验收「{0}」", [task.title]));
     } catch (cause) {
@@ -334,17 +366,9 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
   const side = dragPosition?.side || prefs.floatPosition;
   const offset = dragPosition?.offset ?? prefs.floatOffset;
   const badge = liveApprovalCount || reviewCount || (visibleMetrics[0] || metrics[0]).count;
-  const panelMenuLabel = t("更多悬浮看板操作");
   const deliveryMenuLabel = t("更多交付操作");
   const isLarge = prefs.floatSize === "large";
-  const panelMenuItems = [
-    { label: isLarge ? t("还原面板大小") : t("放大面板"), icon: isLarge ? "shrink" : "expand",
-      run: () => updatePrefs({ floatSize: isLarge ? "normal" : "large" }) },
-    "divider",
-    { label: t("停靠到会话右侧"), icon: SURFACE_ICONS.side, run: () => switchSurface("side") },
-    { label: t("打开全局看板"), icon: SURFACE_ICONS.page, run: () => switchSurface("page") },
-  ];
-  const iconButton = (icon, label, onClick, extra) => h("button", { type: "button", className: "sk-float-icon", title: label, "aria-label": label, onClick, ...extra },
+  const iconButton = (icon, label, onClick, extra) => h("button", { type: "button", className: "sk-float-icon", "data-sk-tip": label, "aria-label": label, onClick, ...extra },
     h(Icon, { name: icon, size: 15 }));
   const noticeNode = notice ? h("div", { className: "sk-float-notice", "data-window-drag-exclude": "", role: "status" }, h("span", null, notice.text),
     notice.undo ? h("button", { type: "button", className: "sk-text", onClick: () => { notice.undo(); setNotice(null); } }, t("撤销")) : null,
@@ -354,14 +378,12 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
     h("header", null,
       h("h2", { ref: heading, tabIndex: -1, id: titleId }, t("任务看板")),
       h("span", { className: "sk-float-tools" },
-        h("button", { type: "button", className: "sk-float-icon sk-float-chat", onClick: openChat },
+        h("button", { type: "button", className: "sk-float-icon sk-float-chat", "data-sk-tip": t("快聊"), onClick: openChat },
           h(Icon, { name: "chat", size: 15 }), t("快聊")),
         iconButton("pin", prefs.floatPinned ? t("取消固定（点击面板外会收起）") : t("固定面板（点击面板外不收起）"),
           () => updatePrefs({ floatPinned: !prefs.floatPinned }), { "aria-pressed": prefs.floatPinned }),
-        h(QuickMenuButton, { label: panelMenuLabel, expanded: Boolean(panelMenuAnchor), onOpen: setPanelMenuAnchor }),
-        iconButton("close", t("收起悬浮看板"), () => setFloatingOpen(false)),
-        panelMenuAnchor ? h(QuickMenu, { anchor: panelMenuAnchor, items: panelMenuItems,
-          label: panelMenuLabel, onClose: () => setPanelMenuAnchor(null) }) : null)),
+        h(FloatingLayoutTools, {anchor:panelMenuAnchor, setAnchor:setPanelMenuAnchor, isLarge, switchSurface}),
+        iconButton("close", t("收起悬浮看板"), () => setFloatingOpen(false)))),
     h("div", { className: "sk-float-metrics", role: "group", "aria-label": t("任务类别") },
       tabs.map(({ id, label, count }) => h("button", { key: id, type: "button", className: "sk-btn", "aria-pressed": selected === id,
         onClick: () => selectCategory(id) }, label, " ", h("b", null, count))),

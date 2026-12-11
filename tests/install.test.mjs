@@ -184,3 +184,35 @@ test("source ownership follows the profile directory (not symlinked manifest) an
     assert.equal(fs.readlinkSync(pkg),target);
   }
 });
+
+test("reinstalling an already linked checkout leaves both watched paths and the first snapshot untouched", posix, t => {
+  const { pkg, backup, module, run } = fixture(t);
+  fs.writeFileSync(pkg, '{"dsh":{"profile":{"bundles":["other"]}}}\n', { mode: 0o600 });
+  const first = run("install.sh"); assert.equal(first.status, 0, first.stderr);
+  // A user can spell the same checkout with a relative link and format the manifest differently.
+  const installed = JSON.parse(fs.readFileSync(pkg, "utf8"));
+  installed.dependencies["dsh-super-kanban"] = "link:" + path.relative(path.dirname(pkg), fs.realpathSync(root));
+  const raw = JSON.stringify(installed) + "\n";
+  fs.writeFileSync(pkg, raw);
+  const identity = file => {
+    const { dev, ino, mtimeNs } = fs.lstatSync(file, { bigint: true });
+    return [dev, ino, mtimeNs];
+  };
+  const before = [pkg, module, backup].map(identity);
+  const again = run("install.sh"); assert.equal(again.status, 0, again.stderr);
+  assert.deepEqual([pkg, module, backup].map(identity), before);
+  assert.equal(fs.readFileSync(pkg, "utf8"), raw);
+  assert.match(again.stdout, /already linked/i);
+  // Partial installations still repair rather than incorrectly taking the quiet path.
+  fs.unlinkSync(module);
+  const repaired = run("install.sh"); assert.equal(repaired.status, 0, repaired.stderr);
+  assert.equal(fs.realpathSync(module), fs.realpathSync(root));
+  assert.deepEqual(identity(pkg), before[0]);
+  const repairedLink = identity(module);
+  const partial = JSON.parse(fs.readFileSync(pkg, "utf8"));
+  partial.dsh.profile.bundles = ["other"];
+  fs.writeFileSync(pkg, JSON.stringify(partial));
+  assert.equal(run("install.sh").status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(pkg, "utf8")).dsh.profile.bundles, ["other", "dsh-super-kanban"]);
+  assert.deepEqual(identity(module), repairedLink);
+});

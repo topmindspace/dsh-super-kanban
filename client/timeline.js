@@ -1,4 +1,10 @@
-const TIMELINE_HISTORY = { get create() { return t("新建任务"); }, get status() { return t("状态变化"); }, get progress() { return t("进度更新"); }, get archive() { return t("归档变更"); }, get merge() { return t("合并任务"); }, get edit() { return t("任务更新"); } };
+function historyActor(entry) {
+  if (entry.by === "user") return t("手动");
+  if (entry.by === "source") return t("本地工具");
+  if (entry.by !== "ai") return t("操作者未记录");
+  return entry.engine === "llm" ? t("AI 模型") : entry.engine === "rules" ? t("本地规则") : t("看板自动维护");
+}
+const TIMELINE_HISTORY = { get ai() { return t("研判更新"); }, get create() { return t("新建任务"); }, get status() { return t("状态变化"); }, get progress() { return t("进度更新"); }, get archive() { return t("归档变更"); }, get merge() { return t("合并任务"); }, get edit() { return t("任务更新"); } };
 const TIMELINE_EVIDENCE = { get user() { return t("需求与反馈"); }, get assistant() { return t("会话进展"); }, get deliverable() { return t("交付"); }, get artifact() { return t("产物"); }, get error() { return t("问题"); }, get todo() { return t("事项进度"); } };
 
 function timelineEvents(tasks, range, cutoff, tools = []) {
@@ -11,13 +17,13 @@ function timelineEvents(tasks, range, cutoff, tools = []) {
     (task.history || []).forEach((item, index) => {
       const at = timeValue(item.at);
       // Older histories recorded only the localized note at the time of acceptance.
-      const accepted = item.kind === "status" && (item.action === "accept" ||
+      const accepted = item.kind === "status" && item.by === "user" && (!item.to || item.to === "done") && (item.action === "accept" ||
         (!item.action && (item.note === "确认验收" || item.note === "Accept")));
       const label = accepted ? t("已验收") : TIMELINE_HISTORY[item.kind];
       if (!label || !inRange(at) || (tools.length && !tools.includes("dsh") && item.by === "ai") || (range === "recent" && historical && item.by === "ai")) return;
       const detail = item.kind === "status" && STATUS_META[item.to] ? STATUS_META[item.to].label :
         item.kind === "progress" && typeof item.to === "number" ? `${item.to}%` : item.note || "";
-      events.push({ key: `${task.id}:history:${index}`, at, label, detail, task });
+      events.push({ key: `${task.id}:history:${index}`, at, label, detail, task, actor: historyActor(item), section: "trace" });
     });
     const includeDsh = !tools.length || tools.includes("dsh");
     const evidence = includeDsh ? task.evidence || [] : [];
@@ -85,9 +91,9 @@ function TimelineView({ tasks, range, cutoff, tools, title, onOpen, onSession, o
       h("ol", null, entries.map((item) => h("li", { key: item.key },
         h("div", { className: "sk-timeline-meta" },
           h("time", { dateTime: new Date(item.at).toISOString() }, new Date(item.at).toLocaleTimeString(displayLocale(), { hour: "2-digit", minute: "2-digit" })),
-          h("span", null, item.label), item.task.workspaceTitle ? h("span", null, item.task.workspaceTitle) : null),
+          h("span", null, item.label), item.actor ? h("span", null, item.actor) : null, item.task.workspaceTitle ? h("span", null, item.task.workspaceTitle) : null),
         h("div", { className: "sk-timeline-links" },
-          h("button", { type: "button", className: "sk-text sk-timeline-task", "data-task-id": item.task.id, onClick: () => onOpen(item.task.id, taskTrail) }, item.task.title),
+          h("button", { type: "button", className: "sk-text sk-timeline-task", "data-task-id": item.task.id, onClick: () => onOpen(item.task.id, taskTrail, item.section) }, item.task.title),
           item.sessionId ? h("button", { type: "button", className: "sk-text",
             title: item.sessionTitle || undefined, "aria-label": item.sessionTitle ? t("打开来源会话：{0}", [item.sessionTitle]) : undefined,
             onClick: () => onSession(item.sessionId) }, t("打开来源会话")) : null),

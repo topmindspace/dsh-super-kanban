@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmdirSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { zstdCompressSync } from "node:zlib";
+import { SESSION_FILE_NAME } from "../server/sessions.mjs";
 import { createKanbanService } from "../server/service.mjs";
 import { createEmptyState, createStore } from "../server/store.mjs";
 import { cardFixture } from "./helpers/card-write-fixture.mjs";
@@ -141,4 +144,37 @@ test("an ambiguous task creation keeps its original receipt through later defini
   assert.deepEqual(posted.slice(1).map(p => p.ifMissingAt), Array(3).fill(board.storage.savedAt));
   assert.deepEqual(f.disk().tasks.map(card => card.id), [result.data.id]);
   assert.equal(slot.current, null);
+});
+
+test("retired explicit workspace cannot silently rehome a card or consume its source idea", async t => {
+  const f = start(t, 0);
+  const idea = (await f.command("idea.add", { text: "Source stays actionable" })).data.data;
+  const requestId = randomUUID(), draft = { requestId, title: "Isolated test", workspaceId: "withdrawn-workspace" };
+  const before = f.disk();
+  assert.equal((await create(f, draft)).status, 400);
+  assert.equal((await f.command("idea.promote", { id: idea.id, workspaceId: draft.workspaceId })).status, 400);
+  assert.deepEqual(f.disk(), before);
+  const corrected = await create(f, { ...draft, workspaceId: "" });
+  assert.equal(corrected.status, 200); assert.equal(corrected.data.data.workspaceId, null);
+});
+
+test("explicit workspace must match a real destination; existing create receipt survives its removal", async t => {
+  const f = start(t, 0), workspaceId = "fixture-source", sessionId = "fixture-native";
+  const registry = path.join(f.home, "storages", "workspace.json");
+  const publish = workspaces => writeFileSync(registry, JSON.stringify({ tables: { workspaces } }));
+  publish({ [workspaceId]: { path: f.home, title: "Original destination", sessionIds: [sessionId] } });
+  const folder = path.join(f.home, "sessions", workspaceId, sessionId), at = Date.now();
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(folder, SESSION_FILE_NAME), zstdCompressSync(Buffer.from(JSON.stringify({
+    type: "session", seq: 1, time: at, data: { id: sessionId, createdAt: at, cwd: f.home },
+  }) + "\n")));
+  const draft = { requestId: randomUUID(), title: "A named destination", workspaceId, sessionId };
+  const stale = await create(f, { ...draft, workspaceId: "retired" }); // Must not fall back to the live session.
+  assert.equal(stale.status, 400); assert.equal(f.disk().tasks.length, 0);
+  const saved = await create(f, draft);
+  assert.equal(saved.status, 200); assert.equal(saved.data.data.workspaceId, workspaceId);
+  publish({});
+  const before = readFileSync(f.stateFile);
+  const retried = await create(f, draft); assert.equal(retried.status, 200); assert.equal(retried.data.data.id, saved.data.data.id);
+  assert.deepEqual(readFileSync(f.stateFile), before); // Replay is read-only even with no current destination.
 });

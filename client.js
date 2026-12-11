@@ -12,6 +12,122 @@ window.__ModuleLoader__.load({
     const React = require("react");
     // English strings come from locales/en.mjs.
     const EN_MESSAGES = Object.freeze({
+  "等你回应": "Waiting for your reply",
+  "问题与阻碍": "Issues and blockers",
+  "待核对的结果": "Results to review",
+  "其他跟进": "Other follow-ups",
+  "查看前置任务": "View prerequisite",
+  "没有依据的字段请省略，不要猜默认值；只有确认该列表应清空时才返回空数组。": "The source must support each field. Omit unknowns instead of guessing defaults; return an empty list only when the source supports clearing it.",
+  "会话待办记录不完整，不能判断整体进度。": "The session checklist is incomplete; overall progress is unknown.",
+  "已列出 {0} 项": "{0} shown",
+  "会话待办 {0}/{1}": "Session checklist {0}/{1}",
+  "今日研判额度已用完。当前仅可用本地规则；不会代为验收。": "Today's assessment budget is used up. Only local rules are available; acceptance stays manual.",
+  "当前模型不可用。仅可用本地规则；不会代为验收。": "The model is unavailable. Only local rules are available; acceptance stays manual.",
+  "收到 {0} 次模型研判": "{0} model assessments received",
+  "模型已尝试 {0} 次，未返回研判": "{0} model attempts, no assessment returned",
+  "未调用模型": "No model call",
+  "里程碑": "Milestones",
+  "已保护「{0}」。": "Protected: {0}.",
+  "已取消「{0}」的保护。": "Protection removed: {0}.",
+  "未确认保护设置，请核对当前状态。": "The change was not confirmed. Check the current protection settings.",
+  "卡片已变化，请核对当前保护设置。": "The card changed. Check its current protection settings.",
+  "字段保护": "Field protection",
+  "已保护 {0} 项": "{0} protected",
+  "归档任务的保护设置只读。": "Protection is read-only on an archived task.",
+  "勾选后，研判会保留该字段。取消保护不会立即改卡或调用模型。": "Assessments leave checked fields alone. Removing protection does not edit the card or call a model now.",
+  "手动保护的字段": "Manually protected fields",
+  "查看字段保护": "View field protection",
+  "关联后，扫描可补充会话待办和交付物；验收由你确认。": "Linking lets scans add session to-dos and deliverables. Acceptance stays with you.",
+  "独立任务不会随 DSH 会话自动更新。": "A standalone task does not update from DSH sessions.",
+  "手动扫描": "Manual scan",
+  "手动重试": "Manual retry",
+  "研判结果无法对应到具体卡片，原卡未改。可从任务详情单独重判。": "The assessment could not be matched to a specific card. Cards were left unchanged; reassess one from its task details.",
+  "触发方式未记录": "Trigger not recorded",
+  "查看自动扫描的研判问题": "View assessment issues from the automatic scan",
+  "研判未完成": "Assessment incomplete",
+  "自动扫描也可调用模型；验收由你确认。": "Automatic scans may also use the model. Acceptance stays with you.",
+  "仅在你发起扫描或重判时可调用；验收由你确认。": "Only scans or reassessments you start may use the model. Acceptance stays with you.",
+  "来源与研判": "Source & assessment",
+  "本地工具自动建卡": "Local tool (automatic)",
+  "从本地工具手动加入": "Added manually from a local tool",
+  "暂时无法确认会话属于哪个工作区。请等 DSH 工作区列表恢复后重新扫描。": "Session workspace ownership could not be verified. Scan again when the DSH workspace list is available.",
+  "本地规则建卡": "Local rules",
+  "AI 模型建卡": "AI model",
+  "DSH 会话自动建卡": "DSH session (automatic)",
+  "未记录": "Not recorded",
+  "AI 模型": "AI model",
+  "本地规则": "Local rules",
+  "引擎未记录": "Engine not recorded",
+  "最近保存的研判": "Last saved assessment",
+  "人工验收": "Human acceptance",
+  "无人工验收记录": "No acceptance recorded",
+  "按当前 AI 设置研判；不会代为验收。": "Uses your AI settings. Acceptance stays manual.",
+  "只用本地规则；不会代为验收。": "Uses only local rules. Acceptance stays manual.",
+  "关联 DSH 会话": "Link a DSH session",
+  "关联后可重新研判这张卡。": "Link a session to reassess this card.",
+  "本次研判：卡片未变": "This review: card unchanged",
+  "本次研判完成": "This review completed",
+  "本次结果未确认": "Result not confirmed",
+  "请刷新看板，核对这张卡的最新记录。": "Refresh the board to check the latest record for this card.",
+  "操作者未记录": "Actor not recorded",
+  "看板自动维护": "Board automation",
+  "研判更新": "Assessment updated",
+  "最近变更": "Recent changes",
+  "置信度 {0}%": "Confidence {0}%",
+  "开启后，所选模型会收到会话摘要，以及当前关联卡片的标题和状态（如有）。": "When enabled, the selected model receives the session summary and, if there is a linked card, its title and status.",
+  "未能刷新，以下是上次读取的动态。": "Refresh failed. Showing the last activity received.",
+  "暂时无法读取近期会话": "Recent sessions could not be read",
+  "概览未列全，可按连接查看会话。": "This overview is incomplete. Browse each connection for more sessions.",
+  "概览已检查 {0}/{1} 个连接，其余可按连接查看。": "Checked {0} of {1} connections. Browse the others individually.",
+  "暂时读不到标题，仍可按会话 ID 搜索或恢复。": "Titles are unavailable. You can still search or restore sessions by ID.",
+  "没有匹配的会话 ID": "No matching session IDs",
+  "本次索引中未查到会话标题": "No session title found in this index read",
+  "从已授权的本地工具自动加入": "Added automatically from an authorized local tool",
+  "这些工具已连接，将沿用保存的设置。": "These tools are already connected. Their saved settings will be used.",
+  "以下选择只用于新连接，已有设置不变。": "These choices apply only to new connections. Existing settings stay unchanged.",
+  "另有 {0} 个连接": "{0} more connections",
+  "立即生效，只提示本机候选工具，不会接入或建卡。": "Takes effect immediately. Only suggests local tools; it does not connect them or create cards.",
+  "DSH 工作区": "DSH workspace",
+  "保存并管理连接": "Save and manage connections",
+  "放弃修改并管理连接": "Discard and manage connections",
+  "管理工具连接前，要保存刚才改动的设置吗？": "Save your changes before managing tool connections?",
+  "这个范围还没有连接工具。": "No tools are connected here yet.",
+  "尚未连接": "Not connected",
+  "已有连接": "With connections",
+  "管理范围": "Manage connections for",
+  "按项目和目录保存。选择项目只查看设置，不会扫描或更改连接。": "Connections are saved per project and folder. Selecting a project here does not scan or change anything.",
+  "外部工具连接": "External tool connections",
+  "返回看板设置": "Back to board settings",
+  "多个项目为这个工具和目录开启了自动建卡。请只在一个项目保留；已关联会话仍按原设置更新。": "More than one project auto-creates cards for this tool and folder. Leave it on in just one project. Linked-session updates are unaffected.",
+  "只想暂停？取消「启用连接」即可，已有卡片和忽略记录都会保留。": "To pause, uncheck Enable connection. Existing cards and ignored sessions are kept.",
+  "启用连接": "Enable connection",
+  "手动加入": "Add manually",
+  "自动建卡并更新": "Auto-create and update",
+  "自动建卡归属冲突": "Multiple auto-create destinations",
+  "只为开启后有新活动的会话建卡，最多回看近 7 天。只读本机标题和活动时间，不调用 AI。": "Create to-dos only for sessions active after you opt in, looking back up to 7 days. Uses local titles and activity times, not AI.",
+  "自动建为待办": "Auto-create to-dos",
+  "正在读取 DSH 定时任务…": "Reading DSH scheduled tasks…",
+  "当前 DSH 未提供定时任务读取接口。": "This DSH host doesn’t provide schedule access.",
+  "这项定时任务已不存在。": "This scheduled task no longer exists.",
+  "暂时读不到定时任务。": "Scheduled tasks could not be read.",
+  "投递表示消息已送入会话；完成情况请看该次会话。": "A delivery means the session received the message. Open that session to check the outcome.",
+  "打开此次投递的会话": "Open the session for this delivery",
+  "没有可用的投递记录。": "No delivery records are available.",
+  "这里只显示最近保留的记录。": "Only recent retained records are shown here.",
+  "由 DSH 调度，按本机时区显示。": "Scheduled by DSH. Times are shown in your device’s time zone.",
+  "下次计划投递": "Next scheduled delivery",
+  "未提供下次投递时间": "Next delivery time unavailable",
+  "重复": "Recurring",
+  "单次": "One-off",
+  "近期投递": "Recent deliveries",
+  "查看近期投递": "View recent deliveries",
+  "最近投递": "Last delivery",
+  "投递会话尚未空闲": "Delivery session is still busy",
+  "DSH 中没有定时任务。": "No scheduled tasks in DSH.",
+  "本页没有定时任务。": "No scheduled tasks on this page.",
+  "DSH 定时任务": "DSH scheduled tasks",
+  "已结束": "Ended",
+  "已暂停": "Paused",
   "任务说明": "Task notes and context",
   "进度 {0}%": "Progress {0}%",
   "子任务 {0}/{1}": "Subtasks {0}/{1}",
@@ -48,6 +164,7 @@ window.__ModuleLoader__.load({
   "本次未能刷新，请稍后重试": "This refresh was skipped. Try again shortly.",
   "重新扫描此范围": "Rescan this scope",
   "重新检查此范围内的 DSH 会话和已连接的外部来源。": "Checks DSH sessions and connected external sources in the same scope again.",
+  "这张任务卡已被替换，请重新打开要查看的卡片。": "This card was replaced. Open the card you want to review.",
   "原任务已移出看板，未保存的草稿仍在这里。": "The original task is no longer on the board. Your unsaved draft is still here.",
   "未保存的任务草稿": "Unsaved task draft",
   "复制完整草稿": "Copy full draft",
@@ -59,6 +176,8 @@ window.__ModuleLoader__.load({
   "续做草稿尚未放入会话，关闭会丢失这次编辑。": "This continuation draft hasn't been placed in a session. Closing will discard your edits.",
   "继续编辑": "Keep editing",
   "合并后的手动问题超过 {0} 条，请先解决部分问题再合并": "Merging would exceed the limit of {0} manual issues. Resolve some issues before merging.",
+  "所选任务存在无效或重复记录，无法安全合并": "The selection contains invalid or duplicate task records and cannot be merged safely.",
+  "每个来源最多可忽略 500 个会话。请先核对忽略名单。": "Each source can ignore up to 500 sessions. Review the ignore list first.",
   "所选任务存在无效或重复记录，无法安全删除": "The selection contains invalid or duplicate task records and cannot be deleted safely.",
   "同源任务过多，无法安全保留恢复记录": "There are too many tasks from the same session to keep safe recovery records.",
   "本次任务会全部进入回收站。回收站最多保留 250 项，空间不足时会整批移除最早的记录。": "All selected tasks will enter recovery. Recovery keeps up to 250 items; the oldest records are removed in whole batches when space runs out.",
@@ -245,6 +364,7 @@ window.__ModuleLoader__.load({
   "日志超出读取大小上限": "The log exceeds the read size limit",
   "日志中没有可读取的会话事件": "The log has no readable session events",
   "会话日志格式无效": "Invalid session log format",
+  "日志与会话 ID 不一致，请检查日志是否放错目录后重试": "The log belongs to a different session. Check its location and retry.",
   "会话日志解压失败": "Could not decompress the session log",
   "暂时无法读取会话日志": "Session log is temporarily unreadable",
   "任务更新未应用": "The task update could not be applied",
@@ -331,6 +451,19 @@ window.__ModuleLoader__.load({
   "AI 已关闭": "AI is off",
   "当前使用本地规则": "Using local rules",
   "扫描 DSH 会话": "Scan DSH sessions",
+  "接下来关注": "What needs attention",
+  "近期任务没有待处理事项": "No recent tasks need attention",
+  "可加入看板的会话": "Sessions to add",
+  "近期没有可加入的会话。": "No recent sessions to add.",
+  "当前预览中没有可加入的会话，可查看本地会话。": "No sessions to add in this preview. Browse local sessions for more.",
+  "查看会话：{0}": "View session: {0}",
+  "再看 {0} 个会话": "Show {0} more",
+  "总计 {0} 项未完成 · {1} 项完成": "Total: {0} open · {1} done",
+  "筛选内 {0} 项未归档任务": "{0} unarchived in this view",
+  "此项目的工具连接已暂停。": "Tool connections for this project are paused.",
+  "可从本地会话添加待办，也可以直接新建任务。": "Add a to-do from a local session or start a new task.",
+  "扫描工作区「{0}」": "Scan workspace: {0}",
+  "按设置使用 AI 研判": "Uses AI when your settings allow it",
   "其他工具动态": "Activity from other tools",
   "已接入的工具近 7 天没有可显示的会话。": "The connected tools have no visible sessions from the last seven days.",
   "关联任务": "Link to task",
@@ -395,6 +528,9 @@ window.__ModuleLoader__.load({
   "读取超过 8 秒，请重试或直接选择项目目录": "Reading took over 8 seconds. Retry or enter the project directory directly.",
   "工具正在写入索引，请稍后刷新": "The index is busy. Refresh again shortly.",
   "无法读取索引，请检查 DSH 对工具数据目录的读取权限": "Cannot read the index. Check DSH access to the tool data folder.",
+  "部分索引条目无读取权限，仅显示已确认的目录。": "Some index entries could not be read. Only confirmed folders are shown.",
+  "部分已关联会话无法读取，其余会话仍按原设置处理。": "Some linked sessions could not be read. Other sessions were handled according to your settings.",
+  "{0} · {1} 个连接仅部分刷新": "{0} · {1} connections partially refreshed",
   "备份中同一 DSH 会话被多张任务卡显式或辅助关联。请在原看板核对并解除重复关联，再重新导出。": "The backup assigns the same DSH session to multiple cards as an explicit or supporting link. Review the original board, unlink the duplicate and export again.",
   "备份中有无效或重复的本地会话": "The backup contains invalid or duplicate local sessions",
   "建卡方式": "Created by",
@@ -404,6 +540,9 @@ window.__ModuleLoader__.load({
   "需要跨工作区归组时，再新建项目。": "Create a project to group tasks across workspaces.",
   "连接未生效，请重新预览": "Connection changed. Preview the source again.",
   "忽略": "Ignore",
+  "看板上暂未找到这条关联，可刷新来源核对。": "This link is no longer visible on the board. Refresh the source to check.",
+  "已关联到任务": "Session linked to task",
+  "本轮最多自动建 10 张卡，后续扫描会继续。": "Each scan adds up to 10 new cards. Later scans can pick up the rest.",
   "已加入项目看板": "Added to project board",
   "解除关联": "Unlink",
   "全部工具": "All tools",
@@ -477,6 +616,10 @@ window.__ModuleLoader__.load({
   "已完成": "Done",
   "已交付或已闭环": "Delivered or closed out",
   "看板": "Board",
+  "项目总览": "Projects",
+  "工作区 {0} · 在用自建项目 {1}": "Workspaces: {0} · Active custom projects: {1}",
+  "匹配任务：{0}": "Matching tasks: {0}",
+  "匹配产出：{0}": "Matching outputs: {0}",
   "项目": "Project",
   "时间线": "Timeline",
   "日程": "Schedule",
@@ -821,6 +964,7 @@ window.__ModuleLoader__.load({
   "查看未完成子任务：{0}": "Review open checklist items: {0}",
   "查看子任务": "View checklist",
   "手动标记完成": "Manually marked done",
+  "当前版本不能记录这次验收。请重启并更新看板后重试。": "This version cannot record this acceptance. Restart and update the board, then try again.",
   "已人工验收": "Manually accepted",
   "正在确认…": "Confirming…",
   "确认验收": "Accept",
@@ -1428,7 +1572,8 @@ window.__ModuleLoader__.load({
   "3. 默认一个会话只建 1 张卡；只有确实无关的多件事才拆（最多 3 张）。": "3. Create one card per session by default. Split only genuinely unrelated work, up to 3 cards.",
   "4. 只归纳当前会话的任务；任务关联由用户管理，mergeWith 填 null。": "4. Summarize only this session's tasks. Users manage task relations; set mergeWith to null.",
   "5. status：进行中→in_progress；正常结束且完成→done；报错卡住→blocked；未开始/搁置→backlog。done 时 progress=100。": "5. Status: ongoing → in_progress; normally ended and completed → done; blocked by error → blocked; not started/parked → backlog. Set progress=100 for done.",
-  "6. 摘要里 end:completed 表示最后一轮正常结束：若最后一条助手消息表明已交付/完成，且没有更新的用户指令，应判 done；end:interrupted/aborted 且无后续活动 → in_progress 或 blocked。": "6. end:completed means the last turn ended normally. If the latest assistant message reports delivery/completion with no newer user instruction, classify as done. end:interrupted/aborted without later activity → in_progress or blocked.",
+  "end:completed 只表示本轮结束。没有更新的用户要求，且 DSH 目标已完成或本轮完整待办全部完成，才建议 done。助手自述、测试报告和交付文件单独都不能证明任务完成，更不代表人工验收。": "end:completed only means the turn ended. Suggest done only when no newer user request remains and the DSH goal is complete or the current complete checklist is fully done. An assistant’s claim, a test-runner report, or a file alone proves neither task completion nor human acceptance.",
+  "6. 以用户最新要求为准；忽略旧待办的完成数。中断后没有后续活动时，保留进行中或阻塞。": "6. Follow the latest user request; disregard completion counts from older checklists. With no activity after an interruption, keep the task in progress or blocked.",
   "7. 待办快照可能是很早以前的旧计划，只作参考，不要因旧快照未完成而把已完成任务判成进行中。": "7. To-do snapshots may be old plans. Treat them as context, not grounds to mark completed work in progress.",
   "8. 没有明确用户委托时 ignore=true、tasks=[]。输出必须紧凑完整，确保 JSON 闭合。": "8. Without an explicit user assignment, set ignore=true and tasks=[]. Return compact, complete, closed JSON.",
   "润色用户提供的续做草稿。保持原语言、验收条件、限制、数字、文件路径和会话标识。可整理结构并明确已有要求。缺少的信息标为待确认。只输出完整草稿，最多 3000 字。": "Polish the user's continuation draft. Preserve its language, acceptance criteria, constraints, numbers, file paths, and session identifiers. Improve structure and clarify existing requirements. Mark missing information as needing confirmation. Return only the complete draft, up to 3,000 characters.",
@@ -1573,6 +1718,8 @@ window.__ModuleLoader__.load({
   "拖拽换列": "Dragged to another column",
   "用户归档": "User archived",
   "用户恢复": "User restored",
+  "回收记录已变化，请核对最新记录后重试。": "This recovery entry changed. Review the current entry and try again.",
+  "当前版本不能核对这条回收记录。请重启并更新看板后重试。": "This board version cannot verify the recovery entry. Update and restart the board, then try again.",
   "恢复记录不存在": "Restore record not found",
   "任务已存在": "Task already exists",
   "合并后的任务已变化，无法安全撤销": "The merged task changed and cannot be safely unmerged",
@@ -1851,7 +1998,37 @@ window.__ModuleLoader__.load({
   "当前提供方无法使用所选模型，请在看板中重新选择模型。": "The selected model is unavailable from this provider. Choose another model in the board.",
   "所选模型需要更高版本的 DSH，请升级 DSH 或选择其他模型。": "The selected model needs a newer version of DSH. Update DSH or choose another model.",
   "模型请求超时，请稍后重试。": "The model request timed out. Try again shortly.",
-  "模型已变更，未发送。请确认当前模型后再发送。": "The model changed. Nothing was sent. Confirm the current model before sending again."
+  "模型已变更，未发送。请确认当前模型后再发送。": "The model changed. Nothing was sent. Confirm the current model before sending again.",
+  "会话摘要：\n{0}\n\n输出 JSON。": "Session summary:\n{0}\n\nReturn JSON.",
+  "当前卡片（仅作参考）：{0}": "Current card (context only): {0}",
+  "只研判这张拆分卡，保留它的标题；无法从会话判断时不要猜测。": "Review only this split card and preserve its title. Do not guess if the session does not support a finding.",
+  "未找到与这张拆分卡唯一对应的研判结果，已保留原卡。": "No single result matched this split card. The card was left unchanged.",
+  "    \"confidence\":0.0, \"reason\":\"≤120字研判理由\" } ] }": "    \"confidence\":0.0, \"reason\":\"reason for the assessment, up to 120 characters\" } ] }",
+  "4. 只归纳当前会话的任务；任务关联由用户管理。": "4. Summarize only this session. The user manages links between tasks.",
+  "其他文件（{0}）": "More files ({0})",
+  "未命名会话": "Untitled session",
+  "从本地工具手动建卡": "Added from a local tool by you",
+  "在 DSH 中起草": "Draft in DSH",
+  "来源：{0}": "Source: {0}",
+  "会话活动 {0}": "Session activity {0}",
+  "这里只带入了会话标题和活动时间，没有导入对话正文。": "Only the session title and activity time were imported, not the conversation.",
+  "可选。只研判关联的 DSH 会话，不会分析外部对话。": "Optional. Only linked DSH sessions can be assessed, not external conversations.",
+  "连接信息": "Connection details",
+  "补充任务目标": "Add a task goal",
+  "查看来源记录": "View source record",
+  "关联文件": "Linked files",
+  "目录": "Folder",
+  "仅放入草稿，不关联任务": "Place the draft without linking the task",
+  "起草处理方案": "Draft a response",
+  "起草处理方案：{0}": "Draft a response to: {0}",
+  "问题或任务已变化，请重新打开。": "The issue or task has changed. Reopen it to continue.",
+  "待处理问题：": "Open issue:",
+  "只处理上面这个问题。先说明怎么核实，再提出处理步骤和验证方法；缺少信息时先问我。": "Focus only on this issue. Explain how to confirm it, propose next steps and say how to verify the result. Ask me if anything is missing.",
+  "未能核实原问题或任务版本。草稿仍可复制；请重新打开任务，确认问题后再放入会话。": "The original issue or task version could not be verified. You can still copy this draft. Reopen the task and check the issue before placing it in a session.",
+  "原项目（不可用）": "Original project (unavailable)",
+  "原工作区已不可用。请选择其他工作区，或选择“不指定”。": "This workspace is no longer available. Choose another workspace or select Unspecified.",
+  "原项目已不可用。请选择其他项目，或选择“未归属”。": "This project is no longer available. Choose another project or select Unassigned.",
+  "原项目已不存在。草稿仍可复制，不能保存；请关闭后重新选择项目。": "The original project is no longer available. You can copy this draft, but not save it. Close and select the project again."
 });
     const createTranslator = function createTranslator(catalog, language = "en") {
   return function translate(source, values = []) {
@@ -1878,6 +2055,33 @@ window.__ModuleLoader__.load({
       useActiveLanguage();
       return render();
     }
+    function currentAcceptanceReceipt(task) {
+  if (task?.status !== "done" || task.completionBasis !== "user" || task.needsAcceptanceReview === true) return null;
+  const stamp = v => typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) && Number.isFinite(Date.parse(v)) ? v : null;
+  const saved = stamp(task.acceptedAt);
+  const latest = Array.isArray(task.history) && task.history.findLast(entry => entry?.kind === "status");
+  if (latest) {
+    // A later manual Done supersedes an old acceptance even on mixed-version data.
+    if (latest.by !== "user" || latest.to !== "done" || !(latest.action === "accept" ||
+        (!latest.action && ["确认验收", "Accept"].includes(latest.note)))) return null;
+    return { at: stamp(latest.at) || saved };
+  }
+  return saved ? { at: saved } : null;
+}
+    function boundedTodoProgress(task) {
+  const ctx = task?.sessionContext;
+  if (!ctx?.todoCoverage || task.archived || task.lockedFields?.some(k => k === "subtasks" || k === "progress") ||
+      (task.status === "done" && task.completionBasis !== "session_todos") || ctx.pendingUserSeq ||
+      (task.primarySessionId && task.primarySessionId !== ctx.sessionId)) return null;
+  if (ctx.todoCoverage === "partial") return { value: null };
+  if (ctx.todoCoverage !== "clipped") return null;
+  const done = ctx.todoDone, total = ctx.todoTotal;
+  if (!Number.isSafeInteger(total) || total < 1 || !Number.isSafeInteger(done) || done < 0 || done > total) return { value: null };
+  // A manually adjusted or mixed checklist cannot be silently equated to
+  // the native snapshot. The user can still explicitly set the card progress.
+  if (task.subtasks?.some(item => item?.source !== "todo" || item.doneByUser === true || item.sessionId !== ctx.sessionId)) return { value: null };
+  return { done, total, value: done === total ? 100 : Math.min(99, Math.round(100 * done / total)) };
+}
     const h = React.createElement;
 
     const PANEL_ID = "super-kanban";
@@ -1955,14 +2159,14 @@ window.__ModuleLoader__.load({
     const STATUS_ORDER = ["backlog", "in_progress", "blocked", "done"];
     const COLUMN_PAGE_SIZE = 30;
     const TASK_DRAG_TYPE = "application/x-dsh-super-kanban-task";
-    const VIEW_MODES = { get attention() { return t("待处理"); }, get board() { return t("看板"); }, get projects() { return t("项目"); }, get timeline() { return t("时间线"); }, get schedule() { return t("日程"); }, get list() { return t("列表"); }, get hierarchy() { return t("层级"); }, get artifacts() { return t("产出"); }, get maintenance() { return t("维护"); } };
+    const VIEW_MODES = { get attention() { return t("待处理"); }, get board() { return t("看板"); }, get projects() { return displayLocale() === "zh-CN" ? t("项目") : t("项目总览"); }, get timeline() { return t("时间线"); }, get schedule() { return t("日程"); }, get list() { return t("列表"); }, get hierarchy() { return t("层级"); }, get artifacts() { return t("产出"); }, get maintenance() { return t("维护"); } };
     const PRIMARY_VIEW_KEYS = ["board", "attention", "projects", "list", "timeline", "artifacts"];
     const LIST_GROUP_LABELS = { get flat() { return t("平铺"); }, get hierarchy() { return t("按工作区"); }, get schedule() { return t("按到期日"); } };
     const RELATION_LABELS = { get parent() { return t("父任务"); }, get depends_on() { return t("依赖任务"); }, get related() { return t("相关任务"); } };
     const ATTENTION_LABELS = { get waiting_user() { return t("待你确认"); }, get review() { return t("待确认进度"); }, get acceptance() { return t("待验收"); }, get interrupted() { return t("执行中断"); } };
     const INTERACTION_LABELS = { get approval() { return t("待审批"); }, get question() { return t("待回答"); }, get "plan-review"() { return t("待审阅方案"); } };
     const DEFAULT_INITIAL_DAYS = 7;
-    const COMPLETION_LABELS = { get user() { return t("人工确认"); }, get session_goal() { return t("DSH 目标完成"); }, get session_todos() { return t("本轮待办已完成"); }, get history_completed() { return t("历史会话已完成"); } };
+    const COMPLETION_LABELS = { get session_goal() { return t("DSH 目标完成"); }, get session_todos() { return t("本轮待办已完成"); }, get history_completed() { return t("历史会话已完成"); } };
     let pendingHandoff = null;
 
     function localDateKey(now) {
@@ -1998,7 +2202,23 @@ window.__ModuleLoader__.load({
     const INTERACTION_PRIORITY = { approval: 0, "cua-approval": 1, "plan-review": 2, question: 3 };
     const TOOL_CALL_CACHE_LIMIT = 64;
     const toolCallCache = new Map();
+    const toolCallReads = new Map();
     const inflightInteractions = new Set();
+    // A key identifies a request within one DSH session; imported/replayed sessions
+    // can have the same host key and call id. Keyless legacy carriers are distinct
+    // objects, not one permanent approval per session. Keep no strong references.
+    const legacyRequestKeys = new WeakMap();
+    let nextLegacyRequest = 0;
+    function interactionKey(pending, sessionId, kind) {
+      const key = typeof pending?.key === "string" ? pending.key : "";
+      const call = pending?.callId || pending?.review?.callId;
+      let fallback = null;
+      if (!key && !call && pending && typeof pending === "object") {
+        if (!legacyRequestKeys.has(pending)) legacyRequestKeys.set(pending, ++nextLegacyRequest);
+        fallback = legacyRequestKeys.get(pending);
+      }
+      return JSON.stringify([sessionId, kind, key, typeof call === "string" ? call : "", fallback]);
+    }
 
     function resolveLocalizedCopy(value) {
       if (typeof value === "string") return value.trim();
@@ -2089,7 +2309,7 @@ window.__ModuleLoader__.load({
       const rawKind = typeof pending === "string" ? pending : String(pending?.kind || "");
       const base = {
         id,
-        key: typeof pending?.key === "string" && pending.key ? pending.key : `${rawKind || "pending"}:${id}`,
+        key: interactionKey(pending, id, rawKind),
         kind: rawKind || "unknown",
         label: Object.hasOwn(INTERACTION_LABELS, rawKind) ? INTERACTION_LABELS[rawKind] : t("待处理请求"),
         title: sessionTitle,
@@ -2292,58 +2512,77 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function retireToolCallDetails() {
+      for (const entry of toolCallReads.values()) entry.controller.abort();
+      toolCallReads.clear();
+      toolCallCache.clear();
+    }
+
     async function fetchToolCallDetail(sessionId, callId, { fresh = false } = {}) {
-      const sid = String(sessionId || "");
-      const cid = String(callId || "");
-      if (!sid || !cid) return { found: false, toolCall: null };
+      const sid = String(sessionId || ""), cid = String(callId || ""), lifetime = boardLifetime;
+      const missing = { found: false, toolCall: null };
+      if (!sid || !cid || !lifetime.active) return missing;
       const cacheKey = `${sid}\0${cid}`;
       if (!fresh && toolCallCache.has(cacheKey)) {
         const cached = toolCallCache.get(cacheKey);
         rememberToolCallCache(cacheKey, cached);
         return { found: true, toolCall: cached };
       }
-      const payload = await apiRequest(`/session/${encodeURIComponent(sid)}/tool-call?callId=${encodeURIComponent(cid)}`);
-      if (payload?.found && payload.toolCall) {
+      const previous = toolCallReads.get(cacheKey);
+      if (previous && !fresh) return previous.promise;
+      previous?.controller.abort();
+      toolCallCache.delete(cacheKey);
+      const controller = new AbortController(), entry = { controller };
+      toolCallReads.set(cacheKey, entry);
+      const forget = () => { if (toolCallReads.get(cacheKey) === entry) toolCallReads.delete(cacheKey); };
+      controller.signal.addEventListener("abort", forget, { once: true });
+      const timer = setTimeout(() => controller.abort(), 12_000);
+      entry.promise = apiRequest(`/session/${encodeURIComponent(sid)}/tool-call?callId=${encodeURIComponent(cid)}`,
+        { signal: controller.signal }).then(payload => {
+        // The host can reapply the same bundle while a transport still delivers an old
+        // response. Its preview must never overwrite the currently reviewed receipt.
+        if (controller.signal.aborted || !lifetime.active || lifetime !== boardLifetime ||
+            toolCallReads.get(cacheKey) !== entry || payload?.found !== true || payload.toolCall?.callId !== cid) return missing;
         rememberToolCallCache(cacheKey, payload.toolCall);
         return { found: true, toolCall: payload.toolCall };
-      }
-      return { found: false, toolCall: null };
+      }).finally(() => { clearTimeout(timer); controller.signal.removeEventListener("abort", forget); forget(); });
+      return entry.promise;
     }
 
     function useToolCallDetail(sessionId, callId, enabled = true) {
       const cacheKey = sessionId && callId ? `${sessionId}\0${callId}` : "";
       const [attemptNonce, setAttemptNonce] = React.useState(0);
       const [state, setState] = React.useState(() => {
-        if (!enabled || !cacheKey) return { status: "idle", toolCall: null };
-        if (toolCallCache.has(cacheKey)) return { status: "ready", toolCall: toolCallCache.get(cacheKey) };
-        return { status: "loading", toolCall: null };
+        if (!enabled || !cacheKey) return { cacheKey, status: "idle", toolCall: null };
+        if (toolCallCache.has(cacheKey)) return { cacheKey, status: "ready", toolCall: toolCallCache.get(cacheKey) };
+        return { cacheKey, status: "loading", toolCall: null };
       });
       React.useEffect(() => {
         if (!enabled || !sessionId || !callId) {
-          setState({ status: "idle", toolCall: null });
+          setState({ cacheKey, status: "idle", toolCall: null });
           return undefined;
         }
         if (attemptNonce === 0 && toolCallCache.has(cacheKey)) {
-          setState({ status: "ready", toolCall: toolCallCache.get(cacheKey) });
+          setState({ cacheKey, status: "ready", toolCall: toolCallCache.get(cacheKey) });
           return undefined;
         }
         let cancelled = false;
         let retryTimer = null;
-        setState({ status: "loading", toolCall: null });
+        setState({ cacheKey, status: "loading", toolCall: null });
         const load = (attempt) => {
           fetchToolCallDetail(sessionId, callId, { fresh: attemptNonce > 0 || attempt > 0 })
             .then((result) => {
               if (cancelled) return;
               if (result.found && result.toolCall) {
-                setState({ status: "ready", toolCall: result.toolCall });
+                setState({ cacheKey, status: "ready", toolCall: result.toolCall });
               } else if (attempt === 0) {
                 retryTimer = setTimeout(() => load(1), 800);
               } else {
-                setState({ status: "missing", toolCall: null });
+                setState({ cacheKey, status: "missing", toolCall: null });
               }
             })
             .catch(() => {
-              if (!cancelled) setState({ status: "missing", toolCall: null });
+              if (!cancelled) setState({ cacheKey, status: "missing", toolCall: null });
             });
         };
         load(0);
@@ -2353,7 +2592,11 @@ window.__ModuleLoader__.load({
         };
       }, [sessionId, callId, enabled, cacheKey, attemptNonce]);
       const reload = React.useCallback(() => setAttemptNonce((value) => value + 1), []);
-      return { ...state, reload };
+      // Effects run after render: do not flash the previous session's details while
+      // a reused card is switching to a similarly named request in another session.
+      const visible = enabled && cacheKey && state.cacheKey === cacheKey ? state
+        : { status: enabled && cacheKey ? "loading" : "idle", toolCall: null };
+      return { ...visible, reload };
     }
 
     function withSessionStatus(task, statuses, now) {
@@ -2406,13 +2649,21 @@ window.__ModuleLoader__.load({
       const revised = task.needsAcceptanceReview === true && !running && !taskRunningLabel(task)
         ? { kind: "acceptance", label: t("待重新验收"), text: t("验收条件已变更，需重新验收。"), rank: 2 } : null;
       if (task.status === "done") return revised;
-      const dependency = task.relations?.find((link) => link.type === "depends_on" && index.get(link.taskId)?.status !== "done");
-      if (dependency) return { label: t("等待依赖"), text: index.get(dependency.taskId)?.title || t("关联任务不可用"), taskId: dependency.taskId, rank: 1 };
+      let missingDependency = false;
+      for (const link of task.relations || []) {
+        if (link.type !== "depends_on") continue;
+        const target = index.get(link.taskId);
+        if (!target || target.id === task.id) { missingDependency = true; continue; }
+        if (target.status !== "done") return { kind: "dependency", label: t("等待依赖"), text: target.title,
+          taskId: target.id, rank: 1 };
+      }
+      // A stale reference is worth showing, but never hides a prerequisite we can open.
+      if (missingDependency) return { kind: "dependency", label: t("等待依赖"), text: t("关联任务不可用"), rank: 1 };
       const issue = task.issues?.find((item) => item.severity === "high") || task.issues?.[0];
       if (!task.sessionContext?.isLive && task.sessionContext?.lastTurnEnd === "error") {
         const sessionId = task.sessionContext.sessionId || task.primarySessionId;
         const failure = task.issues?.find((item) => item.sessionId === sessionId) || (issue?.sessionId ? null : issue);
-        return { label: t("执行失败"), text: failure?.text || task.ai?.reason, sessionId, rank: 1 };
+        return { kind: "failed", label: t("执行失败"), text: failure?.text || task.ai?.reason, sessionId, rank: 1 };
       }
       if (task.status === "blocked" || issue) return { kind: issue ? "issue" : "blocked", label: t("待处理问题"), text: issue?.text || task.nextSteps?.[0], rank: 1 };
       if (revised) return revised;
@@ -2423,7 +2674,7 @@ window.__ModuleLoader__.load({
         return { kind: ready ? "acceptance" : "review", label: ready ? t("待验收") : ATTENTION_LABELS.review, text: deliverable?.name || task.ai?.reason, rank: 2 };
       }
       if (!running && Object.hasOwn(ATTENTION_LABELS, task.attention)) {
-        return { label: ATTENTION_LABELS[task.attention], text: task.nextSteps?.[0] || task.ai?.reason, rank: task.attention === "waiting_user" ? 1 : 2 };
+        return { kind: task.attention, label: ATTENTION_LABELS[task.attention], text: task.nextSteps?.[0] || task.ai?.reason, rank: task.attention === "waiting_user" ? 1 : 2 };
       }
       const today = localDateKey(now);
       if (task.dueDate && task.dueDate <= today) {
@@ -2440,6 +2691,8 @@ window.__ModuleLoader__.load({
     // its own numeric estimate, but the previous turn's checklist cannot stand in for it.
     function taskOverviewProgress(task, items = subtasksOf(task)) {
       if (statusOf(task) === "done") return null;
+      const bounded = boundedTodoProgress(task);
+      if (bounded) return bounded.value === null ? null : { value: bounded.value, label: taskProgressLabel(task), checklist: true };
       const number = pct(task.progress);
       if (items.length && !hasPendingSessionTurn(task) && !(number !== null && task.lockedFields?.includes("progress"))) {
         const done = items.filter(item => item.done).length;
@@ -2448,21 +2701,23 @@ window.__ModuleLoader__.load({
       return number === null ? null : { value: number, label: taskProgressLabel(task), checklist: false };
     }
 
-    // Manual Done and Accept share a backend completion basis. Only the most recent
-    // status transition can certify the current result; later notes/edits do not supersede it.
+    // Manual Done and explicit Accept share a historical completion basis but do
+    // not imply the same action or receipt.
     function manualCompletionInfo(task) {
-      if (!isAccepted(task)) return null;
-      const history = Array.isArray(task.history) ? task.history : [];
-      let verified = false;
-      for (let i = history.length - 1; i >= 0; i--) {
-        const entry = history[i];
-        if (entry?.kind !== "status") continue;
-        // Old DSH histories used the same localized receipt notes as the timeline.
-        verified = entry.to === "done" && entry.by === "user" &&
-          (entry.action === "accept" || (!entry.action && ["确认验收", "Accept"].includes(entry.note)));
-        break;
-      }
+      if (task.status !== "done" || task.completionBasis !== "user" || task.needsAcceptanceReview === true) return null;
+      const verified = isAccepted(task);
       return { verified, label: verified ? t("已人工验收") : t("手动标记完成") };
+    }
+
+    async function submitAcceptance(taskOrSelection, payload) {
+      const group = Array.isArray(taskOrSelection);
+      const needsGuard = (group ? taskOrSelection : [taskOrSelection]).some(task =>
+        task.status === "done" && task.completionBasis === "user" && !isAccepted(task));
+      try { return await command(needsGuard ? "task.confirmCompleted" : group ? "task.batch" : "task.accept", payload); }
+      catch (error) {
+        if (needsGuard && error.code === "unknown-op") throw new Error(t("当前版本不能记录这次验收。请重启并更新看板后重试。"));
+        throw error;
+      }
     }
 
     // A reading cue on the card, not an attention-queue entry or permission to accept.
@@ -2481,12 +2736,15 @@ window.__ModuleLoader__.load({
     }
 
     function taskProgressLabel(task) {
+      const bounded = boundedTodoProgress(task);
+      if (bounded) return bounded.value === null ? t("进度未知") : t("会话待办 {0}/{1}", [bounded.done, bounded.total]);
       if (task.lockedFields?.includes("progress") && pct(task.progress) !== null) return t("手动 {0}%", [pct(task.progress)]);
       if (!hasPendingSessionTurn(task)) {
         const items = subtasksOf(task);
         if (items.length) return t("{0}/{1} 项", [items.filter((item) => item.done).length, items.length]);
       }
-      if (task.status === "done") return COMPLETION_LABELS[task.completionBasis] || t("已完成");
+      if (task.status === "done") return task.needsAcceptanceReview === true ? t("待重新验收") :
+        manualCompletionInfo(task)?.label || COMPLETION_LABELS[task.completionBasis] || t("已完成");
       const value = pct(task.progress);
       return value === null ? t("进度未知") : task.ai?.engine === "llm" ? t("估计 {0}%", [value]) : `${value}%`;
     }
@@ -2498,7 +2756,7 @@ window.__ModuleLoader__.load({
     }
 
     function isAccepted(task) {
-      return task.status === "done" && task.completionBasis === "user" && task.needsAcceptanceReview !== true;
+      return Boolean(currentAcceptanceReceipt(task));
     }
 
     function acceptanceActionLabel(task) {
@@ -2506,8 +2764,11 @@ window.__ModuleLoader__.load({
     }
 
     /** 任务归属：工作区 › 自建项目。两者都有时一起显示，避免只见项目、不见工作区。 */
-    function taskScopeLabel(task) {
-      return [task.workspaceTitle, task.projectName].filter(Boolean).join(" › ");
+    function taskScopeLabel(task, context) {
+      // Only omit a dimension already named by this board. Same names, unbound
+      // tasks, and workspaces inside a cross-workspace project remain distinct.
+      return [context?.workspace && task.workspaceId === context.workspace ? "" : task.workspaceTitle,
+        context?.project && task.projectId === context.project ? "" : task.projectName].filter(Boolean).join(" › ");
     }
 
     function canAcceptTask(task, artifact = primaryArtifactOf(artifactsOf(task))) {
@@ -2792,6 +3053,8 @@ window.__ModuleLoader__.load({
     }
 
     function progressOf(task) {
+      const bounded = boundedTodoProgress(task);
+      if (bounded) return bounded.value ?? 0;
       if (task.lockedFields?.includes("progress") && pct(task.progress) !== null) return pct(task.progress);
       if (hasPendingSessionTurn(task)) return pct(task.progress) ?? 0;
       const subtasks = subtasksOf(task);
@@ -2914,11 +3177,11 @@ window.__ModuleLoader__.load({
       if (!raw) return null;
       const analyzedAt = raw.analyzedAt ? Date.parse(raw.analyzedAt) : NaN;
       return {
-        engine: raw.engine === "llm" ? "llm" : "rules",
+        engine: ["llm", "rules"].includes(raw.engine) ? raw.engine : null,
         model: String(raw.model || "").trim(),
         // 旧任务没有 provider（老数据），保持空串即可，UI 降级为只显示 model。
         provider: String(raw.provider || "").trim(),
-        confidence: Number.isFinite(Number(raw.confidence)) ? Math.round(Math.max(0, Math.min(1, Number(raw.confidence))) * 100) : null,
+        confidence: ((typeof raw.confidence === "number" || (typeof raw.confidence === "string" && raw.confidence.trim())) && Number.isFinite(Number(raw.confidence))) ? Math.round(Math.max(0, Math.min(1, Number(raw.confidence))) * 100) : null,
         analyzedAt: Number.isFinite(analyzedAt) ? analyzedAt : null,
         reason: String(raw.reason || "").trim(),
       };
@@ -3151,6 +3414,7 @@ window.__ModuleLoader__.load({
      * 打开弹窗时拉取；30s 内重开先用缓存渲染再后台刷新；失败不阻塞其它设置保存。
      */
     function useAiCatalog() {
+      const lifetime = React.useRef(boardLifetime).current;
       const initialStatus = () => {
         if (!aiCatalogCache) return { status: "loading", data: null, error: "", announce: "" };
         const base = aiCatalogCache.catalogAvailable ? (aiCatalogCache.models.length ? "ready" : "empty") : "unavailable";
@@ -3166,6 +3430,7 @@ window.__ModuleLoader__.load({
       const requestRef = React.useRef(0);
 
       const load = React.useCallback(async (manual) => {
+        if (!lifetime.active || lifetime !== boardLifetime || !mountedRef.current) return;
         if (busyRef.current) {
           if (!manual || manualBusyRef.current) return;
           // 手动刷新优先打断后台自动加载，避免用户点击「刷新」被静默忽略。
@@ -3174,6 +3439,8 @@ window.__ModuleLoader__.load({
         busyRef.current = true;
         manualBusyRef.current = Boolean(manual);
         const requestId = (requestRef.current += 1);
+        const current = () => mountedRef.current && requestRef.current === requestId &&
+          lifetime.active && lifetime === boardLifetime;
         const controller = new AbortController();
         abortRef.current = controller;
         const timer = setTimeout(() => controller.abort(), AI_CATALOG_TIMEOUT_MS);
@@ -3184,10 +3451,12 @@ window.__ModuleLoader__.load({
         );
         try {
           const payload = await apiRequest(manual ? "/ai/models?refresh=1" : "/ai/models", { signal: controller.signal });
+          // A Cordis owner can retire before React unmounts the old picker. Do not
+          // publish that owner's directory into the next instance's 30-second cache.
+          if (!current()) return;
           const catalog = normalizeAiCatalog(payload);
           aiCatalogCache = { ...catalog, at: Date.now() };
           aiCatalogProviders = catalog.providers;
-          if (!mountedRef.current || requestRef.current !== requestId) return;
           const modelCount = catalog.models.length;
           const status = catalog.catalogAvailable ? (modelCount ? "ready" : "empty") : "unavailable";
           setState({
@@ -3198,7 +3467,7 @@ window.__ModuleLoader__.load({
           });
         } catch (cause) {
           // 卸载 / 过期请求（例如 StrictMode 重挂载）一律静默，避免脏状态覆盖新请求。
-          if (!mountedRef.current || requestRef.current !== requestId) return;
+          if (!current()) return;
           const aborted = Boolean(cause && cause.name === "AbortError");
           const message = aborted
             ? t("读取超时（{0} 秒）", [AI_CATALOG_TIMEOUT_MS / 1000])
@@ -3220,7 +3489,7 @@ window.__ModuleLoader__.load({
             abortRef.current = null;
           }
         }
-      }, []);
+      }, [lifetime]);
 
       React.useEffect(() => {
         mountedRef.current = true;
@@ -3583,16 +3852,13 @@ window.__ModuleLoader__.load({
 .sk-ev-quote.open{-webkit-line-clamp:unset;display:block}
 .sk-ev-more{cursor:pointer;background:none;border:none;color:var(--sk-accent);font-size:10px;font-family:inherit;padding:0;text-align:left}
 .sk-ev-more:hover{text-decoration:underline}
-.sk-hist{display:flex;flex-direction:column;gap:5px;font-size:10.5px;color:var(--sk-ink-4)}
-.sk-hist div{display:flex;gap:6px;align-items:baseline}
-.sk-hist .t{font-variant-numeric:tabular-nums;opacity:.85;flex:none}
 .sk-drawer-foot{flex:none;border-top:1px solid var(--sk-line-soft);padding:11px 22px;display:flex;align-items:center;gap:8px;
   background:color-mix(in srgb,var(--sk-surface) 94%,var(--sk-surface-2))}
 .sk-drawer-foot .grow{flex:1}
 /* ---------- modals ---------- */
 .sk-modal-mask{position:fixed;inset:0;background:var(--sk-mask);z-index:70;display:grid;place-items:center;padding:24px;
   animation:skFade .18s var(--sk-ease);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}
-.sk-modal{width:min(540px,92vw);max-height:84vh;overflow:hidden;border-radius:16px;border:1px solid var(--sk-line-strong);
+.sk-modal{width:min(540px,92vw);max-height:min(84vh,var(--sk-dialog-available,100vh));overflow:hidden;border-radius:16px;border:1px solid var(--sk-line-strong);
   background:var(--sk-surface);box-shadow:0 24px 72px rgba(0,0,0,.26);padding:22px;display:flex;flex-direction:column;gap:14px;
   animation:skPop .2s cubic-bezier(.2,.8,.3,1)}
 @keyframes skPop{from{transform:scale(.98) translateY(6px);opacity:0}to{transform:none;opacity:1}}
@@ -3763,7 +4029,7 @@ window.__ModuleLoader__.load({
 .sk-btn-primary-v3:hover{background:var(--sk-primary-hover)}
 .sk-btn-primary-v3:disabled{opacity:.45;cursor:not-allowed}
 /* dropdown menu */
-.sk-menu{position:fixed;inset:auto;z-index:99;margin:0;min-width:184px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;padding:4px;border-radius:10px;background:var(--sk-surface);color:var(--sk-ink);border:0.5px solid var(--sk-line-strong);box-shadow:var(--sk-elevation-panel);display:flex;flex-direction:column;animation:skFade .12s var(--sk-ease)}
+.sk-menu{position:fixed;inset:auto;top:max(var(--sk-menu-top,8px),calc(var(--sk-window-caption,0px) + 8px));z-index:99;margin:0;min-width:184px;max-width:calc(100vw - 16px);max-height:calc(100dvh - var(--sk-window-caption,0px) - 16px);overflow:auto;padding:4px;border-radius:10px;background:var(--sk-surface);color:var(--sk-ink);border:0.5px solid var(--sk-line-strong);box-shadow:var(--sk-elevation-panel);display:flex;flex-direction:column;animation:skFade .12s var(--sk-ease)}
 .sk-menu-item{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 10px;border:none;border-radius:6px;background:transparent;color:var(--sk-ink);font:inherit;font-size:12px;text-align:left;cursor:pointer;white-space:nowrap}
 .sk-menu-item:hover{background:color-mix(in srgb,var(--sk-ink) 6%,transparent)}
 .sk-menu-item.is-danger{color:var(--sk-red)}
@@ -3924,8 +4190,6 @@ window.__ModuleLoader__.load({
 .sk-ev-quote.open{-webkit-line-clamp:unset;display:block}
 .sk-ev-more{background:none;border:none;color:color-mix(in srgb,var(--sk-ink) 55%,transparent);font-size:11px;padding:0;cursor:pointer;text-align:left}
 .sk-ev-more:hover{color:var(--sk-ink);text-decoration:underline}
-.sk-hist{display:flex;flex-direction:column;gap:6px;font-size:11px;color:color-mix(in srgb,var(--sk-ink) 45%,transparent)}
-.sk-hist div{display:flex;gap:8px;align-items:baseline}
 /* modals v3 */
 .sk-modal-mask{background:color-mix(in srgb,var(--dsw-alias-bg-mask-3,#0000007a) 26%,transparent);backdrop-filter:none;-webkit-backdrop-filter:none}
 .sk-modal{width:min(520px,92vw);border-radius:16px;border:0.5px solid var(--sk-line-strong);box-shadow:var(--sk-elevation-panel);padding:20px;gap:14px;
@@ -4093,16 +4357,6 @@ body[data-ds-dark-theme] .sk-btn-primary-v3:hover{background:var(--sk-primary-ho
 .sk-archived-mark{font-size:10px;line-height:1;color:var(--sk-ink-3);background:var(--sk-surface-2);border-radius:4px;padding:3px 5px;flex:none;margin-top:4px;white-space:nowrap}
 /* 后台覆盖提醒 / 重新研判错误提示：安静的琥珀文字，不做大色块 */
 .sk-inline-note{font-size:11px;line-height:1.5;color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#f59e0b) 80%,var(--sk-ink));background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#f59e0b) 6%,transparent);border-radius:6px;padding:6px 8px}
-/* AI 研判：普通段落，不用彩色盒子 */
-.sk-ai-review{display:flex;flex-direction:column;gap:4px;margin-top:8px;min-width:0}
-.sk-ai-review-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:11px;color:color-mix(in srgb,var(--sk-ink) 45%,transparent);min-width:0}
-.sk-ai-review-head svg{flex:none;color:color-mix(in srgb,var(--sk-ink) 40%,transparent)}
-.sk-ai-review-title{font-weight:500;color:color-mix(in srgb,var(--sk-ink) 62%,transparent)}
-.sk-ai-review-meta{font-variant-numeric:tabular-nums;white-space:nowrap}
-.sk-ai-review-stale{color:var(--dsw-alias-state-warn-primary,#f59e0b);white-space:nowrap}
-.sk-ai-review-reason{margin:0;font-size:12px;line-height:1.55;color:color-mix(in srgb,var(--sk-ink) 62%,transparent);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.sk-ai-review-reason.is-open{-webkit-line-clamp:unset;display:block}
-.sk-ai-review-reason.is-empty{color:color-mix(in srgb,var(--sk-ink) 40%,transparent)}
 /* 完成卡：去掉整条彩色进度线，只保留状态点 */
 .sk-card-v3.is-done .sk-card-progress-v3{display:none}
 /* 窄侧栏：卡片保留「短工作区 · 时间 · 优先级」的紧凑巡检信息 */
@@ -4135,8 +4389,6 @@ body[data-ds-dark-theme] .sk-btn-primary-v3:hover{background:var(--sk-primary-ho
 .sk-usage-rest{font-variant-numeric:tabular-nums;white-space:nowrap}
 .sk-usage-note{margin:0;font-size:11px;line-height:1.5;color:color-mix(in srgb,var(--sk-ink) 40%,transparent)}
 /* 运行中 AI 调用进度：统计行内小字，tabular-nums 避免数字跳动 */
-/* 抽屉 AI 研判块：provider / model 过长时省略，避免挤掉置信度与时间 */
-.sk-ai-review-model{max-width:min(280px,48vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Native <select> option lists are painted by the UA on a white surface, with the
    select's own background-color composited over it, so the transparent and
@@ -4193,8 +4445,6 @@ button.sk-task-row-main{cursor:pointer}
 .sk-overview-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .sk-overview-actions .sk-btn[aria-disabled=true]{color:var(--sk-ink-2);cursor:default}
 .sk-overview-steps{margin:6px 0 0;padding-inline-start:18px;color:var(--sk-ink-2);font-size:13px;line-height:1.55;overflow-wrap:anywhere}
-.sk-ai-review summary{cursor:pointer}
-.sk-ai-review[open] .sk-ai-review-chevron{transform:rotate(90deg)}
 .sk-task-overview .sk-session-actions{margin:0}
 .sk-artifact-entry{display:flex;align-items:center;gap:5px;flex:1;min-width:0}
 .sk-artifact-entry .sk-artifact{width:auto;flex:1;padding:4px 6px;min-height:34px;border-radius:6px}
@@ -4308,7 +4558,11 @@ button.sk-task-row-main{cursor:pointer}
 .sk-overview-items li>button>small{color:var(--sk-ink-2);font-size:11px}
 .sk-overview-items li>button>.sk-project-linked-source{color:var(--sk-brand-accent)}
 .sk-project-overview>.sk-link-text{margin-top:6px}
+.sk-overview-session-list li>button>.sk-activity-source{white-space:normal;overflow-wrap:anywhere}
+.sk-source-receipt .sk-btn{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere;text-align:start}
 .sk-overview-session-list .sk-inline-actions{flex:none;gap:6px}
+.sk-activity-warning{display:grid;justify-items:start;gap:4px;margin:6px 0;min-width:0;font-size:12px;overflow-wrap:anywhere}
+.sk-activity-warning>p{margin:0;color:var(--sk-ink-2)}
 .sk-project-activity>details,.sk-project-activity>.sk-text{font-size:12px;margin-top:5px}
 .sk-project-discovery>summary{cursor:pointer;width:fit-content;color:var(--sk-ink);padding:4px 0}
 .sk-project-discovery[open]>summary{margin-bottom:6px}.sk-project-source-toggles{border:0;padding:6px 0 0;margin:6px 0}.sk-project-source-toggles legend{font-weight:600;color:var(--sk-ink)}
@@ -4367,7 +4621,7 @@ button.sk-task-row-main{cursor:pointer}
 .sk-source-modal :is(button,input,select):focus-visible{outline:2px solid var(--sk-brand-accent);outline-offset:2px}
 .sk-source-modal .sk-text{color:var(--sk-ink-2)}
 .sk-source-modal :disabled{opacity:.6}
-@media(max-width:600px){.sk-source-mask{padding:10px}.sk-source-modal button{min-height:32px}.sk-modal.sk-source-modal{padding:14px;max-height:92vh}.sk-source-fields{grid-template-columns:1fr}.sk-source-tabs button{padding:5px 8px}}
+@media(max-width:600px){.sk-source-mask{padding:10px}.sk-source-modal button{min-height:32px}.sk-modal.sk-source-modal{padding:14px;max-height:min(92vh,var(--sk-dialog-available,100vh))}.sk-source-fields{grid-template-columns:1fr}.sk-source-tabs button{padding:5px 8px}}
 .sk-source-row{padding:10px 0;border-top:1px solid var(--sk-line);overflow-wrap:anywhere}
 .sk-source-row small,.sk-source-label{color:var(--sk-ink-2)}
 .sk-source-row button{justify-self:start}
@@ -4405,7 +4659,7 @@ button.sk-task-row-main{cursor:pointer}
 .sk-idea-list{display:flex;flex-direction:column;gap:5px;overflow:auto;min-height:0;overscroll-behavior:contain}
 .sk-idea-empty{margin:0;padding:20px 6px;text-align:center;color:var(--sk-ink-2);font-size:12px}
 .sk-idea-row{display:flex;align-items:flex-start;gap:3px;padding:4px;border:1px solid var(--sk-line);border-radius:8px}
-.sk-idea-row.is-pinned{background:color-mix(in srgb,var(--sk-amber) 8%,var(--sk-surface));border-inline-start:2px solid var(--sk-amber)}
+.sk-idea-row.is-pinned{background:var(--sk-surface-2)}
 .sk-idea-content{flex:1;min-width:0}
 .sk-idea-content form{display:grid;gap:5px}
 .sk-idea-content textarea{width:100%;resize:vertical}
@@ -4420,7 +4674,7 @@ button.sk-task-row-main{cursor:pointer}
 .sk-tier-narrow .sk-slimbar{flex-wrap:wrap}
 .sk-activity-picker{max-width:110px;font-size:12px}
 /* ---------- quick chat ---------- */
-.sk-modal.sk-chat-modal{width:min(720px,calc(100vw - 32px));height:min(780px,calc(100dvh - 48px));max-height:none;padding:16px 18px 12px;gap:10px}
+.sk-modal.sk-chat-modal{width:min(720px,calc(100vw - 32px));height:min(780px,calc(100dvh - 48px));max-height:var(--sk-dialog-available,none);padding:16px 18px 12px;gap:10px}
 .sk-page.is-side .sk-modal.sk-chat-modal{width:100%;height:100%}
 .sk-chat-head{display:flex;align-items:center;gap:8px;min-width:0}
 .sk-chat-head h3{margin-inline-end:auto}
@@ -4478,14 +4732,48 @@ button.sk-task-row-main{cursor:pointer}
 .sk-host-header{display:inline-flex;align-items:center;font:13px/1.45 var(--dsh-font-family-text-default,system-ui,sans-serif)}
 .sk-host-header .sk-header-btn{color:var(--sk-ink-2)}
 .sk-host-header .sk-header-caret{width:16px;margin-inline-start:-3px;border-radius:5px}
+/* Fixed page overlays live outside the padded host content. The Windows
+   caption owns its full strip, even where no-drag would otherwise allow hits.
+   A docked drawer is already inside the host pane; don't inset it again. */
+html[data-windows-titlebar]:not([data-fullscreen]) :is(.sk-page[data-surface="page"],.sk-floating,.sk-overlay-host){
+  --sk-window-caption:var(--dsh-frame-chrome-top,var(--dsh-frame-top-clearance,var(--dsh-windows-titlebar-height,0px)))}
+.sk-page[data-surface="page"] :is(.sk-drawer,.sk-mask){top:var(--sk-window-caption,0px)}
+/* Dialogs (including native top-layer Connections and standalone Quick Chat)
+   center inside the usable window; keep their scroll/footer within that area. */
+html[data-windows-titlebar]:not([data-fullscreen]) :is(.sk-page[data-surface="page"],.sk-floating,.sk-overlay-host) .sk-modal-mask{
+  top:var(--sk-window-caption);grid-template-rows:minmax(0,1fr);--sk-dialog-available:100%}
+html[data-windows-titlebar] .sk-page[data-surface="page"] .sk-idea-mask{padding-block-start:60px}
+/* Capture and chat are the frequent shortcuts. Keep New Task the only solid primary.
+   Show utilities as one light group; labels come back when the pane has room. */
+.sk-header-utilities{display:flex;align-items:center;gap:2px;border-inline-start:1px solid var(--sk-line);padding-inline-start:4px}
+.sk-header-actions .sk-capture,.sk-float-tools .sk-float-chat{
+  --sk-capture:var(--sk-accent);display:inline-flex;align-items:center;justify-content:center;gap:5px;font-weight:550}
+.sk-header-actions .sk-capture{color:var(--sk-ink-2);background:transparent}
+.sk-header-actions .sk-capture.sk-idea-trigger{--sk-capture:var(--sk-amber)}
+.sk-header-actions .sk-capture>svg{color:color-mix(in srgb,var(--sk-capture) 48%,var(--sk-ink))}
+.sk-float-tools .sk-float-chat{background:color-mix(in srgb,var(--sk-capture) 10%,var(--sk-surface));color:color-mix(in srgb,var(--sk-capture) 52%,var(--sk-ink))}
+.sk-header-actions .sk-capture:has(>span:not(.sk-idea-dot)){width:auto;padding:0 8px;white-space:nowrap;font-size:12px}
+.sk-header-actions .sk-capture:hover,.sk-header-actions .sk-capture:focus-visible{background:var(--sk-hover);color:var(--sk-ink)}
+.sk-float-tools .sk-float-chat:hover{background:color-mix(in srgb,var(--sk-capture) 18%,var(--sk-surface));color:var(--sk-ink)}
+.sk-host-header{-webkit-app-region:no-drag}
+.sk-action-hint{position:fixed;inset:auto;margin:0;z-index:2147483647;max-width:min(28rem,calc(100vw - 10px));padding:5px 8px;
+  border:1px solid var(--sk-line-strong,GrayText);border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.16);
+  background:var(--sk-ink,#20252b);color:var(--sk-bg,#fff);pointer-events:none;overflow-wrap:anywhere;white-space:normal;
+  font:12px/1.45 var(--dsh-font-family-text-default,system-ui,sans-serif)}
+.sk-action-hint::backdrop{display:none;pointer-events:none}
+@media (forced-colors:active){.sk-action-hint{color:CanvasText;background:Canvas;border-color:CanvasText}}
 /* ---------- floating board ---------- */
-.sk-floating{--sk-float-inset:max(16px,env(safe-area-inset-bottom));--sk-float-top:max(16px,env(safe-area-inset-top));
+.sk-floating{--sk-float-inset:max(16px,env(safe-area-inset-bottom));--sk-float-top:max(16px,env(safe-area-inset-top),var(--sk-window-caption,0px));
   --sk-float-available:calc(100dvh - var(--sk-float-inset) - var(--sk-float-top));
   --sk-float-panel-height:min(720px,var(--sk-float-available));
   position:fixed;inset:auto;right:16px;display:grid;justify-items:end;gap:8px;height:auto;
   bottom:min(calc(var(--sk-float-inset) + var(--sk-float-offset,0px)),calc(100dvh - 64px));
   margin:0;padding:0;border:0;background:transparent;overflow:visible;
   max-width:calc(100vw - 32px);z-index:50;pointer-events:auto;color:var(--sk-ink);font:13px/1.45 var(--dsh-font-family-text-default,system-ui,sans-serif)}
+/* Keep the saved bottom/drag offset unless it would push the entry (including
+   its variable-height status rows) into the caption. Do not rewrite preferences. */
+html[data-windows-titlebar]:not([data-fullscreen]) .sk-floating:not(.is-open){
+  top:var(--sk-window-caption);height:fit-content;align-self:safe end}
 .sk-floating[popover]:not(:popover-open),.sk-overlay-host[popover]:not(:popover-open){display:none}
 .sk-floating.is-open{bottom:clamp(var(--sk-float-inset),calc(var(--sk-float-inset) + var(--sk-float-offset,0px)),
   calc(100dvh - var(--sk-float-top) - var(--sk-float-panel-height)))}
@@ -4534,7 +4822,7 @@ button.sk-task-row-main{cursor:pointer}
 .sk-float-panel.is-large{width:min(860px,calc(100vw - 32px))}
 .sk-float-panel>header{flex:none;padding:10px 10px 8px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px}
 .sk-float-panel h2{min-width:0;overflow-wrap:anywhere;font-size:15px;font-weight:650;margin:0;border-radius:6px}
-.sk-float-tools{display:flex;align-items:center;gap:4px;flex:none}
+.sk-float-tools,.sk-float-layout-tools{display:flex;align-items:center;gap:4px;flex:none}
 .sk-float-icon{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:8px;background:none;color:var(--sk-ink-2);cursor:pointer}
 .sk-float-icon:hover{background:var(--sk-hover);color:var(--sk-ink)}
 .sk-float-icon[aria-pressed=true]{background:color-mix(in srgb,var(--sk-accent) 12%,transparent);color:var(--sk-accent)}
@@ -4656,9 +4944,9 @@ button.sk-pin-open::after{content:"";position:absolute;inset:0}
 .sk-task-scope{display:inline-flex;align-items:center;gap:5px;min-width:0;color:var(--sk-ink-2)}
 .sk-task-scope svg{flex:none;color:var(--sk-ink-3)}
 .sk-projects-guide{margin:0 0 14px;max-width:720px;font-size:12px;line-height:1.6;color:var(--sk-ink-3)}
-.sk-project-section>h3 span{margin-inline-start:8px;font-weight:400;font-size:12px;color:var(--sk-ink-3)}
+.sk-project-section>:is(h2,h3) span{margin-inline-start:8px;font-weight:400;font-size:12px;color:var(--sk-ink-3)}
 .sk-project-section{margin:14px 0 20px}
-.sk-project-section>h3{font-size:13px;margin:0 0 9px;color:var(--sk-ink-2)}
+.sk-project-section>:is(h2,h3){font-size:13px;margin:0 0 9px;color:var(--sk-ink-2)}
 .sk-timeline h2{font-size:17px;margin:8px 0 16px}
 .sk-timeline-day{margin-bottom:18px}
 .sk-timeline-day h3{font-size:12px;color:var(--sk-ink-2);margin:0 0 6px}
@@ -4672,10 +4960,8 @@ button.sk-pin-open::after{content:"";position:absolute;inset:0}
 .sk-timeline-day p{margin:0;color:var(--sk-ink-2);white-space:pre-line;overflow-wrap:anywhere}
 /* ---------- in-board approvals & live pending interactions ---------- */
 .sk-approval-banner{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap;padding:8px 12px;margin:0 0 10px;
-  border:1px solid color-mix(in srgb,var(--sk-amber) 34%,var(--sk-line));border-inline-start:3px solid var(--sk-amber);
-  border-radius:10px;background:color-mix(in srgb,var(--sk-amber) 7%,var(--sk-surface));font-size:12px;color:var(--sk-ink)}
-.sk-approval-dot{width:7px;height:7px;border-radius:50%;background:var(--sk-amber);flex:none;
-  box-shadow:0 0 0 2px color-mix(in srgb,var(--sk-amber) 22%,transparent)}
+  border:1px solid var(--sk-line);border-radius:10px;background:var(--sk-surface-2);font-size:12px;color:var(--sk-ink)}
+.sk-approval-dot{width:7px;height:7px;border-radius:50%;background:var(--sk-amber);flex:none}
 .sk-approval-banner-text{flex:1 1 180px;min-width:0;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
 .sk-approval-banner-text strong{font-weight:600;white-space:nowrap}
 .sk-approval-banner-preview{min-width:0;color:var(--sk-ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 140px}
@@ -4684,9 +4970,9 @@ button.sk-pin-open::after{content:"";position:absolute;inset:0}
 .sk-approval-banner .sk-btn{height:28px;padding:0 10px}
 .sk-approval-list{list-style:none;margin:0;padding:4px 0 0;display:grid;gap:8px}
 .sk-task-row.has-session-actions .sk-approval-list{grid-column:1/-1;margin:0 6px;border-top:1px solid var(--sk-line);padding-top:8px}
-.sk-approval-card{display:grid;gap:8px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--sk-amber) 30%,var(--sk-line));
-  border-inline-start:3px solid var(--sk-amber);border-radius:10px;background:color-mix(in srgb,var(--sk-amber) 5%,var(--sk-surface));min-width:0}
-.sk-approval-card.is-passive{border-color:var(--sk-line);border-inline-start-color:var(--sk-line-strong);background:var(--sk-surface-2)}
+.sk-approval-card{display:grid;gap:8px;padding:10px 12px;border:1px solid var(--sk-line);
+  border-radius:10px;background:var(--sk-surface);min-width:0}
+.sk-approval-card.is-passive{background:var(--sk-surface-2)}
 .sk-approval-card.is-compact{padding:8px 10px;gap:6px}
 .sk-approval-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;font-size:12px}
 .sk-approval-badge{display:inline-flex;align-items:center;gap:5px;font-weight:600;color:var(--sk-ink);white-space:nowrap}
@@ -4712,6 +4998,10 @@ button.sk-pin-open::after{content:"";position:absolute;inset:0}
   font-size:11.5px;line-height:1.5;color:var(--sk-ink);white-space:pre-wrap;word-break:break-word;tab-size:2}
 .sk-approval-hint{margin:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11.5px;line-height:1.45;color:var(--sk-ink-3)}
 .sk-page.is-side .sk-approval-banner{padding:7px 10px;gap:6px}
+.sk-attention-section + .sk-attention-section{margin-block-start:18px}
+.sk-attention-section-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;margin:0 0 5px}
+.sk-attention-section-head>h2{display:flex;align-items:baseline;gap:6px;margin:0;font-size:13px;line-height:1.4;font-weight:600;color:var(--sk-ink)}
+.sk-attention-section-head>h2>span{font-size:11px;font-weight:450;font-variant-numeric:tabular-nums;color:var(--sk-ink-2)}
 .sk-attention-unlinked{display:grid;gap:8px;margin:0 0 12px;padding-bottom:12px;border-bottom:1px solid var(--sk-line)}
 .sk-attention-unlinked-head{font-size:12px;font-weight:600;color:var(--sk-ink-2)}
 .sk-approval-plan{border:1px solid var(--sk-line);border-radius:8px;background:var(--sk-surface);padding:10px 12px;max-height:260px;overflow:auto;font-size:12.5px;line-height:1.55}
@@ -4853,9 +5143,9 @@ button.sk-pin-open::after{content:"";position:absolute;inset:0}
 .sk-idea-delete-confirm{gap:4px;flex:none}
 .sk-idea-delete-confirm .sk-btn{height:24px;padding:0 8px;font-size:11px}
 .sk-card-meta-v3,.sk-card-metrics,.sk-card-metric,.sk-col-count,.sk-drawer-kicker,.sk-drawer-sec-title,
-.sk-edit-label,.sk-session-meta,.sk-artifact-path,.sk-ev-meta,.sk-hist,.sk-usage,.sk-catalog-note,
+.sk-edit-label,.sk-session-meta,.sk-artifact-path,.sk-ev-meta,.sk-usage,.sk-catalog-note,
 .sk-usage-note,.sk-filter-label,.sk-clear,.sk-col-empty,.sk-narrow-empty,.sk-fold-count,
-.sk-ai-review-head,.sk-settings-block .label span,.sk-continue-target small,.sk-prio-text.is-rest,
+.sk-settings-block .label span,.sk-continue-target small,.sk-prio-text.is-rest,
 .sk-ai-mark.is-rules{color:var(--sk-ink-3)}
 .sk-filter-popover{max-width:calc(100vw - 24px)}
 @media (hover:none){
@@ -4883,36 +5173,28 @@ button.sk-pin-open::after{content:"";position:absolute;inset:0}
   to{opacity:1;transform:none}
 }
 @keyframes skCardAdded{
-  0%{opacity:0;transform:translateY(8px);border-color:color-mix(in srgb,var(--sk-brand-accent) 68%,var(--sk-line));box-shadow:0 0 0 2px color-mix(in srgb,var(--sk-brand-accent) 20%,transparent)}
-  28%{opacity:1;transform:none;border-color:color-mix(in srgb,var(--sk-brand-accent) 56%,var(--sk-line));box-shadow:0 0 0 2px color-mix(in srgb,var(--sk-brand-accent) 14%,transparent)}
-  100%{opacity:1;transform:none;border-color:var(--sk-line);box-shadow:none}
+  from{opacity:.45;transform:translateY(3px)}
+  to{opacity:1;transform:none}
 }
 @keyframes skCardMoved{
-  0%{opacity:.7;transform:scale(.985) translateY(-4px);border-color:color-mix(in srgb,var(--sk-card-flash,var(--sk-brand-accent)) 68%,var(--sk-line));box-shadow:0 0 0 2px color-mix(in srgb,var(--sk-card-flash,var(--sk-brand-accent)) 22%,transparent)}
-  30%{opacity:1;transform:none;border-color:color-mix(in srgb,var(--sk-card-flash,var(--sk-brand-accent)) 52%,var(--sk-line));box-shadow:0 0 0 2px color-mix(in srgb,var(--sk-card-flash,var(--sk-brand-accent)) 14%,transparent)}
-  100%{opacity:1;transform:none;border-color:var(--sk-line);box-shadow:none}
+  from{opacity:.72;transform:translateY(-2px)}
+  to{opacity:1;transform:none}
 }
 @keyframes skCardUpdated{
-  0%{border-color:color-mix(in srgb,var(--sk-brand-accent) 62%,var(--sk-line));background:color-mix(in srgb,var(--sk-brand-accent) 6%,var(--sk-surface));box-shadow:0 0 0 2px color-mix(in srgb,var(--sk-brand-accent) 16%,transparent)}
-  40%{border-color:color-mix(in srgb,var(--sk-brand-accent) 42%,var(--sk-line));background:color-mix(in srgb,var(--sk-brand-accent) 3%,var(--sk-surface));box-shadow:0 0 0 1px color-mix(in srgb,var(--sk-brand-accent) 10%,transparent)}
-  100%{border-color:var(--sk-line);background:var(--sk-surface);box-shadow:none}
+  from{background-color:var(--sk-surface-2)}
+  to{background-color:var(--sk-surface)}
 }
 @keyframes skProgressFlow{
   0%{background-position:200% 0}
   100%{background-position:-200% 0}
-}
-@keyframes skApprovalPulse{
-  0%,100%{box-shadow:0 0 0 2px color-mix(in srgb,var(--sk-amber) 24%,transparent)}
-  50%{box-shadow:0 0 0 5px color-mix(in srgb,var(--sk-amber) 6%,transparent)}
 }
 @keyframes skSuggestionIn{
   from{opacity:0;transform:translateY(5px)}
   to{opacity:1;transform:none}
 }
 @keyframes skIdeaIn{
-  0%{opacity:0;transform:translateY(-4px);border-color:color-mix(in srgb,var(--sk-amber) 55%,var(--sk-line));background:color-mix(in srgb,var(--sk-amber) 9%,var(--sk-surface))}
-  35%{opacity:1;transform:none;border-color:color-mix(in srgb,var(--sk-amber) 45%,var(--sk-line));background:color-mix(in srgb,var(--sk-amber) 6%,var(--sk-surface))}
-  100%{opacity:1;transform:none;border-color:var(--sk-line);background:var(--sk-surface)}
+  from{opacity:.55;transform:translateY(-2px)}
+  to{opacity:1;transform:none}
 }
 
 /* 1. 四列 / 单列流光骨架（首屏加载与首次空板自动扫描） */
@@ -4949,9 +5231,8 @@ button.sk-pin-open::after{content:"";position:absolute;inset:0}
 .sk-scan-spinner.is-inline{width:11px;height:11px;border-width:1.4px}
 .sk-board-notice{border-radius:10px;background:var(--sk-surface);animation:skNoticeIn .2s var(--sk-ease)}
 .sk-scan-banner.is-scanning{
-  border-color:color-mix(in srgb,var(--sk-brand-accent) 30%,var(--sk-line));
-  border-inline-start:3px solid var(--sk-brand-accent);
-  background:color-mix(in srgb,var(--sk-brand-accent) 5%,var(--sk-surface));
+  border-color:var(--sk-line);
+  background:var(--sk-surface-2);
   font-size:12.5px;
 }
 .sk-scan-banner .sk-scan-label{color:var(--sk-ink-2);font-size:12px;font-variant-numeric:tabular-nums}
@@ -4959,61 +5240,43 @@ button.sk-pin-open::after{content:"";position:absolute;inset:0}
 .sk-scan-progress{appearance:none;-webkit-appearance:none;flex:1 1 140px;max-width:260px;height:6px;border:none;border-radius:999px;overflow:hidden;
   background:color-mix(in srgb,var(--sk-ink) 9%,transparent)}
 .sk-scan-progress::-webkit-progress-bar{background:color-mix(in srgb,var(--sk-ink) 9%,transparent);border-radius:999px}
-.sk-scan-progress::-webkit-progress-value{border-radius:999px;background:linear-gradient(90deg,var(--sk-brand-accent),color-mix(in srgb,var(--sk-brand-accent) 72%,var(--sk-green)));transition:width .28s var(--sk-ease)}
-.sk-scan-progress::-moz-progress-bar{border-radius:999px;background:linear-gradient(90deg,var(--sk-brand-accent),color-mix(in srgb,var(--sk-brand-accent) 72%,var(--sk-green)))}
+.sk-scan-progress::-webkit-progress-value{border-radius:999px;background:var(--sk-brand-accent);transition:width .28s var(--sk-ease)}
+.sk-scan-progress::-moz-progress-bar{border-radius:999px;background:var(--sk-brand-accent)}
 .sk-scan-progress.is-indeterminate,.sk-scan-progress:indeterminate{
   background:linear-gradient(90deg,color-mix(in srgb,var(--sk-ink) 8%,transparent) 20%,color-mix(in srgb,var(--sk-brand-accent) 55%,transparent) 50%,color-mix(in srgb,var(--sk-ink) 8%,transparent) 80%);
   background-size:220% 100%;animation:skProgressFlow 1.5s ease-in-out infinite;
 }
 .sk-scan-progress.is-indeterminate::-webkit-progress-bar,.sk-scan-progress:indeterminate::-webkit-progress-bar{background:transparent}
-.sk-scan-result[data-tone="done"]{border-inline-start:3px solid var(--sk-green);background:color-mix(in srgb,var(--sk-green) 4%,var(--sk-surface))}
-.sk-scan-result[data-tone="warn"]{border-inline-start:3px solid var(--sk-amber);background:color-mix(in srgb,var(--sk-amber) 5%,var(--sk-surface))}
-.sk-scan-result[data-tone="error"]{border-inline-start:3px solid var(--sk-red);background:color-mix(in srgb,var(--sk-red) 5%,var(--sk-surface))}
+.sk-scan-result{background:var(--sk-surface-2)}
 .sk-scan-result-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;transform:translateY(1px)}
 .sk-scan-result[data-tone="done"] .sk-scan-result-icon{color:var(--sk-green)}
 .sk-scan-result[data-tone="warn"] .sk-scan-result-icon{color:var(--sk-amber)}
 .sk-scan-result[data-tone="error"] .sk-scan-result-icon{color:var(--sk-red)}
 
-/* 3. 任务卡微层次、状态左标、运行流光与动态刷新高亮 */
+/* 3. 任务卡用局部状态标记；外框只界定边界 */
 .sk-card.sk-card-v3{
-  --sk-card-flash:var(--sk-brand-accent);
-  transition:border-color .16s var(--sk-ease),box-shadow .16s var(--sk-ease),transform .16s var(--sk-ease),background-color .16s var(--sk-ease);
+  transition:border-color .16s var(--sk-ease),background-color .16s var(--sk-ease);
 }
-.sk-card.sk-card-v3.is-done{--sk-card-flash:var(--sk-green)}
-.sk-card.sk-card-v3.is-blocked{--sk-card-flash:var(--sk-amber)}
-.sk-card.sk-card-v3:hover{
-  border-color:var(--sk-line-strong);
-  transform:translateY(-1px);
-  box-shadow:0 2px 8px rgba(0,0,0,.06),0 1px 2px rgba(0,0,0,.04);
-}
-body[data-ds-dark-theme] .sk-card.sk-card-v3:hover{
-  box-shadow:0 4px 14px rgba(0,0,0,.28),0 1px 3px rgba(0,0,0,.18);
-}
+.sk-card.sk-card-v3:hover{border-color:var(--sk-line-strong)}
 .sk-card.sk-card-v3.dragging{opacity:.42;transform:scale(.985);box-shadow:none}
-.sk-card.sk-card-v3.has-approval{border-inline-start:2.5px solid var(--sk-amber)}
-.sk-card.sk-card-v3.has-accept{border-inline-start:2.5px solid var(--sk-amber)}
-.sk-card.sk-card-v3.is-running .sk-card-progress-v3 i{
-  background:linear-gradient(90deg,var(--sk-brand-accent) 0%,color-mix(in srgb,var(--sk-brand-accent) 52%,var(--sk-surface)) 50%,var(--sk-brand-accent) 100%);
-  background-size:220% 100%;
-  animation:skProgressFlow 2.2s linear infinite;
-}
+.sk-card.sk-card-v3.is-running .sk-card-progress-v3 i{background:var(--sk-brand-accent)}
 .sk-card.sk-card-v3.is-fresh-added{
-  animation:skCardAdded 1.65s var(--sk-ease) both;
+  animation:skCardAdded .24s var(--sk-ease) both;
   animation-delay:calc(var(--sk-enter-i,0) * 35ms);
 }
 .sk-card.sk-card-v3.is-fresh-moved{
-  animation:skCardMoved 1.65s var(--sk-ease) both;
+  animation:skCardMoved .22s var(--sk-ease) both;
 }
 .sk-card.sk-card-v3.is-fresh-updated{
-  animation:skCardUpdated 1.55s var(--sk-ease) both;
+  animation:skCardUpdated .38s var(--sk-ease) both;
 }
 .sk-col-quickadd{animation:skNoticeIn .16s var(--sk-ease)}
 
 /* 4. 审批条、终端命令区、续做 AI 润色扫光 */
 .sk-approval-banner{animation:skNoticeIn .2s var(--sk-ease)}
-.sk-approval-dot{animation:skApprovalPulse 2s ease-in-out infinite}
-.sk-approval-card{transition:opacity .18s var(--sk-ease),border-color .18s var(--sk-ease)}
-.sk-approval-card.is-settled{opacity:.76;border-inline-start-color:var(--sk-green)}
+.sk-approval-card{transition:opacity .18s var(--sk-ease)}
+.sk-approval-card.is-settled{opacity:.76}
+.sk-approval-card.is-settled .sk-approval-dot{background:var(--sk-green)}
 .sk-approval-cwd{padding:3px 7px;border-radius:6px;background:var(--sk-surface-2);border:0.5px solid var(--sk-line-soft);width:fit-content;max-width:100%}
 .sk-approval-cmd{background:var(--sk-surface-2);border-color:var(--sk-line-strong)}
 .sk-approval-cmd-head{background:color-mix(in srgb,var(--sk-ink) 3%,var(--sk-surface-2));font-weight:500}
@@ -5028,9 +5291,8 @@ body[data-ds-dark-theme] .sk-card.sk-card-v3:hover{
   background-size:220% 100%;animation:skProgressFlow 1.35s ease-in-out infinite;
 }
 .sk-continue-suggestion{
-  border:1px solid color-mix(in srgb,var(--sk-brand-accent) 28%,var(--sk-line));
-  border-inline-start:3px solid var(--sk-brand-accent);
-  background:color-mix(in srgb,var(--sk-brand-accent) 4%,var(--sk-surface-2));
+  border:1px solid var(--sk-line);
+  background:var(--sk-surface-2);
   animation:skSuggestionIn .22s var(--sk-ease);
 }
 .sk-suggestion-label{display:inline-flex;align-items:center;gap:5px;color:var(--sk-brand-accent)!important}
@@ -5061,17 +5323,15 @@ body[data-ds-dark-theme] .sk-card.sk-card-v3:hover{
 .sk-acceptance-state{padding:2px 7px;border-radius:6px;background:color-mix(in srgb,var(--sk-amber) 12%,var(--sk-surface));
   color:color-mix(in srgb,var(--sk-amber) 64%,var(--sk-ink));font-size:11px}
 .sk-acceptance-summary.is-accepted{border-color:color-mix(in srgb,var(--sk-green) 34%,var(--sk-line))}
-.sk-ai-review.is-analyzing .sk-ai-review-title{color:var(--sk-brand-accent);animation:skPulse 1.4s ease-in-out infinite}
-.sk-project-card{transition:border-color .16s var(--sk-ease),box-shadow .16s var(--sk-ease),transform .16s var(--sk-ease)}
-.sk-project-card:hover{border-color:var(--sk-line-strong);transform:translateY(-1px);box-shadow:0 3px 10px rgba(0,0,0,.06)}
-body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0,.26)}
+.sk-project-card{transition:border-color .16s var(--sk-ease)}
+.sk-project-card:hover{border-color:var(--sk-line-strong)}
 .sk-project-progress{height:3px;border-radius:999px;background:color-mix(in srgb,var(--sk-ink) 9%,transparent);overflow:hidden}
-.sk-project-progress i{display:block;height:100%;border-radius:999px;background:color-mix(in srgb,var(--sk-green) 72%,var(--sk-brand-accent));transition:width .3s var(--sk-ease)}
+.sk-project-progress i{display:block;height:100%;border-radius:999px;background:color-mix(in srgb,var(--sk-ink) 46%,var(--sk-surface));transition:width .3s var(--sk-ease)}
 .sk-task-row{transition:border-color .14s var(--sk-ease),background-color .14s var(--sk-ease)}
 .sk-task-row:hover{border-color:var(--sk-line-strong)}
 .sk-idea-row{transition:border-color .14s var(--sk-ease),background-color .14s var(--sk-ease)}
 .sk-idea-row:hover{border-color:var(--sk-line-strong)}
-.sk-idea-row.is-fresh-idea{animation:skIdeaIn 1.35s var(--sk-ease) both}
+.sk-idea-row.is-fresh-idea{animation:skIdeaIn .24s var(--sk-ease) both}
 .sk-idea-row.is-done .sk-idea-check-mark{background:var(--sk-green);border-color:var(--sk-green);color:#fff}
 
 /* 6. 触控、减弱动态与系统高对比度兜底 */
@@ -5082,7 +5342,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
   .sk-skel-line,.sk-skel-bar,.sk-skel-count,.sk-scan-spinner,.sk-scan-progress.is-indeterminate,.sk-scan-progress:indeterminate,
   .sk-board-notice,.sk-card.sk-card-v3.is-running .sk-card-progress-v3 i,.sk-card.sk-card-v3.is-fresh-added,
   .sk-card.sk-card-v3.is-fresh-moved,.sk-card.sk-card-v3.is-fresh-updated,.sk-col-quickadd,.sk-approval-banner,
-  .sk-approval-dot,.sk-continue-draft-field.is-polishing::after,.sk-continue-suggestion,.sk-ai-review.is-analyzing .sk-ai-review-title,
+  .sk-approval-dot,.sk-continue-draft-field.is-polishing::after,.sk-continue-suggestion,
   .sk-idea-row.is-fresh-idea{animation:none!important}
   .sk-card.sk-card-v3:hover,.sk-project-card:hover,.sk-subtask.done .sk-subtask-box{transform:none!important}
 }
@@ -5105,10 +5365,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 /* 2. 项目卡片严格等高（4 段标准内部骨架 + 吸底对齐操作栏） */
 .sk-project-grid{align-items:stretch;gap:12px}
 .sk-project-card{
-  display:flex;flex-direction:column;gap:10px;height:100%;min-height:182px;
-  padding:14px 15px 13px;border-radius:12px;cursor:pointer;
+  display:flex;flex-direction:column;gap:8px;height:100%;min-height:176px;
+  padding:13px 15px 11px;border-radius:12px;cursor:pointer;
 }
-.sk-project-card.has-waiting{border-inline-start:2.5px solid var(--sk-amber)}
 .sk-project-title{display:flex;align-items:center;gap:7px;min-width:0}
 .sk-project-title h4{
   margin:0;flex:1;min-width:0;font-size:14px;font-weight:600;line-height:1.35;color:var(--sk-ink);
@@ -5116,14 +5375,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 }
 .sk-project-ratio{
   flex:none;font-size:11px;font-weight:560;font-variant-numeric:tabular-nums;line-height:1.2;
-  padding:2px 7px;border-radius:999px;border:0.5px solid var(--sk-line-soft);
-  background:var(--sk-surface-2);color:var(--sk-ink-3);
+  color:var(--sk-ink-2);
 }
-.sk-project-ratio.is-complete{
-  border-color:color-mix(in srgb,var(--sk-green) 36%,var(--sk-line));
-  background:color-mix(in srgb,var(--sk-green) 10%,var(--sk-surface));
-  color:color-mix(in srgb,var(--sk-green) 76%,var(--sk-ink));
-}
+.sk-project-ratio.is-complete{color:color-mix(in srgb,var(--sk-green) 62%,var(--sk-ink))}
 .sk-project-progress{flex:none;height:3px;border-radius:999px;background:color-mix(in srgb,var(--sk-ink) 9%,transparent);overflow:hidden}
 .sk-project-progress.is-empty{opacity:.48}
 .sk-project-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}
@@ -5135,8 +5389,17 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
   margin:0;min-height:18px;font-size:11.5px;line-height:18px;color:var(--sk-ink-3);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
-.sk-project-focus.is-warn{color:color-mix(in srgb,var(--sk-amber) 72%,var(--sk-ink));font-weight:500}
-.sk-project-focus.is-blank{visibility:hidden}
+.sk-project-attention{
+  display:grid;grid-template-columns:14px minmax(0,1fr) 12px;align-items:center;gap:2px 7px;width:100%;min-width:0;
+  padding:6px 8px;border:0;border-radius:6px;background:var(--sk-surface-2);
+  color:var(--sk-ink);font:inherit;font-size:11.5px;text-align:start;cursor:pointer;
+}
+.sk-project-attention svg{color:color-mix(in srgb,var(--sk-amber) 85%,var(--sk-ink))}
+.sk-project-attention .sk-project-attention-chevron{grid-column:3;grid-row:1/3;color:var(--sk-ink-2)}
+.sk-project-attention strong{font-weight:620}
+.sk-project-attention-preview{grid-column:2;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sk-ink-2)}
+.sk-project-attention:hover{background:var(--sk-hover)}
+@media (pointer:coarse){.sk-project-attention{min-height:40px}}
 .sk-project-tools-slot{
   min-height:22px;display:flex;align-items:center;gap:5px;flex-wrap:nowrap;overflow:hidden;
 }
@@ -5155,12 +5418,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 }
 .sk-detected-pill:hover{border-style:solid;background:color-mix(in srgb,var(--sk-brand-accent) 13%,var(--sk-surface))}
 .sk-project-tools-slot:has(.sk-detected-pill[aria-haspopup]){flex-wrap:wrap}
-.sk-quick-menu:has(.sk-source-match-row){width:min(27rem,calc(100vw - 16px));max-height:min(22rem,calc(100dvh - 16px))}
+.sk-quick-menu:has(.sk-source-match-row){width:min(27rem,calc(100vw - 16px));max-height:min(22rem,calc(100dvh - var(--sk-window-caption,0px) - 16px))}
 .sk-quick-menu .sk-menu-item:has(.sk-source-match-row){height:auto;min-height:44px;padding:6px 10px;text-align:start;white-space:normal}
 .sk-source-match-row{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
 .sk-source-match-row small{font-size:11px;color:var(--sk-ink-2)}
 .sk-project-foot{margin-top:auto;padding-top:4px;gap:6px;flex-wrap:nowrap}
-.sk-project-foot .sk-btn{height:30px;padding:0 11px;font-size:12px}
+.sk-project-open{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:2px 4px;border-radius:5px;
+  color:var(--sk-ink);font-size:12px;font-weight:600}
+.sk-project-open:hover{color:var(--sk-brand-accent);text-decoration:underline;text-underline-offset:3px}
+@media (pointer:coarse){.sk-project-open{min-height:40px}}
 .sk-project-foot .sk-grow{flex:1}
 .sk-project-foot .sk-quick-trigger{flex:none;color:var(--sk-ink-3)}
 
@@ -5227,6 +5493,30 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 .sk-project-strip-actions .sk-btn{height:26px;padding:0 9px;font-size:11.5px}
 .sk-tier-narrow .sk-project-strip{flex-wrap:wrap}
 .sk-tier-narrow .sk-project-strip-meta{flex-basis:100%}
+
+/* Project overview: a decision and an optional intake list, not another card grid. */
+.sk-project-home{background:var(--sk-surface);gap:9px 22px;padding:10px 13px;max-height:39vh}
+.sk-project-overview,.sk-project-activity{border:0;background:none;padding:0}
+.sk-project-overview h3,.sk-project-activity h3{margin:0;color:var(--sk-ink-2);font-size:12px;font-weight:620}
+.sk-overview-heading{align-items:baseline;gap:6px}
+.sk-overview-heading>small,.sk-overview-counts small{font-size:11px;color:var(--sk-ink-2)}
+.sk-overview-quiet,.sk-overview-paused{margin:0;font-size:12px;color:var(--sk-ink-2);overflow-wrap:anywhere}
+.sk-overview-next{display:grid;gap:3px;width:100%;min-width:0;margin-top:2px;padding:4px 0;border:0;background:none;color:var(--sk-ink);
+  text-align:start;font:inherit;cursor:pointer;overflow-wrap:anywhere}
+.sk-overview-next strong,.sk-overview-next small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.sk-overview-next strong{font-size:14px}.sk-overview-next small{font-size:12px;color:var(--sk-ink-2)}
+.sk-overview-next-action{color:var(--sk-brand-accent);font-size:12px;font-weight:600}
+.sk-overview-next:hover .sk-overview-next-action,.sk-overview-next:focus-visible .sk-overview-next-action{text-decoration:underline}
+.sk-overview-counts{display:flex;align-items:baseline;flex-wrap:wrap;gap:1px 8px;min-width:0;white-space:normal}
+.sk-project-strip-actions .sk-overview-attention{color:var(--sk-brand-accent);font-weight:620}
+.sk-overview-session-list{margin:2px 0 0}
+.sk-overview-session-list li:first-child{border:0}
+.sk-project-home>.sk-project-discovery{border:0;padding:0;font-size:12px;max-height:none;overflow:visible}
+.sk-project-home>.sk-project-discovery>summary{color:var(--sk-ink-2)}
+.sk-overview-session-list li>button.sk-btn{flex:none}
+.sk-tier-narrow .sk-project-strip-meta{white-space:normal}
+.sk-page.is-side .sk-project-home{max-height:min(32vh,180px)}
+.sk-tier-narrow .sk-project-home,.sk-tier-medium .sk-project-home{gap:9px}
 
 /* 5. 统一「本地工具」双分区弹窗与连接同步管理卡 */
 .sk-source-heading{flex-wrap:wrap}
@@ -5298,6 +5588,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 .sk-tier-narrow .sk-header-actions .sk-iconbtn-v3{width:32px;height:32px}
 /* Narrow the chrome against the actual DSH pane, not the viewport hosting it.
    Size native selects to the active option when supported; wrapping keeps every destination reachable on older engines. */
+.sk-page.sk-small-pane:not(.is-side){padding-inline:12px}
+.sk-small-pane .sk-header-v3{column-gap:8px}
+.sk-view-switch{max-width:100%;flex-wrap:wrap}
+.sk-slimbar.has-view-row .sk-view-switch{flex-basis:100%}
+.sk-slimbar.has-view-row .sk-view-switch button{flex:1 1 auto}
 .sk-tier-narrow .sk-narrow-views{flex-basis:100%;flex-wrap:wrap;max-width:100%;gap:4px;margin-bottom:1px}
 .sk-tier-narrow .sk-narrow-views .sk-view-picker{max-width:100%}
 .sk-tier-narrow .sk-narrow-views .sk-ws-select{field-sizing:content}
@@ -5356,8 +5651,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 .sk-drawer-v3 .sk-drawer-sec-title{margin:0}
 .sk-drawer-v3 .sk-drawer-sec:first-child{gap:12px}
 .sk-drawer-v3 .sk-task-overview:empty{display:none}
-.sk-drawer-v3 .sk-drawer-next{border-inline-start:2px solid var(--sk-line-strong);padding-inline-start:10px}
-.sk-drawer-v3 .sk-drawer-next.is-urgent{border-inline-start-color:var(--dsw-alias-state-warn-primary,var(--sk-ink-2))}
+.sk-drawer-v3 .sk-drawer-next{padding:8px 10px;background:var(--sk-surface-2);border-radius:8px}
 .sk-drawer-v3 .sk-drawer-next h3{font-weight:650;color:var(--sk-ink)}
 .sk-drawer-inline-props{
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;
@@ -5444,7 +5738,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 .sk-drawer-v3 .sk-work-checklist .sk-drawer-sec-title{font-size:14px;font-weight:650;line-height:1.4;color:var(--sk-ink)}
 .sk-drawer-v3 .sk-work-issues{margin:0;padding:7px 0;gap:5px}
 .sk-drawer-v3 .sk-work-issues>summary,.sk-drawer-v3 .sk-drawer-fold>summary{display:list-item;cursor:pointer;min-height:28px;padding:5px 0;line-height:1.45;font-size:13px;color:var(--sk-ink-2);overflow-wrap:anywhere}
-.sk-drawer-v3 .sk-work-issues.has-issues{padding:8px 10px 10px;margin-top:8px;border:1px solid var(--sk-line);border-inline-start:3px solid var(--sk-amber);border-radius:8px}
+.sk-drawer-v3 .sk-work-issues.has-issues{padding:8px 10px 10px;margin-top:8px;border:1px solid var(--sk-line);border-radius:8px}
 .sk-drawer-v3 .sk-work-issues.has-issues>summary{color:var(--sk-ink);font-size:14px;font-weight:650}
 .sk-drawer-v3 .sk-work-issues .sk-management-row{margin:0;align-items:baseline}
 .sk-issue-add,.sk-drawer-v3 .sk-subtask-add{display:flex;gap:6px;align-items:center;min-width:0}
@@ -5458,6 +5752,117 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 .sk-drawer-v3 .sk-drawer-fold>summary:focus-visible,.sk-drawer-v3 .sk-work-issues>summary:focus-visible{outline:2px solid var(--sk-accent);outline-offset:2px;border-radius:4px}
 @media(forced-colors:active){.sk-drawer-v3 .sk-drawer-status .sk-dot{border:1px solid CanvasText}.sk-drawer-v3 .sk-work-issues.has-issues{border-color:CanvasText}}
 .sk-tier-narrow .sk-btn-primary-v3{padding-inline:10px}
+
+/* Responsive choices and contextual chat: one primary action, quieter shortcuts. */
+.sk-drawer-v3 .sk-drawer-status.is-expanded{padding:0;border:0}
+.sk-drawer-v3 .sk-pills.is-segmented .sk-pill,.sk-settings-panel .sk-setting-choice .sk-pill{min-height:30px}
+.sk-drawer-v3 .sk-pills.is-segmented .sk-pill.is-on,.sk-settings-panel .sk-setting-choice .sk-pill.is-on{
+  color:var(--sk-ink);background:color-mix(in srgb,var(--sk-brand-accent) 14%,var(--sk-surface));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sk-brand-accent) 45%,var(--sk-line))}
+.sk-drawer-v3 .sk-task-chat{color:var(--sk-ink);border-color:color-mix(in srgb,var(--sk-brand-accent) 40%,var(--sk-line));background:var(--sk-surface)}
+.sk-drawer-v3 .sk-task-chat svg{color:var(--sk-brand-accent)}
+.sk-drawer-v3 .sk-task-chat:hover{background:color-mix(in srgb,var(--sk-brand-accent) 8%,var(--sk-surface))}
+
+/* Card brief: keep work visible; identifiers and empty entry forms belong behind a deliberate action. */
+.sk-drawer-source-brief{min-width:0;color:var(--sk-ink-2);font-size:12px}
+.sk-drawer-source-brief p{margin:0;line-height:1.55;overflow-wrap:anywhere}
+.sk-drawer-source-brief .sk-source-jump{display:flex;align-items:center;flex-wrap:wrap;gap:1px 10px;min-height:29px;cursor:pointer;line-height:1.5}
+.sk-source-jump::-webkit-details-marker{display:none}
+.sk-source-jump:focus-visible{outline:2px solid var(--sk-accent);outline-offset:2px;border-radius:4px}
+.sk-external-source[open]>.sk-source-jump .sk-source-name>svg:last-child{transform:rotate(90deg)}
+.sk-source-name,.sk-work-checklist .sk-checklist-start{display:inline-flex;align-items:center;gap:5px;max-width:100%;min-height:29px;overflow-wrap:anywhere;text-align:start}
+.sk-drawer-v3 .sk-work-checklist.is-empty{padding-block:4px}
+.sk-drawer-v3 .sk-subtask-add[hidden]{display:none}
+.sk-source-connection>summary{cursor:pointer;min-height:28px;color:var(--sk-ink-2);font-size:12px}
+.sk-drawer-files .sk-fold-count{margin-inline-start:6px}
+
+/* Native schedules are an explicitly opened, host-wide read view inside the due-date list. */
+.sk-native-series{padding:2px 8px 10px;min-width:0}
+.sk-native-series ul{list-style:none;margin:0;padding:0}
+.sk-native-series>ul>li{border-block-start:1px solid var(--sk-line);padding:8px 0;overflow-wrap:anywhere}
+.sk-native-series-toggle{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  text-align:start;width:100%;padding:3px 0;color:var(--sk-ink);font:inherit;background:transparent;border:0;cursor:pointer}
+.sk-native-series-toggle:hover strong,.sk-native-series-toggle:focus-visible strong{text-decoration:underline}
+.sk-native-series-toggle span,.sk-native-series-meta{font-size:12px;color:var(--sk-ink-2)}
+.sk-native-series-meta,.sk-native-receipts li{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap}
+.sk-native-receipts{padding-block-start:6px;border-block-start:1px solid var(--sk-line);margin-block-start:6px}
+
+
+/* Source permissions are scoped, not card filters. Keep long local paths inside a narrow board. */
+.sk-source-scopes .sk-select,.sk-scope-summary,.sk-source-scopes .sk-inline-actions{min-inline-size:0;max-inline-size:100%}
+.sk-scope-summary{display:grid;gap:.3em;color:var(--sk-ink-2);overflow-wrap:anywhere}
+.sk-source-conn-controls .sk-source-auto{font-size:inherit}
+.sk-scope-summary small{display:block}
+.sk-scope-connection{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 8px;width:100%;min-width:0;
+  border:0;border-radius:5px;padding:4px 6px;background:none;color:var(--sk-ink-2);font:inherit;font-size:12px;text-align:start;overflow-wrap:anywhere;cursor:pointer}
+.sk-scope-connection:hover,.sk-scope-connection:focus-visible{background:var(--sk-hover);color:var(--sk-ink)}
+.sk-connected-strip .sk-source-conn-err{color:var(--sk-amber)}
+.sk-scope-connection strong{color:var(--sk-ink)}.sk-scope-connection small{grid-column:1/-1}
+
+/* Read the work first. A card with no extra decision or source context only
+   needs a comfortable one-line target, not a reserved empty metadata row. */
+.sk-board-v3 .sk-col-title{font-size:14px;font-weight:650}
+.sk-page:not(.is-side) .sk-card-title-v3{font-size:15px}
+.sk-task-row-title{font-size:14px;font-weight:600}
+.sk-card.sk-card-v3:not(:has(.sk-card-meta-v3,.sk-card-progress-readout)):has(.sk-card-focus:empty){min-height:46px;justify-content:center}
+.sk-page:not(.is-side) .sk-card-origin .sk-card-ws{font-size:12px}
+.sk-projects-head .sk-search-v3{margin-inline-end:auto}
+.sk-project-section>:is(h2,h3){color:var(--sk-ink);font-size:14px;font-weight:650}
+
+/* Keep the destination and the close action visible; only choices scroll.
+   Room is measured against this DSH pane, not an unrelated outer window. */
+.sk-page .sk-filter-popover{padding:0;gap:0;max-height:min(420px,var(--sk-filter-room,54dvh));overflow:hidden}
+.sk-filter-search{padding:10px 12px 0;flex:none}
+.sk-filter-choices{min-height:0;overflow:auto;overscroll-behavior:contain;display:grid;align-content:start;gap:10px;padding:12px}
+.sk-filter-foot{margin:0;flex:none;padding:7px 10px;gap:8px;flex-wrap:wrap;border-top:1px solid var(--sk-line);
+  background:var(--sk-surface-2);border-radius:0 0 11px 11px}
+.sk-filter-result{margin-inline-end:auto;min-width:0;color:var(--sk-ink-2);font-size:12px;font-variant-numeric:tabular-nums}
+.sk-filter-foot>.sk-btn:last-child{margin-inline-start:0}
+.sk-filter-foot>.sk-btn:first-child{margin-inline-start:auto}
+
+/* Task activity is a disclosure, never a second toolbar or an "AI" badge on every card. */
+.sk-trace-facts{display:grid;grid-template-columns:fit-content(45%) minmax(0,1fr);gap:6px 12px;margin:6px 0;line-height:1.45;font-size:12px}
+.sk-trace-facts dt{color:var(--sk-ink-3)}
+.sk-trace-review small,.sk-trace-log small{color:var(--sk-ink-3)}
+.sk-trace-facts dd{margin:0;font-weight:550;overflow-wrap:anywhere}
+.sk-trace-reason{margin:5px 0 8px;color:var(--sk-ink-2);font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.sk-trace-review,.sk-trace-result:not(:empty){display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px;padding-block:5px}
+.sk-trace-review button[aria-disabled="true"]{cursor:progress;color:var(--sk-ink-3)}
+.sk-trace-review small,.sk-trace-log small{font-size:11px}
+.sk-trace-result:not(:empty){line-height:1.45;font-size:12px;padding:8px;border-radius:8px;background:var(--sk-surface-2);overflow-wrap:anywhere}
+.sk-trace-result[data-tone="warn"]{border-color:var(--dsw-alias-state-warn-primary,#b58424)}
+.sk-trace-result strong,.sk-trace-result>span:not(.sk-scan-spinner){max-width:100%}
+.sk-trace-log{margin-top:8px}.sk-trace-log h3{margin:0 0 6px;font-size:12px}
+.sk-trace-log ul{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.sk-trace-log li{display:grid;gap:2px;overflow-wrap:anywhere;font-size:12px;line-height:1.42}
+.sk-trace-log button{margin-top:6px}
+
+.sk-field-protection{margin:8px 0;color:var(--sk-ink-2);font-size:12px}
+.sk-field-protection summary{cursor:pointer;font-weight:550}
+.sk-field-protection summary small{margin-inline-start:8px;font-weight:400;color:var(--sk-ink-3)}
+.sk-field-protection p{margin:6px 0;line-height:1.5}
+.sk-field-locks{display:flex;flex-wrap:wrap;gap:4px 14px;min-width:0;padding:0;border:0;margin:0}
+.sk-field-locks label{display:inline-flex;align-items:center;gap:5px;min-height:28px;cursor:pointer}
+.sk-field-locks input{margin:0;accent-color:var(--sk-brand-accent)}
+.sk-field-lock-receipt:not(:empty){display:block;margin-block:4px;font-size:11px}
+.sk-field-lock-receipt[data-tone="warn"]{color:var(--sk-amber)}
+.sk-auto-scan-receipt[data-tone="warn"]{color:var(--sk-amber);background:color-mix(in srgb,var(--sk-amber) 12%,var(--sk-surface))}
+
+/* Embedded overlays fit the actual DSH slot, not the enclosing window. A
+   bounded grid track leaves the dialog body (not header/footer) scrollable. */
+.sk-page.is-side{isolation:isolate}
+.sk-page.is-side .sk-modal-mask{grid-template:minmax(0,1fr)/minmax(0,1fr);min-width:0;min-height:0}
+.sk-page.is-side .sk-modal-mask>.sk-modal{max-width:100%;max-height:100%;min-width:0;min-height:0}
+.sk-page.is-side .sk-modal-foot{flex-wrap:wrap}
+.sk-page.is-side .sk-source-modal{width:min(680px,100%)}
+.sk-page.is-side .sk-modal:not(.sk-chat-modal):not(.sk-source-modal):not(.sk-idea-pad){width:min(540px,100%)}
+.sk-page.is-side .sk-source-heading{display:grid;grid-template-columns:auto minmax(0,1fr) auto}
+.sk-page.is-side .sk-source-heading>div{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.sk-page.is-side .sk-source-heading .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sk-page.is-side.sk-tier-narrow .sk-source-heading{grid-template-columns:auto minmax(0,1fr);gap:6px 10px}
+.sk-page.is-side.sk-tier-narrow .sk-source-mode-tabs{grid-column:1/-1;justify-self:start}
+.sk-page.is-side .sk-source-mode-tabs{flex-wrap:wrap}
+.sk-page.is-side .sk-quick-menu{min-width:min(184px,var(--sk-menu-width,184px));max-width:var(--sk-menu-width,calc(100vw - 16px));max-height:var(--sk-menu-height,calc(100dvh - 16px))}
+.sk-page.is-side .sk-quick-menu:has(.sk-source-match-row){max-height:min(22rem,var(--sk-menu-height,calc(100dvh - 16px)))}
 `;
     /** 通用展开式标签选择器：替代短枚举下拉框，减少用户点击次数并保持选项一眼可见。 */
     function OptionPills({ options, value, onChange, label, labelledBy, disabled = false, className = "", compact = false, segmented = false }) {
@@ -5490,6 +5895,44 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           );
         }),
       );
+    }
+
+    // Use the dialog's real width: a 320px dock inside a large window is still narrow.
+    // Render one interactive choice at a time. If resizing removes the focused control,
+    // return focus to its selected alternative (or to the overflow trigger), without writing.
+    function useRoomyPanel(rootRef, closestPanel) {
+      const [roomy, setRoomy] = React.useState(false);
+      const previous = React.useRef(false), pendingFocus = React.useRef(null);
+      React.useLayoutEffect(() => {
+        const panel = closestPanel ? rootRef.current?.closest(closestPanel) : rootRef.current;
+        if (!panel?.ownerDocument || typeof panel.getBoundingClientRect !== "function") return;
+        const win = panel.ownerDocument.defaultView;
+        const measure = () => {
+          const next = panel.getBoundingClientRect().width >= 500;
+          if (previous.current === next) return;
+          previous.current = next;
+          const active = panel.ownerDocument.activeElement, group = active?.closest("[data-sk-reflow]");
+          pendingFocus.current = group && panel.contains(group) ? { group, active } : null;
+          setRoomy(next);
+        };
+        measure();
+        if (win?.ResizeObserver) {
+          const observer = new win.ResizeObserver(measure);
+          observer.observe(panel);
+          return () => observer.disconnect();
+        }
+        win?.addEventListener("resize", measure);
+        return () => win?.removeEventListener("resize", measure);
+      }, [rootRef, closestPanel]);
+      React.useLayoutEffect(() => {
+        const pending = pendingFocus.current;
+        pendingFocus.current = null;
+        if (!pending || pending.active.isConnected || !pending.group.isConnected) return;
+        const doc = pending.group.ownerDocument;
+        if (doc.activeElement !== doc.body) return;
+        pending.group.querySelector('select:not(:disabled),button[aria-pressed="true"]:not(:disabled),button[aria-haspopup="menu"],button[data-sk-reflow-default]')?.focus({ preventScroll: true });
+      }, [roomy]);
+      return roomy;
     }
 
     function SurfacePicker({ value, onChange, className, label = t("看板形态") }) {
@@ -5586,6 +6029,92 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 
     /* ================================ styles ============================== */
 
+    // Top-layer menus and hints use viewport coordinates; embedded owners may be
+    // offset from either edge and can resize without resizing the host window.
+    function visibleOverlayBox(pane) {
+      const rect = pane?.getBoundingClientRect();
+      return { left: Math.max(0, rect?.left ?? 0), top: Math.max(0, rect?.top ?? 0),
+        right: Math.min(window.innerWidth, rect?.right ?? window.innerWidth), bottom: Math.min(window.innerHeight, rect?.bottom ?? window.innerHeight) };
+    }
+
+    // One non-interactive, top-layer hint for this plugin. Never bind per-card
+    // listeners or touch the host's own buttons. Native titles elsewhere keep
+    // their normal mouse behavior; keyboard users can read those hints too.
+    function installActionHints(lifetime) {
+      const doc = document, win = window;
+      if (!doc.addEventListener || !doc.body) return () => {};
+      const scope = ".sk-page,.sk-floating,.sk-overlay-host,.sk-host-header";
+      let button = null, tip = null, timer = 0, watch = null, resize = null;
+      const tipId = "sk-action-hint-" + Math.random().toString(36).slice(2);
+      const hide = () => {
+        clearTimeout(timer); timer = 0; watch?.disconnect(); watch = null; resize?.disconnect(); resize = null;
+        if (button?.hasAttribute("aria-describedby")) {
+          const ids = button.getAttribute("aria-describedby").split(/\s+/);
+          if (ids.includes(tipId)) {
+            const rest = ids.filter(id => id !== tipId).join(" ");
+            if (rest) button.setAttribute("aria-describedby", rest);
+            else button.removeAttribute("aria-describedby");
+          }
+        }
+        tip?.remove(); tip = null; button = null;
+      };
+      function hint(el, keyboard) {
+        if (!el || !el.closest(scope) || el.matches(":disabled,[aria-expanded=true]")) return "";
+        if (el.dataset.skTip) return el.dataset.skTip === el.textContent.trim() ? "" : el.dataset.skTip;
+        if (el.title) return keyboard && el.title !== el.textContent.trim() ? el.title : "";
+        return el.textContent.trim() ? "" : el.getAttribute("aria-label") || "";
+      }
+      function show(target, keyboard) {
+        const el = target?.closest?.("button");
+        const label = hint(el, keyboard);
+        if (!label) { hide(); return; }
+        if (button === el && (tip || timer)) return;
+        hide(); button = el;
+        const render = () => {
+          timer = 0;
+          if (!lifetime.active || !el.isConnected || !el.getClientRects().length || !hint(el, keyboard)) { hide(); return; }
+          tip = doc.createElement("div"); tip.className = "sk-action-hint";
+          tip.id = tipId; tip.setAttribute("role", "tooltip"); tip.textContent = hint(el, keyboard);
+          if (tip.textContent !== (el.getAttribute("aria-label") || el.textContent.trim())) {
+            const descriptions = el.getAttribute("aria-describedby");
+            el.setAttribute("aria-describedby", descriptions ? descriptions + " " + tipId : tipId);
+          }
+          // Local tooltip tokens inherit the actual panel's host theme. A manual
+          // popover escapes its clipping/stacking context but never takes focus.
+          const topLayer = typeof tip.showPopover === "function";
+          if (topLayer) tip.setAttribute("popover", "manual");
+          (topLayer ? el.closest(scope) : doc.body).appendChild(tip);
+          if (topLayer) { try { tip.showPopover(); } catch { hide(); return; } }
+          const pane = el.closest(".sk-page.is-side"), gap = 6, edge = 5;
+          const place = () => {
+            if (!tip || !el.isConnected) return;
+            const box = visibleOverlayBox(pane), anchor = el.getBoundingClientRect();
+            if (pane) tip.style.maxWidth = "min(28rem," + Math.max(1, box.right - box.left - edge * 2) + "px)";
+            const {width,height} = tip.getBoundingClientRect();
+            const x = Math.max(box.left + edge, Math.min(box.right - width - edge, anchor.left + (anchor.width - width) / 2));
+            const y = anchor.bottom + gap + height <= box.bottom - edge ? anchor.bottom + gap : anchor.top - gap - height;
+            tip.style.left = x + "px"; tip.style.top = Math.max(box.top + edge, y) + "px";
+          };
+          place();
+          if (pane && typeof ResizeObserver === "function") { resize = new ResizeObserver(place); resize.observe(pane); }
+          if (typeof IntersectionObserver === "function") {
+            // Only watch the current anchor, not every change in a streaming session.
+            watch = new IntersectionObserver(([entry]) => { if (button === el && (!entry.isIntersecting || !el.isConnected)) hide(); });
+            watch.observe(el);
+          }
+        };
+        if (keyboard) render(); else timer = setTimeout(render, 260);
+      }
+      const over = e => { if (e.pointerType !== "touch") show(e.target, false); };
+      const out = e => { if (button && !(e.relatedTarget?.nodeType && button.contains(e.relatedTarget))) hide(); };
+      const focus = e => { if (e.target?.matches?.(":focus-visible")) show(e.target, true); else hide(); };
+      const key = e => { if (e.key === "Escape" || e.key === "Enter" || e.key === " ") hide(); };
+      const events = [[doc,"pointerover",over],[doc,"pointerout",out],[doc,"pointerdown",hide],
+        [doc,"focusin",focus],[doc,"focusout",hide],[doc,"keydown",key],[win,"scroll",hide],[win,"resize",hide],[win,"blur",hide]];
+      for (const [owner,name,fn] of events) owner.addEventListener(name, fn, true);
+      return () => { for (const [owner,name,fn] of events) owner.removeEventListener(name, fn, true); hide(); };
+    }
+
     function ensureStyle() {
       const tagId = "dsh-super-kanban/style.css";
       let tag = document.querySelector(`style[data-plugin-css="${tagId}"]`);
@@ -5618,8 +6147,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       // Disconnect immediately; later React cleanup for the same layer is a no-op.
       for (const [release, owner] of [...ownedModalCleanups]) if (owner === lifetime) release(false);
     }
-    function hasOpenDialog() {
-      return typeof document !== "undefined" && Boolean(document[modalStateKey]?.stack.length);
+    function hasOpenDialog(root) {
+      return typeof document !== "undefined" && Boolean(document[modalStateKey]?.stack.some(layer => !layer.pane || layer.pane === root));
     }
 
     const FOCUSABLE_SELECTOR = [
@@ -5642,6 +6171,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
     /** 对话框：初始焦点 + Tab 焦点陷阱 + 关闭后焦点归还；Esc 交给最上层对话框。 */
     function useDialogFocus(rootRef, onEscape, returnFocus) {
       const lifetime = React.useRef(boardLifetime).current;
+      // A side dialog is modal to its board, not to the whole DSH document. This
+      // also reapplies the accessibility scope when a nested modal reveals its parent.
+      React.useLayoutEffect(() => {
+        const node = rootRef.current;
+        if (node?.closest?.(".sk-page.is-side") && node.getAttribute("aria-modal") === "true") node.setAttribute("aria-modal", "false");
+      });
       const escapeRef = React.useRef(onEscape);
       React.useEffect(() => {
         escapeRef.current = onEscape;
@@ -5650,8 +6185,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         if (!lifetime.active) return;
         const node = rootRef.current;
         const doc = node?.ownerDocument || document, state = modalState(doc);
-        const token = { node, store: dialogCountStore };
+        const pane = node?.closest?.(".sk-page.is-side") || null;
+        const token = { node, pane, store: dialogCountStore };
+        const ownsEvent = target => state.stack.findLast(layer => !layer.pane || layer.pane.contains(target)) === token;
         const previous = returnFocus?.current || doc.activeElement;
+        const headerTool = previous?.closest?.("[data-sk-header-tool]");
+        const headerPane = headerTool?.closest('[data-super-kanban="page"]');
         state.stack.push(token);
         updateDialogCount(state);
         const initial = node?.querySelector("[data-sk-initial-focus]") || focusableIn(node)[0];
@@ -5662,7 +6201,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           node.focus({ preventScroll: true });
         }
         const onKeyDown = (event) => {
-          if (state.stack.at(-1) !== token || isComposingKey(event)) return;
+          if (!ownsEvent(event.target) || isComposingKey(event)) return;
           if (event.target?.closest?.(".sk-quick-menu")) return;
           if (event.key === "Escape") {
             event.preventDefault();
@@ -5692,7 +6231,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         };
         // 焦点若被脚本/鼠标拖出对话框，拉回第一个可聚焦元素。
         const onFocusIn = (event) => {
-          if (state.stack.at(-1) !== token) return;
+          if (!ownsEvent(event.target)) return;
           if (node && !node.contains(event.target)) {
             const items = focusableIn(node);
             if (items[0]) items[0].focus({ preventScroll: true });
@@ -5708,14 +6247,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           const index = state.stack.indexOf(token);
           if (index >= 0) state.stack.splice(index, 1);
           updateDialogCount(state);
-          if (!restore || !wasTop || !lifetime.active) return;
+          if (!restore || !wasTop || !lifetime.active || (pane && doc.activeElement !== doc.body && !pane.contains(doc.activeElement))) return;
           const fallback = returnFocus?.current;
-          const target = previous && previous.isConnected
-            ? previous
-            : fallback && fallback.isConnected
-              ? fallback
-              : null;
-          const next = state.stack.at(-1)?.node;
+          // ResizeObserver/React may not have committed the folded toolbar yet. Use the
+          // current width of this exact pane, not whether the old button is still attached.
+          const folded = headerPane?.isConnected && (!headerTool.isConnected ||
+            Number(headerTool.dataset.skHeaderTool) >= visibleHeaderTools(headerPane.clientWidth));
+          const overflow = folded ? headerPane.querySelector(".sk-header-actions .sk-quick-trigger") : null;
+          const target = overflow || (previous?.isConnected ? previous : fallback?.isConnected ? fallback : null);
+          const next = state.stack.findLast(layer => !layer.pane || layer.pane === pane)?.node;
           const safeTarget = next && !next.contains(target) ? focusableIn(next)[0] || next : target;
           safeTarget?.focus?.({ preventScroll: true });
         };
@@ -5725,11 +6265,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
     }
 
     // Release only this surface's scroll lock, even across host reload and reversed unmount order.
-    function useBodyScrollLock() {
+    function useBodyScrollLock(dialogRef) {
       const lifetime = React.useRef(boardLifetime).current;
       React.useEffect(() => {
         const body = document.body;
-        if (!lifetime.active || !body) return;
+        if (!lifetime.active || !body || dialogRef.current?.closest?.('.sk-page.is-side')) return;
         const state = modalState(document), token = {};
         if (!state.locks.size) {
           state.previousOverflow = body.style.overflow;
@@ -6148,7 +6688,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 
     /* ================================ cards =============================== */
 
-    function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDragStart, onDragEnd, dragging, freshKind = "", enterIndex = 0 }) {
+    function TaskCard({ task, scopeContext, signal, onOpen, onApprove, onAccept, taskActions, onDragStart, onDragEnd, dragging, freshKind = "", enterIndex = 0 }) {
       const subtasks = subtasksOf(task);
       const issueList = Array.isArray(task.issues) ? task.issues.filter(Boolean) : [];
       const issues = issueList.length;
@@ -6177,11 +6717,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const urgent = signal && signal.kind !== "due" && signal.rank <= 2 ? signal : null;
       const manual = manualCompletionInfo(task);
       const completion = manual?.label || sessionCompletionLabel(task);
-      const scope = taskScopeLabel(task), activity = timeValue(task.lastActivityAt);
+      const scope = taskScopeLabel(task, scopeContext), activity = timeValue(task.lastActivityAt);
       const supporting = Boolean(urgent || readyToAccept || firstApproval || (completion && !running));
       const dueMeta = supporting && task.dueDate ? dueLabel(task) : "";
       const reviewIssue = Boolean(urgent?.kind === "issue" && issues && !firstApproval && !readyToAccept);
-      const showChecklistMetric = !done && subtasks.length > 0 && !progress?.checklist;
+      const showChecklistMetric = !done && subtasks.length > 0 && !progress?.checklist && !boundedTodoProgress(task);
       const showMetrics = priority !== "P2" || (!done && ((!reviewIssue && issues) || artifacts.length || showChecklistMetric));
 
       const externalTools = task.externalRefs?.length || task.localFiles?.length
@@ -6323,7 +6863,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       );
     }
 
-    function ColumnCards({ id, labelledBy, label, className, tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, draggingId, onDragStart, onDragEnd, emptyText }) {
+    function ColumnCards({ scopeContext, id, labelledBy, label, className, tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, draggingId, onDragStart, onDragEnd, emptyText }) {
       const [page, setPage] = React.useState(0);
       const scrollRef = React.useRef(null);
       const pagination = taskCollectionPage(tasks.length, null, page, COLUMN_PAGE_SIZE);
@@ -6333,7 +6873,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       return h(React.Fragment, null,
         h("div", { id, ref: scrollRef, className, role: labelledBy ? "tabpanel" : "region", "aria-labelledby": labelledBy, "aria-label": labelledBy ? undefined : label },
           tasks.length ? tasks.slice(pagination.start, pagination.end).map((task, idx) => h(TaskCard, {
-            key: task.id, task, signal: signals.get(task.id), freshKind: highlights?.[task.id] || "", enterIndex: idx,
+            key: taskChoiceKey(task), task, scopeContext, signal: signals.get(task.id), freshKind: highlights?.[task.id] || "", enterIndex: idx,
             onOpen, onApprove, onAccept, taskActions, onDragStart, onDragEnd, dragging: draggingId === task.id,
           })) : h("div", { className: labelledBy ? "sk-narrow-empty" : "sk-col-empty" }, emptyText)),
         taskCollectionPager(label, pagination, tasks.length, setPage, false));
@@ -6359,7 +6899,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       return [draft, React.useSyncExternalStore(draft.store.subscribe, draft.store.get, draft.store.get)];
     }
 
-    function Column({ status, tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, onQuickCreate, onDropTask, draggingId, onDragStart, onDragEnd, pageKey, columnDrafts, draftScope, collapsed, onToggle }) {
+    function Column({ status, tasks, scopeContext, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, onQuickCreate, onDropTask, draggingId, onDragStart, onDragEnd, pageKey, columnDrafts, draftScope, collapsed, onToggle }) {
       const meta = STATUS_META[status];
       const [dragOver, setDragOver] = React.useState(false);
       // If a live update cancels a drag while it is over this column, the
@@ -6460,14 +7000,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           ),
         ) : null,
         collapsed ? h("div", { id: contentId, hidden: true }) : h(ColumnCards, {
-          key: pageKey, id: contentId, label: meta.label, className: "sk-col-body", tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, draggingId, onDragStart, onDragEnd,
+          key: pageKey, scopeContext, id: contentId, label: meta.label, className: "sk-col-body", tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, draggingId, onDragStart, onDragEnd,
           emptyText: status === "blocked" ? t("暂无受阻任务") : t("暂无任务，拖拽卡片到这里"),
         }),
       );
     }
 
     /** 窄屏（右侧栏 <620px）：文字状态 tab + 单列卡片。 */
-    function NarrowBoard({ status, setStatus, byStatus, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, draggingId, onDragStart, onDragEnd, pageKey, columnDrafts, draftScope }) {
+    function NarrowBoard({ status, setStatus, scopeContext, byStatus, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, draggingId, onDragStart, onDragEnd, pageKey, columnDrafts, draftScope }) {
       const [draft, quick] = useColumnQuickDraft(columnDrafts, draftScope);
       const list = byStatus[status] || [];
       // Each mounted surface owns its own tab and panel ids.
@@ -6508,7 +7048,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             ),
           ),
         ),
-        h(ColumnCards, { key: `${status}:${pageKey}`, id: panelId, labelledBy: tabId(status), label: STATUS_META[status].label,
+        h(ColumnCards, { key: `${status}:${pageKey}`, scopeContext, id: panelId, labelledBy: tabId(status), label: STATUS_META[status].label,
           className: "sk-narrow-list", tasks: list, signals, highlights, onOpen, onApprove, onAccept, taskActions, draggingId, onDragStart, onDragEnd,
           emptyText: t("「{0}」暂无任务", [STATUS_META[status].label]) }),
         onAdd ? h(
@@ -6592,7 +7132,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         area.tabIndex = -1;
         area.style.position = "fixed";
         area.style.opacity = "0";
-        (previous?.closest?.('[aria-modal="true"]') || document.body).appendChild(area);
+        (previous?.closest?.('[role="dialog"]') || document.body).appendChild(area);
         area.select();
         return document.execCommand("copy");
       } catch {
@@ -6613,7 +7153,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
     }
 
     /** Host 未就绪时的本地模板（0 token），保证「继续任务」可用。 */
-    function localContinuePrompt(task, purpose, sessionId) {
+    function localContinuePrompt(task, purpose, sessionId, issueFocus) {
+      if (issueFocus) {
+        return [t("任务：{0}", [issueFocus.title]), "", t("待处理问题："), issueFocus.issue.text, "",
+          t("只处理上面这个问题。先说明怎么核实，再提出处理步骤和验证方法；缺少信息时先问我。")].join("\n");
+      }
       const goal = goalInfoOf(task);
       const facts = keyFactsOf(task);
       const issues = Array.isArray(task.issues) ? task.issues : [];
@@ -6665,7 +7209,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
     }
 
     /** 「继续此任务」弹窗：模板提示词可编辑 → 放入会话 / 新会话 / 复制。 */
-    function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPurpose, initialSessionId, ctxProps, workspaces, pushToast, feedback, returnFocus, onClose, onDone }) {
+    function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPurpose, initialSessionId, issueFocus, ctxProps, workspaces, pushToast, feedback, returnFocus, onClose, onDone }) {
       const host = (ctxProps && ctxProps.host) || {};
       const session = sessionContextOf(task);
       const workspaceOptions = (workspaces || []).filter((item) => !item.synthetic || item.id === task.workspaceId);
@@ -6726,13 +7270,28 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       // to a restored/reused ID. A fresh opening can use the restored card.
       const lostSource = React.useRef(false);
       const [linkConflict, setLinkConflict] = React.useState(false);
-      const copyOnly = unavailable || lostSource.current || linkConflict;
+      const [issueUnverified, setIssueUnverified] = React.useState(false);
+      // A task revision is conservative on purpose: removing and re-adding an
+      // identical manual issue must never redirect an already reviewed draft.
+      const issueChanged = issueFocus && (task.createdAt !== issueFocus.createdAt || task.updatedAt !== issueFocus.updatedAt ||
+        !task.issues?.some(issue => issue.text === issueFocus.issue.text));
+      const copyOnly = unavailable || lostSource.current || linkConflict || issueUnverified || issueChanged;
+      const blockIssue = () => { lostSource.current = true; setIssueUnverified(true); };
+      const verifyIssue = async (signal) => {
+        const { issue, createdAt, updatedAt } = issueFocus;
+        const res = await command("task.continuePrompt", { id: task.id, target, sessionId, issueFocus: { issue, createdAt, updatedAt } }, signal);
+        const proof = res?.data || res;
+        // Older services ignore the selector and return a general task prompt. It
+        // is never displayed or placed (including after the confirmation click).
+        return proof?.verifiedIssue === issue.text && proof.taskId === task.id && proof.createdAt === createdAt &&
+          proof.updatedAt === updatedAt && proof.target === target && (target !== "session" || (proof.sessionId && proof.sessionId === sessionId));
+      };
       React.useLayoutEffect(() => {
-        if (!unavailable) return;
+        if (!unavailable && !issueChanged) return;
         lostSource.current = true;
         polishAbortRef.current?.abort();
         setBusy((value) => value === "polish" ? "" : value);
-      }, [unavailable]);
+      }, [unavailable, issueChanged]);
       const dirtyRef = React.useRef(false);
       const promptKeyRef = React.useRef("");
 
@@ -6762,7 +7321,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         if (copyOnly || destinationLost) {
           // Preserve the reviewed draft; do not generate a template for another destination.
           // A refresh can win the race against the very first template response.
-          if (!dirtyRef.current && !draftMemory.current.text) writeTemplate(localContinuePrompt(task, purpose, sessionId));
+          if (!dirtyRef.current && !draftMemory.current.text) writeTemplate(localContinuePrompt(task, purpose, sessionId, issueFocus));
           setLoading(false);
           setNote("");
           return undefined;
@@ -6778,9 +7337,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
         setLoading(true);
         setNote("");
-        command("task.continuePrompt", { id: task.id, target, purpose, sessionId }, signal)
-          .then((res) => {
+        const request = issueFocus ? verifyIssue(signal) : command("task.continuePrompt", { id: task.id, target, purpose, sessionId }, signal);
+        request.then((res) => {
             if (controller.signal.aborted || lostSource.current) return;
+            if (issueFocus) {
+              if (res !== true) blockIssue();
+              if (!dirtyRef.current) writeTemplate(localContinuePrompt(task, purpose, sessionId, issueFocus));
+              promptKeyRef.current = key;
+              return;
+            }
             const data = (res && res.data) || res || {};
             const text = typeof data.prompt === "string" ? data.prompt : "";
             promptKeyRef.current = key;
@@ -6791,14 +7356,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           .catch(() => {
             if (controller.signal.aborted || lostSource.current || dirtyRef.current) return;
             promptKeyRef.current = key;
-            writeTemplate(localContinuePrompt(task, purpose, sessionId));
-            setNote(t("已用当前任务内容生成草稿。"));
+            writeTemplate(localContinuePrompt(task, purpose, sessionId, issueFocus));
+            if (issueFocus) blockIssue();
+            else setNote(t("已用当前任务内容生成草稿。"));
           })
           .finally(() => {
             if (!controller.signal.aborted) setLoading(false);
           });
         return () => controller.abort();
-      }, [target, purpose, task.id, task.updatedAt, sessionId, workspaceId, templateRevision, copyOnly, destinationLost]);
+      }, [target, purpose, task.id, task.updatedAt, sessionId, workspaceId, templateRevision, copyOnly, destinationLost, issueFocus]);
 
       const restoreTemplate = () => {
         if (lifecycle.current.confirming || lifecycle.current.placing) return;
@@ -6829,7 +7395,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
 
       const polish = async () => {
-        if (lostSource.current || lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed || !prompt.trim()) return;
+        if (issueFocus || lostSource.current || lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed || !prompt.trim()) return;
         polishAbortRef.current?.abort();
         const controller = new AbortController();
         polishAbortRef.current = controller;
@@ -6859,16 +7425,36 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
 
       const place = async () => {
-        if (lostSource.current || lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed || loading || busy || !hasDestination || !prompt.trim()) return;
+        if (copyOnly || lostSource.current || lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed || loading || busy || !hasDestination || !prompt.trim()) return;
         lifecycle.current.placing = true;
         setBusy("place");
         const stillSelected = () => !lostSource.current && currentDestination.current === destinationKey;
         try {
+          // Re-read at the action boundary; the board can lag another window.
+          if (issueFocus) {
+            let verified = false;
+            try { verified = await verifyIssue(AbortSignal.timeout(5000)); } catch { /* unavailable means copy only */ }
+            if (!mountedRef.current || !stillSelected()) return;
+            if (!verified) { blockIssue(); return; }
+          }
+          // DSH can mount the destination asynchronously. A post-navigation check
+          // cannot undo a draft written to a session that the card no longer owns.
+          // An accepted normal navigation may unmount its originating global page.
+          const mayPlace = () => (!issueFocus || mountedRef.current) && lifecycle.current.placing &&
+            !lifecycle.current.closed && !lifecycle.current.confirming && stillSelected();
           if (target === "newSession") {
-            const placement = await host.prepareSession?.(workspaceId, prompt);
+            const placement = await host.prepareSession?.(workspaceId, prompt, mayPlace);
             if (placement?.reason === "superseded" || !stillSelected()) return;
             if (!placement?.sessionId || placement.result !== "applied") {
               await toastCopiedOrManual(placement?.result === "preserved" ? t("新会话已有草稿") : t("未能确认草稿放置"));
+              return;
+            }
+            if (issueFocus) {
+              // An issue draft is deliberately narrower than a task hand-off:
+              // placing text must not change task ownership or audit history.
+              pushToast(t("提示词已放入输入框，确认后发送"), "info");
+              finishClose();
+              onDone?.();
               return;
             }
             try {
@@ -6890,7 +7476,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             onDone?.();
             return;
           }
-          const result = host.placeDraft ? await host.placeDraft(sessionId, prompt) : { ok: false, reason: "missing" };
+          const result = host.placeDraft ? await host.placeDraft(sessionId, prompt, mayPlace) : { ok: false, reason: "missing" };
           if (result?.reason === "superseded") return; // do not copy or notify after another navigation
           if (!stillSelected()) return;
           if (result && result.ok) {
@@ -6908,7 +7494,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           }
           await toastCopiedOrManual(t("会话联动不可用"));
         } catch (cause) {
-          pushToast(t("放入会话失败：") + cause.message, "error");
+          if (stillSelected()) pushToast(t("放入会话失败：") + cause.message, "error");
         } finally {
           lifecycle.current.placing = false;
           if (mountedRef.current && !lifecycle.current.closed) setBusy("");
@@ -6942,7 +7528,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         }
       }, [confirmClose]);
       useDialogFocus(dialogRef, () => lifecycle.current.confirming ? keepEditing() : close(), returnFocus);
-      useBodyScrollLock();
+      useBodyScrollLock(dialogRef);
 
       return h(
         "div",
@@ -6962,7 +7548,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             "aria-labelledby": titleId,
             "aria-describedby": confirmClose ? titleId + "-discard" : undefined,
           },
-          h("h3", { id: titleId }, h(Icon, { name: "play", size: 15 }), t("继续此任务")),
+          h("h3", { id: titleId }, h(Icon, { name: "play", size: 15 }), issueFocus ? t("起草处理方案") : t("继续此任务")),
           h(
             "div",
             { className: "sk-modal-body", style: confirmClose ? { display: "none" } : undefined, inert: inertProp(confirmClose) },
@@ -6970,6 +7556,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             copyOnly
               ? h("p", { className: "sk-note-tiny", role: "status" }, linkConflict
                 ? t("草稿已放入新会话，但原任务已变更，未自动关联。你仍可在这里复制草稿。")
+                : issueFocus ? t("未能核实原问题或任务版本。草稿仍可复制；请重新打开任务，确认问题后再放入会话。")
                 : t("原任务已归档或移除。草稿仍可编辑和复制；要放入会话，请从恢复后的任务重新打开。"))
               : h("p", { className: "sub" }, t("草稿会放入会话输入框，由你检查后发送。")),
             !copyOnly && destinationLost ? h("p", { className: "sk-note-tiny", role: "status" }, t("原目标已不可用，请重新选择。")) : null,
@@ -6977,10 +7564,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               if (event.currentTarget.open !== expanded) setOptionsExpanded(event.currentTarget.open);
             } },
               h("summary", null,
-                h("span", null, t("用途与位置")),
-                h("small", null, purposeOptions[purpose]?.[0] || purposeOptions.continue[0], " · ", destination)),
+                h("span", null, issueFocus ? t("放入位置") : t("用途与位置")),
+                issueFocus ? h("small", null, destination) : h("small", null, purposeOptions[purpose]?.[0] || purposeOptions.continue[0], " · ", destination)),
               h("div", { className: "sk-continue-options-fields" },
-                h("div", { className: "sk-field" },
+                !issueFocus ? h("div", { className: "sk-field" },
                   h("span", { className: "sk-field-label" }, t("工作目的")),
                   h(OptionPills, {
                     label: t("工作目的"),
@@ -6988,7 +7575,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                     disabled: !!busy,
                     onChange: (value) => setPurpose(value),
                     options: Object.entries(purposeOptions).map(([value, [label]]) => ({ value, label })),
-                  })),
+                  })) : null,
                 h("div", { className: "sk-field" },
                   h("span", { className: "sk-field-label" }, t("放入位置")),
                   h(
@@ -7004,7 +7591,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                       "button",
                       { type: "button", "aria-pressed": target === "newSession", disabled: !!busy, className: target === "newSession" ? "is-on" : "", onClick: () => setTarget("newSession") },
                       t("新会话"),
-                      h("small", null, t("放入后关联此任务")),
+                      h("small", null, issueFocus ? t("仅放入草稿，不关联任务") : t("放入后关联此任务")),
                     ),
                   )),
                 target === "newSession" && workspaceOptions.length > 0 ? h("label", { className: "sk-field" },
@@ -7065,7 +7652,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                   draftRef.current?.focus();
                 } }, t("保留原稿")))) : null,
             feedback ? h("div", { className: "sk-note-tiny", role: "status" }, feedback) : null,
-            polishTooLong && !copyOnly ? h("div", { className: "sk-note-tiny" }, t("超过 3000 字的草稿可直接放入会话。精简后可使用 AI 润色。")) : null,
+            !issueFocus && polishTooLong && !copyOnly ? h("div", { className: "sk-note-tiny" }, t("超过 3000 字的草稿可直接放入会话。精简后可使用 AI 润色。")) : null,
           ),
           confirmClose ? h("div", { className: "sk-modal-body", id: titleId + "-discard" },
             h("p", { role: "status" }, t("续做草稿尚未放入会话，关闭会丢失这次编辑。"))) : null,
@@ -7078,7 +7665,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             { className: "sk-modal-foot" },
             h("button", { type: "button", className: "sk-btn ghost", onClick: close, disabled: busy === "place" }, t("取消")),
             h("button", { type: "button", className: "sk-btn", onClick: copy, disabled: loading || busy === "place" || !prompt.trim() }, t("复制草稿")),
-            suggestion ? h("button", { type: "button", className: "sk-btn", onClick: () => suggestionRef.current?.focus() }, t("查看润色稿")) : h(
+            issueFocus ? null : suggestion ? h("button", { type: "button", className: "sk-btn", onClick: () => suggestionRef.current?.focus() }, t("查看润色稿")) : h(
               "button",
               { type: "button", className: "sk-btn", onClick: polish, disabled: copyOnly || loading || !!busy || !prompt.trim() || polishTooLong, title: t("消耗 1 次 AI 调用") },
               busy === "polish" ? t("润色中…") : t("AI 润色"),
@@ -7093,7 +7680,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       );
     }
 
-    function TaskIssues({ task, text, change, submit, busy, clear, inputRef, openSourceSession, panelRef }) {
+    function TaskIssues({ task, text, change, submit, busy, clear, inputRef, openSourceSession, onDraft, panelRef }) {
       const severity = { high: 0, medium: 1, low: 2 };
       const issues = [...(task.issues || [])].sort((a, b) => (severity[a.severity] ?? 9) - (severity[b.severity] ?? 9));
       const hasIssues = issues.length > 0;
@@ -7106,6 +7693,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           h("span", null, issue.text),
           issue.sessionId ? h("button", { className: "sk-text", type: "button", onClick: () => openSourceSession(issue.sessionId) },
             issue.seq ? t("来源 #{0}", [issue.seq]) : t("打开来源")) : null,
+          onDraft ? h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => onDraft(issue),
+            "aria-label": t("起草处理方案：{0}", [issue.text]) }, t("起草处理方案")) : null,
           h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: () => submit(issue.text, true) }, t("标记解决")))),
         issues.length > 3 ? h("button", { type: "button", className: "sk-text sk-issues-more", "aria-expanded": showAll,
           onClick: () => setShowAll(value => !value) }, showAll ? t("收起") : t("展开全部 {0} 项", [issues.length])) : null,
@@ -7139,7 +7728,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 
     function TaskLinks(props) {
       const [opened, setOpened] = React.useState(false);
-      return h("details", { className: "sk-drawer-sec sk-relation-editor",
+      return h("details", { className: "sk-drawer-sec sk-relation-editor", ref: props.panelRef,
         onToggle: (event) => { if (event.currentTarget.open) setOpened(true); } },
         h("summary", null, t("会话与任务关系")),
         opened ? h(TaskLinksBody, { ...props, key: props.task.id }) : null);
@@ -7556,7 +8145,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const titleId = React.useId();
       const [activeKey, setActiveKey] = React.useState(() => initialKey || items[0]?.key || "");
       useDialogFocus(dialogRef, onClose, returnFocus);
-      useBodyScrollLock();
+      useBodyScrollLock(dialogRef);
       React.useEffect(() => {
         if (!items.length) {
           onClose();
@@ -7645,8 +8234,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       return h(React.Fragment, null,
         h("div", { className: "sk-planning-fields" },
           h("label", { className: "sk-field" }, t("项目"),
-            h("select", { className: "sk-select", value: values.projectId, onChange: (event) => update({ projectId: event.target.value }) },
+            h("select", { className: "sk-select", "aria-label": t("项目"), value: values.projectId, onChange: (event) => update({ projectId: event.target.value }) },
               h("option", { value: "" }, t("未归属")),
+              values.projectId && !projects.some((project) => project.id === values.projectId)
+                ? h("option", { value: values.projectId, disabled: true }, t("原项目（不可用）")) : null,
               projects.filter((project) => !project.archived || project.id === values.projectId)
                 .map((project) => h("option", { key: project.id, value: project.id }, project.name + (project.archived ? t("（已归档）") : ""))))),
           h("label", { className: "sk-field" }, t("到期日"),
@@ -7772,7 +8363,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         flight.current = null;
         onClose(dispatched);
       };
-      useDialogFocus(dialog, close, returnFocus); useBodyScrollLock();
+      useDialogFocus(dialog, close, returnFocus); useBodyScrollLock(dialog);
       const preview = async (signal, expectedUpdatedAt = receipt.expectedUpdatedAt, plan = withTask) => {
         const result = await command("task.nativeArchivePreview", { id: receipt.id, sessionId, expectedUpdatedAt, ...(plan ? { withTask: true } : {}) }, signal);
         const row = result?.data;
@@ -7920,7 +8511,99 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           "aria-controls": id, "aria-expanded": expanded, onClick: () => setExpanded(value => !value) }, expanded ? t("收起") : t("展开全文")) : null);
     }
 
-    function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft, signal, tasks, workspaces, projects = [], onOpenTask: navigateToTask, prevTaskId, nextTaskId, initialEditing = false, initialSection = null, continueOpen = false, onContinue, ctxProps, settings, desktopFiles, onClose, onChanged, onAskChat, pushToast }) {
+    // Facts about the original card, the latest saved assessment and human acceptance are independent.
+    function traceCreationLabel(task) {
+      switch (cardCreationSource(task)) {
+        case "manual": return t("手动建卡");
+        case "local-tool-manual": return t("从本地工具手动建卡");
+        case "local-tool": return task.creationTrigger === "manual" ? t("从本地工具手动建卡") : t("本地工具自动建卡");
+        case "rules": return t("本地规则建卡");
+        case "llm": return t("AI 模型建卡");
+        case "session": return t("DSH 会话自动建卡");
+        case "auto": return t("自动建卡");
+        default: return t("未记录");
+      }
+    }
+    function traceEngine(engine) {
+      return engine === "llm" ? t("AI 模型") : engine === "rules" ? t("本地规则") : t("引擎未记录");
+    }
+    function assessmentReceipt(data, id) {
+      const sameCard = data?.task?.id === id;
+      const unchanged = sameCard && (data.ignored === true || data.unchanged === true);
+      const applied = sameCard && ["llm", "rules"].includes(data.engine) && !unchanged;
+      const facts = [];
+      // Old hosts can return engine=rules when the AI chose to ignore a card; it is not an applied rules result.
+      if (applied) facts.push(traceEngine(data.engine));
+      if ((applied || unchanged) && Number(data.tokens) > 0) facts.push(`${fmtTokens(data.tokens)} tokens`);
+      return {
+        title: unchanged ? t("本次研判：卡片未变") : applied ? t("本次研判完成") : t("本次结果未确认"),
+        text: [sameCard && data.message || (!applied && !unchanged ? t("请刷新看板，核对这张卡的最新记录。") : ""), ...facts].filter(Boolean).join(" · "),
+        warn: !unchanged && !applied,
+      };
+    }
+    function focusTaskDisclosure(panel) {
+      if (!panel) return;
+      panel.open = true;
+      const heading = panel.querySelector("summary");
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView({ block: "nearest" });
+    }
+
+    // A lock badge is an invitation to inspect, never a command to unlock every field.
+    function FieldProtection({ task, panelRef, beforeChange, onChanged }) {
+      const flight = React.useRef(null);
+      const [pending, setPending] = React.useState(false), [reply, setReply] = React.useState(null);
+      React.useLayoutEffect(() => () => { flight.current = null; }, []);
+      const current = reply?.base === task.updatedAt && reply?.locks ? reply.locks : Array.isArray(task.lockedFields) ? task.lockedFields : [];
+      const known = [...EDITABLE_FIELDS, "subtasks", "artifacts", "issues", "tags", "keyFacts", "milestones", "nextSteps"];
+      const has = field => current.includes(field) || (field === "goal" && current.includes("goalObject"));
+      // Keep a formerly protected legacy field's switch in place while it has keyboard focus.
+      const fields = known.filter(field => EDITABLE_FIELDS.includes(field) || has(field) || reply?.touched === field);
+      const label = field => ({
+        tags:t("标签"), keyFacts:t("关键事实"), milestones:t("里程碑"), nextSteps:t("下一步"),
+      })[field] || lockedFieldLabel(field);
+      const toggle = async field => {
+        if (task.archived || flight.current || !beforeChange() || !fields.includes(field)) return;
+        const next = !has(field), owner = {};
+        const unlock = field === "goal" ? ["goal", "goalObject"].filter(key => current.includes(key)) : [field];
+        const revision = reply?.base === task.updatedAt && reply?.revision ? reply.revision : task.updatedAt;
+        flight.current = owner; setPending(true); setReply(previous => previous ? {...previous, text:""} : null);
+        try {
+          const answer = await command(next ? "task.update" : "task.unlock", {id:task.id, expectedUpdatedAt:revision,
+            ...(next ? {patch:{}, lockFields:[field]} : {fields:unlock})});
+          if (flight.current !== owner) return;
+          const saved = answer?.data;
+          const locks = Array.isArray(saved?.lockedFields) ? saved.lockedFields : null;
+          const confirmed = saved?.id === task.id && locks && typeof saved.updatedAt === "string" &&
+            (next ? locks.includes(field) : unlock.every(key => !locks.includes(key)));
+          setReply(confirmed ? {base:task.updatedAt, revision:saved.updatedAt, locks, touched:field,
+            text:next ? t("已保护「{0}」。", [label(field)]) : t("已取消「{0}」的保护。", [label(field)])} :
+            {error:true, touched:field, text:t("未确认保护设置，请核对当前状态。")});
+        } catch (cause) {
+          if (flight.current === owner) setReply({error:true, touched:field, text:cause.status === 409 ?
+            t("卡片已变化，请核对当前保护设置。") : t("未确认保护设置，请核对当前状态。")});
+        } finally {
+          if (flight.current === owner) {
+            try { await onChanged(); } catch { /* Receipt stands; the board reports readback failures. */ }
+            if (flight.current === owner) { flight.current = null; setPending(false); }
+          }
+        }
+      };
+      const count = fields.filter(has).length;
+      return h("details", {ref:panelRef, className:"sk-field-protection"},
+        h("summary", null, t("字段保护"), count ? h("small", null, t("已保护 {0} 项", [count])) : null),
+        h("p", {className:"sk-note-tiny"}, task.archived ? t("归档任务的保护设置只读。") :
+          t("勾选后，研判会保留该字段。取消保护不会立即改卡或调用模型。")),
+        h("fieldset", {className:"sk-field-locks", "aria-busy":pending || undefined},
+          h("legend", {className:"sk-sr-only"}, t("手动保护的字段")),
+          fields.map(field => h("label", {key:field},
+            h("input", {type:"checkbox", checked:has(field), disabled:Boolean(task.archived),
+              "aria-disabled":pending || undefined, onChange:() => toggle(field)}), label(field)))),
+        h("span", {role:"status", className:"sk-field-lock-receipt", "data-tone":reply?.error ? "warn" : undefined},
+          pending ? t("保存中…") : reply?.text));
+    }
+
+    function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft, signal, tasks, workspaces, projects = [], onOpenTask: navigateToTask, prevTaskId, nextTaskId, initialEditing = false, initialSection = null, continueOpen = false, onContinue, ctxProps, settings, aiRoute, budgetEmpty, desktopFiles, onClose, onChanged, onAskChat, pushToast }) {
       const host = (ctxProps && ctxProps.host) || {};
       const goal = goalInfoOf(task);
       const session = sessionContextOf(task);
@@ -7953,7 +8636,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const [saving, setSaving] = React.useState(false);
       const pendingSave = React.useRef(false);
       const saveOrigin = React.useRef(null);
-      const editButton = React.useRef(null);
+      const editButton = React.useRef(null), goalButton = React.useRef(null), editReturnField = React.useRef(null);
       const [subtasksExpanded, setSubtasksExpanded] = React.useState(initialSection === "remaining");
       const firstIncompleteRef = React.useRef(null), checklistHeading = React.useRef(null);
       const deliveryRef = React.useRef(null);
@@ -7967,6 +8650,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const [evidenceOpen, setEvidenceOpen] = React.useState(false);
       const [evidenceSession, setEvidenceSession] = React.useState("");
       const [historyOpen, setHistoryOpen] = React.useState(false);
+      const tracePanel = React.useRef(null), linksPanel = React.useRef(null), protectionPanel = React.useRef(null);
       const [moreAnchor, setMoreAnchor] = React.useState(null);
       const [footerAnchor, setFooterAnchor] = React.useState(null);
       const [acceptBusy, setAcceptBusy] = React.useState(false);
@@ -7974,6 +8658,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const acceptedBadge = React.useRef(null);
       const [newSubtask, setNewSubtask] = React.useState("");
       const subtaskInput = React.useRef(null);
+      const [enteringSubtask, setEnteringSubtask] = React.useState(false);
+      const subtaskFormId = React.useId();
+      React.useLayoutEffect(() => { if (enteringSubtask) subtaskInput.current?.focus(); }, [enteringSubtask]);
+      const externalPanel = React.useRef(null);
       const [issueText, setIssueText] = React.useState(""), [issueBusy, setIssueBusy] = React.useState("");
       const issueInput = React.useRef(null), issueRevision = React.useRef(0), issueFlight = React.useRef(null);
       const changeIssue = value => { issueRevision.current++; setIssueText(value); };
@@ -7991,7 +8679,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const discardTrigger = React.useRef(null);
       const cancelDiscard = React.useRef(null);
       const [analyzeBusy, setAnalyzeBusy] = React.useState(false);
+      const [analyzeReceipt, setAnalyzeReceipt] = React.useState(null);
+      const analyzeFlight = React.useRef(null);
+      const hasAnalysisSource = Boolean(task.primarySessionId || task.sessions?.[0]?.id);
+      React.useLayoutEffect(() => {
+        setAnalyzeBusy(false); setAnalyzeReceipt(null);
+        return () => { analyzeFlight.current = null; };
+      }, [task.id, task.createdAt]);
       const dialogRef = React.useRef(null);
+      const roomy = useRoomyPanel(dialogRef);
       const titleId = React.useId();
       const createNativeReview = (mode, id) => ({ mode, id:task.id, createdAt:task.createdAt, expectedUpdatedAt:task.updatedAt,
         taskTitle:task.title, sessionId:id, title:task.sessions?.find(entry => entry.id === id)?.title || (id === session.sessionId ? session.title : id) });
@@ -8022,7 +8718,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const canAccept = canAcceptTask(task, primaryArtifact);
       const sessionCompletion = sessionCompletionLabel(task);
       const reviewDelivery = ready || Boolean(sessionCompletion && !taskRunningLabel(task) && !pending.length);
-      const showAcceptance = reviewDelivery || accepted || task.needsAcceptanceReview === true;
+      const showAcceptance = reviewDelivery || Boolean(manual) || task.needsAcceptanceReview === true;
       const focusAcceptance = reviewDelivery && canAccept && !accepted;
       const issueSignal = signal?.kind === "issue";
       const focusIssues = issueSignal && !focusAcceptance && !pending.length && !task.archived;
@@ -8031,8 +8727,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const nextSteps = Array.isArray(task.nextSteps) ? task.nextSteps : [];
       // Match the board: concrete checklist counts, a recorded percentage, or no fabricated progress.
       const value = pct(task.progress);
-      const useChecklist = subtasks.length > 0 && !hasPendingSessionTurn(task) && !(locked.includes("progress") && value !== null);
-      const progressText = useChecklist ? t("子任务 {0}/{1}", [subtaskDone, subtasks.length]) :
+      const bounded = boundedTodoProgress(task);
+      const useChecklist = !bounded && subtasks.length > 0 && !hasPendingSessionTurn(task) && !(locked.includes("progress") && value !== null);
+      const progressText = bounded ? taskProgressLabel(task) : useChecklist ? t("子任务 {0}/{1}", [subtaskDone, subtasks.length]) :
         value === null ? "" : locked.includes("progress") ? t("手动 {0}%", [value]) :
         task.ai?.engine === "llm" ? t("估计 {0}%", [value]) : t("进度 {0}%", [value]);
       const aiInfo = aiInfoOf(task);
@@ -8045,6 +8742,18 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       // 旧研判仍然有效；按扫描间隔判断会让所有旧任务都误报过期。
       const lastActivityAt = Number((task.sessionContext && task.sessionContext.lastActivityAt) || task.lastActivityAt) || 0;
       const aiStale = Boolean(aiInfo && aiInfo.analyzedAt && lastActivityAt > aiInfo.analyzedAt);
+      const refs = Array.isArray(task.externalRefs) ? task.externalRefs : [];
+      const externalOnly = refs.length > 0 && !session.sessionId && !hasAnalysisSource;
+      const toolLabels = [...new Set(refs.map(ref => toolNameOf(ref.tool)).filter(Boolean))].join(" / ");
+      const lastSourceActivity = refs.reduce((at, ref) => Math.max(at, timeValue(ref.at) || 0), 0);
+      const files = Array.isArray(task.localFiles) ? task.localFiles : [];
+      // The external index supplies a title and activity, never a transcript or generated task brief.
+      // This describes what is linked NOW, not who created the card or whether a grant is active.
+      const bareExternal = externalOnly && !goal?.text && !task.notes && !task.acceptanceCriteria &&
+        !subtasks.length && !task.issues?.length && !artifacts.length && !files.length && !facts.length &&
+        !nextSteps.length && !task.evidence?.length && !showAcceptance && !pending.length;
+      const briefText = goal?.text || task.notes || "";
+      const showBrief = briefText && briefText !== task.title && briefText !== (overviewSignal?.text || nextSteps[0]);
       const evidence = (task.evidence || []).slice(0, 8).sort((a, b) => (b.time || 0) - (a.time || 0) || (b.seq || 0) - (a.seq || 0));
       const evidenceSources = new Map(evidence.filter((item) => item.sessionId).map((item) => [item.sessionId, item.sessionTitle || item.sessionId]));
       const evidenceScope = evidenceSources.has(evidenceSession) ? evidenceSession : "";
@@ -8066,6 +8775,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
 
       const editPlanning = (field) => {
+        editReturnField.current = field;
         resetDraft();
         setPlanningFocus(field);
         setEditing(true);
@@ -8105,7 +8815,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         if (missing || !root?.isConnected || !doc ||
             (doc.activeElement !== doc.body && doc.activeElement !== root && doc.activeElement !== origin)) return;
         const fallback = () => root.querySelector(".sk-edit-conflict button, .sk-edit-fields input");
-        const target = editing ? (root.contains(origin) && !origin.matches(":disabled") ? origin : fallback()) : editButton.current;
+        const target = editing ? (root.contains(origin) && !origin.matches(":disabled") ? origin : fallback()) : (editReturnField.current === "goal" && bareExternal && goalButton.current || editButton.current);
         target?.focus({ preventScroll: true });
       }, [saving, editing, missing]);
       const cancelDraftDiscard = () => {
@@ -8196,7 +8906,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         if (beforeLeave()) onClose();
       };
       useDialogFocus(dialogRef, handleEscape);
-      useBodyScrollLock();
+      useBodyScrollLock(dialogRef);
       React.useEffect(() => {
         if (!focusChecklist.current || !subtasksExpanded) return;
         focusChecklist.current = false;
@@ -8207,6 +8917,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       }, [subtasksExpanded, checklistRequest]);
       React.useEffect(() => {
         if (initialSection === "issues") openIssues();
+        if (initialSection === "trace") focusTaskDisclosure(tracePanel.current);
       }, [initialSection]);
       // Opening a file from a card or a list only reviews its record. Preview is a separate user action.
       React.useEffect(() => {
@@ -8280,7 +8991,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             h("div", { className: "sk-drawer-body" }, h("div", { className: "sk-drawer-sec" },
               h("p", { role: "alert" }, t("原任务已移出看板，未保存的草稿仍在这里。")),
               h("textarea", { ref: recoveryText, className: "sk-textarea", "aria-label": t("未保存的任务草稿"), rows: 12, readOnly: true, value: text }))),
-            h("footer", { className: "sk-drawer-foot" },
+            h("footer", { className: "sk-drawer-foot", "data-sk-reflow": "" },
               h("button", { type: "button", className: "sk-btn primary", onClick: copy }, t("复制完整草稿")),
               h("button", { type: "button", className: "sk-btn ghost", ref: discardTrigger, "aria-expanded": confirmDiscard,
                 onClick: () => setConfirmDiscard(!confirmDiscard) }, t("放弃草稿并关闭")),
@@ -8346,11 +9057,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         }
       });
 
-      const changeStatus = (event) => {
-        const next = event.target.value;
+      const changeStatus = (next) => {
         if (!task.archived && next !== statusOf(task)) {
           void quickPatch({ status: next }, t("已移动到「{0}」", [STATUS_META[next].label]));
         }
+      };
+
+      const changePriority = next => {
+        if (next !== (task.priority || "P2")) void quickPatch({ priority: next }, t("优先级已设为 {0}", [next]));
       };
 
       const acceptTask = async (event) => {
@@ -8358,7 +9072,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         acceptTrigger.current = event.currentTarget;
         setAcceptBusy(true);
         try {
-          await command("task.accept", { id: task.id, expectedUpdatedAt: task.updatedAt });
+          await submitAcceptance(task, { id: task.id, expectedUpdatedAt: task.updatedAt });
           await onChanged();
           pushToast(t("已确认验收"), "info");
         } catch (cause) {
@@ -8370,12 +9084,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         }
       };
 
-      const toggleLock = () => {
-        if (locked.length > 0) {
-          run(t("解锁"), () => command("task.unlock", { id: task.id, expectedUpdatedAt: task.updatedAt }), t("已交还 AI 维护"));
-        } else {
-          run(t("锁定"), () => command("task.update", { id: task.id, patch: {}, lockFields: EDITABLE_FIELDS, expectedUpdatedAt: task.updatedAt }), t("已锁定字段"));
-        }
+      const openProtection = () => {
+        if (!beforeLeave() || !tracePanel.current) return;
+        tracePanel.current.open = true;
+        focusTaskDisclosure(protectionPanel.current);
       };
 
       // One write per card at a time. The input stays editable while the user prepares the next item.
@@ -8443,6 +9155,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
       const openSession = () => openSourceSession(session.sessionId);
 
+      const attachedFile = file => h(FileSnapshot, {key:file.id, file, onRemove:() => run(t("移除凭据"), () =>
+        command("source.removeFile", {id:task.id, fileId:file.id, expectedUpdatedAt:task.updatedAt}), t("已移除凭据"))});
       const artifactButton = (artifact) => h(ArtifactEntry, {
         key: artifact.id, artifact, task, host, desktopFiles, pushToast, beforePreview: beforeLeave, onPreview: onClose,
       });
@@ -8472,6 +9186,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         accepted ? manual.label : acceptBusy ? t("正在确认…") : acceptanceActionLabel(task)) : null;
 
       const startContinue = (target, purpose) => { if (beforeLeave()) onContinue?.(target, purpose, purpose === "verify" ? primaryArtifact?.sessionId : undefined); };
+
+      const draftIssue = (issue) => {
+        if (!beforeLeave()) return;
+        const source = issue.sessionId;
+        const linked = source && (source === session.sessionId || task.sessions?.some(item => item.id === source));
+        onContinue?.(session.sessionId ? "session" : "newSession", "continue", linked ? source : undefined,
+          { issue, title: task.title, createdAt: task.createdAt, updatedAt: task.updatedAt });
+      };
 
       const openTerminal = async () => {
         if (!session.sessionId || !beforeLeave()) return;
@@ -8504,24 +9226,22 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         } finally { deletion.finish(); }
       };
 
-      // 立即对来源会话重跑一次研判（Host 在扫描中会返回冲突错误；AI 不可用时自动降级规则）。
       const analyzeNow = async () => {
-        if (task.archived || analyzeBusy) return;
-        setAnalyzeBusy(true);
+        if (task.archived || !hasAnalysisSource || analyzeFlight.current || !beforeLeave()) return;
+        const owner = {};
+        analyzeFlight.current = owner;
+        if (!tracePanel.current?.open) focusTaskDisclosure(tracePanel.current);
+        setAnalyzeReceipt(null); setAnalyzeBusy(true);
         try {
-          const res = await command("task.analyze", { id: task.id });
-          const data = (res && res.data) || {};
-          const details = [];
-          if (data.engine && !data.ignored) details.push(data.engine === "llm" ? t("AI 引擎") : t("规则引擎"));
-          if (Number(data.aiCalls) > 0) details.push(t("{0} 次 AI 调用", [data.aiCalls]));
-          if (Number(data.tokens) > 0) details.push(`${fmtTokens(data.tokens)} tokens`);
-          const message = String(data.message || t("任务已重新研判"));
-          pushToast(details.length ? `${message} · ${details.join(" · ")}` : message, "info");
-          await onChanged();
+          const result = await command("task.analyze", { id: task.id, expectedUpdatedAt: task.updatedAt });
+          if (analyzeFlight.current === owner) setAnalyzeReceipt(assessmentReceipt(result?.data, task.id));
         } catch (cause) {
-          pushToast(analyzeErrorToast(cause), "error");
+          if (analyzeFlight.current === owner) setAnalyzeReceipt({ title: t("本次结果未确认"), text: analyzeErrorToast(cause), warn: true });
         } finally {
-          setAnalyzeBusy(false);
+          if (analyzeFlight.current === owner) {
+            analyzeFlight.current = null; setAnalyzeBusy(false);
+            void onChanged(); // A readback only. Never repeat a possibly delivered review.
+          }
         }
       };
 
@@ -8537,8 +9257,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         { label: task.pinned ? t("取消置顶") : t("置顶任务"), icon: "arrow", run: () => run(t("置顶"), () => command("task.pin", { id: task.id, pinned: !task.pinned, expectedUpdatedAt: task.updatedAt }), task.pinned ? t("已取消置顶") : t("已置顶")) },
         { label: t("编辑详情"), icon: "edit", run: () => editPlanning("title") },
         { label: t("复制任务标题"), icon: "copy", run: () => copyWithToast(task.title, t("任务标题"), pushToast) },
-        { label: analyzeBusy ? t("重新研判中…") : t("重新研判"), icon: "spark", disabled: Boolean(task.archived) || analyzeBusy, run: analyzeNow },
-        { label: locked.length ? t("解锁字段") : t("锁定字段"), icon: locked.length ? "unlock" : "lock", run: toggleLock },
+        { label: analyzeBusy ? t("重新研判中…") : t("重新研判"), icon: "spark", disabled: Boolean(task.archived) || !hasAnalysisSource || analyzeBusy, run: analyzeNow },
+        { label: t("查看字段保护"), icon: "lock", run: openProtection },
         "divider",
         { label: task.archived ? t("恢复任务") : t("归档任务"), icon: "archive", disabled: Boolean(quickBusy), run: changeArchive },
         ...(!task.archived && canOfferLinkedArchive(task, host) ?
@@ -8546,14 +9266,38 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         // S10：删除二次确认在菜单内原位完成（keepOpen），菜单一关闭就复位，避免下次打开直接显示「确认删除任务」。
         { id: "delete-task", label: deletion.busy ? t("处理中…") : deletion.confirmed ? t("确认删除任务") : t("删除任务"), icon: "trash", danger: true, keepOpen: true, disabled: deletion.busy, run: removeTask },
       ];
+      const askAboutTask = () => { if (beforeLeave()) onAskChat?.(task); };
       const footerMenuItems = [
-        onAskChat && { label: t("就此任务快聊"), icon: "chat", run: () => { if (beforeLeave()) onAskChat(task); } },
-        { label: t("新会话继续"), icon: "spark", run: () => startContinue("newSession", "continue") },
-        { label: session.sessionId ? t("打开终端") : t("打开终端（未关联会话）"), icon: "tool", disabled: !session.sessionId, run: openTerminal },
-        { label: t("复制会话 ID"), icon: "copy", disabled: !session.sessionId, run: copySessionId },
+        !roomy && onAskChat && { label: t("就此任务快聊"), icon: "chat", run: askAboutTask },
+        { label: externalOnly ? t("在 DSH 中起草") : t("新会话继续"), icon: "spark", run: () => startContinue("newSession", "continue") },
+        !externalOnly && { label: session.sessionId ? t("打开终端") : t("打开终端（未关联会话）"), icon: "tool", disabled: !session.sessionId, run: openTerminal },
+        !externalOnly && { label: t("复制会话 ID"), icon: "copy", disabled: !session.sessionId, run: copySessionId },
       ];
       const visibleProjects = projects.filter((project) => !project.archived || project.id === task.projectId);
       const scopeLabel = taskScopeLabel(task);
+
+      // One source entry in the reading flow; opening it never requests or analyzes the external conversation.
+      const externalBrief = refs.length ? h("div", {className:"sk-drawer-source-brief"},
+        h("details", {ref:externalPanel, className:"sk-external-source"},
+          h("summary",{className:"sk-source-jump"},
+            h("span",{className:"sk-source-name"}, h(Icon,{name:"chat",size:13}), t("来源：{0}", [toolLabels]), h(Icon,{name:"chevron",size:12})),
+            lastSourceActivity > 0 ? h("time", {dateTime:new Date(lastSourceActivity).toISOString(), title:new Date(lastSourceActivity).toLocaleString(displayLocale())},
+              t("会话活动 {0}", [shortTime(lastSourceActivity)])) : null),
+          !bareExternal ? h("p", {className:"sk-note-tiny"}, t("这里只带入了会话标题和活动时间，没有导入对话正文。")) : null,
+          refs.map(ref => h("article", {key:ref.tool + ":" + ref.nativeId, className:"sk-source-row"},
+            h("strong", null, ref.title === ref.nativeId ? t("未命名会话") : ref.title),
+            h("small", null, [toolNameOf(ref.tool), timeValue(ref.at) ? new Date(timeValue(ref.at)).toLocaleString(displayLocale()) : ""].filter(Boolean).join(" · ")),
+            !task.archived ? h(AttachLocalFile, { task, source:ref, onChanged, pushToast }) : null,
+            h("details", {className:"sk-source-connection"},
+              h("summary", null, t("连接信息")),
+              h("dl",{className:"sk-trace-facts"}, h("dt",null,t("目录")), h("dd",null,ref.directory),
+                h("dt",null,t("会话 ID")), h("dd",null,ref.nativeId)),
+              h("div", {className:"sk-inline-actions"}, h("button", { type:"button", className:"sk-text",
+                onClick:() => copyWithToast(ref.nativeId, t("会话 ID"), pushToast) }, t("复制会话 ID")),
+                h("button", {type:"button",className:"sk-text",onClick:() => run(t("解除关联"), () =>
+                  command("source.unlink", {id:task.id, tool:ref.tool, nativeId:ref.nativeId, expectedUpdatedAt:task.updatedAt}), t("已解除关联"))}, t("解除关联")))))),
+        ),
+        bareExternal ? h("p", null, t("这里只带入了会话标题和活动时间，没有导入对话正文。")) : null) : null;
 
       const subtaskRows = (subtasksExpanded ? subtasks : subtasks.slice(0, 8)).map((item) =>
         h(
@@ -8651,7 +9395,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                     "fieldset",
                     { className: "sk-edit-fields", disabled: saving, "aria-busy": saving, "aria-label": t("编辑任务") },
                     h("div", { className: "sk-edit-row" }, h("span", { className: "sk-edit-label" }, t("标题")), h("input", { className: "sk-input", "aria-label": t("标题"), "data-planning-field": "title", value: draft.title, maxLength: TEXT_LIMITS.title, onChange: (event) => update({ title: event.target.value }) })),
-                    h("div", { className: "sk-edit-row" }, h("span", { className: "sk-edit-label" }, t("目标")), h("textarea", { className: "sk-textarea", "aria-label": t("目标"), value: draft.goal, maxLength: TEXT_LIMITS.goal, rows: 3, onChange: (event) => update({ goal: event.target.value }) })),
+                    h("div", { className: "sk-edit-row" }, h("span", { className: "sk-edit-label" }, t("目标")), h("textarea", { className: "sk-textarea", "aria-label": t("目标"), "data-planning-field": "goal", value: draft.goal, maxLength: TEXT_LIMITS.goal, rows: 3, onChange: (event) => update({ goal: event.target.value }) })),
                     h("label", { className: "sk-field" }, t("验收条件"),
                       h("textarea", { className: "sk-textarea", value: draft.acceptanceCriteria, maxLength: TEXT_LIMITS.acceptanceCriteria,
                         rows: 3, placeholder: t("写下可检查的结果或验证步骤"), onChange: (event) => update({ acceptanceCriteria: event.target.value }) })),
@@ -8703,11 +9447,16 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                     React.Fragment,
                     null,
                     h("div", { className: "sk-drawer-at-a-glance" },
-                      h("span", { className: "sk-drawer-status" },
-                        h("span", { className: "sk-dot is-" + statusOf(task), "aria-hidden": true }),
-                        h("select", { className: "sk-select", "aria-label": t("状态"), value: statusOf(task),
-                          disabled: Boolean(quickBusy) || task.archived, onChange: changeStatus },
-                          STATUS_ORDER.map(status => h("option", { key: status, value: status }, STATUS_META[status].label)))),
+                      h("div", { className: cx("sk-drawer-status", roomy && !task.archived && "is-expanded"), "data-sk-reflow": "" },
+                        roomy && !task.archived ? h(OptionPills, {
+                          label: t("状态"), value: statusOf(task), disabled: Boolean(quickBusy),
+                          options: STATUS_ORDER.map(status => ({ value: status, label: STATUS_META[status].label, dot: "is-" + status })),
+                          segmented: true, compact: true, onChange: changeStatus,
+                        }) : h(React.Fragment, null,
+                          h("span", { className: "sk-dot is-" + statusOf(task), "aria-hidden": true }),
+                          h("select", { className: "sk-select", "aria-label": t("状态"), value: statusOf(task),
+                            disabled: Boolean(quickBusy) || task.archived, onChange: event => changeStatus(event.target.value) },
+                            STATUS_ORDER.map(status => h("option", { key: status, value: status }, STATUS_META[status].label))))),
                       task.archived ? h("span", { className: "sk-note-tiny" }, t("已归档")) : null,
                       progressText ? useChecklist && firstIncomplete ? h("button", { type: "button", className: "sk-text sk-drawer-progress",
                         "aria-label": t("查看子任务") + " · " + progressText, onClick: openRemaining }, progressText, h(Icon, { name: "chevron", size: 12 })) :
@@ -8721,14 +9470,16 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                     },
                       h("div", { className: "sk-acceptance-heading" },
                         h("h3", null, t("交付与验收")),
-                        accepted ? h("div", { className: "sk-overview-actions" }, acceptanceButton) :
+                        manual ? h("div", { className: "sk-overview-actions" },
+                          !accepted || !acceptanceButton ? h("span", { className: "sk-acceptance-state" }, manual.label) : null,
+                          acceptanceButton) :
                           ready || sessionCompletion ? h("span", { className: "sk-acceptance-state" }, ready ? signal.label : sessionCompletion) : null),
                       acceptanceHint ? h("p", { className: "sk-note-tiny" }, acceptanceHint) : null,
                       deliveryDetails,
                       acceptanceCriteria,
                       focusAcceptance && remainingSubtasks > 0 ? h("span", { className:"sk-note-tiny" }, t("还需完成 {0} 个子任务", [remainingSubtasks])) : remainingHint()) : null,
                     h("div", { className: "sk-task-overview" },
-                      !pending.length && !task.writeOverlap && !issueSignal && (overviewSignal?.text || overviewSignal?.sessionId || overviewSignal?.taskId || nextSteps[0]) ? h("div", { className: cx("sk-overview-item", "sk-drawer-next", overviewSignal?.rank === 1 && "is-urgent") },
+                      !pending.length && !task.writeOverlap && !issueSignal && (overviewSignal?.text || overviewSignal?.sessionId || overviewSignal?.taskId || nextSteps[0]) ? h("div", { className: "sk-overview-item sk-drawer-next" },
                           h("h3", null, overviewSignal?.label || t("下一步")),
                           overviewSignal?.taskId && tasks.some((item) => item.id === overviewSignal.taskId)
                             ? h("div", null, h("button", { type: "button", className: "sk-text sk-link-text", onClick: () => onOpenTask(overviewSignal.taskId) }, overviewSignal.text))
@@ -8740,7 +9491,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                           ...item, label: t("写入 {0}{1}", [relTime(item.at), item.seq ? ` · #${item.seq}` : ""]),
                         })), openSourceSession, t("近期写入的会话"))) : null,
                       !showAcceptance ? deliveryDetails : null,
-                      !focusAcceptance && !accepted && acceptanceButton ? h("div", { className: "sk-overview-actions" },
+                      showBrief ? h("div", { className: "sk-overview-item sk-task-purpose" },
+                        h("h3", null, goal?.text ? t("目标") : t("备注")), h(EvidenceQuote, { text:briefText })) : null,
+                      externalBrief,
+                      !focusAcceptance && !manual && acceptanceButton ? h("div", { className: "sk-overview-actions" },
                         !showAcceptance ? remainingHint() : null, acceptanceButton) : null),
                   ),
               editing && !saving && changes.conflicts.length
@@ -8748,15 +9502,22 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 : null,
             ),
             h(TaskIssues, { task, text: issueText, change: changeIssue, submit: submitIssue, busy: issueBusy, inputRef: issueInput,
-              clear: () => { changeIssue(""); issueInput.current?.focus(); }, openSourceSession, panelRef: issuePanel }),
+              clear: () => { changeIssue(""); issueInput.current?.focus(); }, openSourceSession, onDraft: onContinue && !task.archived ? draftIssue : null, panelRef: issuePanel }),
+            files.length ? h("section", {className:"sk-drawer-sec sk-drawer-files", "aria-label":t("关联文件")},
+              h("h3", {className:"sk-drawer-sec-title"}, t("关联文件"), h("small",{className:"sk-fold-count"},files.length)),
+              files.slice(0,3).map(attachedFile), files.length > 3 ? h("details", {className:"sk-source-connection"},
+                h("summary", null, t("其他文件（{0}）", [files.length - 3])), files.slice(3).map(attachedFile)) : null) : null,
             h(
               "div",
-              { className: "sk-drawer-sec sk-work-checklist" },
+              { className: cx("sk-drawer-sec sk-work-checklist", !subtasks.length && !enteringSubtask && "is-empty") },
               h(
                 "div",
                 { className: "sk-drawer-sec-head" },
-                h("h3", { className: "sk-drawer-sec-title", ref: checklistHeading, tabIndex: -1 }, t("子任务")),
-                subtasks.length ? h("span", { className: "sk-note-tiny" }, `${subtaskDone}/${subtasks.length}`) : null,
+                subtasks.length || enteringSubtask ? h("h3", { className: "sk-drawer-sec-title", ref: checklistHeading, tabIndex: -1 }, t("子任务")) :
+                  !archivedCompletion ? h("button", { type:"button", className:"sk-text sk-checklist-start", "aria-expanded":false,
+                    "aria-controls":subtaskFormId, onClick:() => setEnteringSubtask(true) }, h(Icon,{name:"plus",size:13}), t("新增子任务")) : null,
+                subtasks.length ? h("span", { className: "sk-note-tiny" }, task.sessionContext?.todoCoverage
+                  ? t("已列出 {0} 项", [subtasks.length]) : `${subtaskDone}/${subtasks.length}`) : null,
                 h("span", { className: "sk-grow" }),
                 session.sessionId ? h("button", { type: "button", className: "sk-text", onClick: importTodos, disabled: Boolean(subtaskBusy) }, subtaskBusy === "import" ? t("导入中…") : t("从会话导入待办")) : null,
               ),
@@ -8772,11 +9533,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 : null,
               h(
                 "div",
-                { className: "sk-subtask-add" },
+                { className: "sk-subtask-add", id:subtaskFormId, hidden:!subtasks.length && !enteringSubtask },
                 h("input", {
                   className: "sk-input",
                   "aria-label": t("新增子任务"),
-                  ref: subtaskInput, value: newSubtask, readOnly: Boolean(archivedCompletion),
+                  ref: subtaskInput, onFocus:() => setEnteringSubtask(true), value: newSubtask, readOnly: Boolean(archivedCompletion),
                   maxLength: TEXT_LIMITS.subtaskText,
                   placeholder: t("新增子任务…"),
                   onChange: (event) => { subtaskDraftVersion.current++; setNewSubtask(event.target.value); },
@@ -8794,16 +9555,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               h("details", { className: "sk-drawer-sec sk-drawer-fold sk-props-fold" },
                 h("summary", null, t("任务属性")),
                 h("div", { className: "sk-drawer-inline-props" },
-                  h("label", { className: "sk-drawer-prop-row" },
+                  h("div", { className: "sk-drawer-prop-row", "data-sk-reflow": "" },
                     h("span", { className: "sk-drawer-prop-label" }, t("优先级")),
-                    h("select", { className: "sk-select",
-                      value: task.priority || "P2",
-                      disabled: Boolean(quickBusy),
-                      onChange: (event) => {
-                        const nextPriority = event.target.value;
-                        if (nextPriority !== (task.priority || "P2")) void quickPatch({ priority: nextPriority }, t("优先级已设为 {0}", [nextPriority]));
-                      },
-                    }, PRIORITY_ORDER.map((priority) => h("option", { key: priority, value: priority }, priority)))),
+                    roomy ? h(OptionPills, {
+                      label: t("优先级"), value: task.priority || "P2", options: PRIORITY_ORDER,
+                      onChange: changePriority, disabled: Boolean(quickBusy), compact: true, segmented: true,
+                    }) : h("select", { className: "sk-select", "aria-label": t("优先级"),
+                      value: task.priority || "P2", disabled: Boolean(quickBusy), onChange: event => changePriority(event.target.value),
+                    }, PRIORITY_ORDER.map(priority => h("option", { key: priority, value: priority }, priority)))),
                   visibleProjects.length ? h("label", { className: "sk-drawer-prop-row" },
                     h("span", { className: "sk-drawer-prop-label" }, t("项目")),
                     h("select", { className: "sk-select",
@@ -8831,48 +9590,48 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                     locked.length > 0 ? h("button", {
                       type: "button",
                       className: "sk-lock-badge",
-                      title: t("已手动锁定：{0}，点击解锁并交还 AI 自动维护", [locked.map((field) => lockedFieldLabel(field)).join(listSeparator())]),
-                      onClick: toggleLock,
+                      title: t("查看字段保护"), onClick: openProtection,
                     }, h(Icon, { name: "lock", size: 11 }), t("已锁定 {0} 项", [locked.length])) : null,
                     h("button", { type: "button", className: "sk-text sk-planning-action", onClick: () => editPlanning("notes") },
                       task.notes ? t("编辑备注") : t("添加备注"))))),
-              goal?.text || task.notes || (!showAcceptance && acceptanceCriteria) ? h("details", { className: "sk-drawer-sec sk-drawer-fold sk-context-fold" },
+              (goal?.text && task.notes) || (!showAcceptance && acceptanceCriteria) ? h("details", { className: "sk-drawer-sec sk-drawer-fold sk-context-fold" },
                 h("summary", null, t("任务说明")),
-                goal?.text ? h("div", { className: "sk-overview-item" }, h("h3", null, t("目标")), h("p", null, goal.text)) : null,
                 !showAcceptance ? acceptanceCriteria : null,
-                task.notes ? h("div", { className: "sk-overview-item" }, h("h3", null, t("备注")), h("p", { className: "sk-preserve-lines" }, task.notes)) : null) : null,
-              aiInfo
-                ? h(
-                    "details",
-                    { className: cx("sk-ai-review", analyzeBusy && "is-analyzing") },
-                    h(
-                      "summary",
-                      { className: "sk-ai-review-head" },
-                      h(Icon, { name: "chevron", size: 12, className: "sk-ai-review-chevron" }),
-                      h("span", { className: "sk-ai-review-title" }, analyzeBusy ? t("重新研判中…") : aiInfo.engine === "llm" ? t("AI 研判") : t("规则推断")),
-                      aiModelText
-                        ? h("span", { className: "sk-ai-review-meta sk-ai-review-model", title: aiModelText }, aiModelText)
-                        : null,
-                      aiInfo.engine === "llm" && aiInfo.confidence !== null ? h("span", { className: "sk-ai-review-meta" }, `${aiInfo.confidence}%`) : null,
-                      aiInfo.analyzedAt ? h("span", { className: "sk-ai-review-meta" }, relTime(aiInfo.analyzedAt)) : null,
-                      aiStale ? h("span", { className: "sk-ai-review-stale" }, t("可能已过期")) : null,
-                    ),
-                    h("p", { className: "sk-ai-review-reason is-open" }, aiInfo.reason || t("本次未给出研判理由")),
-                  )
-                : null,
+                goal?.text && task.notes ? h("div", { className: "sk-overview-item" }, h("h3", null, t("备注")), h("p", { className: "sk-preserve-lines" }, task.notes)) : null) : null,
+              h("details", { ref: tracePanel, className: "sk-drawer-sec sk-drawer-fold sk-task-trace" },
+                h("summary", null, t("来源与研判")),
+                h("dl", { className: "sk-trace-facts" },
+                  h("dt", null, t("建卡方式")), h("dd", null, traceCreationLabel(task)),
+                  !externalOnly || aiInfo ? h(React.Fragment, null, h("dt", null, t("最近保存的研判")), h("dd", null, aiInfo
+                    ? [traceEngine(aiInfo.engine), aiModelText, aiInfo.analyzedAt ? relTime(aiInfo.analyzedAt) : "",
+                      aiInfo.engine === "llm" && aiInfo.confidence !== null ? t("置信度 {0}%", [aiInfo.confidence]) : "",
+                      aiStale ? t("可能已过期") : ""].filter(Boolean).join(" · ") : t("未记录"))) : null,
+                  !externalOnly || task.needsAcceptanceReview || manual ? h(React.Fragment, null, h("dt", null, t("人工验收")),
+                    h("dd", null, task.needsAcceptanceReview ? t("待重新验收") : manual?.label || t("无人工验收记录"))) : null),
+                h(FieldProtection, {key:task.id + ":" + task.createdAt, task, panelRef:protectionPanel, beforeChange:beforeLeave, onChanged}),
+                aiInfo?.reason ? h("p", { className: "sk-trace-reason" }, aiInfo.reason) : null,
+                !task.archived && hasAnalysisSource ? h("div", { className:"sk-trace-review" },
+                  h("button", { type:"button", className:"sk-btn", "aria-disabled":analyzeBusy || undefined, onClick:analyzeNow },
+                    h(Icon, { name:"refresh", size:13 }), t("重新研判")),
+                  h("small", null, !settings?.aiEnabled ? t("只用本地规则；不会代为验收。") :
+                    budgetEmpty ? t("今日研判额度已用完。当前仅可用本地规则；不会代为验收。") :
+                    aiRoute?.ok === false ? t("当前模型不可用。仅可用本地规则；不会代为验收。") :
+                      t("按当前 AI 设置研判；不会代为验收。"))) :
+                  !task.archived ? h("div", { className:"sk-trace-review" },
+                    h("button", { type:"button", className:"sk-text", onClick:() => focusTaskDisclosure(linksPanel.current) }, t("关联 DSH 会话")),
+                    h("small", null, externalOnly ? t("可选。只研判关联的 DSH 会话，不会分析外部对话。") : t("关联后可重新研判这张卡。"))) : null,
+                h("div", { className:"sk-trace-result", role:"status", "aria-live":"polite", "aria-atomic":"true",
+                  "data-tone":analyzeReceipt?.warn ? "warn" : undefined },
+                  analyzeBusy ? h(React.Fragment, null, h("span", { className:"sk-scan-spinner is-inline", "aria-hidden":"true" }), t("重新研判中…")) :
+                    analyzeReceipt ? h(React.Fragment, null, h("strong", null, analyzeReceipt.title),
+                      analyzeReceipt.text ? h("span", null, analyzeReceipt.text) : null) : null),
+                history.length ? h("div", { className:"sk-trace-log" }, h("h3", null, t("最近变更")),
+                  h("ul", null, history.slice(0, historyOpen ? 20 : 3).map((entry,index) => h("li", { key:index },
+                    h("small", null, [historyActor(entry), relTimeValue(entry.at)].filter(Boolean).join(" · ")),
+                    h("span", null, entry.note || TIMELINE_HISTORY[entry.kind] || t("任务更新"))))),
+                  history.length > 3 ? h("button", { type:"button", className:"sk-text", "aria-expanded":historyOpen,
+                    onClick:() => setHistoryOpen(value => !value) }, historyOpen ? t("收起") : t("显示更多记录")) : null) : null),
             ) : null,
-            task.externalRefs?.length ? h("details", { className: "sk-drawer-sec sk-drawer-fold" }, h("summary", null, t("本地工具")),
-              task.externalRefs.map((ref) => h("article", { key: ref.tool + ref.nativeId, className: "sk-source-row" },
-                h("strong", null, ref.title), h("small", null, toolNameOf(ref.tool), " · ", new Date(ref.at).toLocaleString(displayLocale())),
-                h("small", null, ref.directory, " · ", ref.nativeId),
-                !task.archived ? h(AttachLocalFile, { task, source: ref, onChanged, pushToast }) : null,
-                h("div", { className: "sk-inline-actions" }, h("button", { type: "button", className: "sk-text",
-                  onClick: () => copyWithToast(ref.nativeId, t("会话 ID"), pushToast) }, t("复制会话 ID")),
-                h("button", { type: "button", className: "sk-text", onClick: () => run(t("解除关联"), () =>
-                  command("source.unlink", { id: task.id, tool: ref.tool, nativeId: ref.nativeId, expectedUpdatedAt: task.updatedAt }), t("已解除关联")) }, t("解除关联")))))) : null,
-            task.localFiles?.length ? h("details", { className: "sk-drawer-sec sk-drawer-fold" }, h("summary", null, t("文件凭据")),
-              task.localFiles.map((file) => h(FileSnapshot, { key: file.id, file, onRemove: () => run(t("移除凭据"), () =>
-                command("source.removeFile", { id: task.id, fileId: file.id, expectedUpdatedAt: task.updatedAt }), t("已移除凭据")) }))) : null,
             facts.length ? h(
               "details",
               { className: "sk-drawer-sec sk-drawer-fold" },
@@ -8932,10 +9691,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                   ? task.sessionContext?.estimated ? t("可能运行中") : t("会话运行中")
                   : session.lastTurnEnd === "error" ? t("会话出错") : session.lastTurnEnd === "interrupted" ? t("会话中断") : t("会话空闲"))),
                 session.turnCount ? h("span", null, t("第 {0} 轮", [session.turnCount])) : null,
-                session.todoTotal ? h("span", null, t("待办 {0}/{1}", [session.todoDone, session.todoTotal])) : null,
+                task.sessionContext?.todoCoverage === "partial" ? h("span", null, t("会话待办记录不完整，不能判断整体进度。")) :
+                  session.todoTotal ? h("span", null, t("待办 {0}/{1}", [session.todoDone, session.todoTotal])) : null,
               ),
             ) : null,
-            h(TaskLinks, { task, tasks, host, run, onOpenTask, beforeOpenSession: beforeLeave, reviewArchivedSession: reviewNative, pushToast }),
+            h(TaskLinks, { task, tasks, host, run, panelRef: linksPanel, onOpenTask, beforeOpenSession: beforeLeave, reviewArchivedSession: reviewNative, pushToast }),
             otherArtifacts.length
               ? h(
                   "details",
@@ -8983,20 +9743,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                     : null,
                 )
               : null,
-            history.length
-              ? h(
-                  "div",
-                  { className: "sk-fold" },
-                  h("button", { type: "button", className: "sk-fold-head", "aria-expanded": historyOpen, onClick: () => setHistoryOpen((value) => !value) }, h(Icon, { name: historyOpen ? "chevronDown" : "chevron", size: 12 }), t("历史"), h("span", { className: "sk-fold-count" }, t("{0} 条", [history.length]))),
-                  historyOpen
-                    ? h("div", { className: "sk-hist" }, history.map((entry, index) => h("div", { key: index }, h("span", null, relTimeValue(entry.at)), h("span", null, entry.by === "ai" ? "AI" : t("手动"), " · ", entry.note || entry.kind || ""))))
-                    : null,
-                )
-              : null,
           ),
           h(
             "footer",
-            { className: "sk-drawer-foot" },
+            { className: "sk-drawer-foot", "data-sk-reflow": "" },
             editing
               ? h(
                   React.Fragment,
@@ -9015,8 +9765,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                   h("div", { className: "sk-drawer-action-row" },
                     task.archived ? h("button", { type: "button", className: "sk-btn primary", disabled: Boolean(quickBusy), onClick: changeArchive }, t("恢复任务")) :
                       focusAcceptance ? (remainingSubtasks > 0 ? remainingHint(true) : acceptanceButton) :
-                      focusIssues ? h("button", { type: "button", className: "sk-btn primary", onClick: openIssues }, t("查看问题")) : null,
-                    h("button", { type: "button", className: cx("sk-btn", (task.archived || focusAcceptance || focusIssues) ? "ghost" : "primary"), onClick: () => startContinue("session", reviewDelivery ? "verify" : task.status === "blocked" ? "unblock" : "continue") }, reviewDelivery ? t("生成核验草稿") : t("继续此任务"))),
+                      focusIssues ? h("button", { type: "button", className: "sk-btn primary sk-primary-issue", onClick: openIssues }, h(Icon, { name: "alert", size: 14 }), t("查看问题")) : null,
+                    externalOnly && !reviewDelivery ? (!task.archived && !focusIssues && !focusAcceptance ?
+                      h("button", {type:"button",className:"sk-btn primary", ref:bareExternal ? goalButton : undefined, onClick:bareExternal ? () => editPlanning("goal") :
+                        firstIncomplete ? openRemaining : () => focusTaskDisclosure(externalPanel.current)},
+                        bareExternal ? t("补充任务目标") : firstIncomplete ? t("查看子任务") : t("查看来源记录")) : null) :
+                      h("button", { type: "button", className: cx("sk-btn", (task.archived || focusAcceptance || focusIssues) ? "ghost" : "primary"), onClick: () => startContinue(externalOnly ? "newSession" : "session", reviewDelivery ? "verify" : task.status === "blocked" ? "unblock" : "continue") }, reviewDelivery ? t("生成核验草稿") : t("继续此任务")),
+                    roomy && onAskChat ? h("button", { type:"button", className:"sk-btn sk-task-chat",
+                      "aria-label": t("就此任务快聊"), "data-sk-tip": t("就此任务快聊"), onClick: askAboutTask },
+                      h(Icon, { name:"chat", size:14 }), t("快聊")) : null),
                   h(QuickMenuButton, { label: t("更多继续操作"), expanded: Boolean(footerAnchor), onOpen: setFooterAnchor }),
                   footerAnchor ? h(QuickMenu, { anchor: footerAnchor, label: t("更多继续操作"), items: footerMenuItems, onClose: () => setFooterAnchor(null) }) : null,
                 ),
@@ -9104,7 +9861,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
       const leave = (target) => {
         if (pending.current || blocked || discardTarget) return;
-        if (editing && (editing.text !== editing.originalText || !ideas.some((idea) => idea.id === editing.id))) {
+        if (editing && (editing.text !== editing.originalText || !ideas.some((idea) => idea.id === editing.id && idea.createdAt === editing.createdAt))) {
           setDiscardTarget(target);
         } else if (target === "pad") onClose();
         else finishEdit();
@@ -9120,7 +9877,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
       const reviewedIdea = deleteReview && ideas.find((idea) => idea.id === deleteReview.id);
       const reviewCurrent = Boolean(reviewedIdea && reviewedIdea.updatedAt === deleteReview.expectedUpdatedAt &&
-        reviewedIdea.createdAt === deleteReview.createdAt);
+        reviewedIdea.createdAt === deleteReview.expectedCreatedAt);
       React.useLayoutEffect(() => {
         if (!deleteReview || reviewCurrent) return;
         clearDelete(true);
@@ -9141,7 +9898,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         if (armedClear.current) { cancelBulk(); return; }
         leave(editing ? "editor" : "pad");
       }, returnFocus);
-      useBodyScrollLock();
+      useBodyScrollLock(dialogRef);
       const active = ideas.filter((idea) => !idea.done).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
       const completed = ideas.filter((idea) => idea.done).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
       // Later completions were never reviewed; keep them. If one reviewed idea changes, re-arm from scratch.
@@ -9183,7 +9940,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const action = (label, icon, onClick, props = {}) => h("button", {
         type: "button", className: "sk-iconbtn-v3", title: label, "aria-label": label, disabled: busy, onClick, ...props,
       }, icon && h(Icon, { name: icon, size: 14 }));
-      const currentEdit = editing && ideas.find((idea) => idea.id === editing.id);
+      const currentEdit = editing && ideas.find((idea) => idea.id === editing.id && idea.createdAt === editing.createdAt);
       const editConflict = currentEdit && currentEdit.text !== editing.originalText && currentEdit.text !== editing.text.trim();
       const resolveEdit = (keep) => {
         setEditing({ ...editing, originalText: currentEdit.text, text: keep ? editing.text : currentEdit.text });
@@ -9195,7 +9952,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           if (!text || editConflict) return;
           if (!currentEdit) void mutate("idea.add", { text, slot: recoveredEditSlot }, finishEdit);
           else if (text === currentEdit.text) finishEdit();
-          else void mutate("idea.update", { id: currentEdit.id, expectedUpdatedAt: currentEdit.updatedAt, text }, finishEdit);
+          else void mutate("idea.update", { id: currentEdit.id, expectedUpdatedAt: currentEdit.updatedAt, expectedCreatedAt: editing.createdAt, text }, finishEdit);
         } },
         h("label", { className: "sk-field" }, t("编辑灵感"),
           h("textarea", { ref: editInput, className: "sk-textarea", autoFocus: true, readOnly: busy, rows: 3,
@@ -9215,8 +9972,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             currentEdit ? t("保存") : t("存为新便签")),
           h("button", { className: "sk-btn ghost", type: "button", disabled: busy, onClick: () => leave("editor") }, t("取消")))) : null;
       const renderRow = (idea) => {
-        if (editing?.id === idea.id) return null;
-        const revision = { id: idea.id, expectedUpdatedAt: idea.updatedAt };
+        if (editing?.id === idea.id && editing.createdAt === idea.createdAt) return null;
+        const revision = { id: idea.id, expectedUpdatedAt: idea.updatedAt, expectedCreatedAt: idea.createdAt };
         const update = (patch, onSuccess) => mutate("idea.update", { ...revision, ...patch }, onSuccess);
         const checkLabel = idea.done ? t("标为未完成") : t("勾选为已完成");
         const confirmingDelete = reviewCurrent && deleteReview.id === idea.id;
@@ -9224,7 +9981,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         const reviewOrDelete = (event) => {
           if (pending.current || !idea.updatedAt) return;
           if (!confirmingDelete) {
-            const review = { ...revision, createdAt: idea.createdAt };
+            const review = revision;
             armedDelete.current = { review, trigger: event.currentTarget };
             cancelBulk(false);
             setDeleteChanged(false);
@@ -9235,7 +9992,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           returnAfterDelete.current = event.currentTarget;
           clearDelete();
           // Submit the reviewed snapshot; never borrow a later render's revision.
-          void mutate("idea.delete", { id: deleteReview.id, expectedUpdatedAt: deleteReview.expectedUpdatedAt }, () => inputRef.current?.focus());
+          void mutate("idea.delete", deleteReview, () => inputRef.current?.focus());
         };
         return h("div", { key: idea.id, className: cx("sk-idea-row", idea.done && "is-done", idea.pinned && !idea.done && "is-pinned", freshIdeaId === idea.id && "is-fresh-idea") },
           h("button", { type: "button", className: "sk-iconbtn-v3", disabled: busy || Boolean(editing), "aria-pressed": idea.done,
@@ -9245,7 +10002,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             h("button", { type: "button", className: "sk-idea-text", title: t("编辑灵感"), disabled: busy || Boolean(editing), onClick: () => {
               cancelBulk(false);
               clearDelete();
-              setEditing({ id: idea.id, text: idea.text, originalText: idea.text });
+              setEditing({ id: idea.id, createdAt: idea.createdAt, text: idea.text, originalText: idea.text });
             } }, idea.text)),
           !editing && !confirmingDelete && !idea.done ? action(idea.pinned ? t("取消置顶") : t("置顶灵感"), "pin",
             () => update({ pinned: !idea.pinned }), { "aria-pressed": idea.pinned }) : null,
@@ -9304,7 +10061,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                   armedClear.current = reviewed; setConfirmClear(reviewed);
                 } else if (clearCurrent && armedClear.current === confirmClear) {
                   cancelBulk(false);
-                  void mutate("idea.clearDone", { items: confirmClear.map(({ id, expectedUpdatedAt }) => ({ id, expectedUpdatedAt })) }, () => inputRef.current?.focus());
+                  void mutate("idea.clearDone", { items: confirmClear.map(({ id, createdAt, expectedUpdatedAt }) => ({ id, expectedCreatedAt: createdAt, expectedUpdatedAt })) }, () => inputRef.current?.focus());
                 }
               } }, clearCurrent ? t("确认清理（{0}）", [confirmClear.length]) : t("清空已完成灵感")) : null,
             showDone && clearCurrent ? h("button", { type: "button", className: "sk-btn ghost", disabled: busy,
@@ -9392,7 +10149,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const statusLabelId = `${idPrefix}-status-label`;
       const priorityLabelId = `${idPrefix}-priority-label`;
       const workspaceInputId = `${idPrefix}-workspace`;
-      const useWorkspacePills = (workspaces || []).length > 0 && (workspaces || []).length <= 6;
+      const missingWorkspace = Boolean(workspaceId && !(workspaces || []).some((item) => item.id === workspaceId));
+      const missingProject = Boolean(planning.projectId && !(projects || []).some((item) => item.id === planning.projectId && !item.archived));
+      const useWorkspacePills = !missingWorkspace && (workspaces || []).length > 0 && workspaces.length <= 6;
       const askToDiscard = () => {
         if (savingRef.current || confirming.current) return;
         confirming.current = true;
@@ -9421,21 +10180,22 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         onClose();
       };
       useDialogFocus(dialogRef, close);
-      useBodyScrollLock();
+      useBodyScrollLock(dialogRef);
 
       const manualDraft = { title: title.trim(), goal: goal.trim(), acceptanceCriteria: acceptanceCriteria.trim(), status, priority,
         workspaceId: workspaceId || undefined, sessionId: draftSessionId || undefined, ...planning };
       const receipt = !idea && createIntent.current?.key === manualCardKey(manualDraft) ? createIntent.current : null;
       // A task already written after a lost response must still be allowed to replay its exact receipt.
       const sourceTaken = linkSource && linkedCard && !receipt?.uncertain;
+      const invalidDestination = !receipt?.uncertain && (missingWorkspace || missingProject);
       const create = async () => {
-        if (receipt?.blocked || sourceTaken || !title.trim() || savingRef.current || confirmedWrite.current || confirming.current || cannotPromote ||
+        if (receipt?.blocked || sourceTaken || invalidDestination || !title.trim() || savingRef.current || confirmedWrite.current || confirming.current || cannotPromote ||
           (idea && liveRef.current !== latestIdea)) return;
         savingRef.current = true;
         setSaving(true);
         try {
           const { data: task } = idea
-            ? await command("idea.promote", { ...manualDraft, id: idea.id, expectedUpdatedAt: latestIdea.updatedAt })
+            ? await command("idea.promote", { ...manualDraft, id: idea.id, expectedUpdatedAt: latestIdea.updatedAt, expectedCreatedAt: idea.createdAt })
             : await createManualCard(createIntent, manualDraft, board);
           confirmedWrite.current = true;
           pushToast(t("任务已创建"), "info");
@@ -9487,7 +10247,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             { disabled: saving || confirmDiscard, "aria-busy": saving || undefined,
               inert: inertProp(confirmDiscard), onFocusCapture: (event) => { lastField.current = event.target; },
               style: { border: 0, minWidth: 0, margin: 0, padding: 0, display: "flex", flex: "none", flexDirection: "column", gap: "inherit" } },
-            h("p", { className: "sub" }, t("手动任务不会被自动扫描修改，可稍后从来源会话补充上下文。")),
+            h("p", { className: "sub" }, source.id && linkSource ? t("关联后，扫描可补充会话待办和交付物；验收由你确认。") : t("独立任务不会随 DSH 会话自动更新。")),
             source.id ? h("div", { className: "sk-field" },
               h("label", { className: "sk-inline-actions", title: source.id },
                 h("input", { type:"checkbox", checked:linkSource, disabled:saving || Boolean(receipt?.uncertain), "aria-describedby":idPrefix+"-source",
@@ -9578,8 +10338,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                       "select",
                       { id: workspaceInputId, className: "sk-select sk-select-full", value: workspaceId, onChange: (event) => setWorkspaceId(event.target.value) },
                       h("option", { value: "" }, t("不指定")),
+                      missingWorkspace ? h("option", { value: workspaceId, disabled: true }, t("原工作区（不可用）")) : null,
                       (workspaces || []).map((workspace) => h("option", { key: workspace.id, value: workspace.id }, workspace.title)),
                     ),
+                invalidDestination && missingWorkspace ? h("span", { role: "alert", className: "sk-error-detail" },
+                  t("原工作区已不可用。请选择其他工作区，或选择“不指定”。")) : null,
               ),
             ),
             h("details", { className: "sk-new-planning" },
@@ -9594,8 +10357,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 h("label", { htmlFor: criteriaInputId }, t("验收条件（可选）")),
                 h("textarea", { id: criteriaInputId, className: "sk-textarea", value: acceptanceCriteria, maxLength: TEXT_LIMITS.acceptanceCriteria, rows: 2,
                   placeholder: t("写下可检查的结果或验证步骤"), onChange: (event) => setAcceptanceCriteria(event.target.value) }))),
-            h("details", { className: "sk-new-planning", open: Boolean(idea || defaultProjectId) || undefined },
+            h("details", { className: "sk-new-planning", open: Boolean(idea || defaultProjectId || missingProject) || undefined },
               h("summary", null, t("项目、到期日与备注")),
+              invalidDestination && missingProject ? h("p", { role: "alert", className: "sk-error-detail" },
+                t("原项目已不可用。请选择其他项目，或选择“未归属”。")) : null,
               h(TaskPlanningFields, { values: planning, update: (patch) => setPlanning((value) => ({ ...value, ...patch })), projects })),
           )),
           h(
@@ -9611,7 +10376,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               unavailable ? h("button", { type: "button", className: "sk-btn ghost", onClick: askToDiscard }, t("放弃草稿并关闭"))
                 : h("button", { type: "button", className: "sk-btn ghost", onClick: close, disabled: saving }, t("取消")),
               h("button", { type: "button", className: "sk-btn primary", onClick: create,
-                disabled: !title.trim() || receipt?.blocked || sourceTaken || saving || confirmedWrite.current || cannotPromote }, saving ? t("创建中…") : receipt?.uncertain && !receipt.blocked ? t("核对并重试创建") : t("创建任务"))),
+                disabled: !title.trim() || receipt?.blocked || sourceTaken || invalidDestination || saving || confirmedWrite.current || cannotPromote }, saving ? t("创建中…") : receipt?.uncertain && !receipt.blocked ? t("核对并重试创建") : t("创建任务"))),
           ),
         ),
       );
@@ -9775,7 +10540,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       }, [current, edit, changed, rejected, stale]);
       const close = () => { if (!pending.current) onClose(); };
       useDialogFocus(dialogRef, close, returnFocus);
-      useBodyScrollLock();
+      useBodyScrollLock(dialogRef);
       const pick = (draft) => {
         if (pending.current) return;
         const choice = aiModelValue(aiModelRef(draft));
@@ -9870,9 +10635,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         !same(value, before[key]) && !same(value, latest[key])));
     }
 
-    // Native selects keep the current value readable without showing every alternative at once.
-    function settingsChoice(label, value, options, onChange) {
-      return h("label", { className: "sk-setting-choice" },
+    // Short, stable choices can sit side by side; longer or custom lists keep a native picker.
+    function settingsChoice(label, value, options, onChange, roomy = false) {
+      if (roomy && options.length <= 4) return h("div", { className: "sk-setting-choice", "data-sk-reflow": "" },
+        h("span", null, label), h(OptionPills, { label, value, options, onChange, segmented: true, compact: true }));
+      return h("div", { className: "sk-setting-choice", "data-sk-reflow": "" },
         h("span", null, label), h("select", { className: "sk-select", "aria-label": label, value,
           onChange: event => onChange(event.target.value) },
         options.map(option => h("option", { key: option.value, value: option.value }, option.label))));
@@ -9894,7 +10661,59 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       return route.message || t("AI 模型不可用");
     }
 
-    function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs, usage, onPrefsChange, onClose, onSave, onRefresh, onMaintenance, pushToast }) {
+    // The global entry lists saved board configuration; opening it never enumerates a tool's history.
+    function ExternalSourceScopes({ workspaces, projects, connections, initialScope, onManage }) {
+      const returnScope = typeof initialScope === "string" ? initialScope : initialScope?.scope;
+      const [choice, choose] = React.useState(returnScope || "");
+      const [discovery, setDiscovery] = useProjectDiscovery();
+      const options = [
+        ...projects.filter(p => !p.archived).map(p => ({ scope: "project:" + p.id, name: p.name,
+          type: t("自建项目"), directory: workspaces.find(w => w.id === p.workspaceId && w.included !== false)?.path || "" })),
+        ...workspaces.filter(w => w.included !== false && w.path).map(w => ({ scope: "ws:" + w.id, name: w.title,
+          type: t("DSH 工作区"), directory: w.path })),
+      ];
+      const byScope = new Map(options.map(o => [o.scope, []]));
+      for (const connection of connections) byScope.get(connection.scope)?.push(connection);
+      const connected = options.filter(o => byScope.get(o.scope).length);
+      const others = options.filter(o => !byScope.get(o.scope).length);
+      // If an explicit destination disappears, never replace it with a different project.
+      const selected = choice ? options.find(o => o.scope === choice) : connected[0] || others[0];
+      const scoped = selected ? byScope.get(selected.scope) : [];
+      const needsReview = c => Boolean(c.sync?.error || c.importConflict);
+      const shown = [...scoped].sort((a,b) => Number(needsReview(b)) - Number(needsReview(a))).slice(0,3);
+      // If a returning row has disappeared (including a recovered warning outside
+      // the visible three), return to this scope's manager, never another binding.
+      const returnRow = returnScope === selected?.scope && shown.find(c => c.tool === initialScope?.tool && c.directory === initialScope?.directory);
+      const option = o => h("option", { key: o.scope, value: o.scope }, o.name + " · " + o.type);
+      return h("details", { className: "sk-settings-group sk-source-scopes", open: initialScope ? true : undefined },
+        h("summary", null, t("外部工具连接")),
+        h("div", { className: "sk-settings-group-body" },
+          h("p", { className: "sk-settings-hint" }, t("按项目和目录保存。选择项目只查看设置，不会扫描或更改连接。")),
+          options.length ? h("label", { className: "sk-setting-choice" },
+            h("span", null, t("管理范围")), h("select", { className: "sk-select", value: selected?.scope || "", onChange: e => choose(e.target.value) },
+              !selected ? h("option", { value: "", disabled: true }, t("请选择归入的项目")) : null,
+              connected.length ? h("optgroup", { label: t("已有连接") }, connected.map(option)) : null,
+              others.length ? h("optgroup", { label: t("尚未连接") }, others.map(option)) : null)) : null,
+          selected ? h("div", { className: "sk-scope-summary", role: "group", "aria-label": t("已有连接") }, scoped.length ? h(React.Fragment, null, shown.map(c =>
+            h("button", { type: "button", className: "sk-scope-connection", key: c.tool + ":" + c.directory, title: c.directory,
+              "data-sk-initial-focus": c === returnRow ? true : undefined, onClick: () => onManage({ scope:selected.scope, name:selected.name, tool:c.tool, directory:c.directory,
+                manageDirectory:c.directory, manage:true, fromSettings:true }) },
+              h("span", null, h("strong", null, toolNameOf(c.tool)), " · ", sourceAutomationState(c)),
+              h(Icon, { name:"chevron", size:12 }), h("small", { dir:"auto" }, c.directory),
+              c.sync?.error ? h("small", { className:"sk-source-conn-err" }, sourceSyncFeedback(c)) : null)),
+            scoped.length > 3 ? h("small", null, t("另有 {0} 个连接", [scoped.length - 3])) : null) : t("这个范围还没有连接工具。")) : null,
+          h("div", { className: "sk-inline-actions" },
+            selected ? h("button", { type: "button", className: "sk-btn", "data-sk-initial-focus": returnScope === selected.scope && !returnRow ? true : undefined,
+              onClick: () => onManage({ scope: selected.scope, name: selected.name, directory: selected.directory, manage: true, fromSettings: true }) },
+              t("管理连接")) : null,
+            h("button", { type: "button", className: selected ? "sk-text" : "sk-btn", "data-sk-initial-focus": returnScope === "new" ? true : undefined,
+              onClick: () => onManage({ scope: "new", fromSettings: true, returnScope: selected?.scope }) }, t("从工具导入项目"))),
+          h("div", null, h("label", { className: "sk-settings-check" },
+            h("input", { type: "checkbox", checked: discovery, onChange: e => setDiscovery(e.target.checked) }), t("自动发现同目录工具")),
+            h("p", { className: "sk-settings-hint" }, t("立即生效，只提示本机候选工具，不会接入或建卡。")))));
+    }
+
+    function SettingsModal({ settings, route, initialAi = false, returnFocus, modelOpen, onModel, workspaces, projects = [], connections = [], initialSourceScope, prefs, usage, onPrefsChange, onClose, onSave, onRefresh, onMaintenance, onSources, pushToast }) {
       const liveSettings = settingsFormValues(settings);
       const [draft, setDraft] = React.useState(() => liveSettings);
       const [saving, setSaving] = React.useState(false);
@@ -9926,6 +10745,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       }, [settings, saving]);
       const [entryDraft, setEntryDraft] = React.useState(() => prefs);
       const dialogRef = React.useRef(null);
+      const roomy = useRoomyPanel(dialogRef);
       const titleId = React.useId();
       const [exitTo, setExitTo] = React.useState(null);
       const exitRef = React.useRef(null), keepRef = React.useRef(null), returnTo = React.useRef(null);
@@ -9957,7 +10777,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         conflicts.length && !needsRead ? h("div", { className: "sk-inline-actions" },
           h("button", { type: "button", className: "sk-btn", disabled: saving || reading, onClick: () => resolve(false) }, t("采用当前设置")),
           h("button", { type: "button", className: "sk-btn", disabled: saving || reading, onClick: () => resolve(true) }, t("保留我的修改"))) : null) : null;
-      const leave = (to) => to === "maintenance" ? onMaintenance() : onClose();
+      const leave = (to) => to?.fromSettings ? onSources(to) : to === "maintenance" ? onMaintenance() : onClose();
       const keepEditing = () => {
         if (pendingSave.current) return;
         exitRef.current = null; setExitTo(null);
@@ -9978,8 +10798,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         }
       }, [exitTo, saving]);
       const close = () => requestExit("close");
-      useDialogFocus(dialogRef, close);
-      useBodyScrollLock();
+      useDialogFocus(dialogRef, close, returnFocus);
+      React.useEffect(() => {
+        if (initialAi) {
+          const heading = dialogRef.current?.querySelector("[data-sk-ai-settings]");
+          heading?.focus({preventScroll:true}); heading?.scrollIntoView({block:"start"});
+        }
+      }, [initialAi]);
+      useBodyScrollLock(dialogRef);
       const frozen = () => pendingSave.current || Boolean(exitRef.current);
       const set = (patch) => { if (!frozen()) setDraft((value) => ({ ...value, ...patch })); };
       const dailyLimit = liveSettings.dailyAiCallLimit;
@@ -10049,7 +10875,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               draft.autoScan ? settingsChoice(t("扫描间隔"), draft.scanIntervalSeconds,
                 [...new Set([60, 120, 300, 600, draft.scanIntervalSeconds])].sort((a, b) => a - b)
                   .map(seconds => ({ value: seconds, label: seconds % 60 ? t("{0} 秒", [seconds]) : t("{0} 分钟", [seconds / 60]) })),
-                value => set({ scanIntervalSeconds: Number(value) })) : null,
+                value => set({ scanIntervalSeconds: Number(value) }), roomy) : null,
               settingsChoice(t("近期任务范围"), draft.initialDays,
                 [...new Set([3, 7, 14, 30, 90, 180, 365, draft.initialDays])].sort((a, b) => a - b)
                   .map(days => ({ value: days, label: t("最近 {0} 天", [days]) })), value => set({ initialDays: Number(value) })),
@@ -10067,11 +10893,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                       draft.excludeWorkspaces.includes(workspace.id) ? t("已排除 · ") : "", workspace.title))))
                     : h("p", { className: "sk-settings-hint" }, t("没有可选择的工作区。")),
                   draft.autoScan ? h("p", { className: "sk-settings-hint" }, t("会话轮次结束时可提前更新，定时扫描补齐遗漏")) : null))),
+            onSources ? h(ExternalSourceScopes, { workspaces, projects, connections, initialScope: initialSourceScope, onManage: requestExit }) : null,
             h("section", { className: "sk-settings-section", "aria-labelledby": titleId + "-ai" },
-              h("h4", { id: titleId + "-ai" }, t("AI 与模型")),
+              h("h4", { id: titleId + "-ai", tabIndex:-1, "data-sk-ai-settings":"" }, t("AI 与模型")),
               h("div", { className: "sk-setting-line" },
                 h("div", null, h("b", null, t("AI 联网研判")), h("p", { id: titleId + "-privacy" },
-                  t("开启后，会话摘要和相关任务标题将发给所选模型。"))),
+                  t("开启后，所选模型会收到会话摘要，以及当前关联卡片的标题和状态（如有）。"),
+                  draft.aiEnabled ? " " + (draft.autoScan ? t("自动扫描也可调用模型；验收由你确认。") :
+                    t("仅在你发起扫描或重判时可调用；验收由你确认。")) : "")),
                 h("button", { type: "button", className: cx("sk-switch", draft.aiEnabled && "on"), role: "switch",
                   "aria-checked": draft.aiEnabled, "aria-label": t("AI 联网研判"), "aria-describedby": titleId + "-privacy",
                   onClick: () => set({ aiEnabled: !draft.aiEnabled }) }, h("i"))),
@@ -10186,15 +11015,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           ),
           exitTo ? h(React.Fragment, null,
             h("div", { className: "sk-modal-body" },
-              h("p", null, exitTo === "maintenance" ? t("进入维护前，要保存刚才改动的设置吗？") : t("关闭前，要保存刚才改动的设置吗？")),
+              h("p", null, exitTo?.fromSettings ? t("管理工具连接前，要保存刚才改动的设置吗？") : exitTo === "maintenance" ? t("进入维护前，要保存刚才改动的设置吗？") : t("关闭前，要保存刚才改动的设置吗？")),
               conflictBox, saveError ? h("p", { role: "alert", className: "sk-error-detail" }, saveError) : null),
             h("div", { className: "sk-modal-foot", style: { flexWrap: "wrap" } },
               h("button", { type: "button", className: "sk-btn", ref: keepRef, disabled: saving, onClick: keepEditing }, t("继续编辑")),
               h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: () => {
                 if (!pendingSave.current && exitRef.current === exitTo) leave(exitTo);
-              } }, exitTo === "maintenance" ? t("放弃修改并前往维护") : t("放弃修改并关闭")),
+              } }, exitTo?.fromSettings ? t("放弃修改并管理连接") : exitTo === "maintenance" ? t("放弃修改并前往维护") : t("放弃修改并关闭")),
               h("button", { type: "button", className: "sk-btn primary", disabled: saving || needsRead || Boolean(conflicts.length), onClick: () => save(exitTo) },
-                saving ? t("保存中…") : exitTo === "maintenance" ? t("保存并前往维护") : t("保存并关闭")))) : null,
+                saving ? t("保存中…") : exitTo?.fromSettings ? t("保存并管理连接") : exitTo === "maintenance" ? t("保存并前往维护") : t("保存并关闭")))) : null,
         ),
       );
     }
@@ -10256,7 +11085,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
 
     function QuickMenuButton({ label, expanded, onOpen }) {
       return h("button", {
-        type: "button", className: "sk-iconbtn-v3 sk-quick-trigger", title: label, "aria-label": label,
+        type: "button", className: "sk-iconbtn-v3 sk-quick-trigger", "data-sk-tip": label, "aria-label": label,
         "aria-haspopup": "menu", "aria-expanded": expanded,
         onClick: (event) => {
           if (expanded) {
@@ -10268,7 +11097,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
     }
 
     function QuickMenu({ anchor, items, label, onClose }) {
-      const menuRef = React.useRef(null);
+      const menuRef = React.useRef(null), placedAt = React.useRef(null);
       const dismiss = (returnFocus = false) => {
         if (returnFocus && anchor.trigger.isConnected) anchor.trigger.focus({ preventScroll: true });
         onClose();
@@ -10279,19 +11108,34 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         try {
           if (typeof node.showPopover === "function" && !node.matches?.(":popover-open")) node.showPopover();
         } catch { /* popover unsupported or already open */ }
-        const width = node.offsetWidth;
-        const height = node.offsetHeight;
-        const scope = anchor.trigger.closest(".sk-drawer, .sk-page")?.getBoundingClientRect();
-        const scopeLeft = Math.max(8, (scope?.left ?? 0) + 8);
-        const scopeRight = Math.min(window.innerWidth, scope?.right ?? window.innerWidth) - width - 8;
-        const right = scopeRight >= scopeLeft ? scopeRight : window.innerWidth - width - 8;
-        const bottom = window.innerHeight - height - 8;
-        const left = anchor.x > right ? Math.min(anchor.right - width, right) : anchor.x;
-        const top = anchor.y > bottom ? Math.min(anchor.above - height, bottom) : anchor.y;
-        node.style.left = `${Math.max(scopeRight >= scopeLeft ? scopeLeft : 8, left)}px`;
-        node.style.top = `${Math.max(8, top)}px`;
+        const trigger = anchor.trigger, pane = trigger.closest(".sk-page.is-side");
+        const origin = trigger.getBoundingClientRect();
+        const place = () => {
+          if (!trigger.isConnected) return;
+          const box = visibleOverlayBox(pane);
+          if (pane) {
+            node.style.setProperty("--sk-menu-width", Math.max(1, box.right - box.left - 16) + "px");
+            node.style.setProperty("--sk-menu-height", Math.max(1, box.bottom - box.top - 16) + "px");
+          }
+          const width = node.offsetWidth, height = node.offsetHeight;
+          const scope = trigger.closest(".sk-drawer,.sk-page")?.getBoundingClientRect();
+          const minX = Math.max(box.left, scope?.left ?? 0) + 8;
+          const maxX = Math.min(box.right, scope?.right ?? box.right) - width - 8;
+          const minY = box.top + 8, maxY = box.bottom - height - 8;
+          const rect = trigger.getBoundingClientRect(), dx = rect.left - origin.left, dy = rect.top - origin.top;
+          placedAt.current = rect;
+          const x = anchor.x + dx, y = anchor.y + dy;
+          const left = x > maxX ? Math.min(anchor.right + dx - width, maxX) : x;
+          const top = y > maxY ? Math.min(anchor.above + dy - height, maxY) : y;
+          node.style.left = Math.max(maxX >= minX ? minX : box.left + 8, left) + "px";
+          node.style.setProperty("--sk-menu-top", Math.max(minY, top) + "px");
+        };
+        place();
+        const observer = pane && typeof ResizeObserver === "function" ? new ResizeObserver(place) : null;
+        if (observer) observer.observe(pane);
         node.querySelector("button:not([disabled])")?.focus({ preventScroll: true });
         return () => {
+          observer?.disconnect();
           try {
             if (typeof node.hidePopover === "function" && node.matches?.(":popover-open")) node.hidePopover();
           } catch { /* already closed */ }
@@ -10302,15 +11146,22 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           if (!menuRef.current?.contains(event.target) && !anchor.trigger.contains(event.target)) dismiss();
         };
         const scroll = (event) => {
-          if (!(event.target instanceof Node && menuRef.current?.contains(event.target))) dismiss();
+          // Wheel/keyboard scrolling a sibling (including a drawer body beneath its fixed
+          // header), or a delayed scroll already accounted for at open, does not move the menu.
+          const trigger = anchor.trigger, target = event.target;
+          if (trigger.isConnected && target !== window && !target?.contains?.(trigger)) return;
+          const rect = trigger.isConnected && trigger.getBoundingClientRect(), previous = placedAt.current;
+          if (!rect || !previous || Math.abs(rect.left - previous.left) > 0.5 || Math.abs(rect.top - previous.top) > 0.5)
+            dismiss(menuRef.current?.contains(document.activeElement));
         };
         document.addEventListener("pointerdown", outside, true);
         window.addEventListener("scroll", scroll, true);
-        window.addEventListener("resize", onClose);
+        const resize = () => dismiss(menuRef.current?.contains(document.activeElement));
+        window.addEventListener("resize", resize);
         return () => {
           document.removeEventListener("pointerdown", outside, true);
           window.removeEventListener("scroll", scroll, true);
-          window.removeEventListener("resize", onClose);
+          window.removeEventListener("resize", resize);
         };
       }, [anchor, onClose]);
 
@@ -10323,7 +11174,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         }
         if (event.key === "Tab") {
           event.stopPropagation();
-          const dialog = anchor.trigger.closest('[aria-modal="true"]');
+          const dialog = anchor.trigger.closest('[role="dialog"]');
           if (!dialog) {
             dismiss(true);
             return;
@@ -10360,6 +11211,121 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 item.run();
               } },
               item.icon ? h(Icon, { name: item.icon, size: 14 }) : null, item.label)));
+    }
+
+    /* On-demand native schedules. No polling, dispatch, board writes or persisted records. */
+    function useNativeSchedulePage(path) {
+      const [revision, setRevision] = React.useState(0);
+      const [loaded, setLoaded] = React.useState(null);
+      const key = path + ":" + revision;
+      React.useEffect(() => {
+        const controller = new AbortController();
+        const fail = () => setLoaded({ key, value:{ availability:"error" } });
+        // Some older web views have AbortController, but not AbortSignal.any/timeout.
+        const timer = setTimeout(() => { controller.abort(); fail(); }, 12_000);
+        apiRequest(path, { signal:controller.signal })
+          .then(value => { if (!controller.signal.aborted) setLoaded({ key, value }); })
+          .catch(() => { if (!controller.signal.aborted) fail(); })
+          .finally(() => clearTimeout(timer));
+        return () => { clearTimeout(timer); controller.abort(); };
+      }, [key, path]);
+      return [loaded?.key === key ? loaded.value : null, () => setRevision(n => n + 1)];
+    }
+
+    // Keep keyboard users in the list (or delivery history) while its old controls unmount.
+    function useScheduleFocus(result) {
+      const region = React.useRef(null), pending = React.useRef(null);
+      const perform = (event, read, target) => {
+        const node = region.current;
+        if (node && node.ownerDocument.activeElement === event.currentTarget) {
+          pending.current = target;
+          node.focus({ preventScroll:true });
+        }
+        read();
+      };
+      React.useLayoutEffect(() => {
+        if (!result || !pending.current) return;
+        const node = region.current, target = pending.current;
+        pending.current = null;
+        // Someone may have tabbed out during the read; never pull them back.
+        if (node && node.ownerDocument.activeElement === node) {
+          node.querySelector(result.availability === "ready" ? target : ".sk-native-retry")?.focus({ preventScroll:target !== ".sk-native-result" });
+        }
+      }, [result]);
+      return [region, perform];
+    }
+
+    function scheduleMoment(value) {
+      const date = new Date(value);
+      return h("time", { dateTime:value, title:date.toLocaleString(displayLocale(), { timeZoneName:"short" }) },
+        date.toLocaleString(displayLocale(), { dateStyle:"short", timeStyle:"short" }));
+    }
+    function scheduleStatusMessage(result, retry) {
+      if (!result) return h("p", { role:"status", className:"sk-note-tiny" }, t("正在读取 DSH 定时任务…"));
+      if (result.availability === "ready") return null;
+      const message = result.availability === "unavailable" ? t("当前 DSH 未提供定时任务读取接口。")
+        : result.availability === "missing" ? t("这项定时任务已不存在。") : t("暂时读不到定时任务。");
+      return h("div", { className:"sk-inline-actions", role:"status" }, message,
+        h("button", { className:"sk-btn sk-native-retry", type:"button", onClick:retry }, t("重试")));
+    }
+    function NativeScheduleReceipts({ id, openSession }) {
+      const [result, retry] = useNativeSchedulePage("/native-schedules?id=" + encodeURIComponent(id));
+      const [region, perform] = useScheduleFocus(result);
+      const notice = scheduleStatusMessage(result,event => perform(event, retry, "button"));
+      const props = { className:"sk-native-receipts", role:"group", "aria-label":t("近期投递"), ref:region, tabIndex:-1 };
+      if (notice) return h("div", props, notice);
+      return h("div", props,
+        h("p", { className:"sk-note-tiny" }, t("投递表示消息已送入会话；完成情况请看该次会话。")),
+        result.records.length ? h("ul", null, result.records.map(r => h("li", { key:r.messageId },
+          scheduleMoment(r.deliveredAt), openSession && h("button", { type:"button", className:"sk-text",
+            title:t("打开此次投递的会话"), "aria-label":t("打开此次投递的会话"), onClick:() => openSession(r.sessionId) }, t("打开会话")))))
+          : h("p", { className:"sk-note-tiny" }, t("没有可用的投递记录。")),
+        result.limited && h("p", { className:"sk-note-tiny" }, t("这里只显示最近保留的记录。")));
+    }
+    function NativeScheduleList({ openSession }) {
+      const [page, setPage] = React.useState(1), [selected, setSelected] = React.useState(null);
+      const [result, retry] = useNativeSchedulePage("/native-schedules?page=" + page);
+      const id = React.useId();
+      const [region, perform] = useScheduleFocus(result);
+      const refresh = event => perform(event, retry, ".sk-native-refresh");
+      const notice = scheduleStatusMessage(result,refresh);
+      const move = (event, n) => perform(event, () => { setSelected(null); setPage(n); }, ".sk-native-result");
+      const props = { className:"sk-native-series", role:"group", "aria-label":t("DSH 定时任务"), ref:region, tabIndex:-1 };
+      if (notice) return h("div", props, notice);
+      return h("div", props,
+        h("div", { className:"sk-native-series-meta" }, h("span", null, t("由 DSH 调度，按本机时区显示。")),
+          h("button", { type:"button", className:"sk-text sk-native-refresh", onClick:refresh }, t("刷新"))),
+        result.entries.length ? h("ul", null, result.entries.map((row,index) => {
+          const open = selected === row.id, bodyId = id + "-" + index;
+          const state = row.status === "paused" ? t("已暂停") : row.status === "ended" ? t("已结束")
+            : row.nextAt ? h(React.Fragment, null, t("下次计划投递"), " ", scheduleMoment(row.nextAt)) : t("未提供下次投递时间");
+          const kind = row.repeat === true ? t("重复") : row.repeat === false ? t("单次") : "";
+          return h("li", {key:row.id},
+            h("button", { type:"button", className:cx("sk-native-series-toggle", index === 0 && "sk-native-result"), "aria-expanded":open,
+              "aria-controls":open ? bodyId : undefined, title:t("查看近期投递"), onClick:() => setSelected(open ? null : row.id) },
+              h("strong", null, row.title), h("span", null, [kind, t("近期投递")].filter(Boolean).join(" · "), open ? " ▴" : " ▾")),
+            h("div", {className:"sk-native-series-meta"}, h("span",null,state),
+              row.lastAt && h("span",null,t("最近投递"), " ", scheduleMoment(row.lastAt)),
+              row.sessionBusy === true && h("span",null,t("投递会话尚未空闲"))),
+            open && h("div", {id:bodyId}, h(NativeScheduleReceipts, {id:row.id,openSession})));
+        })) : h("p", { className:"sk-note-tiny sk-native-result", tabIndex:-1 }, page === 1 ? t("DSH 中没有定时任务。") : t("本页没有定时任务。")),
+        (page > 1 || result.hasNext) && h("div", {className:"sk-inline-actions"},
+          h("button", {type:"button",className:"sk-btn",disabled:page<=1,onClick:event=>move(event,page-1)},t("上一页")),
+          h("span", {className:"sk-note-tiny", "aria-live":"polite"}, t("第 {0} 页", [page])),
+          h("button", {type:"button",className:"sk-btn",disabled:!result.hasNext,onClick:event=>move(event,page+1)},t("下一页"))));
+    }
+    function NativeSchedules({openSession}) {
+      const [open, setOpen] = React.useState(false);
+      return h("details", { className:"sk-workspace-group sk-native-schedules", onToggle:event=>setOpen(event.currentTarget.open) },
+        h("summary", null, t("DSH 定时任务"), h("span", null, t("全部工作区"))),
+        open && h(NativeScheduleList, {openSession}));
+    }
+    // A restore may reuse an ID for a different card. Revisions protect writes;
+    // the creation stamp identifies the card the user actually chose to act on.
+    function taskChoice(task) { return {id:task.id, createdAt:task.createdAt ?? null}; }
+    function taskChoiceKey(task) { return JSON.stringify([task.id, task.createdAt ?? null]); }
+    function sameTaskChoice(choice, task) {
+      return Boolean(choice && task && choice.id === task.id && (choice.createdAt ?? null) === (task.createdAt ?? null));
     }
 
     async function copyWithToast(value, label, pushToast) {
@@ -10402,11 +11368,40 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       return !task.archived && (task.needsAcceptanceReview === true || (task.status !== "done" && ["review", "acceptance"].includes(task.attention)));
     }
 
+    // Group the selected signal, not every fact on the card. A session asking
+    // for input stays visible even when its task also has a blocker or deadline.
+    function attentionSection(signal) {
+      if (signal.rank === 0 || signal.kind === "waiting_user") return "reply";
+      if (signal.rank === 1 || signal.kind === "interrupted") return "unblock";
+      if (signal.kind === "review" || signal.kind === "acceptance") return "review";
+      return "follow";
+    }
+
+    const ATTENTION_ORDER = { reply: 0, unblock: 1, review: 2, follow: 3 };
+    function compareAttentionTasks(a, first, b, second) {
+      return ATTENTION_ORDER[attentionSection(first)] - ATTENTION_ORDER[attentionSection(second)] ||
+        first.rank - second.rank || compareTasks(a, b);
+    }
+
+    function attentionSectionTitle(key) {
+      if (key === "reply") return t("等你回应");
+      if (key === "unblock") return t("问题与阻碍");
+      if (key === "review") return t("待核对的结果");
+      return t("其他跟进");
+    }
+
     function taskCollectionRows(tasks, mode, preset, signals, now) {
       if (mode === "attention") {
-        const rows = tasks.filter((task) => signals.has(task.id))
-          .sort((a, b) => signals.get(a.id).rank - signals.get(b.id).rank || compareTasks(a, b));
-        return { rows };
+        const rows = tasks.filter(task => signals.has(task.id))
+          .sort((a, b) => compareAttentionTasks(a, signals.get(a.id), b, signals.get(b.id)));
+        const attention = [];
+        for (const task of rows) {
+          const key = attentionSection(signals.get(task.id));
+          if (attention.at(-1)?.key !== key) attention.push({ key, open: true, items: [] });
+          attention.at(-1).items.push(task);
+        }
+        // Drawer navigation, project summaries and pagination use the same order.
+        return { rows, attention };
       }
       let matches = tasks;
       if (preset === "review") matches = tasks.filter(isReviewCard);
@@ -10491,7 +11486,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         onAction && label ? h("button", { className: "sk-btn", type: "button", onClick: onAction }, label) : null);
     }
 
-    function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, tasks, projects = [], signals, unlinkedPending = [], onOpen, onAccept, onContinue, onPreviewArtifact, onSetDueDate, taskActions, openSession, reload, pushToast, emptyText, emptyHelp, onClear, clearLabel, preset = "", onPreset, onOrganizeReview,
+    function TaskCollection({ mode, scopeContext, pageKey = "", listGroup = "flat", onListGroup, tasks, projects = [], signals, unlinkedPending = [], onOpen, onAccept, onContinue, onPreviewArtifact, onSetDueDate, taskActions, openSession, reload, pushToast, emptyText, emptyHelp, onClear, clearLabel, preset = "", onPreset, onOrganizeReview,
       collection = taskCollectionRows(tasks, mode === "list" ? listGroup : mode, preset, signals, Date.now()) }) {
       const [checked, setChecked] = React.useState([]);
       const [busy, setBusy] = React.useState(false);
@@ -10501,7 +11496,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         setDeleteReview(null);
         deleteTrigger.current?.focus({ preventScroll: true });
       };
-      const lastSelectedId = React.useRef("");
+      const rangeAnchor = React.useRef(null);
       const effectiveMode = mode === "list" && listGroup !== "flat" ? listGroup : mode;
       const isListMode = mode === "list";
       const sorted = collection.rows;
@@ -10510,6 +11505,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const scroller = React.useRef(null);
       const scope = JSON.stringify([pageKey, mode, listGroup, preset]);
       const groups = React.useMemo(() => {
+        if (effectiveMode === "attention") return collection.attention;
         if (effectiveMode === "hierarchy") return [...collection.hierarchy].map(([key, group]) => ({
           key, title: group.title, items: group.rows, open: disclosures.get("workspace:" + key) ?? true,
         }));
@@ -10546,7 +11542,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         setRequested({ scope, page });
       });
       const casualCount = isListMode ? tasks.filter((task) => task.casualConversation).length : 0;
-      const reviewCount = isListMode || mode === "attention" ? tasks.filter(isReviewCard).length : 0;
+      const reviewCount = isListMode ? tasks.filter(isReviewCard).length : 0;
       const togglePreset = (name, enabled) => {
         onPreset(enabled ? name : "");
         setChecked([]);
@@ -10560,14 +11556,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           onChange: (event) => togglePreset("review", event.target.checked) }), t("仅显示待确认（{0}）", [reviewCount])) : null;
       const openFilter = preset === "open" ? h("label", { className: "sk-inline-actions" },
         h("input", { type: "checkbox", checked: true, onChange: () => togglePreset("open", false) }), t("仅显示未完成")) : null;
-      const checkedIds = new Set(checked);
-      const selected = checkedIds.size ? sorted.filter((task) => checkedIds.has(task.id)) : [];
-      const active = selected.map((task) => task.id);
+      const choices = new Map(checked.map(choice => [choice.id, choice]));
+      const selected = choices.size ? sorted.filter(task => sameTaskChoice(choices.get(task.id), task)) : [];
+      const active = selected.map((task) => task.id), checkedIds = new Set(active);
+      const retained = () => active.map(id => choices.get(id));
       // Keep all pages in the current result, but never reselect a card that left the result on a previous filter.
       React.useLayoutEffect(() => {
-        if (checked.length !== active.length) setChecked(active);
+        if (checked.length !== active.length) setChecked(retained());
       }, [checked, sorted]);
-      React.useLayoutEffect(() => { lastSelectedId.current = ""; }, [scope]);
+      React.useLayoutEffect(() => { rangeAnchor.current = null; }, [scope]);
       // An SSE refresh can replace or reorder the list between the two clicks. A
       // change to another card is fine; a change to a reviewed card is not.
       const confirmBatchDelete = Boolean(deleteReview && deleteReview.scope === scope &&
@@ -10585,22 +11582,23 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const activeProjects = projects.filter((item) => !item.archived);
       const toggleRowCheck = (task, isChecked, shiftKey) => {
         setDeleteReview(null);
-        if (shiftKey && lastSelectedId.current && lastSelectedId.current !== task.id) {
-          const from = sorted.findIndex((item) => item.id === lastSelectedId.current);
+        if (shiftKey && rangeAnchor.current && !sameTaskChoice(rangeAnchor.current, task)) {
+          const from = sorted.findIndex(item => sameTaskChoice(rangeAnchor.current, item));
           const to = sorted.findIndex((item) => item.id === task.id);
           if (from >= 0 && to >= 0) {
             const [start, end] = from < to ? [from, to] : [to, from];
-            const slice = sorted.slice(start, end + 1).map((item) => item.id);
+            const slice = sorted.slice(start, end + 1);
+            const within = new Set(slice.map(item => item.id));
             const next = isChecked
-              ? [...new Set([...active, ...slice])].slice(0, 200)
-              : active.filter((id) => !slice.includes(id));
+              ? [...retained(), ...slice.filter(item => !checkedIds.has(item.id)).map(taskChoice)].slice(0, 200)
+              : retained().filter(choice => !within.has(choice.id));
             setChecked(next);
-            lastSelectedId.current = task.id;
+            rangeAnchor.current = taskChoice(task);
             return;
           }
         }
-        lastSelectedId.current = task.id;
-        setChecked(isChecked ? [...active, task.id] : active.filter((id) => id !== task.id));
+        rangeAnchor.current = taskChoice(task);
+        setChecked(isChecked ? [...retained(), rangeAnchor.current] : retained().filter(choice => choice.id !== task.id));
       };
       const selectedRevisions = (targets = selected) => {
         // Missing timestamps disappear in JSON. Never silently omit a guard for
@@ -10625,7 +11623,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         setBusy(true);
         setDeleteReview(null);
         try {
-          const result = await command("task.batch", { ...patch, ids, revisions });
+          const payload = { ...patch, ids, revisions };
+          const result = patch.accept ? await submitAcceptance(targets, payload) : await command("task.batch", payload);
           pushToast(patch.delete ? t("已将 {0} 项任务移入回收站", [result.data.count]) :
             typeof patch.archived === "boolean" ? t("已更新 {0} 张任务卡，DSH 会话未改动。", [result.data.count]) : t("已更新 {0} 项任务", [result.data.count]), "info");
           setChecked([]);
@@ -10664,7 +11663,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           openFilter,
           casualFilter,
           effectiveMode === "list" && sorted.length > 0 ? h("button", { className: "sk-btn", type: "button", disabled: busy || active.length >= Math.min(sorted.length, 200),
-            onClick: () => { setDeleteReview(null); setChecked(sorted.slice(0, 200).map((task) => task.id)); } },
+            onClick: () => { setDeleteReview(null); setChecked(sorted.slice(0, 200).map(taskChoice)); } },
             sorted.length > 200 ? t("选择前 200 项") : t("全选")) : null)) : null;
 
       const statusLockedByArchive = selected.some((task) => task.archived);
@@ -10756,7 +11755,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           ? (task.completionBasis === "user" ? manualCompletionInfo(task)?.label : taskProgressLabel(task))
           : taskOverviewProgress(task)?.label;
         const rowMeta = [offPageParent ? t("父任务") + ": " + offPageParent.title : "",
-          effectiveMode === "hierarchy" ? task.projectName : taskScopeLabel(task), task.archived ? t("已归档") : status,
+          effectiveMode === "hierarchy" ? (scopeContext?.project && scopeContext.project === task.projectId ? "" : task.projectName)
+            : taskScopeLabel(task, scopeContext), task.archived ? t("已归档") : status,
           progress && progress !== t("进度未知") && progress !== status ? progress : "",
           task.priority !== "P2" || task.lockedFields?.includes("priority") ? task.priority : "",
           signal?.kind === "due" ? "" : dueLabel(task), artifacts.length === 1 ? t("1 项产出") : artifacts.length ? t("{0} 项产出", [artifacts.length]) : ""];
@@ -10770,7 +11770,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           // Each row leads with a single useful next step. Reviewing evidence and
           // jumping to an unchecked item never write to the card or send a message.
           const checklist = remaining && onOpen ? ["checklist", t("查看剩余 {0} 项子任务", [remaining]), () => onOpen(task.id, "remaining")] : null;
-          const issue = signal?.kind === "issue" && onOpen ? ["issues", t("查看问题"), () => onOpen(task.id, "issues")] : null;
+          const issue = task.issues?.length && onOpen ? ["issues", t("查看问题"), () => onOpen(task.id, "issues")] : null;
+          const dependency = signal?.kind === "dependency" && signal.taskId && onOpen
+            ? ["dependency", t("查看前置任务"), () => onOpen(signal.taskId)] : null;
+          const details = onOpen ? ["details", t("查看任务详情"), () => onOpen(task.id)] : null;
           const receipt = reviewDelivery ? ["delivery", t("查看交付物"), () => onOpen(task.id, "delivery")] : null;
           const preview = !receipt && primaryArtifact?.path && onPreviewArtifact
             ? ["preview", primaryArtifact.kind === "deliverable" ? t("查看交付物") : t("查看文件"), () => onPreviewArtifact(task, primaryArtifact)] : null;
@@ -10778,10 +11781,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           const resume = onContinue && statusOf(task) !== "done"
             ? ["continue", t("继续"), () => onContinue(task, ready ? "verify" : statusOf(task) === "blocked" ? "unblock" : "continue")] : null;
           const accept = ready && !remaining && onAccept ? ["accept", acceptanceActionLabel(task), () => onAccept(task)] : null;
-          const lead = checklist || (failedId && session) || issue || receipt || accept || resume || session || preview;
-          if (lead) actions.push(lead, ...[receipt || preview, session, resume, accept].filter(a => a && a !== lead));
+          const lead = checklist || (failedId && session) || dependency || issue || receipt || accept ||
+            (signal?.kind === "waiting_user" && session) || details || resume || session || preview;
+          if (lead) actions.push(lead, ...[issue, receipt || preview, session, resume, accept].filter(a => a && a !== lead));
         }
-        return h("li", { key: task.id, className: cx("sk-task-row", (pending.length > 0 || actions.length > 0) && "has-session-actions"),
+        return h("li", { key: taskChoiceKey(task), className: cx("sk-task-row", (pending.length > 0 || actions.length > 0) && "has-session-actions"),
           style: { "--sk-depth": Math.min(depth, 5) }, ...taskActions.handlers(task) },
           effectiveMode === "list" ? h("input", {
             type: "checkbox", "aria-label": t("选择 {0}", [task.title]), checked: checkedIds.has(task.id),
@@ -10801,7 +11805,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           actions.length ? h("div", { className: "sk-attention-actions" },
             actions.map(([key, label, invoke], index) => h("button", {
               key, className: cx("sk-btn", index === 0 ? "primary" : "ghost"), type:"button", onClick: (event) => {
-                if (key === "delivery" || key === "checklist" || key === "issues") event?.currentTarget?.focus({ preventScroll: true });
+                if (["delivery", "checklist", "issues", "dependency", "details"].includes(key)) event?.currentTarget?.focus({ preventScroll: true });
                 invoke();
               },
             }, label))) : null,
@@ -10809,10 +11813,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
 
       if (effectiveMode === "schedule") {
-        if (!groups.length) return h("div", { className: "sk-collection" }, listHeaderBar,
+        const schedules = h(NativeSchedules, { openSession });
+        if (!groups.length) return h("div", { className: "sk-collection" }, listHeaderBar, schedules,
           h(TaskEmptyState, { title: tasks.length ? t("当前范围没有未完成的任务") : emptyText, help: !tasks.length ? emptyHelp : null,
             onAction: !tasks.length ? onClear : null, label: clearLabel }));
-        return h("div", { ref: scroller, className: "sk-collection", "aria-label": t("任务日程") }, listHeaderBar, pager,
+        return h("div", { ref: scroller, className: "sk-collection", "aria-label": t("任务日程") }, listHeaderBar, schedules, pager,
           window.sections.map(({ key, title, items, visible, open }) => {
             const rows = open ? h("ul", { className: "sk-task-list" }, visible.map((task) => row(task, 0, { allowQuickDate: key === "undated" }))) : null;
             return key === "undated"
@@ -10842,14 +11847,19 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             open ? h("ul", { className: "sk-task-list" }, visible.map(({ task, depth, parent }) =>
               row(task, depth, { offPageParent: parent && !pageIds.has(parent.id) ? parent : null }))) : null)));
       }
-      const rows = h("ul", { className: "sk-task-list" }, sorted.slice(window.start, window.end).map((task) => row(task)));
+      const taskList = (items) => h("ul", { className: "sk-task-list" }, items.map((task) => row(task)));
+      const rows = mode === "attention" ? window.sections.map(({ key, items, visible }) => {
+        const title = attentionSectionTitle(key);
+        return h("section", { key, className: "sk-attention-section", "aria-label": title },
+          h("div", { className: "sk-attention-section-head" }, h("h2", null, title, h("span", null, items.length)),
+            key === "review" && items.length >= 2 && onOrganizeReview
+              ? h("button", { className: "sk-text", type: "button", onClick: onOrganizeReview }, t("批量整理")) : null),
+          taskList(visible));
+      }) : taskList(sorted.slice(window.start, window.end));
       return h("div", { ref: scroller, className: "sk-collection" },
         attentionUnlinked.length > 0 ? h("div", { className: "sk-attention-unlinked" },
           h("div", { className: "sk-attention-unlinked-head" }, t("活跃会话待处理（{0}）", [attentionUnlinked.length])),
           h(AttentionSessionPage, { key: scope, sessions: attentionUnlinked, openSession, pushToast })) : null,
-        mode === "attention" && reviewCount >= 2 && onOrganizeReview ? h("div", { className: "sk-batchbar" },
-          h("span", null, t("{0} 项待确认进度或待验收", [reviewCount])),
-          h("button", { className: "sk-btn", type: "button", onClick: onOrganizeReview }, t("批量整理"))) : null,
         listHeaderBar,
         batchActionBar,
         mode === "attention" ? h("div", { ref: attentionStart }, pager, rows) : pager,
@@ -10903,13 +11913,27 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       return alternatives.size ? [...alternatives][0] : "new";
     }
 
+    // This preference controls suggestions only. Saved source permissions live in the board state.
+    const PROJECT_DISCOVERY_KEY = "sk:project-discovery";
+    const projectDiscoveryListeners = new Set();
+    let sessionDiscoveryPreference;
+    function readProjectDiscovery() {
+      try { return localStorage.getItem(PROJECT_DISCOVERY_KEY) !== "off"; } catch { return sessionDiscoveryPreference ?? false; }
+    }
     function useProjectDiscovery() {
-      const [auto, setAuto] = React.useState(() => {
-        try { return localStorage.getItem("sk:project-discovery") !== "off"; } catch { return false; }
-      });
-      return [auto, (enabled) => {
-        try { localStorage.setItem("sk:project-discovery", enabled ? "on" : "off"); } catch { /* optional */ }
-        setAuto(enabled);
+      const [auto, setAuto] = React.useState(readProjectDiscovery);
+      React.useEffect(() => {
+        const sync = () => setAuto(readProjectDiscovery());
+        const onStorage = event => { if (!event.key || event.key === PROJECT_DISCOVERY_KEY) sync(); };
+        projectDiscoveryListeners.add(sync);
+        window.addEventListener("storage", onStorage);
+        sync();
+        return () => { projectDiscoveryListeners.delete(sync); window.removeEventListener("storage", onStorage); };
+      }, []);
+      return [auto, enabled => {
+        sessionDiscoveryPreference = enabled;
+        try { localStorage.setItem(PROJECT_DISCOVERY_KEY, enabled ? "on" : "off"); } catch { /* Private window: this session only. */ }
+        for (const listener of projectDiscoveryListeners) listener();
       }];
     }
 
@@ -10923,47 +11947,36 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         if (taskRunningLabel(task)) counts.running++;
         const ai = aiInfoOf(task);
         if (ai?.analyzedAt) {
-          counts[ai.engine]++;
+          if (ai.engine) counts[ai.engine]++;
           counts.analyzedAt = Math.max(counts.analyzedAt, ai.analyzedAt);
         }
         const signal = signals.get(task.id);
         if (signal) attention.push({ task, signal });
       }
-      attention.sort((a, b) => a.signal.rank - b.signal.rank || compareTasks(a.task, b.task));
+      attention.sort((a, b) => compareAttentionTasks(a.task, a.signal, b.task, b.signal));
       return { ...counts, attention };
     }
 
-    function ProjectOverview({ tasks, summary, historicalOpen, settings, aiRoute, workspace, onOpen, onHistory, onAiSettings }) {
-      const dsh = Boolean(workspace || tasks.some((task) => taskTools(task).includes("dsh")));
-      const rows = summary.attention.slice(0, 3);
-      if (rows.length < 3) {
-        const selected = new Set(rows.map(({ task }) => task.id));
-        const active = tasks.filter((task) => !task.archived && statusOf(task) !== "done" && !selected.has(task.id));
-        active.sort((a, b) => Number(Boolean(taskRunningLabel(b))) - Number(Boolean(taskRunningLabel(a))) || compareTasks(a, b));
-        rows.push(...active.slice(0, 3 - rows.length).map((task) => ({ task })));
-      }
-      const rulesOnly = settings.aiEnabled === false || aiRoute?.ok === false;
-      const analysis = [
-        summary.llm ? t("AI 研判 {0} 项", [summary.llm]) : "",
-        summary.rules ? t("规则整理 {0} 项", [summary.rules]) : "",
-        summary.analyzedAt ? t("最近研判 {0}", [relTime(summary.analyzedAt)]) : t("暂无研判结果"),
-        rulesOnly ? t("本地规则模式") : "",
-      ].filter(Boolean).join(" · ");
-      return h("section", { className: "sk-project-overview", "aria-label": t("优先跟进") },
-        h("div", { className: "sk-overview-heading" },
-          h("div", null, h("h3", null, t("优先跟进")),
-            dsh ? h("p", { title: aiRoute?.ok === false ? aiRoute.message : undefined }, analysis) : null),
-          dsh && rulesOnly && onAiSettings
-            ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: onAiSettings }, t("配置联网研判")) : null),
-        rows.length ? h("ul", { className: "sk-overview-items" }, rows.map(({ task, signal }) => {
-          const sources = (task.externalRefs || []).map((ref) => [toolNameOf(ref.tool), ref.title].filter(Boolean).join(" · "));
-          return h("li", { key: task.id }, h("button", { type: "button", className: "sk-text", onClick: () => onOpen(task.id) },
-            h("span", null, task.title),
-            h("small", { title: signal?.text }, signal ? [signal.label, signal.text].filter(Boolean).join(" · ") :
-              taskRunningLabel(task) || STATUS_META[statusOf(task)].label),
-            sources.length ? h("small", { className: "sk-project-linked-source", title: sources.join(listSeparator()) },
-              t("已关联：{0}", [sources[0]]), sources.length > 1 ? ` +${sources.length - 1}` : null) : null));
-        })) : h("p", { className: "sub" }, t("暂无待跟进任务")),
+    // The board already lists work in progress. Its overview only leads to a
+    // decision backed by a signal; an ordinary backlog card is not an alert.
+    function ProjectOverview({ summary, historicalOpen, onOpen, onHistory, onApproval }) {
+      const next = summary.attention[0];
+      const task = next?.task, signal = next?.signal;
+      const approval = task?.pendingSessions?.find(item => item?.canAct && item.canAnswer?.());
+      const remaining = signal?.kind === "acceptance" ? unfinishedSubtasks(task) : 0;
+      const section = signal?.kind === "issue" ? "issues" : remaining ? "remaining" :
+        signal?.kind === "acceptance" && primaryArtifactOf(artifactsOf(task))?.kind === "deliverable" ? "delivery" : null;
+      const action = approval && onApproval ? t("查看请求") : section === "issues" ? t("查看问题") :
+        section === "remaining" ? t("查看剩余 {0} 项子任务", [remaining]) : section === "delivery" ? t("查看交付物") : t("查看任务详情");
+      return h("section", { className: "sk-project-overview", "aria-label": t("接下来关注") },
+        next ? h("div", { className: "sk-overview-decision" },
+          h("h3", null, t("接下来关注")),
+          h("button", { type: "button", className: "sk-overview-next", "aria-haspopup": "dialog",
+            onClick: () => approval && onApproval ? onApproval(approval.key) : onOpen(task.id, section) },
+            h("strong", { title: task.title }, task.title),
+            h("small", { title: signal.text || undefined }, [signal.label, signal.text && signal.text !== task.title && signal.text !== signal.label ? signal.text : ""].filter(Boolean).join(" · ")),
+            h("span", { className: "sk-overview-next-action" }, action, " ›"))) :
+          h("p", { className: "sk-overview-quiet" }, summary.open || summary.done ? t("近期任务没有待处理事项") : t("暂无近期任务")),
         historicalOpen > 0 ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: onHistory },
           t("查看历史未完成任务（{0}）", [historicalOpen])) : null);
     }
@@ -10991,7 +12004,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           forcing = forceNext;
           forceNext = false;
           try {
-            const { data } = await command("source.activity", { scope, refresh: forcing }, signal);
+            const { data } = await command("source.activity", { scope, refresh: forcing, joinableOnly: true }, signal);
             if (!signal.aborted && !forceNext) {
               setSnapshot({ key, data, error: "" });
               delay = interval;
@@ -11036,60 +12049,120 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
     }
 
-    function ProjectActivity({ scope, connections, tasks, onSource, onTask, onManage, onCreated, pushToast }) {
+    // Only add a folder when the same tool is connected more than once. Prefer
+    // the shortest distinguishing suffix, including when two folders share a name.
+    function activityFolder(row, connections) {
+      const path = sourceDirectoryKey(row.directory);
+      if (!path) return "";
+      const others = connections.filter(c => c.tool === row.tool).map(c => sourceDirectoryKey(c.directory)).filter(dir => dir && dir !== path);
+      if (!others.length) return "";
+      const parts = path.split("/").filter(Boolean);
+      for (let n = 1; n <= parts.length; n++) {
+        const suffix = parts.slice(-n).join("/");
+        if (others.every(dir => dir !== suffix && !dir.endsWith("/" + suffix))) return suffix;
+      }
+      return path; // A filesystem root, or one complete path is another's suffix.
+    }
+
+    function linkedSourceLabel(owner, scope, browse = false) {
+      const here = scope.startsWith("ws:") ? scope === "ws:" + owner.workspaceId : scope === "project:" + owner.projectId;
+      const location = !here && ((owner.projectId && owner.projectName) || (owner.workspaceId && owner.workspaceTitle));
+      const label = location ? location + " · " + owner.title : owner.title;
+      if (owner.archived) return t("已归档：{0}", [label]);
+      if (!here) return t("已在其他范围：{0}", [label]);
+      return browse ? t("查看任务：{0}", [label]) : t("已关联：{0}", [label]);
+    }
+
+    function ProjectActivity({ scope, connections, tasks, onSource, onCreated, pushToast }) {
       const { activity, unavailable, refresh } = useProjectActivity(scope, connections);
       const [expanded, setExpanded] = React.useState(false);
       const [busy, setBusy] = React.useState("");
-      const canLink = tasks.some((task) => !task.archived && (scope.startsWith("ws:")
-        ? scope === "ws:" + task.workspaceId : scope === "project:" + task.projectId));
-      const owners = new Map();
-      for (const task of tasks) {
-        for (const ref of task.externalRefs || []) owners.set(ref.tool + ":" + ref.nativeId, task);
-      }
-      // A connection may be removed in a different window while this panel has rows.
+      const group = React.useRef(null), addTrigger = React.useRef(null);
+      // Never propose an owned source, even when it is on another board or archived.
+      // Also handles older hosts which ignore the joinableOnly option and a card
+      // created in another window after our last activity read.
+      const owned = new Set(tasks.flatMap(task => (task.externalRefs || []).map(ref => ref.tool + ":" + ref.nativeId)));
       const activeConnections = new Set(connections.map(({ tool, directory }) => JSON.stringify([tool, directory])));
-      const rows = (activity?.rows || []).filter((r) => activeConnections.has(JSON.stringify([r.tool, r.directory])));
-      const tools = [...new Set(connections.map((c) => toolNameOf(c.tool)))];
-      async function create(row, key) {
+      const rows = (activity?.rows || []).filter(r => activeConnections.has(JSON.stringify([r.tool, r.directory])) && !owned.has(r.tool + ":" + r.nativeId));
+      React.useEffect(() => {
+        const previous = addTrigger.current;
+        if (!previous || previous.isConnected) return;
+        addTrigger.current = null;
+        if (previous.ownerDocument.activeElement === previous.ownerDocument.body)
+          (group.current?.querySelector(".sk-overview-session-title") || group.current)?.focus({ preventScroll: true });
+      });
+      const errors = activity?.errors || [];
+      const reached = activity?.coverage ? activity.coverage.read + errors.length : null;
+      const incomplete = reached !== null ? reached < activity.coverage.total : Boolean(activity?.more && !rows.length);
+      const failed = Boolean(unavailable || (errors.length && (activity?.coverage ? !activity.coverage.read : errors.length >= connections.length)));
+      const retry = () => h("button", { type: "button", className: "sk-btn", onClick: refresh }, t("刷新来源"));
+      const reasons = () => errors.map((item) => h("p", { key: item.tool + ":" + item.directory },
+        toolNameOf(item.tool), connections.filter((c) => c.tool === item.tool).length > 1 ? " · " + item.directory : "", " · ", item.error));
+      async function create(row, key, trigger) {
         if (busy) return;
+        addTrigger.current = trigger;
         setBusy(key);
         try {
           const { data:task } = await command("source.apply", { token: row.token, nativeId: row.nativeId, action: "create" });
           await onCreated(task);
-          pushToast(t("已加入项目看板"), "info");
+          // The board owns the success receipt and the filtered-card handoff.
         } catch (error) {
           pushToast(error.message, "error");
           if (error.status === 409) refresh();
         } finally { setBusy(""); }
       }
-      return h("section", { className: "sk-project-activity", "aria-label": t("其他工具动态") },
-        h("div", { className: "sk-overview-heading" },
-          h("div", null, h("h3", null, t("其他工具动态")), h("p", null, tools.join(" · "))),
-          h("button", { type: "button", className: "sk-text", onClick: onManage }, t("查看全部会话"))),
+      return h("section", { ref: group, tabIndex: -1, className: "sk-project-activity", "aria-label": t("可加入看板的会话") },
+        h("div", { className: "sk-overview-heading" }, h("h3", null, t("可加入看板的会话")), h("small", null, t("最近 7 天"))),
         !activity && !unavailable ? h("p", { className: "sub", role: "status" }, t("正在读取本地会话…")) : null,
-        activity && !rows.length && !activity.errors?.length ? h("p", { className: "sub" }, t("已接入的工具近 7 天没有可显示的会话。")) : null,
-        rows.length ? h("ul", { className: "sk-overview-items sk-overview-session-list" }, rows.slice(0, expanded ? rows.length : 3).map((row) => {
+        activity && !rows.length && !errors.length && !unavailable && !incomplete ? h("p", { className: "sub" }, activity.more
+          ? t("当前预览中没有可加入的会话，可查看本地会话。") : t("近期没有可加入的会话。")) : null,
+        failed ? h("div", { className: "sk-activity-warning" }, h("strong", { role: "status" },
+          unavailable && rows.length ? t("未能刷新，以下是上次读取的动态。") : t("暂时无法读取近期会话")),
+          unavailable ? h("p", null, unavailable) : reasons(), retry()) : null,
+        incomplete && !unavailable ? h("p", { className: "sub" }, reached === null
+          ? t("概览未列全，可按连接查看会话。")
+          : t("概览已检查 {0}/{1} 个连接，其余可按连接查看。", [reached, activity.coverage.total])) : null,
+        rows.length ? h("ul", { className: "sk-overview-items sk-overview-session-list" }, rows.slice(0, expanded ? rows.length : 2).map((row) => {
           const key = row.tool + ":" + row.nativeId;
-          const owner = owners.get(key);
-          const pick = (link) => onSource({ scope, directory: row.directory, tool: row.tool, nativeId: row.nativeId, link });
+          const folder = activityFolder(row, connections);
           return h("li", { key },
-            h("button", { type: "button", className: "sk-text", onClick: () => owner ? onTask(owner.id) : pick(false) },
+            h("button", { type: "button", className: "sk-text sk-overview-session-title", "aria-haspopup": "dialog",
+              title: t("查看会话：{0}", [row.title]),
+              onClick: () => onSource({ scope, directory: row.directory, tool: row.tool, nativeId: row.nativeId }) },
               h("span", null, row.title),
-              h("small", null, [toolNameOf(row.tool), relTime(row.at)].filter(Boolean).join(" · ")),
-              owner ? h("small", { className: "sk-project-linked-source", title: owner.title }, t("已关联：{0}", [owner.title])) : null),
-            owner ? null : h("div", { className: "sk-inline-actions" },
-              h("button", { type: "button", className: "sk-btn", disabled: Boolean(busy), onClick: () => create(row, key) }, busy === key ? t("处理中…") : t("建为待办")),
-              canLink ? h("button", { type: "button", className: "sk-text", onClick: () => pick(true) }, t("关联任务")) : null));
+              h("small", { className: folder ? "sk-activity-source" : undefined, title: folder ? row.directory : undefined },
+                [toolNameOf(row.tool), folder, relTime(row.at)].filter(Boolean).join(" · "))),
+            unavailable || !row.token ? null : h("button", { type: "button", className: "sk-btn", disabled: Boolean(busy),
+              onClick: event => create(row, key, event.currentTarget) }, busy === key ? t("处理中…") : t("建为待办")));
         })) : null,
-        rows.length > 3 ? h("button", { type: "button", className: "sk-text", "aria-expanded": expanded,
-          onClick: () => setExpanded((value) => !value) }, expanded ? t("收起动态") : t("展开近期动态")) : null,
-        unavailable || activity?.errors?.length ? h("details", null, h("summary", null, t("部分工具未能检查")),
-          unavailable ? h("p", null, unavailable) : activity.errors.map((item) =>
-            h("p", { key: item.tool + ":" + item.directory }, toolNameOf(item.tool), " · ", item.error)),
-          h("button", { type: "button", className: "sk-btn", onClick: refresh }, t("刷新来源"))) : null);
+        rows.length > 2 ? h("button", { type: "button", className: "sk-text", "aria-expanded": expanded,
+          onClick: () => setExpanded((value) => !value) }, expanded ? t("收起") : t("再看 {0} 个会话", [rows.length - 2])) : null,
+        !failed && errors.length ? h("details", null, h("summary", null, t("部分工具未能检查")), reasons(), retry()) : null);
     }
 
-    function ProjectSuggestions({ scope, directories, connections, reload, onManage }) {
+    // Summary and manager share these labels; selecting a tool for discovery is not permission to create cards.
+    function sourceImportChoice(checked, disabled, change, contextId) {
+      return h("label", { className: "sk-source-auto" },
+        h("input", { type: "checkbox", checked, disabled, "aria-describedby": contextId,
+          onChange: event => change(event.target.checked) }), t("自动建为待办"));
+    }
+    function sourceImportNote() {
+      return t("只为开启后有新活动的会话建卡，最多回看近 7 天。只读本机标题和活动时间，不调用 AI。");
+    }
+    function sourceAutomationState(c) {
+      if (c.paused) return t("已暂停");
+      if (c.importConflict) return t("自动建卡归属冲突");
+      if (c.autoImport && c.autoRefresh) return t("自动建卡并更新");
+      if (c.autoImport) return t("自动建为待办");
+      return c.autoRefresh ? t("自动刷新已关联会话") : t("手动加入");
+    }
+    // Configuration and the latest sync outcome are separate: intake may fail
+    // even if automatic refresh of already-linked sessions is switched off.
+    function sourceSyncFeedback(c) {
+      if (c.sync?.error) return t("上次刷新失败：{0}", [c.sync.error]);
+      return c.sync?.at ? t("上次更新 {0}", [new Date(c.sync.at).toLocaleTimeString(displayLocale(), { hour: "2-digit", minute:"2-digit" })]) : "";
+    }
+    function ProjectSuggestions({ scope, directories, connections, reload, onManage, supportsAutoImport, active = true }) {
       const [open, setOpen] = React.useState(false);
       const [preferred, setDirectory] = React.useState(directories[0]);
       const directory = directories.find((dir) => dir === preferred) ||
@@ -11101,7 +12174,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       // Every visit owns its reads, writes and offers, even for A → B → A.
       // Polling the same scope/folder or adding a different folder preserves it.
       const visit = React.useMemo(() => ({ live: false, read: null, writing: false, offer: null }), [scope, directoryKey]);
-      const { result = null, checked = [], busy = "", error = "" } = snapshot?.visit === visit ? snapshot : {};
+      const { result = null, checked = [], busy = "", error = "", grantedTools = null } = snapshot?.visit === visit ? snapshot : {};
+      const contextId = React.useId();
       const selectorFocused = React.useRef(false), findButton = React.useRef(null);
       React.useLayoutEffect(() => {
         if (preferred !== directory) setDirectory(directory);
@@ -11133,7 +12207,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         const read = visit.read = new AbortController();
         const current = () => visit.live && visit.read === read && !read.signal.aborted;
         visit.offer = null;
-        update({ busy: "find", error: "", checked: [], result: null });
+        update({ busy: "find", error: "", checked: [], result: null, grantedTools: null });
         try {
           const { data } = await command("source.suggest", { scope, directory, refresh }, read.signal);
           if (current() && (refresh || data.tools.length || data.errors.length)) {
@@ -11146,17 +12220,24 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       React.useEffect(() => {
         let dismissed = false;
         try { dismissed = sessionStorage.getItem(dismissKey) === "1"; } catch { /* optional */ }
-        if (auto && !dismissed && !visit.offer) void find(false);
-      }, [visit, auto]);
+        if (active && auto && !dismissed && !visit.offer) void find(false);
+      }, [active, visit, auto]);
       const available = (result?.tools || []).filter((tool) => !connections.some((c) =>
         c.scope === scope && sourceDirectoryKey(c.directory) === directoryKey && c.tool === tool));
       const selected = checked.filter((tool) => available.includes(tool));
+      // The folder visit already owns its scope and token. Also bind an unsaved
+      // intake opt-in to the exact tools that can still be added in this visit.
+      const selectionKey = selected.length ? JSON.stringify([...selected].sort()) : null;
+      const autoImport = Boolean(grantedTools && grantedTools === selectionKey);
+      React.useLayoutEffect(() => {
+        if (grantedTools && !autoImport) update({ grantedTools: null });
+      }, [visit, grantedTools, autoImport]);
       async function connect() {
         if (!visit.live || visit.read || visit.writing || !selected.length || !result?.token || visit.offer !== result) return;
         visit.writing = true;
         update({ busy: "connect", error: "" });
         try {
-          await command("source.connectSuggested", { token: result.token, tools: selected, autoRefresh: autoSyncOnConnect });
+          await command("source.connectSuggested", { token: result.token, tools: selected, autoRefresh: autoSyncOnConnect, ...(supportsAutoImport && autoImport ? { autoImport: true } : {}) });
           if (!visit.live) return;
           visit.offer = null;
           update({ result: null, checked: [] }); setOpen(false);
@@ -11185,7 +12266,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         className: "sk-project-discovery", "aria-label": t("同目录工具") },
         h("summary", null, available.length ? t("可接入 {0}", [available.map((tool) => toolNameOf(tool)).join(" · ")]) : t("工具来源设置")),
         h("div", { className: "sk-discovery-head" },
-          h("button", { type:"button", className:"sk-btn", onClick: onManage }, t("管理连接")),
+          h("button", { type:"button", className:"sk-btn", onClick: () => onManage(directory) }, t("管理连接")),
           h("button", { type:"button", className:"sk-btn", ref:findButton, disabled:!!busy, onClick:() => find(true) },
             busy === "find" ? t("正在查找…") : result ? t("重新查找") : t("查找同目录工具")),
           directories.length > 1 ? h("select", { className:"sk-select", value:directory, disabled:!!busy,
@@ -11199,17 +12280,22 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           } }), t("自动发现同目录工具"))),
         error ? h("p", { role:"alert",className:"sk-error-detail" },error) : null,
         connectedHere.length ? h("fieldset", { className:"sk-project-source-toggles" },
-          h("legend", null, t("在项目中显示")),
+          h("legend", null, t("启用连接")),
           connectedHere.map((connection) => h("label", { key:connection.tool },
             h("input", { type:"checkbox", disabled:!!busy, checked:!connection.paused,
-              onChange:(e) => void setVisible(connection, e.target.checked) }), toolNameOf(connection.tool)))) : null,
+              "aria-label":toolNameOf(connection.tool), "aria-describedby":contextId + "-state-" + connection.tool,
+              onChange:(e) => void setVisible(connection, e.target.checked) }), toolNameOf(connection.tool),
+            h("small", { id:contextId + "-state-" + connection.tool, className:"sk-note-tiny" }, sourceAutomationState(connection))))) : null,
         result ? h("div", { className:"sk-discovery-body" },
           available.length ? h("fieldset", null, h("legend", null,t("这些工具在此目录近 7 天有会话")),
             available.map((tool) => h("label", {key:tool},h("input",{type:"checkbox",disabled:!!busy,checked:selected.includes(tool),
-              onChange:() => update(({ checked = [] }) => ({ checked: checked.includes(tool) ? checked.filter((k) => k !== tool) : [...checked, tool] }))}),toolNameOf(tool))),
+              onChange:() => update(({ checked = [] }) => ({ checked: checked.includes(tool) ? checked.filter((k) => k !== tool) : [...checked, tool], grantedTools: null }))}),toolNameOf(tool))),
             h("label", { className: "sk-discovery-autosync" },
               h("input", { type: "checkbox", disabled: !!busy, checked: autoSyncOnConnect,
                 onChange: (e) => setAutoSyncOnConnect(e.target.checked) }), t("自动同步已关联会话（每 5 分钟）")),
+            supportsAutoImport ? h(React.Fragment, null,
+              sourceImportChoice(autoImport, !!busy || !selected.length, value => update({ grantedTools: value ? selectionKey : null }), contextId),
+              h("small", { id: contextId, className: "sk-note-tiny" }, sourceImportNote())) : null,
             h("button",{type:"button",className:"sk-btn primary",disabled:!!busy || !selected.length,onClick:connect},
               t("接入所选工具（{0}）", [selected.length]))) : h("p",{role:"status"}, result.errors?.length ? t("已检查的工具中暂无匹配") : t("未发现可新增的近期来源")),
           result.errors?.length ? h("details",null,h("summary",null,t("部分工具未能检查")), result.errors.map((r) =>
@@ -11217,16 +12303,31 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           h("button",{type:"button",className:"sk-text",disabled:!!busy,onClick:dismiss},t("收起提示"))) : null);
     }
 
-    function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks, onChanged, onOpen, onBoard, onClose }) {
+    function LocalSourcesDialog({ paneBound = false, initial, connections, projects, workspaces, tasks, supportsAutoImport, onChanged, onOpen, onBoard, onClose }) {
       const [scope, setScope] = React.useState(initial.scope);
       const importing = scope === "new";
       const saved = connections.filter((item) => item.scope === scope);
-      const [setupOpen, setSetupOpen] = React.useState(Boolean(initial.tools) || !saved.length);
+      // Entering management from a named folder/connection is navigation only:
+      // put that binding first and keep the same folder for "Add another tool".
+      const managedFolder = scope === initial.scope && initial.manage ? sourceDirectoryKey(initial.manageDirectory) : "";
+      const rank = c => sourceDirectoryKey(c.directory) !== managedFolder ? 2 : initial.tool && c.tool !== initial.tool ? 1 : 0;
+      if (managedFolder) saved.sort((a,b) => rank(a) - rank(b)); // saved is a filtered copy
+      const managed = managedFolder ? saved.find(c => rank(c) === 0) : null;
+      const requested = saved.find((c) => c.tool === initial.tool && sourceDirectoryKey(c.directory) === sourceDirectoryKey(initial.directory));
+      // A generic browse entry should never read a paused binding just because it was saved first.
+      // Keep explicitly selected manual previews possible, even when auto activity is paused.
+      const browseFirst = initial.tool ? requested : saved.find((c) => !c.paused);
+      const first = managedFolder ? managed : browseFirst || saved[0];
+      const [setupOpen, setSetupOpen] = React.useState(Boolean(initial.manage || initial.tools) || !browseFirst);
+      // The automatic first preview may finish after the person has already
+      // chosen Connections. Only explicit connect/browse actions can navigate then.
+      const managerWanted = React.useRef(Boolean(initial.manage)), firstBrowsePending = React.useRef(false);
+      const [adding, setAdding] = React.useState(Boolean(initial.tools || (managedFolder && !managed)) || !saved.length);
+      const [importGrant, setImportGrant] = React.useState(null);
       const [autoSyncNew, setAutoSyncNew] = React.useState(true);
-      const first = saved.find((c) => c.tool === initial.tool && sourceDirectoryKey(c.directory) === sourceDirectoryKey(initial.directory)) || saved[0];
       const [tool, setTool] = React.useState(first?.tool || "codex");
-      const [checkedTools, setCheckedTools] = React.useState(initial.tools || (first ? [first.tool] : []));
-      const [directory, setDirectory] = React.useState(initial.tools ? initial.directory : first?.directory || initial.directory || "");
+      const [checkedTools, setCheckedTools] = React.useState(initial.tools || (!initial.manage && first ? [first.tool] : []));
+      const [directory, setDirectory] = React.useState(initial.tools ? initial.directory : (managedFolder && initial.manageDirectory) || first?.directory || initial.directory || "");
       const [preview, setPreview] = React.useState(null);
       const [directories, setDirectories] = React.useState(null);
       // null follows suggestions; "" requires an explicit replacement for a lost target.
@@ -11256,6 +12357,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const linkInput = React.useRef(null);
       const linkOrigin = React.useRef(null);
       const focusPending = React.useRef(false);
+      const resultFocus = React.useRef(null), receiptButton = React.useRef(null);
+      const previousPage = React.useRef(null), nextPage = React.useRef(null);
       const titleId = React.useId();
       const [review, setReview] = React.useState(null);
       const reviewRef = React.useRef(null), keepConnection = React.useRef(null), disconnectTrigger = React.useRef(null);
@@ -11275,7 +12378,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const close = () => {
         if (pending.current) return;
         if (reviewRef.current) endReview();
-        else onClose();
+        else onClose(scope);
       };
       React.useLayoutEffect(() => {
         if (busy) return;
@@ -11285,9 +12388,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           returnTo.current = null;
         }
       }, [review, canDisconnect, busy]);
-      const topLayer = useTopLayerPopover(mask, true);
+      // A top-layer popover uses the viewport as containing block, even with position:absolute.
+      // Only the global board needs to rise above sibling host surfaces.
+      const topLayer = useTopLayerPopover(mask, !paneBound);
       useDialogFocus(dialog, close);
-      useBodyScrollLock();
+      useBodyScrollLock(dialog);
       const connection = saved.find((c) => c.tool === tool && sourceDirectoryKey(c.directory) === sourceDirectoryKey(directory));
       const activeConnection = React.useRef(null);
       activeConnection.current = connection;
@@ -11307,6 +12412,20 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const chosen = destinationChoice === null ? suggestion : destinations.find(d => d.value === destinationChoice);
       const destination = chosen?.value || "";
       const selectValue = destinationChoice === null && suggestion ? "__suggested" : destination;
+      const targetScope = importing ? destination : scope;
+      const newTools = checkedTools.filter(item => !connections.some(c => c.scope === targetScope && c.tool === item &&
+        sourceDirectoryKey(c.directory) === sourceDirectoryKey(importDirectory)));
+      const allSelectedSaved = Boolean(targetScope && importDirectory && checkedTools.length && !newTools.length);
+      // A tentative opt-in belongs to the exact visible destination and selected tools. A live
+      // suggestion, or another window adding/removing a connection, cannot move or revive it.
+      const grantKey = targetScope && importDirectory && newTools.length && (targetScope !== "new" || projectName.trim()) ?
+        JSON.stringify([targetScope, targetScope === "new" ? projectName.trim() : "", sourceDirectoryKey(importDirectory),
+          [...checkedTools].sort(), [...newTools].sort()]) : null;
+      const autoImportNew = Boolean(grantKey && grantKey === importGrant);
+      const setAutoImportNew = enabled => setImportGrant(enabled ? grantKey : null);
+      React.useLayoutEffect(() => {
+        if (importGrant && importGrant !== grantKey) setImportGrant(null);
+      }, [grantKey, importGrant]);
       React.useLayoutEffect(() => {
         if (importing && destinationChoice && !destination) {
           // A different folder or board update made the reviewed workspace/project ineligible.
@@ -11314,18 +12433,17 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           setDestinationChoice(""); requestId.current = null;
         }
       }, [importing, destinationChoice, destination]);
-      const chooseDirectory = (value) => { setDirectory(value); requestId.current = null; };
-      const eligibleIds = new Set(eligible.map((task) => task.id));
+      const chooseDirectory = (value) => { setDirectory(value); setAutoImportNew(false); requestId.current = null; };
       const selectedTask = eligible.find((task) => task.id === target);
       const targetOptions = linkId && taskPickerOptions(eligible, null, targetQuery, selectedTask);
       const owners = new Map();
       for (const task of tasks) for (const ref of task.externalRefs || []) if (ref.tool === tool) owners.set(ref.nativeId, task);
       const reset = () => { livePreview.current = null; setPreview(null); setReadRequest(null); setLinkId(""); setTarget(""); setFilter("all"); setQuery(""); setSubmittedQuery(""); setAllTime(false); setNotice(""); setError(""); };
-      const run = async (fn) => {
+      const run = async (fn, firstBrowse = false) => {
         if (pending.current) return;
-        pending.current = true; setBusy(true); setError(""); setNotice("");
+        pending.current = true; firstBrowsePending.current = firstBrowse; setBusy(true); setError(""); setNotice("");
         try { await fn(); } catch (cause) { setError(cause.message); }
-        finally { pending.current = false; setBusy(false); }
+        finally { pending.current = false; firstBrowsePending.current = false; setBusy(false); }
       };
       const discover = () => run(async () => {
         const response = await command("source.directories", { tools: checkedTools });
@@ -11335,6 +12453,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         offset: preview?.offset ?? readRequest?.view?.offset ?? 0, nextScope: scope, nextTool: tool, nextDirectory: directory });
       const beginRead = (request) => {
         const active = dialog.current?.ownerDocument?.activeElement;
+        if (active?.dataset?.skSourcePage) {
+          resultFocus.current = { kind: "page", direction: active.dataset.skSourcePage, origin: active };
+        } else if (resultFocus.current?.kind === "page" && active !== retryButton.current) {
+          resultFocus.current = null;
+        }
         if (active && (active === retryButton.current || active.closest?.(".sk-source-row, .sk-source-results nav"))) {
           focusPending.current = true;
           linkOrigin.current = null;
@@ -11360,7 +12483,17 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const readPreview = async (request) => {
         const { payload, view, firstLoad } = request;
         beginRead(request);
-        const result = await command("source.preview", payload);
+        let result;
+        try { result = await command("source.preview", payload); }
+        catch (cause) {
+          if (!firstLoad || !managerWanted.current) throw cause;
+          setReadRequest(null); return; // A superseded preview must not obscure connection management.
+        }
+        if (firstLoad && managerWanted.current) {
+          setReadRequest(null);
+          await onChanged(); // Existing metadata can have changed; do not change tab, form choices, or focus.
+          return;
+        }
         const nextTool = payload.tools[0];
         setTool(nextTool); setCheckedTools([nextTool]); setScope(result.data.scope); setDirectory(result.data.directory); setDirectories(null); setSetupOpen(false);
         if (view) {
@@ -11381,24 +12514,38 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         const nextDirectory = selected?.directory || directory.trim();
         const dest = importing ? destination : scope;
         if (importing && (!dest || !nextDirectory || !nextTools.length || (dest === "new" && !projectName.trim()))) return;
+        if (!nextTools.length || !nextDirectory) return;
         if (dest === "new" && !requestId.current) requestId.current = newCreationIntentId();
-        const existingOnly = Boolean(selected || (connection && nextTools.length === 1 && nextTool === connection.tool));
+        const allKnown = nextTools.length && nextTools.every(item => connections.some(c => c.scope === dest && c.tool === item &&
+          sourceDirectoryKey(c.directory) === sourceDirectoryKey(nextDirectory)));
+        const existingOnly = Boolean(selected || allKnown);
         const view = currentView();
         await readPreview({ kind: "preview", firstLoad,
           view: !selected && !setupOpen && (submittedQuery || filter !== "all" || allTime || view.offset) ? view : null,
           payload: { scope: dest, tools: nextTools, directory: nextDirectory, existingOnly,
-            ...(!existingOnly ? { autoRefresh: autoSyncNew } : {}),
+            ...(!existingOnly ? { autoRefresh: autoSyncNew, ...(supportsAutoImport && autoImportNew ? { autoImport: true } : {}) } : {}),
             ...(dest === "new" ? { name: projectName.trim(), requestId: requestId.current } : {}) } });
-      });
+      }, firstLoad && Boolean(selected));
       React.useEffect(() => {
         if (preview) selectedRow.current?.scrollIntoView({ block: "nearest" });
       }, [preview]);
       React.useLayoutEffect(() => {
         if (busy || !focusPending.current) return;
         focusPending.current = false;
+        const intent = resultFocus.current;
+        resultFocus.current = null;
+        const doc = dialog.current?.ownerDocument;
+        if (intent && doc?.activeElement && doc.activeElement !== doc.body && doc.activeElement !== intent.origin) return;
+        if (intent?.kind === "page" && error && retryButton.current) {
+          resultFocus.current = { ...intent, origin: retryButton.current };
+          retryButton.current.focus(); return;
+        }
+        const pager = intent?.direction === "next" ? [nextPage.current, previousPage.current] : [previousPage.current, nextPage.current];
+        const result = intent?.kind === "page" ? pager.find(button => button && !button.disabled) :
+          intent?.kind === "receipt" ? receiptButton.current : null;
         const linkTarget = linkId ? linkInput.current : linkOrigin.current?.querySelector("[data-sk-link-trigger]");
         const target = linkTarget?.isConnected === false ? null : linkTarget;
-        (target || retryButton.current || searchInput.current)?.focus();
+        (result || target || retryButton.current || searchInput.current)?.focus();
       }, [busy, linkId, error]);
       const switchConnection = (selected) => {
         if (!selected || selected === connection || pending.current) return;
@@ -11408,30 +12555,43 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       React.useEffect(() => {
         if (opened.current) return;
         opened.current = true;
-        if (first && !initial.tools) void scan(first, true);
+        if (browseFirst && !initial.tools && !initial.manage && !managerWanted.current) void scan(browseFirst, true);
       }, []);
       const apply = (row, action) => {
         const current = activeConnection.current;
         if (!current || current.scope !== scope || current.tool !== tool ||
             sourceDirectoryKey(current.directory) !== sourceDirectoryKey(directory) || !preview || preview !== livePreview.current) return;
         if (action === "unignore" && (filter !== "ignored" || !current.ignored?.includes(row.nativeId))) return;
+        const origin = dialog.current?.ownerDocument.activeElement;
         return run(async () => {
+          let confirmedTask;
           try {
             if (action === "unignore") {
               await command("source.restoreIgnored", { scope, tool, directory, nativeId: row.nativeId });
             } else {
               if (filter === "ignored" || !preview.token) return;
-              await command("source.apply", { token: preview.token, nativeId: row.nativeId, action,
+              const result = await command("source.apply", { token: preview.token, nativeId: row.nativeId, action,
                 id: action === "link" ? target : undefined,
                 ...(action === "link" && selectedTask?.updatedAt ? { expectedUpdatedAt: selectedTask.updatedAt } : {}) });
+              if (action === "link" || action === "create") confirmedTask = result.data?.id;
             }
           } catch (cause) {
             // A stale token or changed ownership requires a new read, never a replay of a write.
-            if (cause.status === 409) beginRead({ kind: "list", view: currentView() });
+            if (cause.status === 409) {
+              beginRead({ kind: "list", view: currentView() });
+              if (origin?.closest?.(".sk-source-row")) {
+                resultFocus.current = { kind: "retry", origin }; focusPending.current = true;
+              }
+            }
             throw cause;
           }
           setLinkId(""); setTarget("");
-          setNotice(action === "ignore" ? t("已忽略") : action === "unignore" ? t("已恢复") : t("已加入项目看板"));
+          const message = action === "ignore" ? t("已忽略") : action === "unignore" ? t("已恢复") :
+            action === "link" ? t("已关联到任务") : t("已加入项目看板");
+          setNotice(confirmedTask ? { message, id: confirmedTask, nativeId: row.nativeId, scope, tool, directory } : message);
+          if (confirmedTask && origin?.closest?.(".sk-source-row")) {
+            resultFocus.current = { kind: "receipt", origin }; focusPending.current = true;
+          }
           await onChanged();
           if (action === "ignore" || action === "unignore" || filter === "new") {
             await loadPage({ offset: preview.offset || 0 });
@@ -11472,12 +12632,22 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const ignored = new Set(connection?.ignored || []);
       const statusOf = (row) => ignored.has(row.nativeId) ? "ignored" : owners.has(row.nativeId) ? "linked" : "new";
       const rows = (preview?.rows || []).filter((r) => filter === "all" ? statusOf(r) !== "ignored" : statusOf(r) === filter);
+      const receipt = typeof notice === "object" && connection && !setupOpen && sameSource(notice, connection) ? notice : null;
+      const receiptOwner = receipt && owners.get(receipt.nativeId)?.id === receipt.id ? owners.get(receipt.nativeId) : null;
+      const noticeText = receipt ? (receiptOwner ? receipt.message : busy ? "" : t("看板上暂未找到这条关联，可刷新来源核对。")) :
+        (typeof notice === "string" ? notice : "");
       const selectTool = (value) => {
         const selection = checkedTools.includes(value) ? checkedTools.filter((name) => name !== value) : [...checkedTools, value];
-        setNotice(""); setError(""); setDirectories(null); setCheckedTools(selection);
+        setNotice(""); setError(""); setDirectories(null); setCheckedTools(selection); setAutoImportNew(false);
         if (importing) requestId.current = null;
       };
-      const maskProps = { ref: mask, popover: topLayer ? "manual" : undefined, className: "sk-modal-mask sk-source-mask", "data-window-drag-exclude": "",
+      const manage = () => { managerWanted.current = true; setCheckedTools([]); setAutoImportNew(false); setAdding(false); setSetupOpen(true); };
+      const configure = (c, op, value) => run(async () => {
+        const key = { scope: c.scope, tool: c.tool, directory: c.directory };
+        await command(op, { ...key, ...(op === "source.pause" ? { paused: !value } : { enabled: value }) });
+        await onChanged();
+      });
+      const maskProps = { ref: mask, popover: !paneBound && topLayer ? "manual" : undefined, className: "sk-modal-mask sk-source-mask", "data-window-drag-exclude": "",
         onMouseDown: (event) => { if (event.target === event.currentTarget) { event.preventDefault(); close(); } } };
       const dialogProps = { className: "sk-modal sk-source-modal", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, ref: dialog };
       if (review) return h("div", maskProps, h("section", dialogProps,
@@ -11488,7 +12658,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           h("p", { role: "status" }, !reviewedSource ? t("来源连接已断开") : !canDisconnect
             ? t("此连接的忽略记录已变化，尚未断开。请重新核对。")
             : t("将清除此连接的 {0} 条忽略记录，重新接入不会恢复。已关联的任务和会话快照会保留。", [review.expectedIgnored.length])),
-          reviewedSource ? h("p", { className: "sub" }, t("要暂时停用并保留忽略记录，请返回取消勾选「在项目中显示」。")) : null,
+          reviewedSource ? h("p", { className: "sub" }, t("只想暂停？取消「启用连接」即可，已有卡片和忽略记录都会保留。")) : null,
           error ? h("p", { role: "alert", className: "sk-error-detail" }, error) : null),
         h("div", { className: "sk-modal-foot" },
           h("button", { type: "button", className: "sk-btn", ref: keepConnection, disabled: busy, onClick: close },
@@ -11502,10 +12672,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             h("div", null, h("h3", { id: titleId }, importing ? t("从工具导入项目") : t("本地工具")),
               h("p", { className: "sub" }, importing ? t("选择近期工作的目录，再决定归入哪个项目。") : projectLabel)),
             !importing && saved.length > 0 ? h("div", { className: "sk-source-mode-tabs", role: "group", "aria-label": t("本地工具") },
-              h("button", { type: "button", className: "sk-pill", "aria-pressed": !setupOpen, disabled: busy || !connection,
-                onClick: () => { setSetupOpen(false); if (!preview && connection) void scan(connection); } }, t("近期会话")),
-              h("button", { type: "button", className: "sk-pill", "aria-pressed": setupOpen, disabled: busy,
-                onClick: () => { setCheckedTools(tool ? [tool] : []); setSetupOpen(true); } }, t("连接与同步（{0}）", [saved.length]))) : null),
+              h("button", { type: "button", className: "sk-pill", "aria-pressed": !setupOpen, disabled: !connection || (busy && !firstBrowsePending.current),
+                onClick: () => { managerWanted.current = false; setSetupOpen(false); if (!preview && connection) void scan(connection); } }, t("近期会话")),
+              h("button", { type: "button", className: "sk-pill", "aria-pressed": setupOpen, disabled: busy && !firstBrowsePending.current,
+                onClick: manage }, t("连接与同步（{0}）", [saved.length]))) : null),
           h("div", { className: "sk-modal-body" },
             !importing && !setupOpen && connection ? h("div", { className: "sk-connected-strip" },
               h("div", null, saved.length > 1 && saved.length <= 4 ? h("div", { className: "sk-tools-row sk-connection-tabs", role: "group", "aria-label": t("切换来源连接") },
@@ -11517,29 +12687,38 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 })) : saved.length > 4 ? h("select", { className: "sk-select", "aria-label": t("切换来源连接"),
                 disabled: busy, value: saved.indexOf(connection), onChange: (e) => switchConnection(saved[Number(e.target.value)]) },
                 saved.map((c,i) => h("option", { key: i, value:i }, toolNameOf(c.tool) + " · " + c.directory)))
-                : h("strong", null, toolNameOf(tool)), h("small", { title: directory }, directory)),
+                : h("strong", null, toolNameOf(tool)), h("small", { title: directory }, directory),
+                supportsAutoImport || connection.paused ? h("small", { className: "sk-note-tiny" }, sourceAutomationState(connection)) : null,
+                connection.sync?.error || connection.sync?.at ? h("small", { className: connection.sync.error ? "sk-source-conn-err" : "sk-note-tiny",
+                  role: connection.sync.error ? "status" : undefined }, sourceSyncFeedback(connection)) : null),
               h("div", { className: "sk-inline-actions" },
                 h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: () => scan() }, busy ? t("处理中…") : t("刷新来源")),
-                h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => { setCheckedTools([tool]); setSetupOpen(true); } }, t("管理连接")))) : null,
+                h("button", { type: "button", className: "sk-text", disabled: busy, onClick: manage }, t("管理连接")))) : null,
             setupOpen || importing || !connection ? h("div", { className: "sk-source-setup" },
             !importing && saved.length > 0 ? h("div", { className: "sk-source-conn-list", "aria-label": t("已连接的目录") },
-              saved.map((c) => h("div", { key: c.tool + ":" + c.directory, className: cx("sk-source-conn-card", c.paused && "is-paused") },
+              saved.map((c, index) => h("div", { key: c.tool + ":" + c.directory, role: "group",
+                "aria-label": [projectLabel, toolNameOf(c.tool), c.directory].filter(Boolean).join(" · "),
+                className: cx("sk-source-conn-card", c.paused && "is-paused") },
                 h("div", { className: "sk-source-conn-main" },
                   h("div", { className: "sk-source-conn-head" },
                     h("strong", null, toolNameOf(c.tool)),
-                    h("span", { className: cx("sk-source-conn-badge", c.paused ? "is-paused" : "is-live") }, c.paused ? t("已暂停显示") : t("已连接")),
-                    c.sync?.error ? h("span", { className: "sk-source-conn-err", title: c.sync.error }, t("上次刷新失败：{0}", [c.sync.error])) :
-                      c.sync?.at ? h("span", { className: "sk-note-tiny" }, t("上次更新 {0}", [new Date(c.sync.at).toLocaleTimeString(displayLocale(), { hour: "2-digit", minute: "2-digit" })])) : null),
-                  h("small", { className: "sk-source-conn-dir", title: c.directory }, c.directory)),
+                    h("span", { className: cx("sk-source-conn-badge", c.paused ? "is-paused" : "is-live") }, sourceAutomationState(c)),
+                    c.sync?.error || c.sync?.at ? h("span", { className: c.sync.error ? "sk-source-conn-err" : "sk-note-tiny" }, sourceSyncFeedback(c)) : null),
+                  h("small", { className: "sk-source-conn-dir", title: c.directory }, c.directory),
+                  c.importConflict ? h("small", { className: "sk-source-conn-err", role: "status" },
+                    t("多个项目为这个工具和目录开启了自动建卡。请只在一个项目保留；已关联会话仍按原设置更新。")) : null),
                 h("div", { className: "sk-source-conn-controls" },
                   h("label", { className: "sk-settings-check" },
                     h("input", { type: "checkbox", checked: !c.paused, disabled: busy,
-                      onChange: (e) => run(async () => { await command("source.pause", { ...c, paused: !e.target.checked }); await onChanged(); }) }),
-                    t("在项目中显示")),
+                      "data-sk-initial-focus": initial.manage && (managedFolder ? c === managed : index === 0) ? true : undefined,
+                      onChange: (e) => configure(c, "source.pause", e.target.checked) }),
+                    t("启用连接")),
                   h("label", { className: "sk-settings-check" },
                     h("input", { type: "checkbox", checked: c.autoRefresh === true, disabled: busy || c.paused,
-                      onChange: (e) => run(async () => { await command("source.autoRefresh", { ...c, enabled: e.target.checked }); await onChanged(); }) }),
-                    t("自动同步")),
+                      onChange: (e) => configure(c, "source.autoRefresh", e.target.checked) }),
+                    t("自动刷新已关联会话")),
+                  supportsAutoImport ? sourceImportChoice(c.autoImport === true, busy || c.paused,
+                    value => configure(c, "source.autoImport", value), titleId + "-rules") : null,
                   h("button", { type: "button", className: "sk-btn ghost", disabled: busy, onClick: () => {
                     setSetupOpen(false);
                     if (c === connection) void scan(c);
@@ -11548,11 +12727,16 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                   h("button", { type: "button", className: "sk-text", disabled: busy,
                     ref: sameSource(returnTo.current, c) ? disconnectTrigger : undefined,
                     onClick: () => { if (!pending.current) showReview(c); } }, t("断开连接")))))) : null,
+            saved.length && !importing && supportsAutoImport ? h("small", { id: titleId + "-rules", className: "sk-note-tiny" }, sourceImportNote()) : null,
+            saved.length && !importing && !adding ? h("div", { className: "sk-inline-actions" },
+              h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: () => { setCheckedTools([]); setAutoImportNew(false); setAdding(true); } },
+                t("添加其他工具"))) : null,
+            !saved.length || adding || importing ? h(React.Fragment, null,
             h("fieldset", { className: "sk-tool-picker", disabled: busy },
               h("legend", null, !importing && saved.length > 0 ? t("添加其他工具") : t("工具 · 可多选")),
               Object.entries(TOOL_NAMES).filter(([key]) => key !== "dsh").map(([key, name]) =>
                 h("label", { key },
-                  h("input", { type: "checkbox", value: key, checked: checkedTools.includes(key), "data-sk-initial-focus": key === "codex" ? true : undefined,
+                  h("input", { type: "checkbox", value: key, checked: checkedTools.includes(key), "data-sk-initial-focus": !saved.length && key === "codex" ? true : undefined,
                     onChange: () => selectTool(key) }),
                   name, ["claude", "workbuddy", "antigravity"].includes(key) ? h("small", null, t("实验")) : null))),
             h("label", { className: "sk-field" }, t("项目目录"), h("input", { className: "sk-input", value: directory, disabled: busy,
@@ -11572,7 +12756,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             importing && directory.trim() ? h("div", { className: "sk-source-fields" },
               h("label", { className: "sk-field" }, t("归入项目"), h("select", { className: "sk-select", disabled: busy,
                 value: selectValue, onChange: (e) => {
-                  setDestinationChoice(e.target.value === "__suggested" ? null : e.target.value); requestId.current = null;
+                  setDestinationChoice(e.target.value === "__suggested" ? null : e.target.value); setAutoImportNew(false); requestId.current = null;
                 } },
                 !selectValue ? h("option", { value: "", disabled: true }, t("请选择归入的项目")) : null,
                 suggestion ? h("option", { value: "__suggested" }, t("自动建议：{0}", [suggestion.label])) : null,
@@ -11582,25 +12766,31 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 disabled: busy, maxLength: TEXT_LIMITS.projectName, value: projectName, onChange: (e) => {
                   setNameOverride(e.target.value); setDestinationChoice("new"); requestId.current = null;
                 } })) : null) : null,
+            allSelectedSaved ? h("p", { role: "status", className: "sk-note-tiny" }, t("这些工具已连接，将沿用保存的设置。")) : h(React.Fragment, null,
+            checkedTools.length !== newTools.length ? h("p", { className: "sk-note-tiny" }, t("以下选择只用于新连接，已有设置不变。")) : null,
             h("label", { className: "sk-source-auto" },
               h("input", { type: "checkbox", checked: autoSyncNew, disabled: busy, onChange: (e) => setAutoSyncNew(e.target.checked) }),
-              h("span", null, t("自动同步已关联会话（每 5 分钟）"), h("small", null, t("只读查看此目录最近 7 天的会话标题与活动时间。由你选择加入看板的记录。")))),
+              h("span", null, t("自动同步已关联会话（每 5 分钟）"))),
+            supportsAutoImport ? h(React.Fragment, null, sourceImportChoice(autoImportNew, busy || !grantKey, setAutoImportNew, titleId + "-new"),
+              h("small", { className: "sk-note-tiny", id: titleId + "-new" }, sourceImportNote())) :
+              h("small", { className: "sk-note-tiny" }, t("只读查看此目录最近 7 天的会话标题与活动时间。由你选择加入看板的记录。"))),
             h("div", { className: "sk-inline-actions" },
-              h("button", { type: "button", className: preview ? "sk-btn" : "sk-btn primary", disabled: busy || !checkedTools.length || !directory.trim() || (importing && (!destination || (destination === "new" && !projectName.trim()))), onClick: () => scan() }, busy ? t("处理中…") : importing && destination === "new" ? t("创建项目并预览") : connection && checkedTools.length === 1 && checkedTools[0] === tool ? t("刷新来源") : t("连接并预览")),
-              connection && !importing ? h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => setSetupOpen(false) }, t("收起设置")) : null)) : null,
+              h("button", { type: "button", className: preview ? "sk-btn" : "sk-btn primary", disabled: busy || !checkedTools.length || !directory.trim() || (importing && (!destination || (destination === "new" && !projectName.trim()))), onClick: () => scan() }, busy ? t("处理中…") : importing && destination === "new" ? t("创建项目并预览") : allSelectedSaved ? t("查看本地会话") : t("连接并预览")),
+              connection && !importing ? h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => setAdding(false) }, t("收起设置")) : null)) : null) : null,
             connection && !setupOpen ? h("label", { className: "sk-source-auto" },
-              h("input", { type: "checkbox", checked: connection.autoRefresh === true, disabled: busy,
-                onChange: (e) => { const enabled = e.target.checked; run(async () => { await command("source.autoRefresh", { ...connection, enabled }); await onChanged(); }); } }),
-              h("span", null, t("自动刷新已关联会话"), h("small", null, connection.autoRefresh && connection.sync?.error
-                ? t("上次刷新失败：{0}", [connection.sync.error]) : connection.sync?.at
-                ? t("上次更新 {0}", [new Date(connection.sync.at).toLocaleTimeString(displayLocale(), { hour: "2-digit", minute:"2-digit" })])
-                : t("约每 5 分钟更新标题和活动时间")))) : null,
+              h("input", { type: "checkbox", checked: connection.autoRefresh === true, disabled: busy || connection.paused,
+                onChange: (e) => configure(connection, "source.autoRefresh", e.target.checked) }),
+              h("span", null, t("自动刷新已关联会话"), h("small", null, t("约每 5 分钟更新标题和活动时间")))) : null,
             error ? h("div", { className: "sk-inline-actions" },
               h("p", { role: "alert", className: "sk-error-detail" }, error),
               connection && !setupOpen && readRequest && (readRequest.kind === "list" || readRequest.payload.existingOnly) ?
                 h("button", { ref: retryButton, type: "button", className: "sk-btn", disabled: busy,
-                  onClick: () => void run(() => readRequest.kind === "list" ? loadPage(readRequest.view) : readPreview(readRequest)) }, t("重试读取")) : null) : null,
-            notice ? h("p", { role: "status", className: "sub" }, notice) : null,
+                  onClick: () => void run(() => readRequest.kind === "list" ? loadPage(readRequest.view) : readPreview(readRequest),
+                    readRequest.firstLoad === true && readRequest.payload?.existingOnly === true) }, t("重试读取")) : null) : null,
+            noticeText ? h("div", { className: "sk-inline-actions sk-source-receipt" },
+              h("span", { role: "status", className: "sub" }, noticeText),
+              receiptOwner && !rows.some(row => row.nativeId === receipt.nativeId) ? h("button", { type: "button", ref: receiptButton,
+                className: "sk-btn", disabled: busy, onClick: () => onOpen(receiptOwner.id) }, linkedSourceLabel(receiptOwner, scope, true)) : null) : null,
             busy && !preview && !setupOpen ? h("p", { role: "status", className: "sub" }, t("正在读取本地会话…")) : null,
             connection && !setupOpen ? h("section", { className: "sk-source-results", "aria-busy": busy, "aria-label": t("本地会话") },
               h("div", { className: "sk-source-results-head" }, h("h4", null, filter === "ignored" ? t("已忽略") : allTime ? t("全部历史") : t("近期会话"))),
@@ -11620,10 +12810,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 [["all",t("未忽略")],["new",t("可加入")],["linked",t("已关联")],["ignored",t("已忽略")]].map(([key,label]) =>
                   h("button", { key, type: "button", "aria-pressed": filter === key, disabled: busy,
                     onClick: () => void run(() => loadPage({ nextFilter: key, nextQuery: query.trim() })) }, label, key === "ignored" ? ` ${ignored.size}` : ""))),
-              rows.some((row) => statusOf(row) === "new") && ["all", "new"].includes(filter) ? h("p", { className: "sub" }, t("建为待办或关联已有任务后，会话才会出现在看板。")) : null,
+              !connection.autoImport && rows.some((row) => statusOf(row) === "new") && ["all", "new"].includes(filter) ? h("p", { className: "sub" }, t("建为待办或关联已有任务后，会话才会出现在看板。")) : null,
+              preview?.indexWarning && filter === "ignored" ? h("div", { className: "sk-activity-warning" },
+                h("strong", { role: "status" }, t("暂时读不到标题，仍可按会话 ID 搜索或恢复。")), h("p", null, preview.indexWarning),
+                h("button", { type: "button", ref: retryButton, className: "sk-btn", disabled: busy,
+                  onClick: () => void run(() => loadPage(currentView())) }, t("重试读取"))) : null,
               !rows.length && preview ? h("div", { className: "sk-inline-actions" },
                 h("p", { className: "sub", role: "status" }, busy ? t("正在读取会话…") :
-                  submittedQuery ? t("没有匹配的会话") : t("此范围内暂无可显示的会话")),
+                  submittedQuery ? preview.indexWarning ? t("没有匹配的会话 ID") : t("没有匹配的会话") : t("此范围内暂无可显示的会话")),
                 !busy && submittedQuery ? h("button", { type: "button", className: "sk-text",
                   onClick: () => { setQuery(""); void run(() => loadPage({ nextQuery: "" })); } }, t("清除搜索")) : null,
                 !busy && !allTime && filter !== "ignored" ? h("button", { type: "button", className: "sk-text",
@@ -11631,9 +12825,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               rows.map((row) => {
                 const owner = owners.get(row.nativeId);
                 return h("article", { className: "sk-source-row", key: row.nativeId, ref: row.nativeId === initial.nativeId ? selectedRow : null },
-                  h("strong", null, row.title || row.nativeId), h("small", null, row.at ? `${toolNameOf(tool)} · ${new Date(row.at).toLocaleString(displayLocale())}` : t("索引中已找不到这条会话")),
+                  h("strong", null, row.title || row.nativeId), h("small", null, row.at ? `${toolNameOf(tool)} · ${new Date(row.at).toLocaleString(displayLocale())}` : preview.indexWarning ? toolNameOf(tool) : t("本次索引中未查到会话标题")),
                   filter === "ignored" ? h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => apply(row,"unignore") }, t("恢复")) :
-                    owner ? h("button", { type: "button", className: "sk-text", onClick: () => onOpen(owner.id) }, owner.archived ? t("已归档：{0}", [owner.title]) : eligibleIds.has(owner.id) ? t("查看任务：{0}", [owner.title]) : t("已在其他范围：{0}", [owner.title])) :
+                    owner ? h("button", { type: "button", className: "sk-text", ref: receiptOwner === owner && receipt.nativeId === row.nativeId ? receiptButton : undefined,
+                      onClick: () => onOpen(owner.id) }, linkedSourceLabel(owner, scope, true)) :
                     !preview.token ? null : linkId === row.nativeId ? h("div", { className: "sk-source-link" },
                       eligible.length > 50 ? h("input", { ref: linkInput, className: "sk-input", type: "search", value: targetQuery,
                         "aria-label": t("搜索可关联的任务"), placeholder: t("搜索可关联的任务"), maxLength: 160,
@@ -11660,19 +12855,20 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               }),
               !preview && readRequest?.view?.offset ? h("p", { className: "sk-note-tiny" }, t("第 {0} 页", [Math.floor(readRequest.view.offset / 50) + 1])) : null,
               preview?.more || preview?.offset ? h("nav", { className: "sk-inline-actions", "aria-label": t("本地会话分页") },
-                h("button", { className: "sk-btn", type: "button", disabled: busy || !preview.offset,
+                h("button", { className: "sk-btn", type: "button", ref: previousPage, "data-sk-source-page": "previous", disabled: busy || !preview.offset,
                   onClick: () => void run(() => loadPage({ offset: preview.offset - 50 })) }, t("上一页")),
                 h("span", { className: "sk-note-tiny", "aria-live": "polite" }, t("第 {0} 页", [Math.floor((preview.offset || 0) / 50) + 1])),
-                h("button", { className: "sk-btn", type: "button", disabled: busy || !preview.more,
+                h("button", { className: "sk-btn", type: "button", ref: nextPage, "data-sk-source-page": "next", disabled: busy || !preview.more,
                   onClick: () => void run(() => loadPage({ offset: (preview.offset || 0) + 50 })) }, t("下一页"))) : null) : null),
-          h("div", { className: "sk-modal-foot" }, h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: close }, t("关闭")),
+          h("div", { className: "sk-modal-foot" }, h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: close }, initial.fromSettings ? t("返回看板设置") : t("关闭")),
             !importing && connection ? h("button", { type: "button", className: "sk-btn primary", disabled: busy,
               onClick: () => onBoard(scope) }, t("打开项目看板")) : null)));
     }
 
-    function ProjectsView({ onSources, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onEdit, onNew, today, onScan, scanBusy }) {
+    function ProjectsView({ searchFieldRef, pageHeading = false, onSources, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onEdit, onNew, today, onScan, scanBusy }) {
       const [query, setQuery] = React.useState("");
-      const projectSearch = React.useRef(null);
+      const fallbackSearch = React.useRef(null), projectSearch = searchFieldRef || fallbackSearch;
+      const groupHeading = pageHeading ? "h2" : "h3";
       const byWorkspace = new Map();
       const byProject = new Map();
       const add = (groups, id, task) => {
@@ -11766,9 +12962,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           snapshot.running ? t("{0} 项运行中", [snapshot.running]) : "",
           overdue ? t("{0} 项逾期", [overdue]) : "",
         ].filter(Boolean).join(" · ");
-        const focusLine = snapshot.attention.length
-          ? { tone: "warn", text: snapshot.attention[0].signal.label + " · " + snapshot.attention[0].task.title }
-          : project.dueDate
+        const nextAttention = snapshot.attention[0];
+        const focusLine = nextAttention ? null : project.dueDate
             ? { tone: "meta", text: dueLabel({ ...project, status: group.length > 0 && done === group.length ? "done" : "backlog" }, today) }
             : project.notes
               ? { tone: "note", text: project.notes.replace(/\s+/g, " ").trim() }
@@ -11789,7 +12984,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         ];
         return h("article", {
           key: project.id,
-          className: cx("sk-project-card", group.length === 0 && "is-empty-project", waiting > 0 && "has-waiting"),
+          className: cx("sk-project-card", group.length === 0 && "is-empty-project"),
           onClick: (event) => {
             if (event.target?.closest?.("button,a,input,details,.sk-quick-trigger")) return;
             open("board");
@@ -11806,6 +13001,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             h("i", { style: { width: `${progressPct}%` } })) : null,
           h("div", { className: "sk-project-body" },
             h("p", { className: "sk-project-metrics", title: aiTooltip || coreMetrics }, coreMetrics),
+            nextAttention ? h("button", {
+              type: "button", className: "sk-project-attention",
+              title: nextAttention.signal.label + " · " + nextAttention.task.title,
+              onClick: () => open("attention"),
+            }, h(Icon, { name: "alert", size: 13 }),
+              h("strong", null, t("{0} 项待处理", [waiting])),
+              h("span", { className: "sk-project-attention-preview" }, nextAttention.signal.label + " · " + nextAttention.task.title),
+              h(Icon, { name: "chevron", size: 12, className: "sk-project-attention-chevron" })) : null,
             focusLine ? h("p", { className: cx("sk-project-focus", "is-" + focusLine.tone), title: focusLine.text }, focusLine.text) : null,
             connectedTools.length || detectedList?.length ? h("div", { className: "sk-project-tools-slot" },
               connectedTools.slice(0, 3).map((label) => h("span", { key: label, className: "sk-project-tool-tag" }, label)),
@@ -11823,8 +13026,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 },
               }, "+ " + (single ? t("接入 {0}", [detectedToolsText]) : t("接入工具（{0} 个目录）", [detectedList.length]))) : null) : null),
           h("div", { className: "sk-inline-actions sk-project-foot" },
-            h("button", { type: "button", className: "sk-btn primary", "aria-label": t("查看项目看板 {0}", [project.name]), onClick: () => open("board") }, t("打开项目")),
-            waiting ? h("button", { type: "button", className: "sk-btn", onClick: () => open("attention") }, t("{0} 项待处理", [waiting])) : null,
+            h("button", { type: "button", className: "sk-project-open sk-text", "aria-label": t("查看项目看板 {0}", [project.name]),
+              onClick: () => open("board") }, t("打开项目"), h(Icon, { name: "arrow", size: 13 })),
             h("span", { className: "sk-grow" }),
             h(QuickMenuButton, {
               label: t("更多项目操作：{0}", [project.name]),
@@ -11842,10 +13045,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const firstAction = emptyBoard && defaults.length && onScan ? "scan" : emptyBoard && onSources ? "import" : "new";
       return h("section", { className: "sk-collection sk-projects", "aria-label": t("项目管理") },
         h("div", { className: "sk-projects-head" },
-          h("h2", null, t("项目")),
+          pageHeading ? null : h("h2", null, t("项目")),
           (workspacesInBoard.length + projects.length > 1 || query) ? h("div", { className: "sk-search-v3" },
             h(Icon, { name: "search", size: 14 }),
-            h("input", { ref: projectSearch, value: query, placeholder: t("搜索项目或工作区"), "aria-label": t("搜索项目或工作区"), onChange: (event) => setQuery(event.target.value) }),
+            h("input", { ref: projectSearch, value: query, "aria-keyshortcuts": "/", placeholder: t("搜索项目或工作区"), "aria-label": t("搜索项目或工作区"), onChange: (event) => setQuery(event.target.value) }),
             query ? h("button", { type: "button", className: "sk-search-clear", "aria-label": t("清除搜索"), onClick: () => { setQuery(""); projectSearch.current?.focus(); } }, h(Icon, { name: "close", size: 13 })) : null) : null,
           onScan ? h("button", { type: "button", className: cx("sk-btn", firstAction === "scan" && "primary"), disabled: scanBusy, onClick: onScan }, t("扫描 DSH 会话")) : null,
           onSources ? h("button", { type: "button", className: cx("sk-btn", firstAction === "import" && "primary"), onClick: () => onSources({ scope: "new" }) }, t("从工具导入项目")) : null,
@@ -11854,9 +13057,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           onChange:(e) => toggleDiscovery(e.target.checked) }), " ", t("自动发现同目录工具")) : null,
         auto && onSources && lookupErrors.length ? h("details", { className:"sk-projects-guide" }, h("summary", null, t("部分工具未能检查")),
           lookupErrors.map((message) => h("p", { key:message }, message))) : null,
-        defaults.length ? h("section", { className: "sk-project-section" }, h("h3", null, t("工作区项目"), h("span", null, t("按 DSH 工作区自动生成"))),
+        defaults.length ? h("section", { className: "sk-project-section" }, h(groupHeading, null, t("工作区项目"), h("span", null, t("按 DSH 工作区自动生成"))),
           h("div", { className: "sk-project-grid" }, defaults.map((workspace) => card({ id: workspace.id, name: workspace.title }, true)))) : null,
-        (!term || custom.length > 0) && h("section", { className: "sk-project-section" }, h("h3", null, t("自建项目"), h("span", null, t("手动创建，可跨工作区"))),
+        (!term || custom.length > 0) && h("section", { className: "sk-project-section" }, h(groupHeading, null, t("自建项目"), h("span", null, t("手动创建，可跨工作区"))),
           custom.length ? h("div", { className: "sk-project-grid" }, custom.map((project) => card(project)))
             : h("p", { className: "sk-project-metrics" }, t("需要跨工作区归组时，再新建项目。"))),
         archived.length ? h("details", { className: "sk-project-archive", open: term ? true : undefined },
@@ -11876,7 +13079,13 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         }) : null);
     }
 
-    const TIMELINE_HISTORY = { get create() { return t("新建任务"); }, get status() { return t("状态变化"); }, get progress() { return t("进度更新"); }, get archive() { return t("归档变更"); }, get merge() { return t("合并任务"); }, get edit() { return t("任务更新"); } };
+    function historyActor(entry) {
+      if (entry.by === "user") return t("手动");
+      if (entry.by === "source") return t("本地工具");
+      if (entry.by !== "ai") return t("操作者未记录");
+      return entry.engine === "llm" ? t("AI 模型") : entry.engine === "rules" ? t("本地规则") : t("看板自动维护");
+    }
+    const TIMELINE_HISTORY = { get ai() { return t("研判更新"); }, get create() { return t("新建任务"); }, get status() { return t("状态变化"); }, get progress() { return t("进度更新"); }, get archive() { return t("归档变更"); }, get merge() { return t("合并任务"); }, get edit() { return t("任务更新"); } };
     const TIMELINE_EVIDENCE = { get user() { return t("需求与反馈"); }, get assistant() { return t("会话进展"); }, get deliverable() { return t("交付"); }, get artifact() { return t("产物"); }, get error() { return t("问题"); }, get todo() { return t("事项进度"); } };
 
     function timelineEvents(tasks, range, cutoff, tools = []) {
@@ -11889,13 +13098,13 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         (task.history || []).forEach((item, index) => {
           const at = timeValue(item.at);
           // Older histories recorded only the localized note at the time of acceptance.
-          const accepted = item.kind === "status" && (item.action === "accept" ||
+          const accepted = item.kind === "status" && item.by === "user" && (!item.to || item.to === "done") && (item.action === "accept" ||
             (!item.action && (item.note === "确认验收" || item.note === "Accept")));
           const label = accepted ? t("已验收") : TIMELINE_HISTORY[item.kind];
           if (!label || !inRange(at) || (tools.length && !tools.includes("dsh") && item.by === "ai") || (range === "recent" && historical && item.by === "ai")) return;
           const detail = item.kind === "status" && STATUS_META[item.to] ? STATUS_META[item.to].label :
             item.kind === "progress" && typeof item.to === "number" ? `${item.to}%` : item.note || "";
-          events.push({ key: `${task.id}:history:${index}`, at, label, detail, task });
+          events.push({ key: `${task.id}:history:${index}`, at, label, detail, task, actor: historyActor(item), section: "trace" });
         });
         const includeDsh = !tools.length || tools.includes("dsh");
         const evidence = includeDsh ? task.evidence || [] : [];
@@ -11963,9 +13172,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           h("ol", null, entries.map((item) => h("li", { key: item.key },
             h("div", { className: "sk-timeline-meta" },
               h("time", { dateTime: new Date(item.at).toISOString() }, new Date(item.at).toLocaleTimeString(displayLocale(), { hour: "2-digit", minute: "2-digit" })),
-              h("span", null, item.label), item.task.workspaceTitle ? h("span", null, item.task.workspaceTitle) : null),
+              h("span", null, item.label), item.actor ? h("span", null, item.actor) : null, item.task.workspaceTitle ? h("span", null, item.task.workspaceTitle) : null),
             h("div", { className: "sk-timeline-links" },
-              h("button", { type: "button", className: "sk-text sk-timeline-task", "data-task-id": item.task.id, onClick: () => onOpen(item.task.id, taskTrail) }, item.task.title),
+              h("button", { type: "button", className: "sk-text sk-timeline-task", "data-task-id": item.task.id, onClick: () => onOpen(item.task.id, taskTrail, item.section) }, item.task.title),
               item.sessionId ? h("button", { type: "button", className: "sk-text",
                 title: item.sessionTitle || undefined, "aria-label": item.sessionTitle ? t("打开来源会话：{0}", [item.sessionTitle]) : undefined,
                 onClick: () => onSession(item.sessionId) }, t("打开来源会话")) : null),
@@ -12097,6 +13306,25 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
      * 悬浮看板：常驻的悬浮入口 + 展开后的面板。
      * 入口可拖动、可右键隐藏；面板集中处理待验收、待处理、运行中与最近任务，并提供快聊和随手记。
      */
+    // Fit the actual floating panel, not the window behind it. At most one control per action is mounted.
+    function FloatingLayoutTools({ anchor, setAnchor, isLarge, switchSurface }) {
+      const groupRef = React.useRef(null), roomy = useRoomyPanel(groupRef, ".sk-float-panel");
+      const label = t("更多悬浮看板操作");
+      const resize = { id:"size", label:isLarge ? t("还原面板大小") : t("放大面板"), icon:isLarge ? "shrink" : "expand",
+        run:() => updatePrefs({floatSize:isLarge ? "normal" : "large"}) };
+      const locations = [
+        { id:"side", label:t("停靠到会话右侧"), icon:SURFACE_ICONS.side, run:() => switchSurface("side") },
+        { id:"page", label:t("打开全局看板"), icon:SURFACE_ICONS.page, run:() => switchSurface("page") },
+      ];
+      React.useLayoutEffect(() => { if (roomy && anchor) setAnchor(null); }, [roomy, anchor, setAnchor]);
+      return h("span", { ref:groupRef, className:"sk-float-layout-tools", "data-sk-reflow":"" },
+        roomy ? [...locations, resize].map(item => h("button", { key:item.id, type:"button", className:"sk-float-icon",
+          "aria-label":item.label, "data-sk-tip":item.label, "data-sk-reflow-default":item === resize ? "" : undefined,
+          onClick:item.run }, h(Icon, {name:item.icon, size:15})))
+        : h(React.Fragment, null, h(QuickMenuButton, {label, expanded:Boolean(anchor), onOpen:setAnchor}),
+          anchor && h(QuickMenu, {anchor, items:[resize, "divider", ...locations], label, onClose:() => setAnchor(null)})));
+    }
+
     function FloatingPanel({ host, prefs, open, sessionStatuses }) {
       const { data, loading, error, reload } = useBoardData();
       const [category, setCategory] = React.useState("");
@@ -12150,17 +13378,30 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       // 当前打开的会话：它自己的待审批卡先收起，切到别的会话再露出来。
       const [currentSessionId, setCurrentSessionId] = React.useState(() => host.currentSession?.() || "");
       React.useEffect(() => {
+        const visible = () => typeof document === "undefined" || !document.hidden;
+        let timer = null, observed = false;
         const sync = () => {
-          if (typeof document !== "undefined" && document.hidden) return;
+          if (!visible()) return;
           const id = host.currentSession?.() || "";
           setCurrentSessionId((previous) => (previous === id ? previous : id));
         };
-        sync();
-        const timer = setInterval(sync, 600);
-        if (typeof document !== "undefined") document.addEventListener("visibilitychange", sync);
+        const retime = () => {
+          if (timer !== null) { clearInterval(timer); timer = null; }
+          if (!observed && visible() && typeof host.currentSession === "function") timer = setInterval(sync, 2000);
+        };
+        const visibility = () => { sync(); retime(); };
+        const unsubscribe = host.watchCurrentSession?.(sync, (available) => {
+          observed = available === true;
+          retime();
+        });
+        visibility();
+        if (typeof document !== "undefined") document.addEventListener("visibilitychange", visibility);
+        if (typeof window !== "undefined") window.addEventListener("focus", sync);
         return () => {
-          clearInterval(timer);
-          if (typeof document !== "undefined") document.removeEventListener("visibilitychange", sync);
+          unsubscribe?.();
+          if (timer !== null) clearInterval(timer);
+          if (typeof document !== "undefined") document.removeEventListener("visibilitychange", visibility);
+          if (typeof window !== "undefined") window.removeEventListener("focus", sync);
         };
       }, [host]);
       const titleOf = (row) => host.sessionTitle?.(row.sessionId) || row.task.title;
@@ -12293,10 +13534,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         setBusyId(task.id);
         setMessage("");
         try {
-          await command(acknowledge ? "task.acknowledgeReview" : "task.accept", {
-            id: task.id, expectedUpdatedAt: task.updatedAt,
-            ...(acknowledge ? { sessionId: task.review.sessionId, seq: task.review.seq, at: task.review.at } : {}),
-          });
+          const receipt = { id: task.id, expectedUpdatedAt: task.updatedAt };
+          if (acknowledge) await command("task.acknowledgeReview", { ...receipt,
+            sessionId: task.review.sessionId, seq: task.review.seq, at: task.review.at });
+          else await submitAcceptance(task, receipt);
           await reload(true);
           setMessage(acknowledge ? t("已标记本轮已查看「{0}」", [task.title]) : t("已验收「{0}」", [task.title]));
         } catch (cause) {
@@ -12433,17 +13674,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const side = dragPosition?.side || prefs.floatPosition;
       const offset = dragPosition?.offset ?? prefs.floatOffset;
       const badge = liveApprovalCount || reviewCount || (visibleMetrics[0] || metrics[0]).count;
-      const panelMenuLabel = t("更多悬浮看板操作");
       const deliveryMenuLabel = t("更多交付操作");
       const isLarge = prefs.floatSize === "large";
-      const panelMenuItems = [
-        { label: isLarge ? t("还原面板大小") : t("放大面板"), icon: isLarge ? "shrink" : "expand",
-          run: () => updatePrefs({ floatSize: isLarge ? "normal" : "large" }) },
-        "divider",
-        { label: t("停靠到会话右侧"), icon: SURFACE_ICONS.side, run: () => switchSurface("side") },
-        { label: t("打开全局看板"), icon: SURFACE_ICONS.page, run: () => switchSurface("page") },
-      ];
-      const iconButton = (icon, label, onClick, extra) => h("button", { type: "button", className: "sk-float-icon", title: label, "aria-label": label, onClick, ...extra },
+      const iconButton = (icon, label, onClick, extra) => h("button", { type: "button", className: "sk-float-icon", "data-sk-tip": label, "aria-label": label, onClick, ...extra },
         h(Icon, { name: icon, size: 15 }));
       const noticeNode = notice ? h("div", { className: "sk-float-notice", "data-window-drag-exclude": "", role: "status" }, h("span", null, notice.text),
         notice.undo ? h("button", { type: "button", className: "sk-text", onClick: () => { notice.undo(); setNotice(null); } }, t("撤销")) : null,
@@ -12453,14 +13686,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         h("header", null,
           h("h2", { ref: heading, tabIndex: -1, id: titleId }, t("任务看板")),
           h("span", { className: "sk-float-tools" },
-            h("button", { type: "button", className: "sk-float-icon sk-float-chat", onClick: openChat },
+            h("button", { type: "button", className: "sk-float-icon sk-float-chat", "data-sk-tip": t("快聊"), onClick: openChat },
               h(Icon, { name: "chat", size: 15 }), t("快聊")),
             iconButton("pin", prefs.floatPinned ? t("取消固定（点击面板外会收起）") : t("固定面板（点击面板外不收起）"),
               () => updatePrefs({ floatPinned: !prefs.floatPinned }), { "aria-pressed": prefs.floatPinned }),
-            h(QuickMenuButton, { label: panelMenuLabel, expanded: Boolean(panelMenuAnchor), onOpen: setPanelMenuAnchor }),
-            iconButton("close", t("收起悬浮看板"), () => setFloatingOpen(false)),
-            panelMenuAnchor ? h(QuickMenu, { anchor: panelMenuAnchor, items: panelMenuItems,
-              label: panelMenuLabel, onClose: () => setPanelMenuAnchor(null) }) : null)),
+            h(FloatingLayoutTools, {anchor:panelMenuAnchor, setAnchor:setPanelMenuAnchor, isLarge, switchSurface}),
+            iconButton("close", t("收起悬浮看板"), () => setFloatingOpen(false)))),
         h("div", { className: "sk-float-metrics", role: "group", "aria-label": t("任务类别") },
           tabs.map(({ id, label, count }) => h("button", { key: id, type: "button", className: "sk-btn", "aria-pressed": selected === id,
             onClick: () => selectCategory(id) }, label, " ", h("b", null, count))),
@@ -12678,11 +13909,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         { id: "entry", label: prefs.floatEnabled ? t("隐藏悬浮入口") : t("显示悬浮入口"), icon: prefs.floatEnabled ? "eyeOff" : "eye",
           run: () => updatePrefs({ floatEnabled: !prefs.floatEnabled }) },
       ];
-      return h("div", { className: "sk-host-header" },
-        h("button", { type: "button", className: "sk-header-btn", title: t("打开{0}", [SURFACES[prefs.surface]]),
+      return h("div", { className: "sk-host-header", "data-window-drag-exclude": "" },
+        h("button", { type: "button", className: "sk-header-btn", "data-sk-tip": t("打开{0}", [SURFACES[prefs.surface]]),
           "aria-label": t("打开{0}", [SURFACES[prefs.surface]]), onClick: () => open(prefs.surface) },
           h(Icon, { name: "board", size: 16 })),
-        h("button", { type: "button", className: "sk-header-btn sk-header-caret", title: t("切换看板形态"), "aria-label": t("切换看板形态"),
+        h("button", { type: "button", className: "sk-header-btn sk-header-caret", "data-sk-tip": t("切换看板形态"), "aria-label": t("切换看板形态"),
           "aria-haspopup": "menu", "aria-expanded": Boolean(anchor),
           onClick: (event) => setAnchor(anchor ? false : quickMenuAnchor(event, "button")) },
           h(Icon, { name: "chevronDown", size: 12 })),
@@ -12699,7 +13930,18 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
     }
 
-    function ProjectModal({ project, workspaces, supportsCreateReceipt = false, guardedCreateAt, onClose, onSave, onChanged }) {
+    function ProjectModal({ project: liveProject, editingId = liveProject?.id, workspaces, supportsCreateReceipt = false, guardedCreateAt, onClose, onSave, onChanged }) {
+      // A restore may remove an open editor's target, or later reuse its ID.
+      // Keep the human draft, but never turn that editor into Create or silently reattach it.
+      const lastKnown = React.useRef(liveProject);
+      const [lostTarget, setLostTarget] = React.useState(false);
+      const missing = Boolean(editingId && (lostTarget || !liveProject));
+      React.useLayoutEffect(() => {
+        if (!editingId || lostTarget) return;
+        if (!liveProject) setLostTarget(true);
+        else lastKnown.current = liveProject;
+      }, [editingId, liveProject, lostTarget]);
+      const project = missing ? lastKnown.current : liveProject;
       const values = {
         name: project?.name || "", notes: project?.notes || "", dueDate: project?.dueDate || "",
         workspaceId: project?.workspaceId || "", archived: project?.archived === true,
@@ -12741,7 +13983,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
       React.useLayoutEffect(() => { if (outcome && !busy) outcomeNote.current?.focus(); }, [outcome, busy]);
       useDialogFocus(dialogRef, () => confirming.current ? keepEditing() : closeModal());
-      useBodyScrollLock();
+      useBodyScrollLock(dialogRef);
       const change = (key, value) => {
         if (!pending.current && !outcomeRef.current && !confirming.current) setDraft((prev) => ({ ...prev, [key]: value }));
       };
@@ -12754,11 +13996,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         setError("");
       };
       React.useEffect(() => {
-        if (project && !busy && base.current.revision !== project.updatedAt && !changes.conflicts.length) reconcile(true);
-      }, [project?.updatedAt, draft, busy]);
+        if (project && !missing && !busy && base.current.revision !== project.updatedAt && !changes.conflicts.length) reconcile(true);
+      }, [project?.updatedAt, draft, busy, missing]);
       const save = async (event) => {
         event.preventDefault();
-        if (pending.current || confirming.current || committed.current || outcomeRef.current === "collision" || changes.conflicts.length || !draft.name.trim()) return;
+        if (missing || pending.current || confirming.current || committed.current || outcomeRef.current === "collision" || changes.conflicts.length || !draft.name.trim()) return;
         pending.current = true; setBusy(true); setError("");
         try {
           if (!project) {
@@ -12793,6 +14035,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             }
           }
           setError(cause.message);
+          if (editingId && cause.code === "not-found") setLostTarget(true);
           if (project && cause.code === "revision-conflict") await onChanged();
         } finally { pending.current = false; setBusy(false); }
       };
@@ -12800,7 +14043,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         if (event.target === event.currentTarget) { event.preventDefault(); closeModal(); }
       } },
         h("form", { className: "sk-modal", ref: dialogRef, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, onSubmit: save },
-          h("h3", { id: titleId }, project ? t("编辑项目") : t("新建项目")),
+          h("h3", { id: titleId }, editingId ? t("编辑项目") : t("新建项目")),
           h("div", { className: "sk-modal-body", hidden: confirmDiscard, style: confirmDiscard ? { display: "none" } : undefined }, h("fieldset", {
             disabled: busy || Boolean(outcome) || confirmDiscard, "aria-busy": busy || undefined,
             onFocusCapture: event => { lastField.current = event.target; },
@@ -12831,7 +14074,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               maxLength: TEXT_LIMITS.notes, value: draft.notes, onChange: set("notes") })),
             project ? h("label", { className: "sk-inline-actions" }, h("input", { type: "checkbox", checked: draft.archived,
               onChange: (event) => change("archived", event.target.checked) }), t("归档项目（保留任务）")) : null,
-            changes.conflicts.length ? h(DraftConflict, { fields: changes.conflicts, onResolve: reconcile }) : null),
+            !missing && changes.conflicts.length ? h(DraftConflict, { fields: changes.conflicts, onResolve: reconcile }) : null),
+            missing ? h("p", { role: "alert", className: "sk-error-detail" },
+              t("原项目已不存在。草稿仍可复制，不能保存；请关闭后重新选择项目。")) :
             outcome ? h("p", { role: "alert", tabIndex: -1, ref: outcomeNote, className: "sk-error-detail" },
               outcome === "collision" ? t("无法核对这次创建，不会再次提交。请返回项目列表检查。")
                 : t("项目可能已经创建。重试会核对原请求，尚未创建才会补建。离开会结束这份草稿，请先在项目列表检查。")) :
@@ -12847,7 +14092,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             h("button", { className: "sk-btn ghost", type: "button", disabled: busy, onClick: outcome ? leaveUnconfirmed : closeModal },
               outcome ? t("返回项目列表核对") : t("取消")),
             outcome === "collision" ? null : h("button", { className: "sk-btn primary", type: "submit",
-              disabled: busy || changes.conflicts.length > 0 || !draft.name.trim() },
+              disabled: missing || busy || changes.conflicts.length > 0 || !draft.name.trim() },
               busy ? t("保存中…") : outcome ? t("核对并重试创建") : t("保存项目")))));
     }
 
@@ -12866,7 +14111,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
-      let bytes = 0;
+      let bytes = 0, started = false, hasAnswer = false;
       try {
         while (true) {
           const { done, value } = await reader.read();
@@ -12883,11 +14128,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             } catch {
               throw new Error(t("快聊响应格式无效，请重试"));
             }
-            if (event?.type === "done") return;
             if (event?.type === "error" && typeof event.message === "string") throw new Error(event.message);
-            if ((event?.type === "start" && typeof event.model === "string") ||
-                (event?.type === "delta" && typeof event.text === "string")) onEvent(event);
-            else throw new Error(t("快聊响应格式无效，请重试"));
+            if (event?.type === "done" && started && hasAnswer) return;
+            if (event?.type === "start" && !started && typeof event.model === "string" && event.model.trim()) {
+              started = true; onEvent(event);
+            } else if (event?.type === "delta" && started && typeof event.text === "string") {
+              if (event.text.trim()) hasAnswer = true;
+              onEvent(event);
+            } else throw new Error(t("快聊响应格式无效，请重试"));
           }
         }
       } finally {
@@ -13143,6 +14391,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const [taskPreview, setTaskPreview] = React.useState(null);
       const taskTrigger = React.useRef(null);
       const request = React.useRef(null);
+      const handoff = React.useRef(null);
       const retainPartial = React.useRef(null);
       const dialogRef = React.useRef(null);
       const inputRef = React.useRef(null);
@@ -13150,11 +14399,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const followOutput = React.useRef(true);
       const titleId = React.useId();
       const meta = CHAT_MODES[mode] || CHAT_MODES.ask;
+      const close = () => { handoff.current = null; onClose(); };
       useDialogFocus(dialogRef, () => {
         if (taskPreview && turns.includes(taskPreview.turn) && !chatTaskSaves.has(taskPreview.turn)) cancelPreview();
-        else onClose();
+        else close();
       });
-      useBodyScrollLock();
+      useBodyScrollLock(dialogRef);
       React.useEffect(() => {
         if (seed?.reference || seed?.mode || seed?.input) {
           patchChat({
@@ -13164,6 +14414,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           });
         }
         return () => {
+          handoff.current = null;
           const active = request.current;
           request.current = null;
           active?.abort();
@@ -13187,6 +14438,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         // 先解除当前请求的归属，迟到的回调才不会把已清空的记录写回来。
         const active = request.current;
         ++chatGeneration;
+        if (handoff.current) { handoff.current = null; setSaving(""); }
         retainPartial.current = null;
         request.current = null;
         active?.abort();
@@ -13299,24 +14551,32 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         focusInput();
       };
       const toSession = async (text) => {
+        if (handoff.current) return;
         const target = sessionId || host?.currentSession?.();
         if (!target || !host?.placeDraft) {
           pushToast(t("请先打开一个会话，再把内容放入输入框"), "error");
           return;
         }
+        const intent = {}, gen = chatGeneration;
+        handoff.current = intent;
+        const current = () => handoff.current === intent && gen === chatGeneration;
         setSaving("draft");
         try {
-          const result = await host.placeDraft(target, text);
-          if (result?.reason === "superseded") return; // do not copy or notify after another navigation
+          const result = await host.placeDraft(target, text, current);
+          if (!current() || result?.reason === "superseded") return;
           if (result?.ok && result.result === "applied") {
             pushToast(t("已放入会话输入框，确认后发送"), "info");
-            onClose();
+            close();
           } else {
             const copied = await copyToClipboard(text);
-            pushToast((result?.result === "preserved" ? t("输入框已有草稿") : t("会话输入框未就绪")) + (copied ? t("，内容已复制") : t("，请手动复制")), copied ? "info" : "error");
+            if (current()) pushToast((result?.result === "preserved" ? t("输入框已有草稿") : t("会话输入框未就绪")) + (copied ? t("，内容已复制") : t("，请手动复制")), copied ? "info" : "error");
           }
+        } catch {
+          // The host may reject after navigation. Never change the clipboard on
+          // an uncertain receipt; the original answer remains available to copy.
+          if (current()) pushToast(t("未能确认草稿放置") + t("，请手动复制"), "error");
         } finally {
-          setSaving("");
+          if (handoff.current === intent) { handoff.current = null; setSaving(""); }
         }
       };
       const saveTask = async (turn, plan) => {
@@ -13386,7 +14646,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           onConfirm: () => saveTask(turn, taskPreview.plan), onCancel: cancelPreview,
         }) : null);
       const empty = !turns.length && !attempt;
-      return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "", inert: inertProp(modelOpen), onMouseDown: (event) => event.target === event.currentTarget && onClose() },
+      return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "", inert: inertProp(modelOpen), onMouseDown: (event) => event.target === event.currentTarget && close() },
         h("form", { className: "sk-modal sk-chat-modal", ref: dialogRef, role: "dialog", "aria-modal": modelOpen ? undefined : "true", "aria-labelledby": titleId, onSubmit: send },
           h("header", { className: "sk-chat-head" },
             h("h3", { id: titleId }, h(Icon, { name: "chat", size: 15 }), t("快聊")),
@@ -13394,7 +14654,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               title: route?.message || modelLabel(route?.provider, route?.model) || currentModel },
               h(Icon, { name: "spark", size: 14 }), h("span", null, currentModel)),
             turns.length || attempt ? h("button", { className: "sk-btn ghost", type: "button", onClick: reset, title: t("清空当前记录，开始新对话") }, t("新对话")) : null,
-            h("button", { className: "sk-btn ghost icon", type: "button", "aria-label": t("关闭快聊"), title: t("关闭（Esc）· 记录保留到刷新窗口"), onClick: onClose },
+            h("button", { className: "sk-btn ghost icon", type: "button", "aria-label": t("关闭快聊"), title: t("关闭（Esc）· 记录保留到刷新窗口"), onClick: close },
               h(Icon, { name: "close", size: 14 }))),
           h("div", { className: "sk-chat-modes", role: "group", "aria-label": t("快聊模式") },
             Object.entries(CHAT_MODES).map(([id, item]) => h("button", { key: id, type: "button", className: "sk-chip", "aria-pressed": mode === id,
@@ -13618,14 +14878,38 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       return { value, total, label: total ? t("读取会话 {0}/{1}", [value, total]) : scan.message || t("正在发现会话…") };
     }
 
-    function ScanDetails({ startedAt, tasks, busy, onClose, onRetry, onRescanSources, onTask, onList, openSession }) {
+    function scanTriggerLabel(scan) {
+      if (scan?.retryOf) return t("手动重试");
+      if (scan?.trigger === "manual" || scan?.manual === true) return t("手动扫描");
+      // Older storage fills a missing manual flag with false. That is not proof of automation.
+      if (scan?.trigger === "automatic") return t("自动扫描");
+      return "";
+    }
+    function scanModelReceipt(scan) {
+      if (!scan) return "";
+      const { aiCalls: results, aiAttempts: requests } = scan;
+      if (Number.isSafeInteger(results) && results > 0) return t("收到 {0} 次模型研判", [results]);
+      if (results === 0 && Number.isSafeInteger(requests) && requests > 0) return t("模型已尝试 {0} 次，未返回研判", [requests]);
+      // Older logs had absent counters normalized to zero; interrupted scans may be missing final accounting.
+      if (results === 0 && requests === 0 && ["automatic","manual"].includes(scan.trigger) &&
+        scan.state === "done" && !scan.cancelled) return t("未调用模型");
+      return "";
+    }
+    function scanAiIssue(scan, background = false) {
+      if (scan?.state !== "done" || scan.cancelled) return false;
+      if (scan.aiFailures > 0) return true;
+      if (!(scan.aiDue > 0 || scan.aiPending > 0 || scan.aiBudgetUsed > 0)) return false;
+      return Boolean(scan.aiFallbackReason || (background ? ["daily","storage"].includes(scan.aiDeferredReason) : scan.aiDeferredReason));
+    }
+
+    function ScanDetails({ startedAt, tasks, busy, onClose, onRetry, onRescanSources, onAiSettings, onTask, onList, openSession }) {
       const dialog = React.useRef(null);
       const titleId = React.useId();
       const [detail, setDetail] = React.useState(null);
       const [error, setError] = React.useState("");
       const [limit, setLimit] = React.useState(30);
       useDialogFocus(dialog, onClose);
-      useBodyScrollLock();
+      useBodyScrollLock(dialog);
       React.useEffect(() => {
         let active = true;
         command("scan.details", { startedAt }).then(({ data }) => { if (active) setDetail(data); },
@@ -13635,8 +14919,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const ids = detail ? [...new Set([...detail.createdIds, ...detail.updatedIds])] : [];
       const selected = ids.map((id) => tasks.get(id)).filter(Boolean);
       const reasons = { "session-changed": t("会话日志已更新，请重新扫描"),
+        "session-identity-mismatch": t("日志与会话 ID 不一致，请检查日志是否放错目录后重试"),
         "session-log-too-large": t("日志超出读取大小上限"), "empty-session-log": t("日志中没有可读取的会话事件"),
         "invalid-session-file": t("会话日志格式无效"), "zstd-decompress-failed": t("会话日志解压失败"),
+        "split-subject-unmatched": t("研判结果无法对应到具体卡片，原卡未改。可从任务详情单独重判。"),
         unreadable: t("暂时无法读取会话日志"), "apply-failed": t("任务更新未应用") };
       const sourceIssues = detail?.scan.externalSourceIssues || [];
       const sourceReasons = {
@@ -13644,13 +14930,19 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         permission: t("无法读取索引，请检查 DSH 对工具数据目录的读取权限"), locked: t("工具正在写入索引，请稍后刷新"),
         timeout: t("读取超过 8 秒，请重试或直接选择项目目录"), unreadable: t("无法读取此版本的本地索引，请检查版本或访问权限"),
         "update-failed": t("任务更新未应用"), busy: t("正在读取本地会话，请稍后重试"),
+        "intake-limit": t("本轮最多自动建 10 张卡，后续扫描会继续。"),
+        "entry-permission": t("部分已关联会话无法读取，其余会话仍按原设置处理。"),
         changed: t("来源设置已变化，请重新扫描"), unavailable: t("本次未能刷新，请稍后重试"),
       };
       return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "", onMouseDown: (event) => event.target === event.currentTarget && onClose() },
         h("section", { className: "sk-modal sk-scan-details", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, ref: dialog },
           h("h3", { id: titleId }, t("扫描明细")),
           h("div", { className: "sk-modal-body" }, error ? h("p", { role: "alert" }, error) : detail ? h(React.Fragment, null,
-            h("p", null, detail.scan.workspaceTitle || t("全部工作区"), " · ", detail.scan.message),
+            h("p", { className:"sk-scan-detail-scope" }, [scanTriggerLabel(detail.scan) || t("触发方式未记录"),
+              detail.scan.workspaceTitle || t("全部工作区"), scanModelReceipt(detail.scan)].filter(Boolean).join(" · ")),
+            h("p", null, detail.scan.message),
+            scanAiIssue(detail.scan) && onAiSettings ? h("button", {type:"button", className:"sk-text",
+              onClick:onAiSettings}, t("查看研判设置")) : null,
             detail.failures.length ? h("section", null, h("h4", null, t("{0} 个失败会话", [detail.failures.length])),
               detail.failures.slice(0, limit).map((failure) => h("div", { className: "sk-management-row", key: failure.id },
                 h("span", null, failure.title, h("small", { className: "sk-note-tiny" }, " · ", reasons[failure.reason] || reasons.unreadable)),
@@ -13660,7 +14952,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               sourceIssues.slice(0, limit).map(({ tool, status, reason, count }) => {
                 const name = Object.hasOwn(TOOL_NAMES, tool) ? toolNameOf(tool) : t("外部来源");
                 return h("div", { className: "sk-management-row", key: [tool, status, reason].join(":") },
-                  h("span", null, status === "failed" ? t("{0} · {1} 个连接刷新失败", [name, count]) :
+                  h("span", null, reason === "entry-permission" ? t("{0} · {1} 个连接仅部分刷新", [name, count]) :
+                    status === "failed" ? t("{0} · {1} 个连接刷新失败", [name, count]) :
                     t("{0} · {1} 个连接待重试", [name, count])),
                   h("small", { className: "sk-note-tiny" }, sourceReasons[reason] || sourceReasons.unavailable));
               }),
@@ -13876,7 +15169,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             historyError ? h("div", { className: "sk-inline-actions" },
               h("p", { role: "alert" }, historyError),
               h("button", { className: "sk-btn", type: "button", onClick: readHistory }, t("重试"))) : scanHistory?.length ? scanHistory.map((entry) => h("div", { className: "sk-management-row", key: entry.startedAt },
-              h("span", null, `${entry.workspaceTitle || t("全部工作区")} · ${relTimeValue(entry.finishedAt)}`, h("small", { className: "sk-note-tiny" }, " · ", entry.message)),
+              h("span", null, [scanTriggerLabel(entry), entry.workspaceTitle || t("全部工作区"), relTimeValue(entry.finishedAt)].filter(Boolean).join(" · "), h("small", { className: "sk-note-tiny" }, " · ", entry.message)),
               h("button", { className: "sk-btn", type: "button", onClick: () => onScanDetails(entry.startedAt) }, t("查看明细")))) :
               h("p", null, scanHistory ? t("暂无扫描记录") : t("正在读取扫描明细…"))),
           h("p", null, data.storage?.conflict === "state" ? t("其他 DSH 实例或本地工具已更新看板。本实例不会覆盖它；请关闭共用此目录的实例，再重启一个以载入最新数据。") : data.storage?.conflict === "cache" ? t("其他实例已更新会话缓存，本实例已暂停扫描。请关闭共用此目录的实例，再重启一个；任务仍可编辑。") : data.storage?.requiresRestart ? t("无法读取看板存储，请检查后重启 DSH")
@@ -13965,11 +15258,18 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         h("section", { className: "sk-management-card" },
           h("h3", null, t("回收站与合并记录")),
           (maintenance.recovery || []).length ? maintenance.recovery.slice().reverse().map((entry) =>
-            h("div", { className: "sk-management-row", key: entry.id },
+            h("div", { className: "sk-management-row", key: entry.receipt || entry.id },
               h("span", null, entry.title),
               h("button", { type: "button", className: "sk-btn", disabled: busy,
                 onClick: () => run(async () => {
-                  const { data: restored } = await command("task.restore", { id: entry.id });
+                  if (!entry.receipt) throw new Error(t("当前版本不能核对这条回收记录。请重启并更新看板后重试。"));
+                  let restored;
+                  try { ({data: restored} = await command("task.restoreReviewed", {id: entry.id, receipt: entry.receipt})); }
+                  catch (cause) {
+                    if (cause.code === "revision-conflict") await reload(true);
+                    if (cause.code === "unknown-op") throw new Error(t("当前版本不能核对这条回收记录。请重启并更新看板后重试。"));
+                    throw cause;
+                  }
                   const skipped = restored?.skippedRelations || 0;
                   const deferred = restored?.deferredRelations || 0;
                   const outcome = skipped ? t("已恢复任务，{0} 条关系因冲突或目标不存在而跳过。", [skipped]) : t("任务已恢复");
@@ -13983,6 +15283,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       return [
         task.id, task.title, goalInfoOf(task)?.text, task.acceptanceCriteria,
         task.projectName, task.notes, task.dueDate, task.workspaceTitle,
+        task.primarySessionId || task.sessionContext?.sessionId, task.sessionContext?.title,
         ...(task.externalRefs || []).flatMap((ref) => [ref.title, ref.nativeId, TOOL_NAMES[ref.tool]]),
         ...(task.localFiles || []).map((file) => file.name),
         ...(task.tags || []),
@@ -13992,7 +15293,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         ...(Array.isArray(task.nextSteps) ? task.nextSteps : []),
         ...artifactsOf(task).flatMap((item) => [item.name, item.path, item.absPath]),
         ...(Array.isArray(task.sessions) ? task.sessions.flatMap((session) => [session?.title, session?.id]) : []),
-        ...(Array.isArray(task.evidence) ? task.evidence.map((item) => item?.text) : []),
+        ...(Array.isArray(task.evidence) ? task.evidence.flatMap((item) => [item?.text, item?.quote]) : []),
       ].filter(Boolean).join(" ").toLowerCase();
     }
 
@@ -14129,8 +15430,18 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       return highlights;
     }
 
-    // The board retains a card only while its mounted drawer has unsaved work.
-    function useBoardTaskDrawer(pushToast) {
+    // If the original trigger was removed with the card, do not leave keyboard activation
+    // on another card or on the document. Never take focus back from the host or another pane.
+    function focusTaskViewIfLost(root) {
+      if (!root || !root.getClientRects().length || root.ownerDocument.activeElement !== root.ownerDocument.body) return;
+      const views = root.querySelector("[data-sk-board-views]");
+      (views?.querySelector('[aria-pressed="true"]') || views?.querySelector("select"))?.focus({preventScroll:true});
+    }
+
+    // The board retains a card's contents only while its mounted drawer has unsaved work.
+    function useBoardTaskDrawer(pushToast, index) {
+      const latest = React.useRef(index);
+      React.useLayoutEffect(() => { latest.current = index; }, [index]);
       const [selection, setSelection] = React.useState(null);
       const owner = React.useRef(null);
       const held = React.useRef(null);
@@ -14146,7 +15457,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           if (id !== held.current.task.id) warn();
           return; // Even opening the same ID in a different mode would remount the editor.
         }
-        const next = { id, edit: Boolean(edit), timelineTrail, section };
+        const task = latest.current.get(id);
+        if (!task) return;
+        const next = { ...taskChoice(task), edit: Boolean(edit), timelineTrail, section };
         owner.current = next;
         setSelection(next);
       }, [warn]);
@@ -14159,13 +15472,26 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const resolve = (index) => {
         const live = selection && index.get(selection.id);
         const saved = held.current;
-        if (selection && saved?.task.id === selection.id && (saved.missing || !live ||
-          (saved.task.createdAt != null && live.createdAt != null && saved.task.createdAt !== live.createdAt))) {
+        if (selection && saved?.task.id === selection.id && (saved.missing || !sameTaskChoice(saved.task, live))) {
           return { task: saved.task, missing: true };
         }
+        if (live && !sameTaskChoice(selection, live)) return { task: null, replaced: true };
         return { task: live, missing: false };
       };
       return { id: selection?.id, edit: Boolean(selection?.edit), section: selection?.section, timelineTrail: selection?.timelineTrail, rememberDraft, open, close, discard, resolve };
+    }
+
+    // Keep creation separate from the latest assessment. Old external imports also used
+    // origin:"manual"; a current link (or the absence of one) cannot identify its creator.
+    function cardCreationSource(task) {
+      if (task.creationSource === "local-tool" && task.creationTrigger === "manual") return "local-tool-manual";
+      if (["manual", "local-tool", "rules", "llm"].includes(task.creationSource)) return task.creationSource;
+      const event = Array.isArray(task.history) && task.history.find(entry => entry?.kind === "create");
+      if (event?.by === "source") return "local-tool";
+      if (event?.by === "user") return "manual";
+      if (event?.by === "ai" && ["rules", "llm"].includes(event.engine)) return event.engine;
+      if (["auto", "auto+edited"].includes(task.origin)) return "session";
+      return event?.by === "ai" ? "auto" : null;
     }
 
     // Both actual rows and archive recovery must honor exactly the same non-archive filters.
@@ -14180,8 +15506,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         if (filters.tools.length && !taskTools(task).some((key) => filters.tools.includes(key))) return false;
         if (filters.priority && task.priority !== filters.priority) return false;
         if (filters.tag && !(task.tags || []).includes(filters.tag)) return false;
-        if (filters.source === "ai" && task.origin === "manual") return false;
-        if (filters.source === "manual" && task.origin !== "manual") return false;
+        if (filters.source) {
+          const creation = cardCreationSource(task);
+          const manualCreation = creation === "manual" || creation === "local-tool-manual";
+          if (filters.source === "manual" && !manualCreation) return false;
+          if (filters.source === "ai" && (!creation || manualCreation)) return false;
+        }
         return matchesSearch(task, terms);
       };
     }
@@ -14228,6 +15558,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         node.getAttribute("data-task-id") === id && node.getClientRects().length > 0);
     }
 
+    // Choose tools for the actual pane width, including a resized desktop sidebar.
+    function visibleHeaderTools(width) {
+      return width >= 850 ? 4 : width >= 650 ? 2 : width >= 520 ? 1 : 0;
+    }
     function BoardPage(props) {
       const ctxProps = props || {};
       const surface = ctxProps.surface === "side" ? "side" : "page";
@@ -14237,6 +15571,18 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const prefs = useUiPrefs();
       const rootRef = React.useRef(null);
       const observerRef = React.useRef(null);
+      const overflowFocus = React.useRef(null), viewFocus = React.useRef(null);
+      const measureHeader = React.useCallback(node => {
+        if (!node) return;
+        const width = node.clientWidth || 0, active = node.ownerDocument?.activeElement;
+        if (active?.hasAttribute("data-sk-header-tool") && node.contains(active) &&
+            Number(active.dataset.skHeaderTool) >= visibleHeaderTools(width)) overflowFocus.current = active;
+        if (active?.closest("[data-sk-board-views]") && node.contains(active) &&
+            ((active.matches("select") && width >= 520) || (active.hasAttribute("data-sk-secondary-view") && width < 520))) {
+          viewFocus.current = { element: active, view: active.value || active.dataset.skView };
+        }
+        setRootWidth(width);
+      }, []);
       const [rootWidth, setRootWidth] = React.useState(0);
       // Keep unfinished column drafts in this board surface only, not in persistent or host storage.
       const columnDrafts = React.useMemo(() => new Map(), []);
@@ -14248,8 +15594,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         const measure = () => {
           const node = rootRef.current;
           if (!node) return;
-          const width = node.clientWidth || 0;
-          setRootWidth((current) => (current === width ? current : width));
+          measureHeader(node);
         };
         measure();
         window.addEventListener("resize", measure);
@@ -14263,7 +15608,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         observerRef.current = null;
         rootRef.current = node;
         if (!node) return;
-        const measure = () => setRootWidth(node.clientWidth || 0);
+        const measure = () => measureHeader(node);
         measure();
         if (typeof ResizeObserver === "function") {
           observerRef.current = new ResizeObserver(measure);
@@ -14274,9 +15619,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const tier = surface === "side" ? (rootWidth >= 980 ? "wide" : rootWidth >= 620 ? "medium" : "narrow")
         : rootWidth > 0 && rootWidth < 700 ? "narrow" : "wide";
       const isNarrow = tier === "narrow";
+      const inlineToolCount = visibleHeaderTools(rootWidth);
+      // Six destinations fit in a medium pane even when its search/utility header still needs to fold.
+      const fullViews = rootWidth >= 520;
       const compactHeader = isNarrow || (rootWidth > 0 && rootWidth < 850);
       const tightHeader = !compactHeader && rootWidth > 0 && rootWidth < 1180;
-      const pageClass = cx("sk-page", surface === "side" && "is-side", "sk-tier-" + tier, compactHeader && "sk-compact-header", tightHeader && "sk-tight-header");
+      const pageClass = cx("sk-page", surface === "side" && "is-side", "sk-tier-" + tier, compactHeader && "sk-compact-header", isNarrow && rootWidth > 0 && rootWidth < 420 && "sk-small-pane", tightHeader && "sk-tight-header");
       const pageProps = { ref: attachRoot, className: pageClass, "data-super-kanban": "page", "data-surface": surface, "data-tier": tier, "data-root-width": rootWidth };
 
       const [toasts, pushToast] = useToasts();
@@ -14326,13 +15674,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const [, setHandoffTick] = React.useState(0);
       const searchRef = React.useRef(null);
       const filterPanelId = React.useId();
-      const drawer = useBoardTaskDrawer(pushToast);
-      const { id: drawerId, edit: drawerInitialEdit, open: openTaskDrawer, close: closeTaskDrawer } = drawer;
       const [quickContinue, setQuickContinue] = React.useState(null);
       const continuationTrigger = React.useRef(null);
-      const beginContinuation = (task, purpose, target = "session", sessionId, fromDrawer = false) => {
+      const beginContinuation = (task, purpose, target = "session", sessionId, fromDrawer = false, issueFocus) => {
         continuationTrigger.current = document.activeElement;
-        setQuickContinue({ task, purpose, target, sessionId, fromDrawer });
+        setQuickContinue({ task, purpose, target, sessionId, fromDrawer, issueFocus });
       };
       const [newTaskDraft, setNewTaskDraft] = React.useState(null);
       const receiptStore = createdReceiptStoreFor(surface);
@@ -14370,14 +15716,42 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         }
       };
       const [settingsOpen, setSettingsOpen] = React.useState(false);
+      const sourceSettingsReturn = React.useRef(null), settingsTrigger = React.useRef(null);
+      const openSettings = (destination, event) => {
+        settingsTrigger.current = event?.currentTarget || moreAnchor?.trigger || rootRef.current?.ownerDocument?.activeElement;
+        setSettingsOpen(destination);
+      };
       const [approvalKey, setApprovalKey] = React.useState(null);
       const [dragOrigin, setDragOrigin] = React.useState(null);
       const draggingId = dragOrigin?.id || null;
       const [scanBusy, setScanBusy] = React.useState(false);
+      const scanMutation = React.useRef(false);
       const [dismissedScan, setDismissedScan] = React.useState(null);
       const [nowTick, setNowTick] = React.useState(Date.now);
       const [filterOpen, setFilterOpen] = React.useState(false);
       const [moreAnchor, setMoreAnchor] = React.useState(null);
+      const previousTools = React.useRef(inlineToolCount);
+      React.useLayoutEffect(() => {
+        const root = rootRef.current, focused = root?.ownerDocument.activeElement;
+        const view = viewFocus.current;
+        viewFocus.current = null;
+        if (view && !view.element.isConnected && focused === root?.ownerDocument.body) {
+          const nav = root.querySelector("[data-sk-board-views]");
+          const equivalent = fullViews ? Array.from(nav?.querySelectorAll("[data-sk-view]") || []).find(b => b.dataset.skView === view.view)
+            || nav?.querySelector('[aria-pressed="true"]') : nav?.querySelector("select");
+          equivalent?.focus({ preventScroll: true });
+        }
+        const lostButton = overflowFocus.current;
+        overflowFocus.current = null;
+        if (lostButton && !lostButton.isConnected && focused === root?.ownerDocument.body) {
+          root.querySelector(".sk-header-actions .sk-quick-trigger")?.focus({ preventScroll: true });
+        }
+        if (previousTools.current !== inlineToolCount && moreAnchor) {
+          if (focused?.closest(".sk-header-actions .sk-quick-menu")) moreAnchor.trigger.focus({ preventScroll: true });
+          setMoreAnchor(null);
+        }
+        previousTools.current = inlineToolCount;
+      }, [inlineToolCount, moreAnchor, fullViews]);
       const [quickTask, setQuickTask] = React.useState(null);
       const [desktopFiles, setDesktopFiles] = React.useState(false);
       const filterRef = React.useRef(null);
@@ -14459,7 +15833,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           );
           if (event.key === "Escape") {
             // 模态对话框的 Esc 交由各自的 useDialogFocus 焦点栈处理，此处只收起非模态弹层。
-            if (hasOpenDialog()) return;
+            if (hasOpenDialog(root)) return;
             if (moreAnchor) setMoreAnchor(null);
             else if (filterOpen) {
               filterRef.current?.querySelector("button")?.focus({ preventScroll: true });
@@ -14467,8 +15841,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             }
             return;
           }
-          if (typing || hasOpenDialog() || (!activeSurface && target?.closest?.("button,a,[role=dialog]"))) return;
-          if (event.key === "/" && taskView && !event.metaKey && !event.ctrlKey && !event.altKey) {
+          if (typing || hasOpenDialog(root) || (!activeSurface && target?.closest?.("button,a,[role=dialog]"))) return;
+          if (event.key === "/" && (taskView || (mode === "projects" && searchRef.current)) && !event.metaKey && !event.ctrlKey && !event.altKey) {
             event.preventDefault();
             if (searchRef.current) searchRef.current.focus();
             else if (isNarrow) {
@@ -14501,6 +15875,27 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         return () => document.removeEventListener("mousedown", onMouseDown);
       }, [filterOpen]);
 
+      // DSH panes may end well above the browser viewport. Keep the results/footer
+      // inside this board; focusing a filter must never scroll the whole board away.
+      React.useLayoutEffect(() => {
+        if (!filterOpen) return;
+        const root = rootRef.current, panel = filterRef.current?.querySelector(".sk-filter-popover");
+        if (!root || !panel) return;
+        const doc = root.ownerDocument, win = doc.defaultView;
+        const fit = () => {
+          const parent = panel.offsetParent;
+          if (!parent) return;
+          const top = parent.getBoundingClientRect().top + parent.clientTop + panel.offsetTop;
+          const bottom = Math.min(root.getBoundingClientRect().bottom, win.innerHeight);
+          panel.style.setProperty("--sk-filter-room", Math.max(0, Math.floor(bottom - top - 8)) + "px");
+        };
+        fit();
+        const resize = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
+        // Navigation can move without a window resize (e.g. scan/approval banners).
+        for (const child of root.children) { resize?.observe(child); if (child.contains(panel)) break; }
+        resize?.observe(root); win.addEventListener("resize", fit);
+        return () => { resize?.disconnect(); win.removeEventListener("resize", fit); };
+      }, [filterOpen, mode, rootWidth, data?.scan?.state, data?.scan?.startedAt]);
       React.useEffect(() => { setFilterOpen(false); }, [mode]);
       React.useEffect(() => {
         if (filterOpen && isNarrow) searchRef.current?.focus({ preventScroll: true });
@@ -14539,8 +15934,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const selectedWorkspace = workspaces.find((workspace) => workspace.id === filters.workspace);
       const stats = (data && data.stats) || { byStatus: {}, doneRate: 0, total: 0 };
       const usage = usageOf(data);
-      const toolOptions = React.useMemo(() => availableTaskTools(tasks, filters.project, filters.workspace),
-        [tasks, filters.project, filters.workspace]);
+      // An explicitly selected tool remains visible/removable when its last matching card
+      // disappears. A board refresh or reload must not silently widen a filtered worklist.
+      const toolOptions = React.useMemo(() => {
+        const available = new Set([...availableTaskTools(tasks, filters.project, filters.workspace), ...filters.tools]);
+        return Object.keys(TOOL_NAMES).filter(key => available.has(key));
+      }, [tasks, filters.project, filters.workspace, filters.tools]);
       const hasTaskFilters = Boolean(filters.query.trim() || filters.running || filters.priority ||
         filters.source || filters.tools.length || filters.tag || filters.showArchived || (filters.project && filters.workspace));
       const clearFilters = () => setFilters(({ project, workspace, activity }) => ({ ...EMPTY_FILTERS, project, workspace: project ? "" : workspace, activity }));
@@ -14564,15 +15963,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         const tagsKnown = Array.isArray(data.tasks);
         setFilters((current) => {
           const workspaceGone = Boolean(current.workspace) && workspaceKnown && !workspaceFilterIds.has(current.workspace);
-          const sameScope = current.workspace === filters.workspace && current.project === filters.project;
-          const tools = sameScope ? current.tools.filter((key) => toolOptions.length > 1 && toolOptions.includes(key)) : current.tools;
-          const toolGone = tools.length !== current.tools.length;
           const tagGone = Boolean(current.tag) && tagsKnown && !tags.includes(current.tag);
           const projectGone = current.project && current.project !== "__none" && !projects.some((project) => project.id === current.project);
-          if (!workspaceGone && !tagGone && !projectGone && !toolGone) return current;
-          return { ...current, tools, workspace: workspaceGone ? "" : current.workspace, tag: tagGone ? "" : current.tag, project: projectGone ? "" : current.project };
+          if (!workspaceGone && !tagGone && !projectGone) return current;
+          return { ...current, workspace: workspaceGone ? "" : current.workspace, tag: tagGone ? "" : current.tag, project: projectGone ? "" : current.project };
         });
-      }, [data, workspaceFilterIds, tags, projects, toolOptions, filters.workspace, filters.project]);
+      }, [data, workspaceFilterIds, tags, projects]);
 
       const cutoff = activityCutoff(settings.initialDays, nowTick);
       const matchesSearch = React.useMemo(createTaskSearch, [data?.tasks, projects]);
@@ -14631,6 +16027,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const setSideStatus = (status) => setColumnChoice({ key: pageKey, status });
 
       const taskIndex = React.useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
+      const drawer = useBoardTaskDrawer(pushToast, taskIndex);
+      const { id: drawerId, edit: drawerInitialEdit, open: openTaskDrawer, close: closeTaskDrawer } = drawer;
       // A native drag can outlive its source element. A refreshed card must
       // never grant an older gesture permission to change its new status.
       React.useEffect(() => {
@@ -14772,7 +16170,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         if (!opened && opened !== null) pushToast(t("无法打开来源会话"), "error");
         return opened;
       };
-      const { task: drawerTask, missing: drawerTaskMissing } = drawer.resolve(taskIndex);
+      const { task: drawerTask, missing: drawerTaskMissing, replaced: drawerTaskReplaced } = drawer.resolve(taskIndex);
       React.useEffect(() => {
         if (surface !== "page" || !data) return undefined;
         const open = () => {
@@ -14804,8 +16202,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
       // Without a draft, forget a removed card so restoring it cannot reopen the drawer.
       React.useEffect(() => {
-        if (data && drawerId && !drawerTask) closeTaskDrawer();
-      }, [data, drawerId, drawerTask, closeTaskDrawer]);
+        if (data && drawerId && !drawerTask) {
+          closeTaskDrawer();
+          if (drawerTaskReplaced) {
+            focusTaskViewIfLost(rootRef.current);
+            pushToast(t("这张任务卡已被替换，请重新打开要查看的卡片。"), "info");
+          }
+        }
+      }, [data, drawerId, drawerTask, drawerTaskReplaced, closeTaskDrawer, pushToast]);
       const continueSource = quickContinue && continuationSource(quickContinue.task, taskIndex.get(quickContinue.task.id));
       // The opener can disappear along with an archived row or a deleted drawer.
       React.useLayoutEffect(() => {
@@ -14821,14 +16225,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       // 完成播报补「剩余 N 个下次继续」：scan.aiPending 含失败待重试（Host 可选字段）。
       const scanPending = Number(scan.aiPending) > 0 ? Math.round(Number(scan.aiPending)) : 0;
       // Use this run's captured outcome, not today's model setting, to describe a past scan.
-      const manualAiAttention = (run) => run?.manual && run.state === "done" && !run.cancelled &&
-        (run.aiFailures > 0 || ((run.aiFallbackReason || run.aiDeferredReason) && (run.aiDue > 0 || run.aiPending > 0 || run.aiBudgetUsed > 0)));
+      const manualAiAttention = run => run?.manual && scanAiIssue(run);
+      // Keep background problems visible without repeated banners, toasts or polling announcements.
+      const backgroundAiAttention = scan.trigger === "automatic" && scanAiIssue(scan, true);
       // 读屏播报扫描状态（可见区已有文字，这里不重复显示）。
       const scanAnnounce = scanRunning
         ? scanProgress.label
         : scan.state === "error"
           ? t("扫描失败：{0}", [scan.error || scan.message || t("未知错误")])
-          : scan.cancelled ? t("扫描已取消（已完成部分保留）") : scan.resultKind === "partial" || manualAiAttention(scan)
+          : scan.cancelled ? t("扫描已取消（已完成部分保留）") : backgroundAiAttention ? "" : scan.resultKind === "partial" || manualAiAttention(scan)
             ? scan.message : scan.state === "done"
             ? t("扫描完成：新增 {0}，更新 {1}{2}", [scan.newTasks || 0, scan.updatedTasks || 0, scanPending > 0 ? t("，剩余 {0} 个会话下次扫描继续", [scanPending]) : ""])
             : "";
@@ -14843,35 +16248,36 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         if (scan.state === "done" && !scan.cancelled && scan.resultKind !== "partial") {
           if (scan.manual && !manualAiAttention(scan) && !(scan.newTasks > 0) && !(scan.updatedTasks > 0) && !scan.first && scan.mode !== "full") {
             pushToast(t("扫描完成，暂无新增或更新"), "info");
-          } else if (!scan.manual && scan.newTasks > 0) {
+          } else if (!scan.manual && !backgroundAiAttention && scan.newTasks > 0) {
             pushToast(t("扫描完成：新增 {0} · 更新 {1}", [scan.newTasks, scan.updatedTasks || 0]), "info");
           }
         }
       }, [Boolean(data), scan.state, scan.finishedAt]);
 
-      const startScan = async (mode, workspaceId) => {
+      // Toolbar, scoped overview and open receipts share one request at a time.
+      // React's disabled state alone cannot block two activations in the same event batch.
+      const runScanCommand = async (op, payload, failed, onAccepted) => {
+        if (scanMutation.current) return false;
+        scanMutation.current = true;
         setScanBusy(true);
         try {
-          await command("scan.start", { mode: mode || "incremental", ...(workspaceId ? { workspaceId } : {}) });
+          await command(op, payload);
+          onAccepted?.();
           await reload(true);
+          return true;
         } catch (cause) {
-          pushToast(t("扫描失败：{0}", [cause.message]), "error");
+          pushToast(failed(cause.message), "error");
+          return false;
         } finally {
+          scanMutation.current = false;
           setScanBusy(false);
         }
       };
 
-      const cancelScan = async () => {
-        setScanBusy(true);
-        try {
-          await command("scan.cancel", {});
-          await reload(true);
-        } catch (cause) {
-          pushToast(t("取消失败：{0}", [cause.message]), "error");
-        } finally {
-          setScanBusy(false);
-        }
-      };
+      const startScan = (mode, workspaceId, onAccepted) =>
+        runScanCommand("scan.start", { mode: mode || "incremental", ...(workspaceId ? { workspaceId } : {}) },
+          message => t("扫描失败：{0}", [message]), onAccepted);
+      const cancelScan = () => runScanCommand("scan.cancel", {}, message => t("取消失败：{0}", [message]));
 
       const patchTaskLocal = (before, patch) => {
         setData((current) =>
@@ -14934,7 +16340,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         if (busyTaskOps.current.has(key)) return;
         busyTaskOps.current.add(key);
         try {
-          await command("task.accept", { id: task.id, expectedUpdatedAt: task.updatedAt });
+          await submitAcceptance(task, { id: task.id, expectedUpdatedAt: task.updatedAt });
           pushToast(t("已确认验收「{0}」", [clip(task.title, 24)]), "info");
           await reload(true);
         } catch (cause) {
@@ -14968,23 +16374,26 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         pushToast(t("无法预览交付物，请打开来源会话"), "error");
       };
 
-      const openTaskMenu = (id, anchor) => {
+      const openTaskMenu = (task, anchor) => {
         setMoreAnchor(null);
         setFilterOpen(false);
         deletion.clear();
-        setQuickTask(anchor ? { id, anchor } : null);
+        setQuickTask(anchor ? { ...taskChoice(task), anchor } : null);
       };
       const taskActions = {
-        handlers: (task) => ({ "data-task-id": task.id, ...quickMenuHandlers((anchor) => openTaskMenu(task.id, anchor), (event) =>
+        handlers: (task) => ({ "data-task-id": task.id, ...quickMenuHandlers((anchor) => openTaskMenu(task, anchor), (event) =>
           event.target.closest?.(".sk-card-open,.sk-task-row-main,.sk-quick-trigger") || event.currentTarget.querySelector(".sk-quick-trigger")) }),
         button: (task) => h(QuickMenuButton, {
-          label: t("任务操作：{0}", [task.title]), expanded: quickTask?.id === task.id, onOpen: (anchor) => openTaskMenu(task.id, anchor),
+          label: t("任务操作：{0}", [task.title]), expanded: sameTaskChoice(quickTask, task), onOpen: (anchor) => openTaskMenu(task, anchor),
         }),
       };
+      const menuTask = quickTask && visible.find((task) => sameTaskChoice(quickTask, task));
       React.useEffect(() => {
-        if (quickTask && !visible.some((task) => task.id === quickTask.id)) setQuickTask(null);
-      }, [quickTask, visible]);
-      const menuTask = quickTask && visible.find((task) => task.id === quickTask.id);
+        if (!quickTask || menuTask) return;
+        setQuickTask(null);
+        const current = taskIndex.get(quickTask.id);
+        if (current && !sameTaskChoice(quickTask, current)) focusTaskViewIfLost(rootRef.current);
+      }, [quickTask, menuTask, taskIndex]);
       const deletion = useTaskDeleteReview(menuTask, pushToast);
       const taskMenuItems = (task) => {
         const source = sessionContextOf(task).sessionId;
@@ -15008,7 +16417,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           if (!reviewed) return;
           try {
             await command("task.delete", reviewed);
-            setQuickTask((current) => current?.id === reviewed.id ? null : current);
+            setQuickTask((current) => current === quickTask ? null : current);
             pushToast(t("任务已移到回收站"), "info");
             await reload(true);
           } catch (cause) {
@@ -15085,10 +16494,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         scan.state === "done" ? String(scan.message || t("扫描完成：{0}/{1} 个会话", [scan.processed || 0, scan.total || 0])) : "";
       const scanErrorText = scan.state === "error" ? String(scan.error || scan.message || t("未知错误")) : "";
       const scanTitleText =
-        scan.state === "done" && Number(scan.aiCalls) > 0 && !/tokens/.test(scanOutcomeText)
+        scan.state === "done" && Number(scan.aiCalls) > 0 && Number(scan.tokens) > 0 && !/tokens/.test(scanOutcomeText)
           ? `${scanOutcomeText} · ${fmtTokens(scan.tokens)} tokens`
           : scanOutcomeText || scanErrorText;
-      const totalLabel = t("{0} 项", [scopedStats ? summaryTasks.length : stats.total || tasks.length]);
+      const totalLabel = mode === "projects" ? t("工作区 {0} · 在用自建项目 {1}", [
+        workspaces.filter(w => w.included !== false).length, projects.filter(p => !p.archived).length,
+      ]) : t("{0} 项", [scopedStats ? summaryTasks.length : stats.total || tasks.length]);
       const exportJson = async () => {
         try {
           await downloadExport();
@@ -15105,13 +16516,16 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         if (rootRef.current?.isConnected) pushToast(text, "error");
         else floatNoticeStore.set({ text }); // If the original page remounted, its local toast no longer exists.
       };
-      const boardMenuItems = [
-        { label: t("选择模型"), icon: "spark", run: openModel },
-        { label: t("设置"), icon: "settings", run: () => setSettingsOpen(true) },
+      const headerTools = [
+        { id: "settings", label: t("设置"), icon: "settings", run: (event) => openSettings(true, event) },
+        { id: "model", label: t("选择模型"), icon: "spark", run: openModel },
         ...Object.entries(SURFACES).filter(([id]) => id !== surface).map(([id, label]) => ({
-          label: t("打开{0}", [label]), icon: SURFACE_ICONS[id], run: () => switchSurface(id),
+          id, label: t("打开{0}", [label]), icon: SURFACE_ICONS[id], run: () => switchSurface(id),
         })),
-        "divider",
+      ];
+      const boardMenuItems = [
+        ...headerTools.slice(inlineToolCount),
+        inlineToolCount < headerTools.length && "divider",
         mode !== "maintenance" && { label: t("维护与备份"), icon: "refresh", run: () => setMode("maintenance") },
         { label: t("导出 JSON"), icon: "file", run: exportJson },
       ];
@@ -15122,17 +16536,20 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const previousManual = data.lastManualScan;
       const manualStillVisible = Date.parse(previousManual?.finishedAt || "") >= nowTick - 180000;
       const scanHasChanges = (scan.newTasks || 0) > 0 || (scan.updatedTasks || 0) > 0;
-      const outcome = !scan.manual && scan.state === "done" && !retryScan && !scanHasChanges && manualStillVisible ? previousManual : scan;
+      const outcome = !scan.manual && scan.state === "done" && !retryScan && !scanHasChanges && !backgroundAiAttention && manualStillVisible ? previousManual : scan;
       const retryOutcome = outcome.state === "error" || outcome.cancelled || outcome.discoveryIncomplete || outcome.resultKind === "partial" ||
         (outcome.state === "idle" && Boolean(outcome.startedAt));
       const scanScope = scan.workspaceTitle || t("全部工作区");
-      const rulesOnly = settings.aiEnabled === false || aiRoute?.ok === false;
+      const budgetEmpty = Boolean(settings.aiEnabled && usage?.date === localDateKey(nowTick) &&
+        Number.isSafeInteger(settings.dailyAiCallLimit) && settings.dailyAiCallLimit > 0 && usage.budgetUsed >= settings.dailyAiCallLimit);
+      const rulesOnly = settings.aiEnabled === false || aiRoute?.ok === false || budgetEmpty;
       const scanLabel = retryScan ? t("重试扫描") : rulesOnly ? t("扫描（仅规则）") : t("扫描会话");
       const retry = (selection) => startScan(selection.mode === "full" ? "full" : "incremental", selection.workspaceId);
       const scanTooltip = scanFailed ? t("上次扫描失败：{0} · 点击重试", [scanErrorText])
-        : [rulesOnly ? t("扫描（仅规则）") : t("AI 扫描"), settings.aiEnabled && aiRoute?.ok === false ? aiRoute.message : "", scanLastAt ? t("上次扫描 {0}", [relTime(scanLastAt)]) : "", scanTitleText].filter(Boolean).join(" · ");
+        : [rulesOnly ? t("扫描（仅规则）") : t("AI 扫描"), settings.aiEnabled && aiRoute?.ok === false ? aiRoute.message : "", budgetEmpty ? t("今日研判额度已用完") : "", scanLastAt ? t("上次扫描 {0}", [relTime(scanLastAt)]) : "", scanTitleText].filter(Boolean).join(" · ");
       const outcomeHasChanges = (outcome.newTasks || 0) > 0 || (outcome.updatedTasks || 0) > 0;
-      const aiAttention = manualAiAttention(outcome);
+      const quietAiIssue = outcome === scan && backgroundAiAttention;
+      const aiAttention = manualAiAttention(outcome) || quietAiIssue;
       const recentResult = (outcomeHasChanges || aiAttention) && Date.parse(outcome.finishedAt || "") >= nowTick - 180000;
       const automaticReceipt = !outcome.manual && !outcome.first && outcome.mode !== "full" && !retryOutcome;
       const scanResultVisible = mode !== "maintenance" && outcome.startedAt !== dismissedScan &&
@@ -15143,14 +16560,16 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         ? t("筛选范围内 {0} 项，共 {1} 项", [summaryTasks.length, tasks.length]) : undefined },
         h("span", { className: "sk-stats-total" }, totalLabel),
         showAutomaticRefresh ? h("button", { type: "button", className: "sk-auto-scan-receipt", onClick: viewScanTasks,
-          title: t("新增 {0} · 更新 {1}", [outcome.newTasks || 0, outcome.updatedTasks || 0]),
-          "aria-label": t("查看自动更新明细") }, t("自动更新")) : null);
+          "data-tone":quietAiIssue ? "warn" : undefined,
+          title: quietAiIssue ? outcome.message : t("新增 {0} · 更新 {1}", [outcome.newTasks || 0, outcome.updatedTasks || 0]),
+          "aria-label": quietAiIssue ? t("查看自动扫描的研判问题") : t("查看自动更新明细") },
+          quietAiIssue ? t("研判未完成") : t("自动更新")) : null);
       const scanButton = h(
         "button",
         {
           type: "button",
           className: cx("sk-iconbtn-v3", "sk-scan-button", scanFailed && "is-failed"),
-          title: scanTooltip,
+          "data-sk-tip": scanTooltip,
           "aria-label": scanLabel,
           onClick: retryScan ? () => retry(scan) : () => startScan("incremental"),
           disabled: scanBusy,
@@ -15161,21 +16580,24 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const actionIcon = (name, title, onClick, extraClass) =>
         h(
           "button",
-          { type: "button", className: cx("sk-iconbtn-v3", extraClass), title, "aria-label": title, onClick },
+          { type: "button", className: cx("sk-iconbtn-v3", extraClass), "data-sk-tip": title, "aria-label": title, onClick },
           h(Icon, { name, size: 15 }),
         );
-      const chatButton = actionIcon("chat", t("快聊"), () => openChat());
+      const showCaptureLabels = rootWidth >= 1040;
+      const chatButton = h("button", { type: "button", className: "sk-iconbtn-v3 sk-capture sk-chat-trigger",
+        "aria-label": t("快聊"), "data-sk-tip": t("快聊"), onClick: () => openChat() },
+        h(Icon, { name: "chat", size: 15 }), showCaptureLabels && h("span", null, t("快聊")));
       const ideas = data.ideas || [];
       const ideaCount = ideas.filter((idea) => !idea.done).length;
       const ideaLabel = t("灵感便签（I）");
-      const ideaButton = h("button", { ref: ideaTrigger, type: "button", title: ideaLabel,
-        className: cx("sk-iconbtn-v3", "sk-idea-trigger", ideaCount > 0 && "is-populated"), "aria-haspopup": "dialog",
+      const ideaButton = h("button", { ref: ideaTrigger, type: "button", "data-sk-tip": ideaLabel,
+        className: cx("sk-iconbtn-v3", "sk-capture", "sk-idea-trigger", ideaCount > 0 && "is-populated"), "aria-haspopup": "dialog",
         "aria-label": ideaCount ? t("灵感便签（{0} 条待处理）", [ideaCount]) : t("灵感便签"),
         "aria-keyshortcuts": "I", "aria-expanded": ideasOpen, onClick: () => setIdeasOpen(true) },
-        h(Icon, { name: "bulb", size: 16 }), ideaCount > 0 ? h("span", { className: "sk-idea-dot", "aria-hidden": "true" }) : null);
+        h(Icon, { name: "bulb", size: 16 }), showCaptureLabels && h("span", null, t("灵感便签")), ideaCount > 0 ? h("span", { className: "sk-idea-dot", "aria-hidden": "true" }) : null);
       const newTextButton = h(
         "button",
-        { type: "button", className: "sk-btn-primary-v3", onClick: () => openNewTask("backlog"), title: t("新建任务（n）"), "aria-label": t("新建任务") },
+        { type: "button", className: "sk-btn-primary-v3", onClick: () => openNewTask("backlog"), "data-sk-tip": t("新建任务（n）"), "aria-keyshortcuts": "N", "aria-label": t("新建任务") },
         isNarrow ? t("新建") : t("新建任务"),
       );
 
@@ -15185,7 +16607,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       };
       const searchField = h("div", { className: "sk-search-v3" },
         h(Icon, { name: "search", size: 14 }),
-        h("input", { ref: searchRef, "aria-label": t("搜索任务、会话或标签"), value: filters.query,
+        h("input", { ref: searchRef, "aria-keyshortcuts": "/", "aria-label": t("搜索任务、会话或标签"), value: filters.query,
           placeholder: t("搜索任务 / 会话 / 标签"),
           onKeyDown: (event) => {
             if (isNarrow && event.key === "Enter" && !isComposingKey(event)) closeFilters();
@@ -15197,7 +16619,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const headerNode = h("header", { className: "sk-header-v3" },
         h("div", { className: "sk-header-main" },
           surface === "page" ? h("h1", { className: "sk-title-v3", tabIndex: -1, title: scopedStats ? selectedProject?.name || selectedWorkspace?.title : undefined },
-            scopedStats && (selectedProject?.name || selectedWorkspace?.title) || t("任务看板")) : null,
+            mode === "projects" ? t("项目总览") : scopedStats && (selectedProject?.name || selectedWorkspace?.title) || t("任务看板")) : null,
           mode !== "maintenance" && statsLine),
         h("div", { className: "sk-header-actions" },
           !isNarrow && taskView ? searchField : null,
@@ -15205,34 +16627,31 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           !taskView || selectedProject?.archived ? null : surface === "side"
             ? actionIcon("plus", t("新建任务"), () => openNewTask("backlog"), "is-primary")
             : newTextButton,
+          inlineToolCount > 0 && h("div", { className: "sk-header-utilities" }, headerTools.slice(0, inlineToolCount).map((tool, index) =>
+            h("button", { key: tool.id, type: "button", className: "sk-iconbtn-v3", "aria-label": tool.label,
+              "aria-haspopup": tool.id === "model" || tool.id === "settings" ? "dialog" : undefined,
+              "data-sk-header-tool": index, "data-sk-tip": tool.label, onClick: tool.run }, h(Icon, { name: tool.icon, size: 15 })))),
           h(QuickMenuButton, { label: t("更多看板操作"), expanded: Boolean(moreAnchor), onOpen: setMoreAnchor }),
           moreAnchor ? h(QuickMenu, { anchor: moreAnchor, items: boardMenuItems, label: t("更多看板操作"), onClose: () => setMoreAnchor(null) }) : null));
 
       const activeNavMode = mode === "hierarchy" || mode === "schedule" ? "list" : mode;
       const secondaryViews = ["list", "timeline", "artifacts"];
-      const viewSwitch = compactHeader || tightHeader
-        ? h("div", { className: "sk-narrow-views", role: "group", "aria-label": t("任务视图") },
-            ["board", "attention", "projects"].map((key) => h("button", {
-              key,
-              type: "button",
-              className: cx("sk-view-btn", key === "attention" && attentionCount > 0 && "has-badge"),
-              "aria-pressed": activeNavMode === key,
-              onClick: () => setMode(key),
-            }, VIEW_MODES[key], key === "attention" && attentionCount > 0 ? h("span", { className: "sk-view-count" }, attentionCount) : null)),
-            h("span", { className: "sk-ws-picker sk-view-picker" },
-              h("select", {
-                className: "sk-select sk-ws-select",
-                "aria-label": t("更多视图"),
-                value: secondaryViews.includes(activeNavMode) ? activeNavMode : "",
-                onChange: (event) => { if (event.target.value) setMode(event.target.value); },
-              },
-                h("option", { value: "", disabled: true }, t("更多")),
-                secondaryViews.map((key) => h("option", { key, value: key }, VIEW_MODES[key]))),
-              h(Icon, { name: "chevronDown", size: 12, className: "sk-ws-caret" })))
-        : h("div", { className: "sk-view-switch", role: "group", "aria-label": t("任务视图") },
-            PRIMARY_VIEW_KEYS.map((key) => h("button", {
-              key, type: "button", "aria-pressed": activeNavMode === key, onClick: () => setMode(key),
-            }, VIEW_MODES[key], key === "attention" && attentionCount > 0 ? h("span", { className: "sk-view-count" }, " " + attentionCount) : null)));
+      const viewSwitch = h("div", {
+        className: fullViews ? "sk-view-switch" : "sk-narrow-views", role: "group",
+        "aria-label": t("任务视图"), "data-sk-board-views": "",
+      }, (fullViews ? PRIMARY_VIEW_KEYS : PRIMARY_VIEW_KEYS.slice(0, 3)).map((key) => h("button", {
+        key, type: "button", "data-sk-view": key,
+        "data-sk-secondary-view": secondaryViews.includes(key) ? "" : undefined,
+        className: fullViews ? undefined : cx("sk-view-btn", key === "attention" && attentionCount > 0 && "has-badge"),
+        "aria-pressed": activeNavMode === key, onClick: () => setMode(key),
+      }, VIEW_MODES[key], key === "attention" && attentionCount > 0 ? h("span", { className: "sk-view-count" }, " " + attentionCount) : null)),
+      !fullViews && h("span", { className: "sk-ws-picker sk-view-picker" },
+        h("select", { className: "sk-select sk-ws-select", "aria-label": t("更多视图"),
+          value: secondaryViews.includes(activeNavMode) ? activeNavMode : "",
+          onChange: (event) => { if (event.target.value) setMode(event.target.value); },
+        }, h("option", { value: "", disabled: true }, t("更多")),
+        secondaryViews.map((key) => h("option", { key, value: key }, VIEW_MODES[key]))),
+        h(Icon, { name: "chevronDown", size: 12, className: "sk-ws-caret" })));
       const includedWorkspaces = workspaces.filter((workspace) => workspace.included !== false);
       const workspaceSelect = (className) => h("select", {
         className, "aria-label": t("按工作区筛选"), value: filters.workspace,
@@ -15256,9 +16675,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       const knownConnections = data?.localSources || [];
       const scopedConnections = knownConnections.filter((c) => c.scope === discoveryScope);
       const visibleConnections = scopedConnections.filter((c) => !c.paused);
+      const localSessionsLabel = visibleConnections.length ? t("查看本地会话") : scopedConnections.length ? t("管理连接") : t("本地工具");
       const directory = boundWorkspace?.included !== false ? boundWorkspace?.path : "";
       const discoveryDirectories = [...new Set([directory, ...scopedConnections.map((c) => c.directory)].filter(Boolean))];
-      const openLocalSessions = surface !== "side" && discoveryScope && !selectedProject?.archived ? () => setLocalScope({
+      const supportsAutoImport = data?.capabilities?.sourceAutoImport === true;
+      const openLocalSessions = discoveryScope && !selectedProject?.archived &&
+        (surface !== "side" || (mode === "board" && !(sessionId && currentOnly))) ? () => setLocalScope({
         scope: discoveryScope, name: selectedProject?.name || selectedWorkspace?.title, directory: directory || "",
       }) : null;
       const hiddenByTime = !visible.length && filteredTasks.length > 0 && filters.activity !== "all";
@@ -15273,7 +16695,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         : sessionId && currentOnly ? { label: t("查看看板全部任务"), run: (event) => { rememberRecovery(event); setCurrentOnly(false); } } : null;
       const scanFoundNothing = scan.state === "done" && !scan.cancelled && !retryScan &&
         !scan.newTasks && !scan.updatedTasks && !scanPending && (scan.workspaceId || null) === (filters.workspace || null);
-      const showProjectOverview = surface === "page" && mode === "board" && openLocalSessions;
+      const showProjectOverview = mode === "board" && openLocalSessions;
       const scanWorkspace = boundWorkspace?.included !== false ? boundWorkspace?.id : null;
       const columnDraftKey = (status) => JSON.stringify([scopeValue, filters.workspace || scanWorkspace || "", currentOnly ? sessionId || null : null, status]);
       const quickCreateTask = async (status, title, intent) => {
@@ -15304,6 +16726,18 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       if (filters.showArchived) activeFilterPills.push({ key: "archived", label: t("含归档"), clear: () => setFilters((v) => ({ ...v, showArchived: false })) });
       if (isNarrow && filters.query.trim()) activeFilterPills.push({ key: "query", label: t("搜索：{0}", [clip(filters.query.trim(), 16)]), clear: () => setFilters((v) => ({ ...v, query: "" })) });
       const activeFilterCount = activeFilterPills.length;
+      // Count the current presentation, not the board total: list presets and the
+      // selected output type can narrow it further. Timeline counts events, not cards.
+      const filterResult = mode === "timeline" ? "" : mode === "artifacts" ? t("匹配产出：{0}", [artifactRows.length])
+        : t("匹配任务：{0}", [collection?.rows.length ?? visible.length]);
+      const clearFromControl = (event, inPanel) => {
+        if (event.detail === 0) {
+          const next = inPanel ? (isNarrow ? searchRef.current : filterRef.current?.querySelector(".sk-filter-done")) :
+            filterRef.current?.querySelector("button");
+          next?.focus({ preventScroll: true });
+        }
+        clearFilters();
+      };
       const drawerIndex = drawerId ? orderedDrawerIds.indexOf(drawerId) : -1;
       const prevDrawerTaskId = drawerIndex > 0 ? orderedDrawerIds[drawerIndex - 1] : null;
       const nextDrawerTaskId = drawerIndex >= 0 && drawerIndex < orderedDrawerIds.length - 1 ? orderedDrawerIds[drawerIndex + 1] : null;
@@ -15316,24 +16750,20 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             return (byStatus[status] || []).length > 0 ? "minmax(220px,1.25fr)" : "minmax(172px,0.6fr)";
           }).join(" ")
         : undefined;
-      const retryFailedSessions = async (startedAt, id) => {
-        try {
-          await command("scan.retry", { startedAt, id });
-          setScanDetailsAt(null);
-          await reload(true);
-        } catch (cause) {
-          pushToast(cause.message, "error");
-        }
-      };
+      const retryFailedSessions = (startedAt, id) =>
+        runScanCommand("scan.retry", { startedAt, id }, message => t("扫描失败：{0}", [message]),
+          () => setScanDetailsAt(current => current === startedAt ? null : current));
       const widenTimeRange = () => setFilters((value) => ({ ...value, activity: "all" }));
       const projectAllTasks = showProjectOverview ? tasks.filter((task) => !task.archived &&
         (selectedProject ? task.projectId === selectedProject.id : task.workspaceId === selectedWorkspace.id)) : [];
       const projectTasks = projectAllTasks.filter((task) => !historicalIds.has(task.id));
       const projectStripSummary = showProjectOverview ? projectSnapshot(projectTasks, signals) : null;
-      const projectStripTotal = showProjectOverview ? projectSnapshot(projectAllTasks, new Map()) : null;
-      const projectHomeOpen = projectHomeExpanded !== null
-        ? projectHomeExpanded
-        : Boolean(!isNarrow && projectTasks.length === 0 && visibleConnections.length > 0);
+      const scopeDone = projectAllTasks.reduce((n, task) => n + Number(statusOf(task) === "done"), 0);
+      const projectStripTotal = { done: scopeDone, open: projectAllTasks.length - scopeDone };
+      const projectHomeOpen = projectHomeExpanded?.scope === discoveryScope
+        ? projectHomeExpanded.open
+        : Boolean(surface === "page" && !isNarrow && projectTasks.length === 0 && visibleConnections.length > 0);
+      const scopeMatches = showProjectOverview ? visible.filter(task => !task.archived).length : 0;
       const projectStripTools = showProjectOverview ? [...new Set(visibleConnections.map((c) => toolNameOf(c.tool)))] : [];
 
 
@@ -15394,7 +16824,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 outcome.state === "done" && !outcome.cancelled ? h("small", null, t("新增 {0} · 更新 {1}", [outcome.newTasks || 0, outcome.updatedTasks || 0])) : null),
               h("div", { className: "sk-inline-actions" },
                 aiAttention && outcome.aiFallbackReason ? h("button", { className: "sk-btn", type: "button", onClick: openModel }, t("选择模型")) : null,
-                aiAttention && ["daily", "budget"].includes(outcome.aiDeferredReason) ? h("button", { className: "sk-btn", type: "button", onClick: () => setSettingsOpen(true) }, t("查看研判设置")) : null,
+                aiAttention && ["daily", "budget"].includes(outcome.aiDeferredReason) ? h("button", { className: "sk-btn", type: "button", onClick: (event) => openSettings("ai", event) }, t("查看研判设置")) : null,
                 retryOutcome && !outcome.retryOf ? h("button", { className: "sk-btn", type: "button", onClick: () => retry(outcome), disabled: scanBusy }, t("重试扫描")) : null,
                 outcome.finishedAt && outcome.resultKind ? h("button", { className: "sk-btn", type: "button", onClick: viewScanTasks }, t("查看明细")) : null,
                 h("button", { className: "sk-text", type: "button", onClick: () => setDismissedScan(outcome.startedAt) }, t("收起提示")))) : null,
@@ -15409,7 +16839,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           : null,
         h(
           "div",
-          { className: cx("sk-slimbar", mode === "projects" && "is-project-view", isNarrow && rootWidth > 0 && rootWidth < 420 && "is-small-pane") },
+          { className: cx("sk-slimbar", fullViews && rootWidth < 760 && "has-view-row", mode === "projects" && "is-project-view", isNarrow && rootWidth > 0 && rootWidth < 420 && "is-small-pane") },
           viewSwitch,
           taskView ? h(
                 "span",
@@ -15426,7 +16856,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               ) : null,
           openLocalSessions && !showProjectOverview && !["projects", "maintenance"].includes(mode)
             ? h("button", { type: "button", className: "sk-slim-icon", onClick: openLocalSessions },
-                scopedConnections.length ? t("查看本地会话") : t("本地工具")) : null,
+                localSessionsLabel) : null,
           taskView ? h("span", { className: "sk-ws-picker sk-activity-picker" },
               h("select", { className: "sk-select sk-ws-select", "aria-label": t("任务时间范围"),
                 value: filters.activity, title: filters.activity === "recent" ? t("近期：最近 {0} 天", [settings.initialDays || DEFAULT_INITIAL_DAYS]) : ACTIVITY_RANGES[filters.activity],
@@ -15459,8 +16889,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               ? h(
                   "div",
                   { className: "sk-filter-popover", id: filterPanelId, role: "group", "aria-label": t("筛选条件") },
-                  isNarrow ? searchField : null,
-                  filters.project && includedWorkspaces.length > 0 ? h("label", { className: "sk-field" }, t("工作区"), workspaceSelect("sk-select")) : null,
+                  isNarrow ? h("div", { className: "sk-filter-search" }, searchField) : null,
+                  h("div", { className: "sk-filter-choices" }, filters.project && includedWorkspaces.length > 0 ? h("label", { className: "sk-field" }, t("工作区"), workspaceSelect("sk-select")) : null,
                   h("div", { className: "sk-filter-row", role: "group", "aria-label": t("状态") },
                     h("div", { className: "sk-filter-label" }, t("状态")),
                     h("div", { className: "sk-filter-chips" },
@@ -15470,7 +16900,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                       h("button", { type: "button", className: cx("sk-chip", filters.showArchived && "on"),
                         "aria-pressed": filters.showArchived,
                         onClick: () => setFilters((value) => ({ ...value, showArchived: !value.showArchived })) }, t("含归档")))),
-                  toolOptions.length > 1 ? h("div", { className: "sk-filter-row", role: "group", "aria-label": t("按工具筛选") },
+                  toolOptions.length > 1 || filters.tools.length ? h("div", { className: "sk-filter-row", role: "group", "aria-label": t("按工具筛选") },
                     h("div", { className: "sk-filter-label" }, t("工具 · 可多选")),
                     h("div", { className: "sk-filter-chips" },
                       h("button", { type: "button", className: cx("sk-chip", !filters.tools.length && "on"), "aria-pressed": !filters.tools.length,
@@ -15528,12 +16958,13 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                               tags.map((tag) => h("option", { key: tag, value: tag }, tag)),
                             ),
                       )
-                    : null,
+                    : null),
                   h(
                     "div",
                     { className: "sk-filter-foot" },
-                    hasTaskFilters ? h("button", { type: "button", className: "sk-clear", onClick: clearFilters }, t("清空筛选")) : null,
-                    h("button", { type: "button", className: "sk-btn", onClick: closeFilters }, t("完成")),
+                    filterResult ? h("span", { role: "status", "aria-atomic": true, className: "sk-filter-result" }, filterResult) : null,
+                    hasTaskFilters ? h("button", { type: "button", className: "sk-clear", onClick: event => clearFromControl(event, true) }, t("清空筛选")) : null,
+                    h("button", { type: "button", className: "sk-btn primary sk-filter-done", onClick: closeFilters }, t("完成")),
                   ),
                 )
               : null,
@@ -15549,45 +16980,41 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 pill.clear();
               } }, h("span", null, pill.label), h(Icon, { name: "close", size: 11 }));
           }),
-          h("button", { type: "button", className: "sk-clear", onClick: clearFilters }, t("清空筛选"))) : null,
+          h("button", { type: "button", className: "sk-clear", onClick: event => clearFromControl(event, false) }, t("清空筛选"))) : null,
         showProjectOverview ? h("section", { className: "sk-project-fold", "aria-label": t("项目概览") },
           h("div", { className: "sk-project-strip" },
             h("button", { type: "button", className: "sk-project-strip-meta", "aria-expanded": projectHomeOpen, "aria-controls": projectHomeId,
               "aria-label": projectHomeOpen ? t("收起项目概览") : t("展开项目概览"), "aria-describedby": projectHomeId + "-summary",
-              onClick: () => setProjectHomeExpanded(!projectHomeOpen) },
+              onClick: () => setProjectHomeExpanded({ scope: discoveryScope, open: !projectHomeOpen }) },
               h(Icon, { name: "chevron", size: 12, className: "sk-project-strip-chevron" }),
               h("span", { className: "sk-project-strip-label" }, t("项目概览")),
-              h("strong", { id: projectHomeId + "-summary" }, t("{0} 项未完成 · {1} 项完成", [projectStripTotal.open, projectStripTotal.done])),
-              projectStripSummary.running ? h("span", { className: "sk-run-label" }, t("{0} 项运行中", [projectStripSummary.running])) : null),
+              h("span", { className: "sk-overview-counts", id: projectHomeId + "-summary" },
+                h("strong", null, t("总计 {0} 项未完成 · {1} 项完成", [projectStripTotal.open, projectStripTotal.done])),
+                scopeMatches !== projectStripTotal.open + projectStripTotal.done ? h("small", null, t("筛选内 {0} 项未归档任务", [scopeMatches])) : null,
+                projectStripSummary.running ? h("span", { className: "sk-run-label" }, t("{0} 项运行中", [projectStripSummary.running])) : null)),
             h("div", { className: "sk-project-strip-actions" },
+              projectStripSummary.attention.length > (projectHomeOpen ? 1 : 0) ? h("button", { type: "button", className: "sk-btn sk-overview-attention",
+                onClick: () => openScope(selectedProject ? { project: selectedProject.id } : { workspace: selectedWorkspace.id }, "attention", "recent") },
+                t("{0} 项待处理", [projectStripSummary.attention.length])) : null,
               h("button", { type: "button", className: "sk-btn", onClick: openLocalSessions,
                 title: projectStripTools.length ? t("已连接：{0}", [projectStripTools.join(listSeparator())]) : undefined },
-                scopedConnections.length ? t("查看本地会话") : t("本地工具")),
-              scanWorkspace ? h("button", { type: "button", className: "sk-btn", disabled: scanBusy || scanRunning, title: t("扫描 DSH 并刷新外部工具"),
-                onClick: () => startScan("incremental", scanWorkspace) }, t("扫描此工作区")) : null,
-              projectStripSummary.attention.length ? h("button", { type: "button", className: "sk-btn",
-                onClick: () => openScope(selectedProject ? { project: selectedProject.id } : { workspace: selectedWorkspace.id }, "attention", "recent") },
-                t("{0} 项待处理", [projectStripSummary.attention.length])) : null)),
+                localSessionsLabel),
+              scanWorkspace ? h("button", { type: "button", className: "sk-btn", disabled: scanBusy || scanRunning,
+                title: [t("扫描工作区「{0}」", [boundWorkspace.title || scanWorkspace]),
+                  rulesOnly ? t("扫描（仅规则）") : t("按设置使用 AI 研判"), budgetEmpty ? t("今日研判额度已用完") : ""].filter(Boolean).join(" · "),
+                onClick: () => startScan("incremental", scanWorkspace) }, t("扫描此工作区")) : null)),
           h("div", { id: projectHomeId, hidden: !projectHomeOpen, className: cx("sk-project-home", visibleConnections.length && "has-activity") },
-            h(ProjectOverview, { tasks: projectTasks, summary: projectStripSummary, historicalOpen: projectStripTotal.open - projectStripSummary.open,
-              settings, aiRoute, workspace: boundWorkspace, onOpen: (id) => openTaskDrawer(id, false),
-              onAiSettings: () => setSettingsOpen(true), onHistory: () => {
+            h(ProjectOverview, { summary: projectStripSummary, historicalOpen: projectStripTotal.open - projectStripSummary.open,
+              onOpen: (id, section) => openTaskDrawer(id, false, null, section), onApproval: setApprovalKey, onHistory: () => {
                 openScope(selectedProject ? { project: selectedProject.id } : { workspace: selectedWorkspace.id }, "list", "history");
                 setListPreset("open");
               } }),
-            visibleConnections.length ? h(ProjectActivity, { key:discoveryScope, scope:discoveryScope, connections:visibleConnections,
-              tasks, onSource:setLocalScope, onTask:openTaskDrawer, onManage:openLocalSessions, pushToast,
-              onCreated: async (task) => {
-                await reload(true);
-                setFilters((value) => {
-                  const { project, workspace, activity } = value;
-                  if (project !== filters.project || workspace !== filters.workspace) return value;
-                  return { ...EMPTY_FILTERS, project, workspace, activity: activity === "history" ? "recent" : activity };
-                });
-                setSideStatus(statusOf(task));
-              } }) : null,
-            discoveryDirectories.length ? h(ProjectSuggestions, { key: discoveryScope,
-              scope:discoveryScope, directories:discoveryDirectories, connections:knownConnections, reload:() => reload(true), onManage:openLocalSessions }) : null)) : null,
+            projectHomeOpen && visibleConnections.length ? h(ProjectActivity, { key:"activity:" + discoveryScope, scope:discoveryScope, connections:visibleConnections,
+              tasks, onSource:setLocalScope, pushToast, onCreated: finishCreatedCard }) : null,
+            !visibleConnections.length && scopedConnections.length ? h("p", { className: "sk-overview-paused" }, t("此项目的工具连接已暂停。")) : null,
+            surface === "page" && discoveryDirectories.length ? h(ProjectSuggestions, { key: "suggestions:" + discoveryScope, active:projectHomeOpen,
+              scope:discoveryScope, directories:discoveryDirectories, connections:knownConnections, supportsAutoImport, reload:() => reload(true),
+              onManage:folder => setLocalScope({ scope:discoveryScope, directory:folder, manageDirectory:folder, name:selectedProject?.name || selectedWorkspace?.title, manage:true }) }) : null)) : null,
         data.storage?.writable === false
           ? h("div", { className: "sk-board-notice", role: "alert" }, data.storage.conflict === "state" ? t("其他 DSH 实例或本地工具已更新看板。本实例不会覆盖它；请关闭共用此目录的实例，再重启一个以载入最新数据。") : data.storage.requiresRestart
             ? t("无法读取看板存储，请检查后重启 DSH") : t("看板存储暂不可写"),
@@ -15606,18 +17033,18 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               h("button", { type: "button", className: "sk-text", onClick: () => { pendingHandoff = null; setHandoffTick((value) => value + 1); } }, t("关闭")))
           : null,
         mode === "projects"
-          ? h(ProjectsView, { onScan: !tasks.length ? () => startScan("incremental") : null, scanBusy:scanBusy || scanRunning, onSources: surface === "side" ? null : setLocalScope, connections: data?.localSources, projects, workspaces, tasks, historicalIds, signals, onOpen: openProject, onWorkspace: openWorkspaceProject, onNew: () => setProjectEditor("new"),
+          ? h(ProjectsView, { searchFieldRef: searchRef, pageHeading: surface === "page", onScan: !tasks.length ? () => startScan("incremental") : null, scanBusy:scanBusy || scanRunning, onSources: surface === "side" ? null : setLocalScope, connections: data?.localSources, projects, workspaces, tasks, historicalIds, signals, onOpen: openProject, onWorkspace: openWorkspaceProject, onNew: () => setProjectEditor("new"),
               onEdit: setProjectEditor, today: localDateKey(Date.now()) })
           : mode === "maintenance"
           ? h(MaintenanceView, { data, reload, pushToast, startScan, onScanDetails: setScanDetailsAt, onBack: () => setMode(previousView.current), backLabel: t("返回{0}", [VIEW_MODES[previousView.current]]) })
           : mode === "timeline"
             ? h(TimelineView, { key: `${scopeValue}:${filters.activity}`, tasks: filteredTasks, range: filters.activity, tools: filters.tools, cutoff,
-                title: selectedProject?.name || selectedWorkspace?.title, onAllTime: filters.activity === "all" ? null : widenTimeRange, onClearFilters: hasTaskFilters ? clearFilters : null, onOpen: (id, trail) => openTaskDrawer(id, false, trail), onSession: openAttentionSession })
+                title: selectedProject?.name || selectedWorkspace?.title, onAllTime: filters.activity === "all" ? null : widenTimeRange, onClearFilters: hasTaskFilters ? clearFilters : null, onOpen: (id, trail, section) => openTaskDrawer(id, false, trail, section), onSession: openAttentionSession })
           : mode === "artifacts"
             ? h(ArtifactsView, { catalog, visible: artifactRows, fileType: artifactType, setFileType: setArtifactType, pageKey,
                 emptyAction: hasTaskFilters || hiddenByTime ? emptyAction : null, host, desktopFiles, pushToast, onOpen: (id) => openTaskDrawer(id, false) })
             : mode !== "board"
-              ? h(TaskCollection, { key: mode, mode, pageKey, listGroup, onListGroup: setListGroup, tasks: visible, collection, projects, signals, unlinkedPending: scopedUnlinkedPending,
+              ? h(TaskCollection, { key: mode, mode, scopeContext: filters, pageKey, listGroup, onListGroup: setListGroup, tasks: visible, collection, projects, signals, unlinkedPending: scopedUnlinkedPending,
                   onOpen: (id, section) => openTaskDrawer(id, false, null, section), onAccept: acceptTaskQuick, onContinue: (task, purpose) => beginContinuation(task, purpose), onPreviewArtifact: previewTaskArtifact, onSetDueDate: setTaskDueDate,
                   taskActions, openSession: openAttentionSession, reload, pushToast,
                   preset: mode === "list" ? listPreset : "", onPreset: setListPreset,
@@ -15626,10 +17053,10 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         : !visible.length && !hiddenArchived && !hasTaskFilters && openLocalSessions && !(sessionId && currentOnly) && (scopedConnections.length || historyCount)
           ? h("div", { className: "sk-board-v3" }, h("div", { className: "sk-empty-v3 sk-project-empty" },
               h("strong", null, filters.activity === "recent" ? t("此项目近期没有匹配的任务") : t("没有匹配的任务")),
-              visibleConnections.length ? h("p", null, t("需要跟踪的会话可以从上方动态建为待办。")) : null,
+              visibleConnections.length ? h("p", null, t("可从本地会话添加待办，也可以直接新建任务。")) : null,
               h("div", { className: "sk-inline-actions" },
                 visibleConnections.length ? h("button", { type: "button", className: "sk-btn", onClick: () => openNewTask("backlog") }, t("新建项目任务")) :
-                  scopedConnections.length ? h("button", { type: "button", className: "sk-btn", onClick: openLocalSessions }, t("查看本地会话")) : null,
+                  scopedConnections.length ? h("button", { type: "button", className: "sk-btn", onClick: openLocalSessions }, localSessionsLabel) : null,
                 hasTaskFilters ? h("button", { type: "button", className: "sk-text", onClick: clearFilters }, t("清空筛选")) : null,
                 hiddenByTime ? h("button", { type: "button", className: "sk-btn", onClick: emptyAction.run }, emptyAction.label) : null)))
         : emptyProject && visible.length === 0 && !hasTaskFilters && !(sessionId && currentOnly)
@@ -15663,7 +17090,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                     ? h("button", { type: "button", className: "sk-text sk-start-projects", onClick: () => setMode("projects") }, t("从项目连接本地工具")) : null))
             : isNarrow
               ? h(NarrowBoard, {
-                  status: sideStatus, columnDrafts, draftScope: columnDraftKey(sideStatus),
+                  status: sideStatus, scopeContext: filters, columnDrafts, draftScope: columnDraftKey(sideStatus),
                   setStatus: setSideStatus,
                   byStatus,
                   signals,
@@ -15683,7 +17110,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                   { className: cx("sk-board-v3", doneCollapsed && "is-done-collapsed"), style: boardColTemplate ? { "--sk-col-tpl": boardColTemplate } : undefined },
                   STATUS_ORDER.map((status) =>
                     h(Column, {
-                      key: columnDraftKey(status), draftScope: columnDraftKey(status), columnDrafts,
+                      key: columnDraftKey(status), scopeContext: filters, draftScope: columnDraftKey(status), columnDrafts,
                       status,
                       tasks: byStatus[status] || [],
                       signals,
@@ -15714,10 +17141,12 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
               onClose: () => setApprovalKey(null),
             })
           : null,
-        scanDetailsAt ? h(ScanDetails, { key: scanDetailsAt, startedAt: scanDetailsAt, tasks: taskIndex, busy: scan.state === "running",
+        scanDetailsAt ? h(ScanDetails, { key: scanDetailsAt, startedAt: scanDetailsAt, tasks: taskIndex, busy: scan.state === "running" || scanBusy,
           onClose: () => setScanDetailsAt(null), onRetry: retryFailedSessions, openSession: openAttentionSession,
-          onRescanSources: (workspaceId) => { setScanDetailsAt(null); return startScan("incremental", workspaceId); },
-          onTask: (id) => { setScanDetailsAt(null); openTaskDrawer(id, false); },
+          onRescanSources: workspaceId => startScan("incremental", workspaceId,
+            () => setScanDetailsAt(current => current === scanDetailsAt ? null : current)),
+          onAiSettings: () => { setScanDetailsAt(null); openSettings("ai"); },
+          onTask: (id) => { setScanDetailsAt(null); openTaskDrawer(id, false, null, "trace"); },
           onList: (ids) => { openScope({}, "list", "all"); setFilters((value) => ({ ...value, showArchived: true }));
             setListPreset(""); setScanTaskIds(new Set(ids)); setScanDetailsAt(null); },
         }) : null,
@@ -15725,15 +17154,15 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           ? h(TaskDrawer, { key: `${drawerTask.id}:${drawerInitialEdit ? "edit" : "view"}`, task: drawerTask, signal: signals.get(drawerTask.id), tasks, workspaces, projects,
               onOpenTask: (id) => openTaskDrawer(id, false, mode === "timeline" && drawer.timelineTrail?.has(id) ? drawer.timelineTrail : null),
               prevTaskId: prevDrawerTaskId, nextTaskId: nextDrawerTaskId, initialEditing: drawerInitialEdit, initialSection: drawer.section,
-              ctxProps, settings, desktopFiles,
+              ctxProps, settings, aiRoute, budgetEmpty, desktopFiles,
               missingSource: drawerTaskMissing, onDraftStatus: drawer.rememberDraft, onDiscardDraft: drawer.discard,
-              continueOpen: Boolean(quickContinue?.fromDrawer), onContinue: (target, purpose, sessionId) => beginContinuation(drawerTask, purpose, target, sessionId, true),
+              continueOpen: Boolean(quickContinue?.fromDrawer), onContinue: (target, purpose, sessionId, issueFocus) => beginContinuation(drawerTask, purpose, target, sessionId, true, issueFocus),
               onClose: closeTaskDrawer, onChanged: () => reload(true),
               onAskChat: (task) => openChat({ reference: taskChatReference(task) }), pushToast })
           : null,
         // Keep the editor outside the live drawer/row so a board refresh cannot unmount the user's text.
         continueSource ? h(ContinueTaskModal, {
-          ...continueSource, initialTarget: quickContinue.target, initialPurpose: quickContinue.purpose, initialSessionId: quickContinue.sessionId,
+          ...continueSource, initialTarget: quickContinue.target, initialPurpose: quickContinue.purpose, initialSessionId: quickContinue.sessionId, issueFocus: quickContinue.issueFocus,
           ctxProps, workspaces, pushToast, returnFocus: continuationTrigger,
           onDone: () => { if (quickContinue.fromDrawer) closeTaskDrawer(); void reload(true); },
           onClose: () => setQuickContinue(null),
@@ -15754,11 +17183,17 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 await finishCreatedCard(task);
               }, pushToast })
           : null,
-        localScope ? h(LocalSourcesDialog, { initial: localScope, connections: data?.localSources || [], projects, workspaces, tasks, onChanged: () => reload(true),
+        localScope ? h(LocalSourcesDialog, { paneBound: surface === "side", initial: localScope, connections: knownConnections, supportsAutoImport, projects, workspaces, tasks, onChanged: () => reload(true),
           onBoard: (scope) => { setLocalScope(null); if (scope.startsWith("ws:")) openWorkspaceProject(scope.slice(3), "board"); else openProject(scope.slice(8), "board"); },
-          onClose: () => setLocalScope(null), onOpen: (id) => { setLocalScope(null); openTaskDrawer(id); } }) : null,
-        projectEditor && (projectEditor === "new" || projects.some((project) => project.id === projectEditor))
-          ? h(ProjectModal, { key: projectEditor, project: projects.find((project) => project.id === projectEditor), workspaces,
+          onClose: viewedScope => { setLocalScope(null); if (localScope.fromSettings) {
+            const scope = viewedScope && viewedScope !== "new" ? viewedScope : localScope.returnScope || "new";
+            sourceSettingsReturn.current = localScope.manageDirectory && localScope.tool && scope === localScope.scope
+              ? { scope, directory:localScope.manageDirectory, tool:localScope.tool } : scope;
+            setSettingsOpen(true);
+          } },
+          onOpen: (id) => { setLocalScope(null); openTaskDrawer(id); } }) : null,
+        projectEditor
+          ? h(ProjectModal, { key: projectEditor, editingId: projectEditor === "new" ? null : projectEditor, project: projects.find((project) => project.id === projectEditor), workspaces,
               supportsCreateReceipt: data?.capabilities?.projectCreateReceipts === true,
               guardedCreateAt: data?.capabilities?.projectCreateMissingGuard === true ? data.storage?.savedAt : null,
               onClose: () => setProjectEditor(null),
@@ -15771,21 +17206,25 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         settingsOpen
           ? h(SettingsModal, {
               settings,
-              route: aiRoute,
+              route: aiRoute, initialAi:settingsOpen === "ai", returnFocus: settingsTrigger,
               modelOpen,
               onModel: openModel,
               workspaces,
               prefs,
               usage,
               onPrefsChange: updatePrefs,
-              onClose: () => setSettingsOpen(false),
+              projects, connections: knownConnections, initialSourceScope: sourceSettingsReturn.current,
+              onSources: (target) => { sourceSettingsReturn.current = null; setSettingsOpen(false); setLocalScope(target); },
+              onClose: () => { sourceSettingsReturn.current = null; setSettingsOpen(false); },
               onSave: async (destination) => {
                 setSettingsOpen(false);
-                if (destination === "maintenance") setMode("maintenance");
+                sourceSettingsReturn.current = null;
+                if (destination?.fromSettings) setLocalScope(destination);
+                else if (destination === "maintenance") setMode("maintenance");
                 await reload(true);
               },
               onRefresh: () => reload(true),
-              onMaintenance: () => { setSettingsOpen(false); setMode("maintenance"); },
+              onMaintenance: () => { sourceSettingsReturn.current = null; setSettingsOpen(false); setMode("maintenance"); },
               pushToast,
             })
           : null,
@@ -15855,6 +17294,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
       // DSH may reapply this factory before running the previous effect's destructor.
       retireHost?.();
       const lifetime = boardLifetime = { active: true };
+      let releaseHints;
+      ctx.effect(() => {
+        releaseHints = installActionHints(lifetime);
+        return () => releaseHints?.();
+      }, "super-kanban: action hints");
       localeService = ctx.get("locale");
       ctx.effect(() => {
         const tag = ensureStyle(), ownerKey = Symbol.for("dsh-super-kanban/style-owner");
@@ -15880,20 +17324,33 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         const state = ctx.get("sessions")?.list?.getSnapshot?.();
         return Object.values(state?.byId || {}).find(s => s?.retainedBy?.mainView > 0)?.id;
       };
+      const foregroundWatchers = new Map();
+      const refreshForegroundStores = () => {
+        // Cordis may notify about an optional provider before ctx.get has switched.
+        Promise.resolve().then(() => {
+          if (lifetime.active) for (const rebind of [...foregroundWatchers.values()]) rebind();
+        });
+      };
       const cleanup = () => {
         if (retireHost !== cleanup) return;
         retireHost = null;
+        for (const stop of foregroundWatchers.keys()) stop();
+        releaseHints?.(); releaseHints = null;
         retireBoardLifetime(lifetime);
         cancelSide();
         resourceRequest += 1;
         pendingHandoff = null;
         aiCatalogCache = null;
-        if (typeof aiCatalogProviders?.clear === "function") aiCatalogProviders.clear();
-        if (typeof toolCallCache?.clear === "function") toolCallCache.clear();
+        aiCatalogProviders = [];
+        retireToolCallDetails();
         retireModalLayers(lifetime);
       };
       retireHost = cleanup;
       ctx.effect(() => cleanup, "super-kanban: cleanup");
+      ctx.inject?.(["sidebarRight"], (scope) => {
+        refreshForegroundStores();
+        scope.effect(() => refreshForegroundStores, "super-kanban: watch optional session mount");
+      });
       // Desktop file RPCs and the right-sidebar plugin are optional. A Cordis
       // child, not the whole board, follows their service appearance/removal.
       let fileScope = null;
@@ -15931,6 +17388,18 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           : code === "remote-access/denied" ? "denied" : code === "session/not-found" ? "not-found" : "failed";
         return archiveOutcome(false, reason);
       }
+      // rc.5 sidebar commands are normally synchronous. Compatible adapters may
+      // instead return an explicit refusal or a delayed receipt; bounded by the
+      // original navigation budget, never interpret the Promise object as success.
+      function sidebarReceipt(value, deadline) {
+        const accepted = result => result !== false && result?.ok !== false;
+        if (typeof value?.then !== "function") return accepted(value);
+        return new Promise(resolve => {
+          const timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()));
+          Promise.resolve(value).then(result => { clearTimeout(timer); resolve(accepted(result)); },
+            () => { clearTimeout(timer); resolve(false); });
+        });
+      }
       // DSH may keep an old Session binding and sidebar alive behind a global panel.
       // Resolve a *current* surface on each check. null is superseded, false is unavailable;
       // the action returns undefined only when its selected surface is not ready yet.
@@ -15967,8 +17436,14 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             if (!waiting && panel == null && surface.id === id) {
               seen = true;
               try {
-                const value = action(surface);
-                if (value !== undefined) return value;
+                const value = action(surface, deadline);
+                if (value !== undefined) {
+                  if (typeof value?.then !== "function") return value;
+                  const receipt = await value;
+                  if (!lifetime.active || request !== resourceRequest || navigation?.aborted ||
+                      hostApi.activePanel() != null || readSurface()?.id !== id) return null;
+                  return receipt;
+                }
               } catch (error) {
                 if (!/no session surface is mounted/i.test(String(error?.message))) return false;
               }
@@ -16100,10 +17575,11 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
                 if (mounted && target && mounted !== target) return null;
                 if (mounted || typeof sidebar.mounted?.getSnapshot !== "function") {
                   try {
-                    if (sidebar.openTab(SIDE_KIND, target ? { params: { sessionId: target } } : undefined) !== false) {
-                      setFloatingOpen(false);
-                      return true;
-                    }
+                    const receipt = sidebarReceipt(sidebar.openTab(SIDE_KIND, target ? { params: { sessionId: target } } : undefined), deadline);
+                    const accepted = typeof receipt === "boolean" ? receipt : await receipt;
+                    if (stale() || (selected && selectedSession() !== selected) ||
+                        (mounted && mountedSession(ctx.get("sidebarRight")) !== mounted)) return null;
+                    if (accepted) { setFloatingOpen(false); return true; }
                     break;
                   } catch (error) {
                     // DSH may publish its session before the sidebar actions have mounted.
@@ -16198,6 +17674,48 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             return null;
           }
         },
+        // Coverage means both the global layout and our authoritative session
+        // store are observable. Old hosts may expose a screen() read only.
+        watchCurrentSession(listener, onCoverage) {
+          if (!lifetime.active || typeof listener !== "function") return null;
+          let release = [], active = true;
+          const notify = () => { if (active && lifetime.active) listener(); };
+          const clear = () => {
+            for (const off of release.splice(0)) { try { off(); } catch { /* retired host */ } }
+          };
+          const observe = (store) => {
+            if (typeof store?.getSnapshot !== "function" || typeof store?.subscribe !== "function") return false;
+            try {
+              const off = store.subscribe(notify);
+              if (typeof off !== "function") return false;
+              release.push(off);
+              return true;
+            } catch { return false; }
+          };
+          const rebind = () => {
+            if (!active || !lifetime.active) return;
+            clear();
+            let covered = false;
+            try {
+              const sidebar = ctx.get("sidebarRight");
+              const panelObserved = observe(ctx.get("layout")?.panelInfo);
+              const viewObserved = typeof sidebar?.mounted?.getSnapshot === "function" ? observe(sidebar.mounted) :
+                typeof sidebar?.screen !== "function" && observe(ctx.get("sessions")?.list);
+              covered = panelObserved && viewObserved;
+            } catch { /* an incomplete old host retains a visible-only fallback */ }
+            onCoverage?.(covered);
+            notify();
+          };
+          const stop = () => {
+            if (!active) return;
+            active = false;
+            foregroundWatchers.delete(stop);
+            clear();
+          };
+          foregroundWatchers.set(stop, rebind);
+          rebind();
+          return stop;
+        },
         /** 关闭正在显示的右侧看板标签页；其他标签页不受影响。 */
         closeSide() {
           let closed = false;
@@ -16250,7 +17768,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           overlayChatStore.set({ ...(seed || {}), token: Date.now() });
           return true;
         },
-        async prepareSession(workspaceId, prompt) {
+        async prepareSession(workspaceId, prompt, mayPlace) {
           const superseded = { reason: "superseded" };
           if (!lifetime.active) return superseded;
           const ui = ctx.get("uiWorkspace");
@@ -16259,7 +17777,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
           if (!workspaceId || typeof ui?.openWorkspace !== "function" || typeof sessions?.binding !== "function" ||
               typeof input?.requestDraftInitialization !== "function") return null;
           cancelSide();
-          const attempt = openAttempt, current = () => lifetime.active && attempt === openAttempt;
+          const attempt = openAttempt, current = () => lifetime.active && attempt === openAttempt && (!mayPlace || mayPlace());
           let placement = null;
           try {
             const receipt = await ui.openWorkspace(workspaceId, (sessionId) => {
@@ -16292,10 +17810,8 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             .map((segment, index) => index === 0 && /^[a-z]:$/i.test(segment) ? segment : encodeURIComponent(segment))
             .join("/");
           const address = "dsh-resource://file/session/" + encodeURIComponent(sid) + "/" + encodedPath;
-          return (await withSourceSession(sid, () => sidebarSurface("openResource"), ({ sidebar }) => {
-            const result = sidebar.openResource(address);
-            return result !== false && result?.ok !== false;
-          })) === true;
+          return (await withSourceSession(sid, () => sidebarSurface("openResource"),
+            ({ sidebar }, deadline) => sidebarReceipt(sidebar.openResource(address), deadline))) === true;
         },
         watchNativeFiles(listener) {
           fileListeners.add(listener);
@@ -16335,9 +17851,9 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
         async openTerminal(sessionId) {
           if (typeof sessionId !== "string" || !sessionId) return false;
           return withSourceSession(sessionId, () => ctx.get("sidebarRightTabs")?.get?.("terminal") ? sidebarSurface("openTab") : null,
-            ({ sidebar }) => sidebar.openTab("terminal", { params: {} }) !== false); // show a tab; never run a command
+            ({ sidebar }, deadline) => sidebarReceipt(sidebar.openTab("terminal", { params: {} }), deadline)); // show a tab; never run a command
         },
-        async placeDraft(sessionId, prompt) {
+        async placeDraft(sessionId, prompt, mayPlace) {
           const sid = String(sessionId || "");
           if (!sid) return { ok: false, reason: "missing-session" };
           const readSurface = () => {
@@ -16353,6 +17869,7 @@ body[data-ds-dark-theme] .sk-project-card:hover{box-shadow:0 4px 16px rgba(0,0,0
             return { id: main.length === 1 ? main[0][0] : undefined, sessions, input };
           };
           const outcome = await withSourceSession(sid, readSurface, ({ sessions, input }) => {
+            if (mayPlace && !mayPlace()) return { ok: false, reason: "superseded" };
             const binding = sessions.binding(sid);
             if (binding) return { ok: true, result: input.requestDraftInitialization(binding, {
               prompt: String(prompt || ""), whenDraftExists: "keep",

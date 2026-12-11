@@ -4,6 +4,13 @@ function floatingHost() {
   const React = window.React, slots = new Map();
   localStorage.setItem("dsh-super-kanban:prefs", JSON.stringify({version:2, floatSummaries:["running"]}));
   let statuses = new Map(); const listeners = new Set();
+  let selected = null, mountedReads = 0;
+  const subscribers = new Set();
+  const layout = { panelInfo:{getSnapshot:()=>({activePanelId:null}),subscribe:()=>()=>{}} };
+  const sidebar = {mounted:{getSnapshot:()=>{mountedReads++;return selected;},
+    subscribe:fn=>{subscribers.add(fn);return ()=>subscribers.delete(fn);}}};
+  window.setFloatForeground = id => { selected=id; subscribers.forEach(fn=>fn()); };
+  window.floatForegroundCounts = () => ({reads:mountedReads,listeners:subscribers.size});
   // Only a provider's *reported* pending interaction is rendered; none of these tests answers it.
   window.setFloatApproval = value => {
     statuses = value ? new Map([["other", { pendingInteraction: { kind: "approval", key: "fixture",
@@ -14,7 +21,8 @@ function floatingHost() {
     return React.useSyncExternalStore(fn => { listeners.add(fn); return () => listeners.delete(fn); }, () => select(statuses));
   }
   window.__ModuleLoader__ = { load({factory}) {
-    factory(() => React).apply({ get: name => name === "locale" ? { getSnapshot: () => ({ active: document.documentElement.lang }) } : undefined,
+    factory(() => React).apply({ get: name => name === "locale" ? { getSnapshot: () => ({ active: document.documentElement.lang }) } :
+      name === "layout" ? layout : name === "sidebarRight" ? sidebar : undefined,
       effect: setup => setup(), sidebarRightTabs: {register() {}},
       slots:{ inject(_key,setup){const it=setup(); if(it?.next) Array.from(it);}, register({name},render){slots.set(name,render);} } });
     const hostTitlebar = React.createElement("div", { "data-window-drag": "", style: {
@@ -60,9 +68,19 @@ export async function verifyFloatingLandingAndSearch(page, fixture) {
   await pinned.click();
   await tools.locator('[aria-pressed="true"]').click();
   const menu = dialog.getByRole("menu", { name: "More floating board actions" });
-  assert.equal(await tools.getByRole("button").count(), 4);
+  const dock = tools.getByRole("button", {name:"Dock beside conversation",exact:true});
+  const full = tools.getByRole("button", {name:"Open full-page board",exact:true});
+  const enlarge = tools.getByRole("button", {name:"Enlarge panel",exact:true});
+  await dock.waitFor(); await full.waitFor(); await enlarge.waitFor();
+  assert.equal(await more.count(),0,"do not put a lone size command behind a second menu on a roomy panel");
+  assert.equal(await tools.getByRole("button").count(),6);
+  await full.focus(); await page.setViewportSize({width:420,height:900}); await more.waitFor();
+  await page.waitForFunction(()=>document.activeElement?.matches(".sk-float-tools .sk-quick-trigger"));
+  assert.equal(await tools.getByRole("button").count(),4);
   await more.focus(); await more.press("Enter");
   await menu.getByRole("menuitem", { name: "Enlarge panel", exact: true }).waitFor();
+  await menu.getByRole("menuitem",{name:"Dock beside conversation",exact:true}).waitFor();
+  await menu.getByRole("menuitem",{name:"Open full-page board",exact:true}).waitFor();
   assert.equal(await menu.getAttribute("data-window-drag-exclude"), "");
   for (const surface of [page.locator(".sk-floating"), menu]) {
     assert.ok(await surface.evaluate((el) => !el.matches(":popover-open") ||
@@ -78,6 +96,8 @@ export async function verifyFloatingLandingAndSearch(page, fixture) {
   await page.locator(".sk-float-panel.is-large").waitFor();
   await more.click(); await menu.getByRole("menuitem", { name: "Restore panel size", exact: true }).click();
   await page.locator(".sk-float-panel.is-normal").waitFor();
+  await more.focus(); await page.setViewportSize({width:1440,height:900}); await enlarge.waitFor();
+  await page.waitForFunction(()=>document.activeElement?.matches(".sk-float-layout-tools [data-sk-reflow-default]"));
   await tools.getByRole("button", { name: "Collapse floating board", exact: true }).click();
   await trigger.waitFor();
   assert.equal(await trigger.getAttribute("data-window-drag-exclude"), "");
@@ -105,4 +125,24 @@ export async function verifyFloatingLandingAndSearch(page, fixture) {
   assert.equal(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,"narrow panel must not overflow");
   await search.focus(); await search.press("Escape"); await trigger.click();
   assert.match(await pressed(), /Running/, "the user's explicit selection survives reopening even with a pending approval");
+}
+
+
+export async function verifyFloatingForegroundEvents(page, fixture) {
+  await page.route("**/host.js", route => route.fulfill({contentType:"application/javascript",body:"("+floatingHost.toString()+")()"}));
+  await page.goto(fixture.url+"/?lang=en");
+  await page.locator(".sk-float-trigger").waitFor();
+  await page.waitForFunction(()=>window.floatForegroundCounts().listeners===1);
+  await page.evaluate(()=>window.setFloatApproval(true));
+  const background = page.locator(".sk-pin-card.is-approval");
+  await background.waitFor();
+  await page.evaluate(()=>window.setFloatForeground("other"));
+  await background.waitFor({state:"hidden"}); // now belongs to the foreground conversation
+  await page.evaluate(()=>window.setFloatForeground("a-different-session"));
+  await background.waitFor(); // still actionable, now background
+  // Observe for more than two old 600ms polling cycles without relying on
+  // timing for the actual switch or waiting for another incoming event.
+  const reads = await page.evaluate(()=>window.floatForegroundCounts().reads);
+  await page.waitForTimeout(1350);
+  assert.deepEqual(await page.evaluate(()=>window.floatForegroundCounts()), {reads,listeners:1});
 }

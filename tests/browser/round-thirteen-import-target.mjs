@@ -12,7 +12,7 @@ export async function verifyImportTargetOwnership(page, fixture, language = "zh"
   await fs.writeFile(registry, JSON.stringify({ global: { workspaceIds: [ws] }, tables: { workspaces: {
     [ws]: { title: "Fixture workspace", path: wsDir, sessionIds: [] },
   } } }), { flag: "wx" });
-  const s = en ? { projects: "Project", more: "More views", import: "Import from a local tool", dir: "Project directory",
+  const s = en ? { projects: "Projects", more: "More views", import: "Import from a local tool", dir: "Project directory",
     name: "Project name", connect: "Connect and preview", create: "Create project and preview", close: "Close" }
     : { projects: "项目", more: "更多视图", import: "从工具导入项目", dir: "项目目录", name: "项目名称",
       connect: "连接并预览", create: "创建项目并预览", close: "关闭" };
@@ -49,7 +49,7 @@ export async function verifyImportTargetOwnership(page, fixture, language = "zh"
   assert.equal(await dest.inputValue(), "__suggested"); assert.ok((await dest.locator("option:checked").textContent()).includes(a.name));
   await dest.selectOption(srcB); await pick("workbuddy"); await dir.fill(home + "/");
   assert.equal(await dest.inputValue(), srcB);
-  await modal.locator(".sk-source-setup .sk-source-auto input").uncheck(); await action.click();
+  await modal.getByRole("checkbox", { name: en ? "Auto-sync linked sessions (every 5 min)" : "自动同步已关联会话（每 5 分钟）", exact: true }).uncheck(); await action.click();
   await modal.locator(".sk-source-results").waitFor(); await close();
   assert.deepEqual(previews(srcB, home), ["claude", "workbuddy"]); assert.deepEqual(previews(srcA, home), ["opencode"]);
   assert.equal(fixture.readState().projects.length, 2);
@@ -72,7 +72,10 @@ export async function verifyImportTargetOwnership(page, fixture, language = "zh"
   await command("project.update", { id: b.id, patch: { archived: false } });
   await page.waitForFunction(value => [...document.querySelectorAll(".sk-source-fields select option")].some(o => o.value === value), srcB);
   assert.equal(await dest.inputValue(), ""); assert.ok(await action.isDisabled()); assert.equal(writes.length, 2);
-  await dest.selectOption(srcB); assert.ok(await action.isEnabled()); await close();
+  await dest.selectOption(srcB);
+  // A saved connection is now presented as browsing, not as another authorization.
+  assert.ok(await btn(modal, en ? "View local sessions" : "查看本地会话").isEnabled());
+  assert.equal(writes.length, 2); await close();
 
   // An explicit workspace can only own its exact folder. Changing away and back must
   // not reroute to a custom project, create one, or silently resurrect the old selection.

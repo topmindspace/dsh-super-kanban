@@ -139,7 +139,8 @@ async function verifyNavigation(page) {
     for (const width of [320, 390, 700, 900]) {
       await page.setViewportSize({ width, height: 630 });
       await button("项目").waitFor();
-      await page.getByRole("combobox", { name: "更多视图" }).waitFor();
+      if (width < 520) await page.getByRole("combobox", { name: "更多视图" }).waitFor();
+      else await button("时间线").waitFor();
       const filter = button(width < 700 ? "搜索与筛选任务" : "筛选任务");
       await filter.click();
       const panel = page.getByRole("group", { name: "筛选条件" });
@@ -381,8 +382,11 @@ export async function verifyBoard(page) {
 
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "展开项目概览" }).click();
-  const activity = page.getByRole("region", { name: "其他工具动态" });
-  await activity.getByText("已关联：验证交付", { exact: true }).click();
+  const activity = page.getByRole("region", { name: "可加入看板的会话" });
+  await activity.getByText("近期没有可加入的会话。", { exact: true }).waitFor();
+  if (await activity.getByText("回归会话", { exact: true }).count()) throw new Error("Already linked session is still offered");
+  await button("查看本地会话").click();
+  await row.getByRole("button", { name: "查看任务：验证交付", exact: true }).click();
   await drawer.getByRole("heading", { name: "验证交付" }).waitFor();
   await page.keyboard.press("Escape");
   await button("更多看板操作").click();
@@ -460,7 +464,7 @@ export async function verifyBoard(page) {
   });
   const restoredCard = page.waitForResponse((response) => response.request().method() === "POST" &&
     new URL(response.url()).pathname.endsWith("/command") &&
-    response.request().postDataJSON()?.op === "task.restore");
+    response.request().postDataJSON()?.op === "task.restoreReviewed");
   const recoveryRow = page.locator(".sk-management-row").filter({ hasText: "供恢复的旧父卡" });
   await recoveryRow.getByRole("button", { name: "恢复", exact: true }).click();
   const response = await restoredCard;

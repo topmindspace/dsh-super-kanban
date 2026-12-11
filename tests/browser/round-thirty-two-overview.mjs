@@ -64,6 +64,11 @@ export async function verifyOverviewChoices(page, fixture, language) {
   assert.equal(await card("subtasks").getByText(en?"Subtasks 1/2":"子任务 1/2",{exact:true}).count(),1);
   await tab(en?/^Blocked/i:/^受阻/);
   await card("blocked").waitFor();
+  assert.ok(await card("blocked").evaluate(el => {
+    const css = getComputedStyle(el);
+    return css.borderInlineStartWidth === css.borderInlineEndWidth &&
+      css.borderInlineStartColor === css.borderInlineEndColor;
+  }), "blocked tasks communicate through the issue text and action, not a colored edge");
   const issueName = en?"View issues":"查看问题";
   const jumpAndReturn = async link => {
     await link.focus(); await link.press("Enter");
@@ -95,5 +100,47 @@ export async function verifyOverviewChoices(page, fixture, language) {
   await empty.getByText(en?"No tasks yet":"暂无任务",{exact:true}).waitFor();
   assert.equal(await populated.locator(".sk-project-ratio").innerText(),en?"1/9 done":"完成 1/9");
   assert.equal(await populated.locator(".sk-project-progress i").evaluate(el=>el.style.width),"11%");
+  const attention = populated.locator(".sk-project-attention");
+  await attention.getByText(/Reported issue|No reported issue/).waitFor();
+  for (const colors of ["none", "active"]) {
+    await page.emulateMedia({forcedColors: colors});
+    for (const card of [populated, empty]) assert.ok(await card.evaluate(el => {
+      const css = getComputedStyle(el);
+      return css.borderInlineStartWidth === css.borderInlineEndWidth &&
+        css.borderInlineStartColor === css.borderInlineEndColor && css.boxShadow === "none";
+    }), "project state never changes the side borders");
+    assert.ok(await attention.evaluate(el => {
+      const r=el.getBoundingClientRect(), p=el.closest(".sk-project-card").getBoundingClientRect();
+      return r.width>0 && r.x>=p.x && r.right<=p.right && el.scrollWidth<=el.clientWidth+1;
+    }), "long reasons remain available without squeezing the action off a narrow card");
+  }
+  await page.emulateMedia({forcedColors:"none"});
+  assert.equal(await empty.locator(".sk-project-attention").count(),0);
+  await attention.focus();
+  assert.ok(await attention.evaluate(el=>document.activeElement===el && getComputedStyle(el).outlineStyle!=="none"));
+  await attention.press("Enter");
+  await row("blocked").waitFor();
+  assert.equal(await page.locator(".sk-drawer").count(),0,"project attention opens its list, not an approval");
   assert.deepEqual(writes.filter(op => op !== "source.matches"),[], "project auto-discovery is read-only");
+  // R47: the editable, bounded sample does not stand in for the full native checklist.
+  for (const [id,coverage,done,total] of [["unknown","partial",1,1],["zero","clipped",12,13]]) {
+    const record = model.tasks.find(task => task.id === id);
+    Object.assign(record, {primarySessionId:"native", sessionContext:{sessionId:"native",todoCoverage:coverage,todoDone:done,todoTotal:total},
+      subtasks:[{id:"shown",text:"Visible checkbox",source:"todo",sessionId:"native",done:true}], progress:coverage==="clipped"?92:null});
+  }
+  await go("board"); await tab(en?/^In progress/i:/^进行中/); await card("unknown").waitFor();
+  assert.equal(await card("unknown").getByRole("progressbar").count(),0);
+  assert.doesNotMatch(await card("unknown").innerText(),/1\/1|100%/);
+  const clipped = card("zero").getByRole("progressbar");
+  assert.equal(await clipped.getAttribute("aria-valuenow"),"92");
+  const fullLabel = en?"Session checklist 12/13":"会话待办 12/13";
+  assert.equal(await clipped.innerText(),fullLabel);
+  await card("unknown").locator(".sk-card-open").click();
+  await page.locator(".sk-drawer-progress").getByText(en?"Unknown progress":"进度未知",{exact:true}).or(
+    page.locator(".sk-drawer-progress").filter({hasText: en ? /unknown/i : /进度未知/})).first().waitFor();
+  await page.keyboard.press("Escape");
+  await go("list"); await row("zero").waitFor();
+  assert.ok((await row("zero").locator(".sk-task-row-meta").innerText()).includes(fullLabel));
+  assert.doesNotMatch(await row("unknown").locator(".sk-task-row-meta").innerText(),/1\/1|100%/);
+
 }

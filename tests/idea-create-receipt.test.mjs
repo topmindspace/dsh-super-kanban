@@ -62,3 +62,27 @@ test("legacy lost acknowledgement and a wrong ID never clear the draft or resubm
     assert.equal(calls,1); assert.equal(slot.current.key,"my draft");
   }
 });
+
+test("an idea reviewed before same-ID replacement cannot update, delete, promote or bulk-clear the replacement", async t => {
+  const f = service(t);
+  const card = (await f.command("idea.add",{text:"Same label"})).data.data;
+  const unrelated = (await f.command("idea.add",{text:"Other"})).data.data;
+  await f.command("idea.update",{id:unrelated.id,done:true});
+  await f.command("idea.delete",{id:card.id});
+  const recreated = (await f.command("idea.add",{requestId:card.id,text:card.text})).data.data;
+  assert.notEqual(recreated.createdAt,card.createdAt);
+  // A restored backup can carry the same revision as a formerly reviewed record.
+  // Supply the apparently current revision; creation identity must still be checked.
+  const ref = {id:card.id,expectedUpdatedAt:recreated.updatedAt,expectedCreatedAt:card.createdAt};
+  for(const [op, extra] of [["idea.update",{text:"Unsaved draft"}],["idea.promote",{title:"Never create"}],["idea.delete",{}]]) {
+    const res=await f.command(op,{...ref,...extra});
+    assert.deepEqual([res.status,res.data.error],[409,"revision-conflict"]);
+  }
+  const current = (await f.command("idea.update",{id:card.id,done:true,expectedCreatedAt:recreated.createdAt})).data.data;
+  const other = f.disk().ideas.find(row=>row.id===unrelated.id);
+  const clear=await f.command("idea.clearDone",{items:[{id:other.id,expectedUpdatedAt:other.updatedAt,expectedCreatedAt:other.createdAt},
+    {...ref,expectedUpdatedAt:current.updatedAt}]});
+  assert.equal(clear.status,409); assert.equal(clear.data.error,"revision-conflict");
+  assert.equal(f.disk().tasks.length,0); assert.equal(f.disk().ideas.length,2);
+  assert.equal(f.disk().ideas.find(row=>row.id===card.id).text,card.text);
+});

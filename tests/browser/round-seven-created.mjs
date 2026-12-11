@@ -47,9 +47,7 @@ export async function verifyCreatedTaskReceipt(page, fixture) {
   assert.ok(await go.evaluate(b => { const r=b.getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth; }));
   await go.focus(); await page.keyboard.press("Enter");
   const drawer = page.locator(".sk-drawer[role=dialog]");
-  const context = drawer.locator(".sk-context-fold");
-  await context.locator("summary").filter({ hasText: /^任务说明$/ }).click();
-  await context.getByText("Exact newly created twin",{ exact:true }).waitFor();
+  await drawer.locator(".sk-task-purpose").getByText("Exact newly created twin",{ exact:true }).waitFor();
   assert.equal(await drawer.getByText("Old twin only",{ exact:true }).count(),0);
   await drawer.getByRole("button",{ name:"关闭任务详情",exact:true }).click();
   await drawer.waitFor({ state:"hidden" }); await go.waitFor();

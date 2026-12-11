@@ -11,6 +11,8 @@ export async function verifyRecoveryRelationshipOrder(page, fixture, language = 
   };
   const first = await command("task.create", { title: "Synthetic dependent card" });
   const second = await command("task.create", { title: "Synthetic dependency card" });
+  const competing = await command("task.create", { title: "Original recovery row" });
+  await command("task.delete", { id: competing.id });
   await command("task.relate", { id: first.id, taskId: second.id, type: "depends_on" });
   await command("task.batch", { ids: [first.id, second.id], delete: true });
 
@@ -26,12 +28,35 @@ export async function verifyRecoveryRelationshipOrder(page, fixture, language = 
   const row = (id) => fixture.readState().tasks.find(task => task.id === id);
   const restore = async (title) => {
     const [response] = await Promise.all([
-      page.waitForResponse(res => res.url() === endpoint && res.request().postDataJSON()?.op === "task.restore"),
+      page.waitForResponse(res => res.url() === endpoint && res.request().postDataJSON()?.op === "task.restoreReviewed"),
       recover(title).click(),
     ]);
     assert.equal(response.status(), 200, await response.text());
     return (await response.json()).data;
   };
+  // Another window restores, edits and deletes this very same ID after our
+  // click but before the command commits. Never substitute its new entry.
+  let supersede = true;
+  await page.route("**/super-kanban/api/command", async route => {
+    const body = route.request().postDataJSON();
+    if (supersede && body?.op === "task.restoreReviewed" && body.payload.id === competing.id) {
+      supersede = false;
+      assert.ok(body.payload.receipt);
+      await command("task.restore", { id: competing.id });
+      await command("task.update", { id: competing.id, patch: { title: "New recovery row" } });
+      await command("task.delete", { id: competing.id });
+    }
+    await route.continue();
+  });
+  const [rejected] = await Promise.all([
+    page.waitForResponse(r => r.url() === endpoint && r.request().postDataJSON()?.op === "task.restoreReviewed"),
+    recover("Original recovery row").click(),
+  ]);
+  assert.equal(rejected.status(), 409);
+  assert.equal(row(competing.id), undefined);
+  await recover("New recovery row").waitFor();
+  const fresh = await restore("New recovery row");
+  assert.equal(fresh.title, "New recovery row");
   const deferred = await restore(first.title);
   assert.equal(deferred.deferredRelations, 1, "a missing peer from the same batch should be deferred, not skipped");
   assert.equal(deferred.skippedRelations ?? 0, 0);

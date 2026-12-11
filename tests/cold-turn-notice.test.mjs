@@ -32,7 +32,7 @@ function setup(t, kind = "human") {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const time = Date.now() - 5_000, event = (type, seq, data) => ({ type, seq, time: time + seq, data });
     const header = { id: kind === "wrong-id" ? "someone-else" : id, cwd: home, ...(kind === "child" ? { origin: "subagent" } : {}) };
-    const text = kind === "machine" ? "[dsh-mnemon:delegated review]\nInspect the synthetic checkpoint" : "Review the synthetic fixture";
+    const text = kind === "machine" ? "[dsh-mnemon:delegated review]\nInspect the synthetic checkpoint" : kind === "reminder" ? "<system-reminder>maintenance context</system-reminder>" : "Review the synthetic fixture";
     const rows = [kind === "legacy" ? { type: "session", seq: 1, time, cwd: home } : event("session", 1, header),
       event("user/message", 2, { content: [{ type: "text", text }] }), event("turn/end", 3, { reason: { kind: "completed" } })];
     fs.writeFileSync(file, kind === "broken" ? Buffer.from("broken fixture") : zstdCompressSync(Buffer.from(rows.map(JSON.stringify).join("\n") + "\n")));
@@ -86,7 +86,7 @@ for (const action of ["ignore", "remove-and-restore", "source-replaced", "source
   assert.equal((action === "stop" ? f.disk() : (await f.board()).data).tasks[0].review, null);
 });
 
-for (const kind of ["machine", "child", "wrong-id", "broken", "missing", "legacy"]) test("cold native source: " + kind, { timeout: 15000 }, async t => {
+for (const kind of ["machine", "reminder", "child", "wrong-id", "broken", "missing", "legacy"]) test("cold native source: " + kind, { timeout: 15000 }, async t => {
   const f = setup(t, kind); f.emit(11);
   assert.equal(Boolean(await f.decoded), kind === "legacy"); f.release(); await tick();
   const notice = kind === "legacy" ? await f.nextReview() : (await f.board()).data.tasks[0].review;

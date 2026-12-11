@@ -67,9 +67,9 @@ function mount({ command = async () => {}, copy = async () => true, pager = {} }
   const window = { __ModuleLoader__: { load({ factory }) { api = factory(() => React); } } };
   script.runInNewContext({ window, document: { documentElement: { lang: "zh" } }, fixture, setTimeout, clearTimeout, URL });
   const pushToast = (s, tone) => messages.push({ s, tone });
-  const select = () => { controller = render(board, () => api.useBoardTaskDrawer(pushToast)); return controller; };
-  select().open("a", true);
   let index = new Map([[initial.id, initial], [other.id, other]]);
+  const select = () => { controller = render(board, () => api.useBoardTaskDrawer(pushToast, index)); return controller; };
+  select().open("a", true);
   const paint = () => {
     const { task, missing } = select().resolve(index);
     if (!task) { mountedId = null; drawer = []; return null; }

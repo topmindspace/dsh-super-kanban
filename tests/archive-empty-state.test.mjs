@@ -9,7 +9,7 @@ const { matcher, archives } = vm.runInNewContext(src + "\n;({ matcher:boardTaskM
 });
 const defaults = { project: "", workspace: "", activity: "recent", query: "", tools: [], priority: "", tag: "", source: "",
   showArchived: false, running: false };
-const sample = { id: "keep", title: "Handoff task", archived: true, priority: "P1", origin: "manual", projectId: "p",
+const sample = { id: "keep", title: "Handoff task", archived: true, priority: "P1", origin: "manual", creationSource: "manual", projectId: "p",
   workspaceId: "w", tools: ["test-source"], tags: ["handoff"], sessions: [{ id: "current" }], running: "yes" };
 const search = (row, terms) => terms.every(s => row.title.toLowerCase().includes(s));
 const ranges = ["recent", "history", "all"];
@@ -19,7 +19,7 @@ test("archive recovery shares every normal scope, source, search and session con
     project: "p", workspace: "w", source: "manual", running: true };
   const candidates = [sample, ...[
     { projectId: "other" }, { workspaceId: "outside" }, { tools: ["dsh"] }, { tags: [] }, { priority: "P0" },
-    { title: "only handoff" }, { origin: "ai" }, { sessions: [] }, { running: "" }, { archived: false },
+    { title: "only handoff" }, { origin: "auto", creationSource: "llm" }, { sessions: [] }, { running: "" }, { archived: false },
   ].map((change,i) => ({ ...sample, id: "other-" + i, ...change }))];
   const accept = matcher(f, "current", true, null, search);
   for (const mode of ["board", "list", "hierarchy"]) assert.equal(archives(candidates, accept, new Set(), f, 0, mode, "flat", ""), 1);
@@ -49,4 +49,19 @@ test("the recovery count does not rescan a populated board", () => {
   const disallow = () => { throw Error("unexpected fallback search"); };
   assert.equal(archives([sample], disallow, new Set(), defaults, 99, "board", "flat", ""), 0);
   assert.equal(archives([sample], disallow, new Set(), { ...defaults, showArchived:true }, 0, "board", "flat", ""), 0);
+});
+
+test("source filters classify original creation, not the latest reviewer or the presence of a link", () => {
+  const match = (task, source) => matcher({ ...defaults, source }, null, false, null, search)({ ...sample, creationSource: undefined, ...task });
+  const cases = [
+    [{ origin: "manual", externalRefs: [{ tool: "opencode" }] }, null],
+    [{ origin: "manual", creationSource: "local-tool" }, "ai"],
+    [{ origin: "manual", history: [{ kind: "create", by: "source" }] }, "ai"],
+    [{ origin: "auto+edited", ai: { engine: "llm" } }, "ai"],
+    [{ origin: "manual", history: [{ kind: "create", by: "user" }], ai: { engine: "llm" } }, "manual"],
+  ];
+  for (const [task, type] of cases) {
+    assert.ok(match(task, ""));
+    for (const name of ["ai", "manual"]) assert.equal(match(task, name), type === name, JSON.stringify({ task, name }));
+  }
 });

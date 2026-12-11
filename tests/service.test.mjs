@@ -1195,7 +1195,7 @@ test("rolling scans retain historical summaries and reactivate the same task aft
   assert.ok(resumed.tasks[0].lastActivityAt >= resumedAt);
 });
 
-test("AI receives the bound card first and recent same-workspace candidates in activity order", async (t) => {
+test("AI receives only the bound card title and status, not neighboring cards or board identifiers", async (t) => {
   const prompts = [];
   const llm = {
     listProviders: () => [{ id: "fake" }],
@@ -1227,9 +1227,9 @@ test("AI receives the bound card first and recent same-workspace candidates in a
   await command(service, "scan.start");
   await waitForScan(service);
   assert.equal(prompts.length, 1);
-  assert.match(prompts[0], /已关联任务.*最新候选.*较早候选/s);
-  assert.equal(prompts[0].split("最新候选").length - 1, 1);
-  assert.doesNotMatch(prompts[0], /无关历史卡|其他工作区/);
+  assert.match(prompts[0], /"title":"已关联任务","status":"in_progress"/);
+  assert.equal(prompts[0].split("已关联任务").length - 1, 1);
+  assert.doesNotMatch(prompts[0], /无关历史卡|其他工作区|最新候选|较早候选|\bbound\b|\bolder\b|\brecent\b/);
 });
 
 test("unchanged sessions are not re-parsed on every scan (no credential case)", async (t) => {
@@ -2649,6 +2649,41 @@ test("ignoring a session records the dismissed turn so unignore plus a scan cann
   assert.equal(after.review, null, "unignore plus a scan must not resurrect a dismissed turn");
 });
 
+test("three schedule-only runs do not create cards; a human follow-up is separate from a same-title card", async (t) => {
+  const { service, home } = await setup(t);
+  const ids = ["sess-alpha", "sess-beta", "sess-gamma"];
+  const files = ids.map(id => {
+    const {sessionDir, workspaceDir} = seedSessionHome(home, {sessionId:id,title:"Routine"});
+    const file = path.join(sessionDir, SESSION_FILE_NAME);
+    fs.writeFileSync(file, framesOf([
+      event("session", 1, T0, { id, createdAt:T0, cwd:workspaceDir }),
+      event("session/title", 2, T0+100, { title:"Routine", source:{kind:"provider"} }),
+      event("user/message", 3, T0+200, { source:{kind:"schedule"}, content:[{type:"text",text:"Prepare the report"}] }),
+      event("turn/start", 4, T0+300, { turn:1 }),
+      event("assistant/message", 5, T0+400, { message:{content:[{type:"text",text:"I prepared the report"}]} }),
+      event("turn/end", 6, T0+500, { turn:1, reason:{kind:"completed"} }),
+    ]));
+    return file;
+  });
+  const registryPath=path.join(home,"storages","workspace.json");
+  const registry=JSON.parse(fs.readFileSync(registryPath,"utf8"));
+  registry.tables.workspaces["ws-demo"].sessionIds=ids;
+  writeFileDeep(registryPath,JSON.stringify(registry));
+  const manual=(await command(service,"task.create",{title:"Routine"})).json.data;
+  await command(service,"scan.start",{mode:"full"});
+  assert.equal((await waitForScan(service)).processed,3,"all three native sessions were scanned");
+  assert.deepEqual((await request(service,{})).json.tasks.map(t=>t.id),[manual.id]);
+  fs.appendFileSync(files[0],framesOf([event("user/message",7,T0+1000,{
+    source:{kind:"user"},content:[{type:"text",text:"Please investigate the totals and update the report."}],
+  })]));
+  await command(service,"scan.start",{mode:"full"});
+  await waitForScan(service);
+  const tasks=(await request(service,{})).json.tasks;
+  assert.equal(tasks.length,2);
+  assert.equal(tasks.find(t=>t.id!==manual.id)?.primarySessionId,ids[0]);
+  assert.equal(tasks.find(t=>t.id===manual.id)?.primarySessionId,null,"the same title does not attach a native session");
+});
+
 /* ------------------------------------------------------------------ */
 /* Plugin maintenance sessions                                         */
 /* ------------------------------------------------------------------ */
@@ -2713,9 +2748,7 @@ function seedMaintenanceSession(home, { sessionId, title = "Mnemon · Idle revie
 
 test("a plugin maintenance session never becomes a task card", async (t) => {
   const { home, service } = await setup(t, {
-    // Include an injected reminder ahead of the marker so `hasUserMessages`
-    // remains true; this directly exercises the service's delegation guard and
-    // confirms no temporary card was created and retired.
+    // An owner-role DSH reminder precedes the marker; neither creates a task.
     prepare: (dir) => seedMaintenanceSession(dir, { sessionId: "sess-review-1", withReminder: true }),
   });
   await command(service, "scan.start", { mode: "full" });
@@ -4162,10 +4195,12 @@ test("command and backup endpoints reject non-JSON Content-Type and task.delete/
 });
 
 test("Wave 1 & 2 hardening: scan syncs external tools & upgrades placeholder title, archived create returns 409, activity tokens isolated, empty progress stays null", async (t) => {
-  let extTitle = "Claude Code · a1b2c3d4";
+  const nativeId = crypto.randomUUID();
+  const placeholder = "Claude Code · " + nativeId.slice(0, 8);
+  let extTitle = placeholder;
   let extTime = Date.now() - 10_000;
   const localPreview = async ({ tool, directory, ids }) => ({
-    rows: (ids || ["ext-s1"]).map((nativeId) => ({ tool, directory, nativeId, title: extTitle, at: extTime })),
+    rows: (ids || [nativeId]).map((nativeId) => ({ tool, directory, nativeId, title: extTitle, at: extTime })),
     more: false,
   });
   const { service, fixture } = await setup(t, { withSessions: true, localPreview });
@@ -4181,12 +4216,12 @@ test("Wave 1 & 2 hardening: scan syncs external tools & upgrades placeholder tit
   const preview = (await command(service, "source.preview", { ...key, autoRefresh: true })).json.data;
   const conn = (await request(service, {})).json.localSources.find((c) => c.tool === "claude");
   assert.equal(conn.autoRefresh, true);
-  const created = (await command(service, "source.apply", { token: preview.token, nativeId: "ext-s1", action: "create" })).json.data;
-  assert.equal(created.title, "Claude Code · a1b2c3d4");
+  const created = (await command(service, "source.apply", { token: preview.token, nativeId, action: "create" })).json.data;
+  assert.equal(created.title, placeholder);
 
   // 3. Repeated source.activity reads must not evict modal preview tokens (separate token pools)
   for (let i = 0; i < 70; i++) await command(service, "source.activity", { scope: "ws:ws-demo", refresh: true });
-  const reusePreview = await command(service, "source.apply", { token: preview.token, nativeId: "ext-s1", action: "create" });
+  const reusePreview = await command(service, "source.apply", { token: preview.token, nativeId, action: "create" });
   assert.equal(reusePreview.status, 200, "preview token survives >64 activity refreshes");
 
   // 4. DSH scan refreshes connected external sources in scope and upgrades placeholder title
@@ -4200,7 +4235,7 @@ test("Wave 1 & 2 hardening: scan syncs external tools & upgrades placeholder tit
 
   // 5. Attempting to create from a session linked to an archived task returns 409 instead of silent success
   await command(service, "task.archive", { id: created.id, archived: true, expectedUpdatedAt: synced.updatedAt });
-  const archivedApply = await command(service, "source.apply", { token: preview.token, nativeId: "ext-s1", action: "create" });
+  const archivedApply = await command(service, "source.apply", { token: preview.token, nativeId, action: "create" });
   assert.equal(archivedApply.status, 409);
 });
 

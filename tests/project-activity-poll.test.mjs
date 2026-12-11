@@ -4,6 +4,9 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const source = readFileSync(new URL("../client/projects.js", import.meta.url), "utf8");
+const viewHelpers = readFileSync(new URL("../client/task-views.js", import.meta.url), "utf8");
+const sourceDirectoryKey = vm.runInNewContext(viewHelpers.slice(viewHelpers.indexOf("function sourceDirectoryKey("),
+  viewHelpers.indexOf("function matchingSourceWorkspaces(")) + "\nsourceDirectoryKey");
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 
 // Exercise the component's render, effect/cleanup and retry button with controllable
@@ -28,7 +31,7 @@ function mount({ hidden = false } = {}) {
     },
   };
   const ProjectActivity = vm.runInNewContext(source + "\nProjectActivity;", {
-    React, document: doc, AbortController, t: (x) => x, toolNameOf: (x) => x, relTime: () => "",
+    React, document: doc, AbortController, sourceDirectoryKey, t: (x) => x, toolNameOf: (x) => x, relTime: () => "",
     h: (type, props, ...children) => ({ type, props, children }),
     setTimeout(fn, delay) { const id = nextId++; timers.set(id, { fn, delay }); return id; },
     clearTimeout: (id) => timers.delete(id),

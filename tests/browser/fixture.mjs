@@ -17,7 +17,7 @@ const assets = new Map([
 ]);
 
 // The board uses its normal DSH slot and HTTP API; only the host shell and external index are fixtures.
-export async function startFixture({ artifactTasks = 0, empty = false, extraTasks = 54, chatAnswer, externalScan = false, overdueTasks = false, directoryDiscovery = false, gatedPolish = false, linkedContinuation = false, alternateContinuation = false, nativeDraftSessions = false } = {}) {
+export async function startFixture({ readSyntheticSource, artifactTasks = 0, empty = false, extraTasks = 54, chatAnswer, externalScan = false, overdueTasks = false, directoryDiscovery = false, gatedPolish = false, linkedContinuation = false, alternateContinuation = false, nativeDraftSessions = false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "kanban-browser-"));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
@@ -100,13 +100,13 @@ export async function startFixture({ artifactTasks = 0, empty = false, extraTask
     agentDefaultModel: { currentSelection: () => ({ provider: "fixture", model: "offline" }) },
   })[name] } : undefined;
   const toolInFolder = (folder) => folder === home ? "claude" : "workbuddy";
-  const service = createKanbanService({ ctx, localPreview: async ({ tool, directory, matchOnly, matchDirectories }) => {
+  const service = createKanbanService({ ctx, localPreview: readSyntheticSource || (async ({ tool, directory, matchOnly, matchDirectories }) => {
     if (directoryDiscovery && matchOnly) return { matched: tool === toolInFolder(directory) };
     if (directoryDiscovery && matchDirectories) return { directories: matchDirectories.filter(dir => tool === toolInFolder(dir)) };
     if (!externalScan) return { rows: tool === "opencode" ? [session] : [], directories: [], more: false };
     if (tool === "opencode" && indexLocked) throw new Error("locked");
     return { rows: [{ tool, directory: home, nativeId: tool + "-demo", title: "Updated " + tool, at: sourceTime + 1 }] };
-  } });
+  }) });
   const server = http.createServer(async (req, res) => {
     const host = "127.0.0.1:" + server.address().port;
     if (req.headers.host !== host || (req.method === "POST" &&

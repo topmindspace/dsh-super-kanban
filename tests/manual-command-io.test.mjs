@@ -174,5 +174,7 @@ test("ignore stale log verdict after model call, charge the spent unit once, and
   const retry = await cmd("task.analyze", { id: task.id });
   assert.equal(retry.status, 200, JSON.stringify(retry.data));
   assert.equal(retry.data.data.engine, "llm");
-  assert.equal(retry.data.data.task.evidence.find((e) => e.text === "Source proof")?.seq, 2);
+  const proof = retry.data.data.task.evidence.find((e) => e.quote === quote);
+  assert.deepEqual([proof?.seq, proof?.kind, proof?.text], [2, "user", quote]);
+  assert.ok(retry.data.data.task.evidence.every((e) => e.text !== "Source proof"));
 });

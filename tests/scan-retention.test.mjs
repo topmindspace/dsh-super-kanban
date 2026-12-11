@@ -12,7 +12,7 @@ import { request } from "./helpers/card-write-fixture.mjs";
 const quote = "A unique phrase available only in the middle of the session.";
 const next = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms));
 
-function seed(t, { count = 1, onAsk, settings = {}, filler = 0 } = {}) {
+function seed(t, { count = 1, onAsk, answer, settings = {}, filler = 0, workspaces = null } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "board-scan-queue-"));
   const oldHome = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
@@ -44,6 +44,8 @@ function seed(t, { count = 1, onAsk, settings = {}, filler = 0 } = {}) {
   const state = createEmptyState();
   Object.assign(state.settings, { aiEnabled: true, autoScan: false, ...settings });
   createStore({ dshHome: home }).saveState(state);
+  const registry = path.join(home, "storages", "workspace.json");
+  if (workspaces) fs.writeFileSync(registry, JSON.stringify({ tables: { workspaces: workspaces(home, ids) } }));
   let calls = 0;
   const llm = {
     async *stream() {
@@ -54,7 +56,7 @@ function seed(t, { count = 1, onAsk, settings = {}, filler = 0 } = {}) {
         keyFacts: [], issues: [], milestones: [], subtasks: [], nextSteps: [], tags: [], reason: title, confidence: 0.8,
         evidence: [{ kind: "assistant", quote, text: "Middle event citation", seq: 99999 }],
       }));
-      yield { type: "text-delta", index: 0, text: JSON.stringify({ sessionSummary: "Plan", ignore: false, tasks }) };
+      yield { type: "text-delta", index: 0, text: JSON.stringify(answer ? answer(calls, tasks) : { sessionSummary: "Plan", ignore: false, tasks }) };
       yield { type: "usage", usage: { totalTokens: 100 } };
       yield { type: "finish", reason: { kind: "stop" } };
     },
@@ -73,8 +75,8 @@ function seed(t, { count = 1, onAsk, settings = {}, filler = 0 } = {}) {
       fs.rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 });
     }
   });
-  async function scan(mode = "full") {
-    assert.equal((await command("scan.start", { mode })).status, 200);
+  async function scan(mode = "full", options = {}) {
+    assert.equal((await command("scan.start", { mode, ...options })).status, 200);
     const until = Date.now() + 25000;
     for (;;) {
       const result = await board();
@@ -83,7 +85,7 @@ function seed(t, { count = 1, onAsk, settings = {}, filler = 0 } = {}) {
       await next();
     }
   }
-  return { ids, write, home, now, board, command, scan, calls: () => calls, restart: afterStop => {
+  return { ids, write, file, registry, home, now, board, command, scan, calls: () => calls, restart: afterStop => {
     service.stop(); afterStop?.(); service = createKanbanService({ ctx });
   } };
 }
@@ -93,8 +95,8 @@ test("actual AI split keeps a deleted sibling in the bin across a rescan and res
   const [sid] = f.ids, first = stableTaskId(sid, 0), second = stableTaskId(sid, 1);
   const b = await f.scan();
   assert.deepEqual(b.tasks.map(t => t.id).sort(), [first, second].sort());
-  const ref = b.tasks.find(t => t.id === second).evidence.find(e => e.text === "Middle event citation");
-  assert.equal(ref?.seq, 5); assert.equal(ref?.time, f.now + 5);
+  const ref = b.tasks.find(t => t.id === second).evidence.find(e => e.quote === quote);
+  assert.deepEqual([ref?.seq, ref?.time, ref?.kind, ref?.text], [5, f.now + 5, "assistant", quote]);
   assert.equal((await f.command("task.delete", { id: second })).status, 200);
   f.write(sid, true);
   // The new turn bypasses the normal AI cooldown only when marked as due.
@@ -108,7 +110,7 @@ test("actual AI split keeps a deleted sibling in the bin across a rescan and res
   assert.ok(f.calls() >= 2, "rescan really attempted to split");
   const restored = await f.command("task.restore", { id: second });
   assert.equal(restored.status, 200, JSON.stringify(restored.data));
-  assert.equal(restored.data.data.evidence.find(e => e.text === ref.text)?.seq, 5);
+  assert.deepEqual(restored.data.data.evidence.find(e => e.quote === quote), ref);
 });
 
 test("budgeted jobs recover citations after the read phase; deferred jobs retain deterministic data", async t => {
@@ -119,8 +121,8 @@ test("budgeted jobs recover citations after the read phase; deferred jobs retain
   for (const task of b.tasks) {
     assert.ok(task.subtasks.some(x => x.text === "Inspect the fixture"));
     if (task.ai.engine === "llm") {
-      const ref = task.evidence.find(e => e.text === "Middle event citation");
-      assert.equal(ref?.seq, 5); assert.equal(ref?.time, f.now + 5);
+      const ref = task.evidence.find(e => e.quote === quote);
+      assert.deepEqual([ref?.seq, ref?.time, ref?.kind, ref?.text], [5, f.now + 5, "assistant", quote]);
     }
   }
 });
@@ -132,4 +134,174 @@ test("a newer log is not judged using an older digest; next incremental scan pic
   assert.equal(b.tasks.some(t => t.primarySessionId === f.ids[3]), false);
   const again = await f.scan("incremental");
   assert.equal(again.tasks.some(t => t.primarySessionId === f.ids[3] && t.sessions[0].seqEnd === 11), true);
+});
+
+function allowNewAnalysis(f) {
+  f.write(f.ids[0], true);
+  f.restart(() => {
+    const file = path.join(f.home, "storages", "super-kanban", "sessions-cache.json");
+    const cache = JSON.parse(fs.readFileSync(file, "utf8"));
+    cache.sessions[f.ids[0]].meta.aiAt = new Date(Date.now() - 300_000).toISOString();
+    fs.writeFileSync(file, JSON.stringify(cache));
+  });
+}
+
+test("background review matches existing split subjects independent of order, and can add a genuinely new third subject", async t => {
+  const f = seed(t,{answer(n,tasks) {
+    if (n === 1) return {tasks};
+    const first = {...tasks[0],goal:"New migration plan",priority:"P0"};
+    const second = {...tasks[1],goal:"New verification plan",priority:"P3"};
+    return {tasks:[second,{...tasks[1],title:"Docs",goal:"New reference"},first]};
+  }});
+  const original = await f.scan(), byTitle = title => original.tasks.find(c=>c.title===title).id;
+  allowNewAnalysis(f);
+  const result=await f.scan("incremental");
+  assert.equal(result.scan.aiCalls,1); assert.equal(result.scan.resultKind,"complete");
+  const byId = id=>result.tasks.find(c=>c.id===id);
+  assert.deepEqual([byId(byTitle("Migration")).title,byId(byTitle("Migration")).goal.text,byId(byTitle("Migration")).priority],
+    ["Migration","New migration plan","P0"]);
+  assert.deepEqual([byId(byTitle("Verification")).title,byId(byTitle("Verification")).goal.text,byId(byTitle("Verification")).priority],
+    ["Verification","New verification plan","P3"]);
+  assert.ok(result.tasks.find(c=>c.title==="Docs" && c.goal.text==="New reference"));
+});
+
+test("ambiguous split review keeps cards and their successful checkpoint; only explicit retry pays again on unchanged input",async t=>{
+  const f=seed(t,{answer(n,tasks){
+    if(n===2) return {tasks:[{...tasks[0],title:"Unidentified subject",goal:"must not overwrite a different task"}]};
+    return {tasks:tasks.map(task=>({...task,goal:n===3?"Recovered "+task.title:task.goal}))};
+  }});
+  const initial=await f.scan(); allowNewAnalysis(f);
+  const meta=()=>JSON.parse(fs.readFileSync(path.join(f.home,"storages","super-kanban","sessions-cache.json"))).sessions[f.ids[0]].meta;
+  const checkpoint=meta().aiLastSeq, partial=await f.scan("incremental");
+  assert.equal(partial.scan.resultKind,"partial"); assert.equal(partial.scan.aiCalls,1);
+  const visible=task=>[task.id,task.title,task.goal.text,task.ai,task.issues,task.tags];
+  assert.deepEqual(partial.tasks.map(visible),initial.tasks.map(visible));
+  assert.equal(meta().aiLastSeq,checkpoint); assert.notEqual(meta().aiIgnored,true);
+  const details=(await f.command("scan.details",{startedAt:partial.scan.startedAt})).data.data;
+  assert.equal(details.failures[0].reason,"split-subject-unmatched");
+  f.restart();
+  assert.equal((await f.scan("incremental")).scan.resultKind,"partial");
+  assert.equal(f.calls(),2,"no repeated paid evaluation of identical ambiguous input after restart");
+  assert.equal((await f.command("scan.retry",{startedAt:partial.scan.startedAt})).status,200);
+  let done;
+  for(let i=0;i<1000;i++) { done=await f.board(); if(done.scan.state!=="running")break; await next(); }
+  assert.equal(done.scan.resultKind,"complete"); assert.equal(f.calls(),3);
+  assert.ok(done.tasks.every(c=>c.goal.text==="Recovered "+c.title));
+  assert.equal(meta().aiLastSeq,11);
+});
+
+function pairedWorkspaces(home, [open, paused]) {
+  return {
+    open: { path: path.join(home, "open"), title: "Selected workspace", sessionIds: [open] },
+    paused: { path: path.join(home, "paused"), title: "Excluded workspace", sessionIds: [paused] },
+  };
+}
+
+for (const scoped of [false, true]) test((scoped ? "workspace" : "global") +
+    " scan refuses an unreadable workspace registry and recovers without touching excluded sessions", async t => {
+  const f = seed(t, { count: 2, workspaces: pairedWorkspaces, settings: { excludeWorkspaces: ["paused"] } });
+  const scopedRequest = { workspaceId: "open" };
+  const first = await f.scan("full", scopedRequest);
+  assert.deepEqual([...new Set(first.tasks.map(task => task.primarySessionId))], [f.ids[0]]);
+  const goodRegistry = fs.readFileSync(f.registry);
+  fs.writeFileSync(f.registry, "{truncated");
+  const bad = await f.scan("full", scoped ? scopedRequest : {});
+  assert.deepEqual([bad.scan.resultKind, bad.scan.aiCalls, f.calls()], ["failed", 0, 1]);
+  assert.deepEqual(bad.tasks.map(task => task.id), first.tasks.map(task => task.id));
+  assert.equal(bad.workspaces.find(ws => ws.id === "paused")?.included, false);
+  fs.writeFileSync(f.registry, goodRegistry);
+  const after = await f.scan("full", scoped ? scopedRequest : {});
+  assert.equal(after.scan.resultKind, "complete");
+  assert.deepEqual(after.tasks.map(task => task.id), first.tasks.map(task => task.id));
+  assert.equal(f.calls(), 1, "the previous successful verdict is intact");
+});
+
+function replaceIncarnation(f, { rewind = false } = {}) {
+  const file = f.file(f.ids[0]);
+  const events = zlib.zstdDecompressSync(fs.readFileSync(file)).toString().trim().split("\n").map(s => JSON.parse(s));
+  if (rewind) events.pop();
+  else events[0].data.createdAt += 6000;
+  events[2].data.content[0].text = "Prepare the rollout checklist for the new project.";
+  fs.writeFileSync(file, zlib.zstdCompressSync(Buffer.from(events.map(e => JSON.stringify(e)).join("\n") + "\n")));
+}
+
+test("an ignore verdict from an older incarnation cannot hide a new native task reusing its ID", async t => {
+  const f = seed(t, { answer: (n, tasks) => n === 1 ? { ignore: true, tasks: [] } : { tasks: [tasks[0]] } });
+  const first = await f.scan();
+  assert.deepEqual([first.tasks.length, f.calls()], [0, 1]);
+  // A recreated native log has a new creation time but the same user/event counts.
+  replaceIncarnation(f);
+  const fresh = await f.scan("incremental");
+  assert.deepEqual([fresh.tasks.length, fresh.scan.aiCalls, f.calls()], [1, 1, 2]);
+  assert.equal(fresh.tasks[0].ai.engine, "llm");
+  await f.scan("incremental");
+  assert.equal(f.calls(), 2, "the new incarnation is checkpointed once");
+});
+
+test("an absent registry is valid on first use, but not after registered scopes have disappeared", async t => {
+  const f = seed(t);
+  assert.equal((await f.scan()).scan.resultKind, "complete");
+  fs.writeFileSync(f.registry, JSON.stringify({ tables: { workspaces: {
+    open: { title: "Registered workspace", path: f.home, sessionIds: f.ids },
+  } } }));
+  assert.equal((await f.scan("full", { workspaceId: "open" })).scan.resultKind, "complete");
+  const before = await f.board();
+  fs.unlinkSync(f.registry);
+  f.restart();
+  const missing = await f.scan();
+  assert.equal(missing.scan.resultKind, "failed");
+  assert.equal(missing.scan.discoveryIncomplete, true);
+  assert.deepEqual(missing.tasks.map(task => task.id), before.tasks.map(task => task.id));
+  assert.equal(missing.settings.lastScanAt, before.settings.lastScanAt);
+  assert.equal(f.calls(), 1);
+});
+
+test("no registry and an unresolvable exclusion on first use does not analyze unassigned sessions", async t => {
+  const f = seed(t, { settings: { excludeWorkspaces: ["registered-elsewhere"] } });
+  const board = await f.scan();
+  assert.deepEqual([board.scan.resultKind, f.calls(), board.tasks.length], ["failed", 0, 0]);
+});
+
+for (const choice of ["ignore", "delete"]) test("an owner's explicit " + choice +
+    " survives a replacement log even when its automatic checkpoint is reset", async t => {
+  const f = seed(t, { answer: (n, tasks) => choice === "ignore" && n === 1 ?
+    { ignore: true, tasks: [] } : { tasks: [tasks[0]] } });
+  const board = await f.scan();
+  const saved = choice === "ignore" ? await f.command("session.ignore", { sessionId: f.ids[0] }) :
+    await f.command("task.delete", { id: board.tasks[0].id });
+  assert.equal(saved.status, 200);
+  f.restart();
+  replaceIncarnation(f);
+  const after = await f.scan();
+  assert.deepEqual([after.scan.resultKind, after.tasks.length, f.calls()], ["complete", 0, 1]);
+  if (choice === "ignore") {
+    assert.equal((await f.command("session.unignore", { sessionId: f.ids[0] })).status, 200);
+    assert.equal((await f.scan("incremental")).tasks.length, 1);
+    assert.equal(f.calls(), 2);
+  }
+});
+
+test("rewinding the same log below a verdict's event cursor invalidates its ignore checkpoint", async t => {
+  const f = seed(t, { answer: (n, tasks) => n === 1 ? { ignore: true, tasks: [] } : { tasks: [tasks[0]] } });
+  await f.scan();
+  replaceIncarnation(f, { rewind: true });
+  // A still-open turn must settle before automatic AI can run: last event
+  // now predates the previous verdict, but the replacement is not live.
+  const after = await f.scan("incremental");
+  assert.deepEqual([after.tasks.length, f.calls()], [1, 2]);
+  assert.equal((await f.scan("incremental")).scan.aiCalls, 0);
+});
+
+test("reassessing a replaced native source preserves the bound card's owner-locked fields", async t => {
+  const f = seed(t, { answer: (n, tasks) => ({ tasks: [{ ...tasks[0], title: "AI title " + n,
+    goal: "AI goal " + n, status: n === 1 ? "in_progress" : "done" }] }) });
+  const [first] = (await f.scan()).tasks;
+  const fields = { title: "Owner title", goal: "Owner acceptance target", status: "blocked" };
+  assert.equal((await f.command("task.update", { id: first.id, expectedUpdatedAt: first.updatedAt,
+    patch: fields, lockFields: Object.keys(fields) })).status, 200);
+  replaceIncarnation(f);
+  const after = await f.scan("incremental");
+  assert.deepEqual([after.tasks.length, after.scan.aiCalls, f.calls()], [1, 1, 2]);
+  const [card] = after.tasks;
+  assert.deepEqual([card.id, card.title, card.goal.text, card.status], [first.id, fields.title, fields.goal, fields.status]);
 });

@@ -19,9 +19,9 @@
 | 路径 | 说明 |
 | --- | --- |
 | `index.mjs` | Host 入口（路由、鉴权、服务生命周期） |
-| `server/` | Host 实现（25 个 `.mjs` 模块）：服务主协调器、SSE、AI 路由、扫描/规则/LLM、续做模板、合并、本地工具命令与适配器、本地化、存储与 HTTP |
+| `server/` | Host 实现：服务主协调器、SSE、AI 路由、扫描/规则/LLM、续做模板、合并、本地工具命令与适配器、本地化、存储与 HTTP |
 | `locale/` / `locales/` | 插件元数据中英文（`locale/*.json`）与共享英文文案目录（`locales/en.mjs`） |
-| `client/` → `client.js` | 浏览器源码（22 个模块化文件与样式）经零依赖 `scripts/build-client.mjs` 装配为宿主加载的单文件产物 |
+| `client/` → `client.js` | 浏览器源码与样式经零依赖 `scripts/build-client.mjs` 装配为宿主加载的单文件产物 |
 | `cordis.patch.yml` | 把 host 插件插入 DSH profile（无 `config:` 块，设置存看板 `state.json`） |
 | `install.sh` / `uninstall.sh` | 本地链接安装 / 定向卸载（移除依赖与 bundle 条目，不用安装前备份整体覆盖 profile） |
 | `scripts/` | i18n 同步检查、validate、文档检查、版本一致性、隐私扫描、市场索引、发布辅助 |
@@ -88,9 +88,9 @@ curl -s -b "<cookie>" http://127.0.0.1:56790/super-kanban/api/state | head -c 40
 
 开发用 home 的看板数据在 `$DSH_HOME/storages/super-kanban/`。调试时可以：
 
-- 删除 `state.json` 让插件重新全量扫描；
+- 从「维护与备份」运行全量扫描；需要干净初始状态时另建一个空的隔离 home，保留已有的手工任务、项目和备注；
 - 直接查看 `sessions-cache.json` 的 `sigKey` 判断某个会话为什么被跳过；
-- 破坏一份 `state.json` 验证备份与重建路径（会移动到 `backups/`）。
+- 用测试夹具验证格式损坏、权限错误和新版本数据。格式损坏可转存到 `backups/`，无法安全保存或数据来自较新版本时禁止覆盖；这与扫描重建是两件事。
 
 ## 5. 分析流水线开发
 
@@ -120,7 +120,7 @@ curl -s -b "<cookie>" http://127.0.0.1:56790/super-kanban/api/state | head -c 40
 npm run build:client  # 将 client/ 源码、样式和共享英文文案组装为 client.js（检测孤儿文件与未展开 include）
 npm run check:client  # 检查工作树中的 client.js 与源码一致
 npm test              # node --test "tests/**/*.test.mjs"
-npm run validate      # 包清单 / Cordis patch / 全部 25 个服务端模块与文件清单 / 市场索引
+npm run validate      # 包清单 / Cordis patch / 服务端模块与文件清单 / 市场索引
 npm run check:privacy # 个人路径、凭证、真实会话 id 等敏感内容扫描（含 .vtt 字幕）
 npm run check:docs    # 文档链接 / 同文件锚点 / 双语互链 / 截图 / 中英 README 结构 / Pages 落地页防硬编码版本
 npm run build:demo    # 生成 dist/demo/ 独立演示页并同步 docs/index.html 章节导航（--check 只验不写）
@@ -132,7 +132,7 @@ npm pack --dry-run    # 查看将发布的 tarball 内容
 
 CI（`.github/workflows/ci.yml`）在 Linux 和 Windows 上分别用两个 Node 版本（22.19 / 24）执行同样的检查：
 `node --check` 语法检查 → `npm run check:client` → `npm test` → `npm run validate` → `npm run check:privacy`
-→ `npm run check:docs` → `npm run check:version` → `npm pack --dry-run` 内容断言。
+→ `npm run check:docs` → `npm run check:version` → `node scripts/build-market-index.mjs --check`（中英展示信息、版本历史与图标）→ `npm pack --dry-run` 内容断言。
 其中 Linux Node 22.19 那条还会输出 **非阻塞** 的覆盖率报告
 （`node --test --experimental-test-coverage`），仅作参考，不设阈值、不因覆盖率下降失败。
 
@@ -184,10 +184,10 @@ await page.screenshot({ path: "board-light.png" });
   node -p "require(require('os').homedir() + '/.dsh/profiles/desktop/node_modules/dsh-super-kanban/package.json').version"
   ```
 
-- **复现升级陷阱**（隔离环境）：把隔离 profile 的依赖写成 `^0.4.0` 再安装，可观察到 semver 不会跨 minor；改成精确版本 `dsh-super-kanban@0.12.3` 重装后界面才更新。完整命令见 [INSTALL.md 第 8 节](INSTALL.md#8-开发者隔离环境安装与升级验证)。
+- **复现升级陷阱**（隔离环境）：把隔离 profile 的依赖写成 `^0.4.0` 再安装，可观察到 semver 不会跨 minor；改成精确版本 `dsh-super-kanban@0.12.4` 重装后界面才更新。完整命令见 [INSTALL.md 第 8 节](INSTALL.md#8-开发者隔离环境安装与升级验证)。
 - **文档同步**：涉及安装/升级/UI 入口的改动，需同步更新 [INSTALL.md](INSTALL.md)、[TROUBLESHOOTING.md](TROUBLESHOOTING.md)、[MARKET.md](MARKET.md) 以及中英文 README 的截图与描述。
 - **文档检查（CI 强制）**：`npm run check:docs` 会校验公开文档的相对链接与锚点、README 中英结构（章节数 / 表格 / 代码块 / 截图集合）、截图引用、GitHub Pages 落地页与历史 `plugin/` 布局残留；`npm run check:version` 会校验 `package.json`、`CHANGELOG.md`、`docs/index.json`、`SECURITY.md` 与文档中兼容范围的一致性。改文档后必须跑这两项。
-- **发布包与文档版本**：README 的安装示例随发布更新；示例版本号（如 `0.12.3`）只用于演示精确安装，实际以 npm latest / 插件页为准。
+- **发布包与文档版本**：README 的安装示例随发布更新；示例版本号（如 `0.12.4`）只用于演示精确安装，实际以 npm latest / 插件页为准。
 
 ## 8. 代码风格
 
@@ -201,7 +201,7 @@ await page.screenshot({ path: "board-light.png" });
 
 `main` 分支已启用保护：PR 必须先通过 CI 状态检查（Node 22.19 / Node 24）并获得 **1 个 approving review** 才能合并，
 且新 push 会作废旧审批；禁止 force push 与删除分支。维护者发版时可按发布流程直接向 `main` 提交版本/索引 commit 并打 tag
-（tag 必须与 `package.json` 版本一致）。发布后只保留最近 3 个 GitHub Release 页面（tag/commit 保留）。
+（tag 必须与 `package.json` 版本一致）。默认保留所有 GitHub Release 页面；仅在仓库变量 `PRUNE_OLD_RELEASE_PAGES` 明确为 `true` 时才清理到最近 3 个发布页面（tag/commit 保留）。
 
 维护者可运行 `node dev/demo/local-tools.mjs` 启动隔离 DSH，走通发现、多选导入、建卡、关联、文件凭据、模型选择、设置和工作区扫描，成功后更新截图。加 `--verify-only` 可只验证。演示在扫描前关闭 AI，模型执行和失败恢复由合成服务测试覆盖。随后用 `python3 dev/demo/make-gif.py` 合成演示。
 

@@ -11,6 +11,7 @@ export async function verifyInlineSubtaskDraft(page, fixture) {
   await card.click();
   const drawer = page.locator(".sk-drawer"), input = drawer.getByRole("textbox", { name: "新增子任务", exact: true });
   const close = button(drawer, "关闭任务详情");
+  await drawer.locator(".sk-checklist-start").click();
   const review = "先核对：本地修改和未发布的演示  ";
   await input.fill(review);
   await input.press("Escape");
@@ -26,7 +27,7 @@ export async function verifyInlineSubtaskDraft(page, fixture) {
   const clear = button(drawer, "清空子任务输入");
   await clear.click(); assert.equal(await input.inputValue(), ""); assert.ok(await focused(input));
   await input.press("Escape"); await drawer.waitFor({ state: "hidden" });
-  await card.click(); assert.equal(await input.inputValue(), "");
+  await card.click(); await drawer.locator(".sk-checklist-start").click(); assert.equal(await input.inputValue(), "");
   await input.fill(review);
   const [saved] = await Promise.all([page.waitForResponse(r => r.url() === endpoint && r.request().postDataJSON()?.op === "task.addSubtask"), add.click()]);
   assert.equal(saved.status(), 200);
@@ -55,6 +56,7 @@ export async function verifyInlineSubtaskDraft(page, fixture) {
   // Inline-only text must also own the missing card; it is independent of the main editor.
   const second = fixture.readState().tasks.find(t => t.id === "t_extra_1");
   await page.locator('.sk-card[data-task-id="t_extra_1"] .sk-card-open').click();
+  await drawer.locator(".sk-checklist-start").click();
   await input.fill("只填子任务，主编辑器从未打开");
   const removed = await page.request.post(endpoint, { headers: { Origin: fixture.url }, data: {
     op: "task.delete", payload: { id: second.id, expectedUpdatedAt: second.updatedAt },

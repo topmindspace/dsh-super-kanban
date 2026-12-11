@@ -19,7 +19,7 @@ const flatten = function*(n) {
 
 // Real component, form, retry buttons and streaming decoder. All fetches are synthetic.
 function harness() {
-  const hooks = [], requests = [], cleanups = [];
+  const hooks = [], requests = [], cleanups = [], copied = [];
   const props = { route: { ...route }, pushToast: noop };
   let cursor, nextResponse;
   const React = {
@@ -47,6 +47,7 @@ function harness() {
     createStore(initial) { let value = initial; return { get: () => value, set: fn => { value = fn(value); } }; },
     useStore: store => store.get(), API: "/local", document: { baseURI: "https://synthetic.invalid/" },
     localeHeaders: x => x, AbortController, TextDecoder, URL,
+    copyToClipboard: async text => { copied.push(text); return true; },
     fetch: async (_, options) => {
       requests.push(JSON.parse(options.body));
       const respond = nextResponse;
@@ -64,7 +65,7 @@ function harness() {
   const nodes = () => { cursor = 0; return [...flatten(Chat(props))]; };
   const button = name => nodes().find(node => node.type === "button" && node.children.includes(name));
   return {
-    store, props, requests, patch: patch => store.set(s => ({ ...s, ...patch })),
+    store, props, requests, copied, patch: patch => store.set(s => ({ ...s, ...patch })),
     fail() { nextResponse = async () => { throw Error("Synthetic offline"); }; },
     partialFailure(answer) {
       nextResponse = async () => new Response([
@@ -74,6 +75,10 @@ function harness() {
     unmount() {
       for (const cleanup of cleanups.splice(0).reverse()) cleanup();
       hooks.length = 0;
+    },
+    events(frames) {
+      nextResponse = async () => new Response(frames.map(e => JSON.stringify(e)).join("\n")+"\n",
+        { headers: { "content-type": "application/x-ndjson" } });
     },
     startedOn(actual) {
       nextResponse = async () => new Response([
@@ -276,4 +281,39 @@ test("server rejects stale or invalid replay routes before the model receives me
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[0].messages.map(m => m.role), ["user", "assistant", "user"]);
   assert.ok(calls[0].messages.at(-1).content[0].text.includes(wireA.text));
+});
+
+test("late native handoff cannot place, copy, or close a newer chat after reset or dismissal", async () => {
+  for (const how of ["unmount","reset"]) {
+    for (const outcome of [{ok:true,result:"applied"}, {ok:false,reason:"unavailable"}]) {
+      const h = harness(), toasts = [], closed = [];
+      let reply, mayPlace, places = 0;
+      h.props.sessionId = "source";
+      h.props.host = { placeDraft: async (_sid, _text, allowed) => {
+        places++; mayPlace = allowed; return new Promise(resolve => { reply = resolve; });
+      } };
+      h.props.onClose = () => closed.push(true);
+      h.props.pushToast = msg => toasts.push(msg);
+      h.patch({ input:"Previous answer" }); await h.send();
+      const pending = h.click("放入会话");
+      assert.equal(places,1);
+      if (how === "unmount") h.unmount(); else await h.click("新对话");
+      h.patch({ input:"Different draft" });
+      // A legacy async host may return success or fail even after the caller was retired.
+      reply(outcome); await pending;
+      assert.deepEqual([h.copied,toasts,closed],[[],[],[]]);
+      assert.equal(mayPlace?.(),false,"the actual input initializer also receives the lifetime guard");
+      assert.equal(h.store.get().input,"Different draft");
+    }
+  }
+});
+
+test("malformed or empty quick chat streams never create completed turns or clear the draft", async () => {
+  const start = {type:"start",...wireRoute}, delta = {type:"delta",text:"sample"}, done = {type:"done"};
+  for (const events of [[done],[delta,done],[start,done],[start,{type:"delta",text:" "},done],[start,delta,start,done]]) {
+    const h=harness();
+    h.patch({ input:"Keep this question" }); h.events(events); await h.send();
+    assert.equal(h.store.get().turns.length,0); assert.equal(h.store.get().input,"Keep this question");
+    assert.match(h.alerts(),/无效/); assert.equal(h.requests.length,1);
+  }
 });

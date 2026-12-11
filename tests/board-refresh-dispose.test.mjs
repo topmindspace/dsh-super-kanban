@@ -6,7 +6,7 @@ import vm from "node:vm";
 // Run the shipped factory and the actual Cordis effect, not a reimplementation of unsubscribe.
 // Timer/event callbacks are kept by the fixture so events already queued before disposal can be replayed.
 const source = readFileSync(new URL("../client.js", import.meta.url), "utf8")
-  .replace("return { apply, inject:", "return { apply, subscribeBoardRefresh, requestBoardState, inject:");
+  .replace("return { apply, inject:", "return { apply, subscribeBoardRefresh, requestBoardState, fetchToolCallDetail, inject:");
 function fixture({ honorAbort = false } = {}) {
   let plugin, serial = 0;
   const streams = [], timers = new Map(), listeners = new Set(), requests = [];
@@ -24,8 +24,8 @@ function fixture({ honorAbort = false } = {}) {
     setTimeout(fn, delay) { const id = ++serial; timers.set(id, {fn, delay}); return id; }, clearTimeout(id) { timers.delete(id); },
     fetch(_url, options) { const {promise, resolve, reject} = Promise.withResolvers();
       if (honorAbort) options.signal.addEventListener("abort", () => reject(options.signal.reason), {once: true});
-      requests.push({headers: options.headers, signal: options.signal, finish(tag) { resolve({ ok: true, status: 200, headers: {get: () => tag},
-        json: async () => ({ tasks: [{ id: tag }] }) }); } }); return promise; } });
+      requests.push({headers: options.headers, signal: options.signal, finish(tag, payload = { tasks: [{ id: tag }] }) { resolve({ ok: true, status: 200, headers: {get: () => tag},
+        json: async () => payload }); } }); return promise; } });
   function apply() {
     let cleanup;
     plugin.apply({ get: name => name === "locale" ? {getSnapshot: () => ({active: "zh"})} : undefined,
@@ -111,4 +111,36 @@ test("shared transport stops at the last live surface, not on stale or sibling c
   pageOff(); sideOff(); assert.equal(f.requests[1].signal.aborted, false);
   f.requests[1].finish("fresh"); assert.equal((await next.promise).tasks[0].id, "fresh");
   nextOff(); stopHost(); assert.equal(f.timers.size, 0);
+});
+
+test("a late command preview from a retired board never replaces the newer preview on reopen", async () => {
+  const f = fixture(); f.apply();
+  const read=f.plugin.fetchToolCallDetail, payload = description => ({found:true,toolCall:{callId:"a",name:"example",description}});
+  const old=read("session","a"); const stop=f.apply();
+  const fresh=read("session","a"); f.requests[1].finish(null,payload("New")); await fresh;
+  f.requests[0].finish(null,payload("Old")); await old;
+  assert.equal((await read("session","a")).toolCall.description,"New");
+  stop();
+});
+
+test("approval detail reads coalesce and a retired host or superseded retry cannot repopulate their cache", async () => {
+  const f = fixture(), old = f.apply(), read = f.plugin.fetchToolCallDetail;
+  const current = {found:true,toolCall:{callId:"a",name:"example",description:"Current description"}};
+  const stale = {found:true,toolCall:{callId:"a",name:"example",description:"Past description"}};
+  const first = read("one","a"), joined = read("one","a");
+  assert.equal(f.requests.length,1,"share simultaneous reads of one preview");
+  const stop = f.apply(); old();
+  assert.equal(f.requests[0].signal.aborted,true);
+  const next = read("one","a"); f.requests[1].finish(null,current);
+  assert.equal((await next).toolCall.description,"Current description");
+  f.requests[0].finish(null,stale);
+  assert.equal((await first).found,false); assert.equal((await joined).found,false);
+  assert.equal((await read("one","a")).toolCall.description,"Current description");
+  const delayed = read("one","a",{fresh:true}), retry = read("one","a",{fresh:true});
+  f.requests[3].finish(null,{found:true,toolCall:{callId:"different",name:"example"}});
+  assert.equal((await retry).found,false);
+  f.requests[2].finish(null,stale); assert.equal((await delayed).found,false);
+  const last = read("one","a"); assert.equal(f.requests.length,5);
+  f.requests[4].finish(null,current); assert.equal((await last).toolCall.description,"Current description");
+  stop(); assert.equal(f.timers.size,0);
 });

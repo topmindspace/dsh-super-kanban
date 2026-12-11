@@ -1,6 +1,6 @@
 /* ================================ cards =============================== */
 
-function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDragStart, onDragEnd, dragging, freshKind = "", enterIndex = 0 }) {
+function TaskCard({ task, scopeContext, signal, onOpen, onApprove, onAccept, taskActions, onDragStart, onDragEnd, dragging, freshKind = "", enterIndex = 0 }) {
   const subtasks = subtasksOf(task);
   const issueList = Array.isArray(task.issues) ? task.issues.filter(Boolean) : [];
   const issues = issueList.length;
@@ -29,11 +29,11 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
   const urgent = signal && signal.kind !== "due" && signal.rank <= 2 ? signal : null;
   const manual = manualCompletionInfo(task);
   const completion = manual?.label || sessionCompletionLabel(task);
-  const scope = taskScopeLabel(task), activity = timeValue(task.lastActivityAt);
+  const scope = taskScopeLabel(task, scopeContext), activity = timeValue(task.lastActivityAt);
   const supporting = Boolean(urgent || readyToAccept || firstApproval || (completion && !running));
   const dueMeta = supporting && task.dueDate ? dueLabel(task) : "";
   const reviewIssue = Boolean(urgent?.kind === "issue" && issues && !firstApproval && !readyToAccept);
-  const showChecklistMetric = !done && subtasks.length > 0 && !progress?.checklist;
+  const showChecklistMetric = !done && subtasks.length > 0 && !progress?.checklist && !boundedTodoProgress(task);
   const showMetrics = priority !== "P2" || (!done && ((!reviewIssue && issues) || artifacts.length || showChecklistMetric));
 
   const externalTools = task.externalRefs?.length || task.localFiles?.length
@@ -175,7 +175,7 @@ function TaskCard({ task, signal, onOpen, onApprove, onAccept, taskActions, onDr
   );
 }
 
-function ColumnCards({ id, labelledBy, label, className, tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, draggingId, onDragStart, onDragEnd, emptyText }) {
+function ColumnCards({ scopeContext, id, labelledBy, label, className, tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, draggingId, onDragStart, onDragEnd, emptyText }) {
   const [page, setPage] = React.useState(0);
   const scrollRef = React.useRef(null);
   const pagination = taskCollectionPage(tasks.length, null, page, COLUMN_PAGE_SIZE);
@@ -185,7 +185,7 @@ function ColumnCards({ id, labelledBy, label, className, tasks, signals, highlig
   return h(React.Fragment, null,
     h("div", { id, ref: scrollRef, className, role: labelledBy ? "tabpanel" : "region", "aria-labelledby": labelledBy, "aria-label": labelledBy ? undefined : label },
       tasks.length ? tasks.slice(pagination.start, pagination.end).map((task, idx) => h(TaskCard, {
-        key: task.id, task, signal: signals.get(task.id), freshKind: highlights?.[task.id] || "", enterIndex: idx,
+        key: taskChoiceKey(task), task, scopeContext, signal: signals.get(task.id), freshKind: highlights?.[task.id] || "", enterIndex: idx,
         onOpen, onApprove, onAccept, taskActions, onDragStart, onDragEnd, dragging: draggingId === task.id,
       })) : h("div", { className: labelledBy ? "sk-narrow-empty" : "sk-col-empty" }, emptyText)),
     taskCollectionPager(label, pagination, tasks.length, setPage, false));
@@ -211,7 +211,7 @@ function useColumnQuickDraft(drafts, key) {
   return [draft, React.useSyncExternalStore(draft.store.subscribe, draft.store.get, draft.store.get)];
 }
 
-function Column({ status, tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, onQuickCreate, onDropTask, draggingId, onDragStart, onDragEnd, pageKey, columnDrafts, draftScope, collapsed, onToggle }) {
+function Column({ status, tasks, scopeContext, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, onQuickCreate, onDropTask, draggingId, onDragStart, onDragEnd, pageKey, columnDrafts, draftScope, collapsed, onToggle }) {
   const meta = STATUS_META[status];
   const [dragOver, setDragOver] = React.useState(false);
   // If a live update cancels a drag while it is over this column, the
@@ -312,14 +312,14 @@ function Column({ status, tasks, signals, highlights, onOpen, onApprove, onAccep
       ),
     ) : null,
     collapsed ? h("div", { id: contentId, hidden: true }) : h(ColumnCards, {
-      key: pageKey, id: contentId, label: meta.label, className: "sk-col-body", tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, draggingId, onDragStart, onDragEnd,
+      key: pageKey, scopeContext, id: contentId, label: meta.label, className: "sk-col-body", tasks, signals, highlights, onOpen, onApprove, onAccept, taskActions, draggingId, onDragStart, onDragEnd,
       emptyText: status === "blocked" ? t("暂无受阻任务") : t("暂无任务，拖拽卡片到这里"),
     }),
   );
 }
 
 /** 窄屏（右侧栏 <620px）：文字状态 tab + 单列卡片。 */
-function NarrowBoard({ status, setStatus, byStatus, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, draggingId, onDragStart, onDragEnd, pageKey, columnDrafts, draftScope }) {
+function NarrowBoard({ status, setStatus, scopeContext, byStatus, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, draggingId, onDragStart, onDragEnd, pageKey, columnDrafts, draftScope }) {
   const [draft, quick] = useColumnQuickDraft(columnDrafts, draftScope);
   const list = byStatus[status] || [];
   // Each mounted surface owns its own tab and panel ids.
@@ -360,7 +360,7 @@ function NarrowBoard({ status, setStatus, byStatus, signals, highlights, onOpen,
         ),
       ),
     ),
-    h(ColumnCards, { key: `${status}:${pageKey}`, id: panelId, labelledBy: tabId(status), label: STATUS_META[status].label,
+    h(ColumnCards, { key: `${status}:${pageKey}`, scopeContext, id: panelId, labelledBy: tabId(status), label: STATUS_META[status].label,
       className: "sk-narrow-list", tasks: list, signals, highlights, onOpen, onApprove, onAccept, taskActions, draggingId, onDragStart, onDragEnd,
       emptyText: t("「{0}」暂无任务", [STATUS_META[status].label]) }),
     onAdd ? h(

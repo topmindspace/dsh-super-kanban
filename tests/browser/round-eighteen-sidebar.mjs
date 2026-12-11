@@ -58,10 +58,8 @@ export async function verifySidebarHandoff(page, fixture) {
   await page.clock.install();
   await page.goto(fixture.url);
   const global = page.locator("#global-board");
-  const chooseSide = async () => {
-    await global.getByRole("button", { name: "更多看板操作" }).click();
-    await page.getByRole("menuitem", { name: "打开右侧看板" }).click();
-  };
+  // This fixture runs at desktop width and remounts the board between handoffs.
+  const chooseSide = () => global.getByRole("button", { name: "打开右侧看板", exact: true }).click();
   const message = page.getByText("无法打开右侧看板。请先打开一个会话，再重试。", { exact: true });
   await chooseSide();
   await message.waitFor();

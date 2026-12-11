@@ -12,9 +12,18 @@ export function createIdeaCommands({ getState, createTask, checkRevision, touchT
     return text;
   }
 
-  function requireIdea({ id, expectedUpdatedAt }) {
+  function checkIdentity(idea, expectedCreatedAt) {
+    // Older clients did not send the creation stamp. Current UI pins both
+    // identity and revision: a restored backup can reuse an ID and updatedAt.
+    if (expectedCreatedAt !== undefined && (!idea || typeof expectedCreatedAt !== "string" || !expectedCreatedAt || idea.createdAt !== expectedCreatedAt)) {
+      throw Object.assign(new Error(t("{0}已更新，请核对最新内容后再操作", [t("灵感便签")])), { code: "revision-conflict" });
+    }
+  }
+
+  function requireIdea({ id, expectedUpdatedAt, expectedCreatedAt }) {
     const idea = getState().ideas.find((item) => item.id === id);
     if (!idea) throw notFound(t("找不到该灵感便签"));
+    checkIdentity(idea, expectedCreatedAt);
     checkRevision(idea, expectedUpdatedAt, t("灵感便签"));
     return idea;
   }
@@ -74,12 +83,15 @@ export function createIdeaCommands({ getState, createTask, checkRevision, touchT
             items.some((item) => !item || typeof item.id !== "string" || typeof item.expectedUpdatedAt !== "string")) {
           throw badRequest(t("灵感便签状态无效"));
         }
-        const revisions = new Map(items.map(({ id, expectedUpdatedAt }) => [id, expectedUpdatedAt]));
-        if (revisions.size !== items.length) throw badRequest(t("灵感便签状态无效"));
-        for (const idea of state.ideas) {
-          if (revisions.has(idea.id)) checkRevision(idea, revisions.get(idea.id), t("灵感便签"));
+        const ids = new Set(items.map(item => item.id));
+        if (ids.size !== items.length) throw badRequest(t("灵感便签状态无效"));
+        const byId = new Map(state.ideas.map(idea => [idea.id, idea]));
+        for (const item of items) {
+          const idea = byId.get(item.id);
+          checkIdentity(idea, item.expectedCreatedAt);
+          if (idea) checkRevision(idea, item.expectedUpdatedAt, t("灵感便签"));
         }
-        state.ideas = state.ideas.filter((idea) => !idea.done || !revisions.has(idea.id));
+        state.ideas = state.ideas.filter((idea) => !idea.done || !ids.has(idea.id));
       }
       return { removed: before - state.ideas.length };
     },

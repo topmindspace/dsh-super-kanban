@@ -13,10 +13,11 @@ function* walk(value) {
 
 // Only the prompt template and an explicitly requested, synthetic host operation
 // are provided. In particular, no DSH session is opened or sent a message.
-async function mount({ target = "session", placeDraft, prepareSession, onCommand, clipboard = async () => false } = {}) {
+async function mount({ target = "session", placeDraft, prepareSession, onCommand, onTemplate, issueFocus, clipboard = async () => false } = {}) {
   let index, effects, layout, root, escape;
   const cells = [], state = { closed: 0, done: 0, clipboard: [], calls: [], toasts: [], focus: null };
-  const task = { id: "t", updatedAt: "r1", title: "Fixture", workspaceId: "ws", sessions: [{ id: "old", title: "Fixture session" }] };
+  let unavailable = false;
+  const task = { id: "t", createdAt: "birth", updatedAt: "r1", ...(issueFocus ? { issues: [issueFocus.issue, { text: "unrelated note" }] } : {}), title: "Fixture", workspaceId: "ws", sessions: [{ id: "old", title: "Fixture session" }] };
   const effect = (list, fn, deps) => {
     const n = index++, old = cells[n];
     if (!old || !deps || deps.some((v, i) => old.deps[i] !== v)) {
@@ -35,20 +36,20 @@ async function mount({ target = "session", placeDraft, prepareSession, onCommand
   };
   const env = vm.createContext({ React, h: (type, props, ...children) => ({ type, props: props || {}, children }),
     AbortController, AbortSignal, Icon: noop, OptionPills: noop, PROMPT_POLISH_LIMIT: 3000,
-    t: text => text, cx: (...parts) => parts.filter(Boolean).join(" "), inertProp: x => x ? "" : undefined,
+    t: (text, values = []) => text.replace(/\{(\d+)\}/g, (_, i) => values[i] ?? _), cx: (...parts) => parts.filter(Boolean).join(" "), inertProp: x => x ? "" : undefined,
     isComposingKey: () => false, sessionContextOf: () => ({ sessionId: "old" }), useBodyScrollLock: noop,
     useDialogFocus: (_dialog, callback) => { escape = callback; }, pendingHandoff: null,
     copyToClipboard: async text => { state.clipboard.push(text); return clipboard(text); },
     command: async (op, payload, signal) => {
       state.calls.push({ op, payload: structuredClone(payload), signal });
-      if (op === "task.continuePrompt") return { data: { prompt: "template" } };
+      if (op === "task.continuePrompt") return onTemplate ? onTemplate(payload) : { data: { prompt: "template" } };
       if (!onCommand) throw Error("Unexpected command: " + op);
       return onCommand(op, payload, signal);
     } });
   const renderComponent = vm.runInContext(source + "\nContinueTaskModal", env);
   const paint = () => {
     index = 0; effects = []; layout = [];
-    root = renderComponent({ task, initialTarget: target, ctxProps: { host: { placeDraft, prepareSession } },
+    root = renderComponent({ task, unavailable, issueFocus, initialTarget: target, ctxProps: { host: { placeDraft, prepareSession } },
       workspaces: [{ id: "ws", title: "Test" }], pushToast: (...args) => state.toasts.push(args), onClose: () => { state.closed++; }, onDone: () => { state.done++; } });
     for (const n of walk(root)) if (n.props.ref) {
       n.props.ref.current = { focus() { state.focus = n.props["aria-label"] || n.children[0]; } };
@@ -62,7 +63,8 @@ async function mount({ target = "session", placeDraft, prepareSession, onCommand
   const edit = text => { draft().props.onChange({ target: { value: text } }); paint(); };
   const pressEscape = () => { escape(); paint(); };
   paint(); await tick(); paint();
-  return { paint, state, env, find, button, click, edit, draft, pressEscape };
+  return { paint, state, env, find, button, click, edit, draft, pressEscape,
+    archive: () => { unavailable = true; paint(); }, unlink: () => { task.sessions = [{ id: "replacement" }]; paint(); } };
 }
 
 test("template restore keeps the only undo copy safe until explicit discard; reverting to the exact original is clean", async () => {
@@ -111,7 +113,7 @@ test("superseding native navigation leaves the editable continuation alone and n
 
 test("confirmed, new-session placement still closes and leaves a retryable handoff if linking fails", async () => {
   const placed = [];
-  const f = await mount({ target: "newSession", prepareSession: async (...args) => { placed.push(args); return { result: "applied", sessionId: "new" }; },
+  const f = await mount({ target: "newSession", prepareSession: async (workspace, text, mayPlace) => { assert.ok(mayPlace()); placed.push([workspace, text]); return { result: "applied", sessionId: "new" }; },
     onCommand: op => { assert.equal(op, "task.linkSession"); throw new Error("fixture link unavailable"); } });
   f.edit("new session prompt");
   await f.click("新建并放入");
@@ -162,4 +164,83 @@ test("a superseded new-workspace handoff does not overwrite the clipboard or lin
   const unavailable = await mount({ target: "newSession", prepareSession: async () => null, clipboard: async () => true });
   unavailable.edit("explicit fallback"); await unavailable.click("新建并放入");
   assert.deepEqual(unavailable.state.clipboard, ["explicit fallback"]); assert.equal(unavailable.state.closed, 0);
+});
+
+const focused = { issue: { text: "Review the sidebar layout", source: "manual" }, title: "Fixture", createdAt: "birth", updatedAt: "r1" };
+function issueReceipt(payload) {
+  return { data: { verifiedIssue: focused.issue.text, taskId: payload.id, createdAt: "birth", updatedAt: "r1",
+    target: payload.target, sessionId: payload.sessionId } };
+}
+test("issue drafts exclude siblings and model tools; stale second read preserves edits without touching either host destination", async () => {
+  for (const target of ["session", "newSession"]) {
+    let reads = 0, placements = 0;
+    const host = () => { placements++; return Promise.resolve({ ok: true, result: "applied", sessionId: "new" }); };
+    const f = await mount({ issueFocus: focused, target, placeDraft: host, prepareSession: host,
+      onTemplate: payload => { if (++reads === 2) throw Error("changed before the board refresh"); return issueReceipt(payload); } });
+    assert.match(f.draft().props.value, /Review the sidebar layout/);
+    assert.doesNotMatch(f.draft().props.value, /unrelated note/);
+    assert.equal(f.button("AI 润色"), undefined);
+    assert.equal(placements, 0);
+    f.edit("my edited plan");
+    const action = target === "session" ? "放入会话" : "新建并放入";
+    await f.click(action); f.paint();
+    assert.equal(reads, 2); assert.equal(placements, 0); assert.equal(f.state.closed, 0);
+    assert.ok(f.button(action).props.disabled); assert.ok(!f.button("复制草稿").props.disabled);
+    assert.equal(f.draft().props.value, "my edited plan");
+    assert.deepEqual(f.state.calls.map(call => call.op), ["task.continuePrompt", "task.continuePrompt"]);
+    assert.deepEqual(f.state.clipboard, []);
+  }
+});
+test("an old host returning a whole-card prompt is copy-only and never leaks the wrong prompt", async () => {
+  const f = await mount({ issueFocus: focused, onTemplate: () => ({ data: { prompt: "another issue and private unrelated notes" } }) });
+  assert.match(f.draft().props.value, /Review the sidebar layout/);
+  assert.doesNotMatch(f.draft().props.value, /private unrelated/);
+  assert.ok(f.button("放入会话").props.disabled); assert.ok(!f.button("复制草稿").props.disabled);
+  await f.click("复制草稿");
+  assert.deepEqual(f.state.clipboard, [f.draft().props.value]);
+  assert.deepEqual(f.state.calls.map(call => call.op), ["task.continuePrompt"]);
+});
+test("the explicitly edited issue draft is placed in the selected input, leaving resolution to its own action", async () => {
+  const placements = [];
+  const f = await mount({ issueFocus: focused, onTemplate: issueReceipt,
+    placeDraft: async (id, prompt, canPlace) => { if (canPlace()) placements.push([id, prompt]); return { ok: true, result: "applied" }; } });
+  f.edit("Check this before changing anything.");
+  await f.click("放入会话");
+  assert.deepEqual(placements, [["old", "Check this before changing anything."]]);
+  assert.deepEqual(f.state.calls.map(call => call.op), ["task.continuePrompt", "task.continuePrompt"]);
+  assert.deepEqual(f.state.clipboard, []); assert.equal(f.state.done, 1);
+});
+
+test("creating a new session for an issue draft does not link the task or write a handoff record", async () => {
+  const placed = [];
+  const f = await mount({ target: "newSession", issueFocus: focused, onTemplate: issueReceipt,
+    prepareSession: async (workspace, prompt, canPlace) => {
+      assert.ok(canPlace()); placed.push([workspace, prompt]); return { sessionId: "new", result: "applied" };
+    } });
+  f.edit("for the new session"); await f.click("新建并放入");
+  assert.deepEqual(placed, [["ws", "for the new session"]]);
+  assert.deepEqual(f.state.calls.map(call => call.op), ["task.continuePrompt", "task.continuePrompt"]);
+  assert.equal(f.env.pendingHandoff, null); assert.equal(f.state.done, 1);
+});
+
+test("ordinary continuation never places a reviewed draft after its card is archived or the selected session is unlinked during navigation", async () => {
+  for (const [target, invalidate] of [["session","archive"], ["session","unlink"], ["newSession","archive"]]) {
+    const release = Promise.withResolvers(), placements = [];
+    const host = async (id, text, mayPlace) => {
+      await release.promise;
+      if (mayPlace && !mayPlace()) return { reason:"superseded" };
+      placements.push([id, text]);
+      return { ok:true, sessionId:"fresh", result:"applied" };
+    };
+    const f = await mount({ target, placeDraft:host, prepareSession:host });
+    f.edit("private handoff to the reviewed destination");
+    const pending = f.click(target === "session" ? "放入会话" : "新建并放入");
+    f[invalidate]();
+    release.resolve(); await pending; f.paint();
+    assert.deepEqual(placements, [], target + " / " + invalidate);
+    assert.equal(f.state.done, 0); assert.equal(f.state.closed, 0);
+    assert.deepEqual(f.state.toasts, []); assert.deepEqual(f.state.clipboard, []);
+    assert.ok(!f.state.calls.some(row => row.op === "task.linkSession"));
+    assert.equal(f.draft().props.value, "private handoff to the reviewed destination");
+  }
 });

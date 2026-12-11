@@ -164,7 +164,7 @@ function ApprovalModal({ items, initialKey, openSession, pushToast, returnFocus,
   const titleId = React.useId();
   const [activeKey, setActiveKey] = React.useState(() => initialKey || items[0]?.key || "");
   useDialogFocus(dialogRef, onClose, returnFocus);
-  useBodyScrollLock();
+  useBodyScrollLock(dialogRef);
   React.useEffect(() => {
     if (!items.length) {
       onClose();

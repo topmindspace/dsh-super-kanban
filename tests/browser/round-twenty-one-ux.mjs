@@ -77,6 +77,7 @@ export async function verifyModalGenerationOverlap(page,fixture) {
       },fresh);
       await card.click();
       const drawer=page.getByRole("dialog"), cursor=drawer.getByRole("textbox",{name:"新增子任务",exact:true});
+      await drawer.locator(".sk-checklist-start").click();
       await cursor.focus(); assert.ok(await cursor.evaluate(el=>el===document.activeElement));
       await page.evaluate(()=>{window.modalProbe.old.unmount();window.modalProbe.old.stop();});
       assert.equal(await page.evaluate(()=>document.body.style.overflow),"hidden","a stale unmount unlocked the active modal");

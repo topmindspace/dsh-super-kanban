@@ -9,7 +9,7 @@ export async function verifyIdeaDeleteReview(page, fixture) {
     return (await res.json()).data;
   };
   const latest = id => fixture.readState().ideas.find(idea => idea.id === id);
-  const { id } = await external("idea.add", { text: "R13 初稿" });
+  const { id, createdAt } = await external("idea.add", { text: "R13 初稿" });
   const other = await external("idea.add", { text: "R13 另一条" });
   const edit = (key, text) => external("idea.update", { id: key, text, expectedUpdatedAt: latest(key).updatedAt });
   await page.setViewportSize({ width: 390, height: 740 });
@@ -72,7 +72,7 @@ export async function verifyIdeaDeleteReview(page, fixture) {
     } finally { await page.unroute(endpoint, race); }
     await row("R13 请求在途时又变了").waitFor(); await warning.waitFor();
     assert.equal(await confirm.count(), 0);
-    assert.deepEqual(sent, [{ id, expectedUpdatedAt: reviewed }]);
+    assert.deepEqual(sent, [{ id, expectedUpdatedAt: reviewed, expectedCreatedAt: createdAt }]);
     assert.equal(latest(id).text, "R13 请求在途时又变了");
     assert.equal(await composer.inputValue(), draft);
     const fresh = latest(id).updatedAt;
@@ -80,10 +80,26 @@ export async function verifyIdeaDeleteReview(page, fixture) {
     await del("R13 请求在途时又变了").click(); await confirm.waitFor();
     const [res] = await Promise.all([page.waitForResponse(res => isDelete(res.request())), confirm.click()]);
     assert.equal(res.status(), 200);
-    assert.deepEqual(sent, [{ id, expectedUpdatedAt: reviewed }, { id, expectedUpdatedAt: fresh }]);
+    assert.deepEqual(sent, [{ id, expectedUpdatedAt: reviewed, expectedCreatedAt: createdAt }, { id, expectedUpdatedAt: fresh, expectedCreatedAt: createdAt }]);
     await row("R13 请求在途时又变了").waitFor({ state: "hidden" });
     assert.equal(latest(id), undefined); assert.ok(latest(other.id));
     assert.equal(await composer.inputValue(), draft);
     assert.ok(await composer.evaluate(el => el === document.activeElement));
+
+    // A replacement restored using the same ID and title must not inherit an open editor.
+    await row("R13 不相关的修改").click();
+    const editor = pad.getByRole("textbox",{name:"编辑灵感",exact:true});
+    await editor.fill("Keep this independent draft");
+    await external("idea.delete",{id:other.id});
+    const replacement = await external("idea.add",{requestId:other.id,text:"R13 不相关的修改"});
+    assert.notEqual(replacement.createdAt,other.createdAt);
+    await row("R13 不相关的修改").waitFor(); // Replacement is independently visible.
+    assert.equal(await editor.inputValue(),"Keep this independent draft");
+    assert.equal(await composer.inputValue(),draft);
+    await pad.getByRole("button",{name:"存为新便签",exact:true}).click();
+    await row("Keep this independent draft").waitFor();
+    assert.equal(latest(other.id).text,"R13 不相关的修改");
+    assert.equal(fixture.readState().ideas.length,2);
+
   } finally { page.off("request", record); }
 }

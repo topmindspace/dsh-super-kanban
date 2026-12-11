@@ -33,6 +33,7 @@ test("a slow failed global scan waits a full interval from settlement; clicking 
   gate.reject(new Error("synthetic session directory unavailable"));
   const failed = await f.idle();
   assert.equal(failed.scan.state, "error");
+  assert.equal(failed.scan.trigger, "automatic");
   assert.equal(failed.settings.lastScanAt, null, "a failure is not a successful scan");
   t.mock.timers.tick(5_000); await f.idle();
   t.mock.timers.tick(110_000); await f.idle();
@@ -48,7 +49,9 @@ test("a global scan cancelled before boot is not relaunched by the boot or five-
   const f = fixture(t, () => { throw new Error("unexpected early directory access"); });
   assert.equal((await f.command("scan.start")).status, 200);
   assert.equal((await f.command("scan.cancel")).status, 200);
-  assert.equal((await f.idle()).scan.resultKind, "cancelled");
+  const cancelled = (await f.idle()).scan;
+  assert.equal(cancelled.resultKind, "cancelled");
+  assert.equal(cancelled.trigger, "manual");
   t.mock.timers.tick(3000); await f.idle();
   assert.equal(f.starts(), 0, "the boot timeout must not undo cancellation");
   t.mock.timers.tick(5000); await f.idle();

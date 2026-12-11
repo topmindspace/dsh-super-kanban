@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createScanTaskIndex } from "../server/scan-task-index.mjs";
+import { createScanTaskIndex, matchSplitSubjects } from "../server/scan-task-index.mjs";
 
 test("scan lookups preserve board order and separate bindings from review ownership", () => {
   const archived = { id: "archived", primarySessionId: "source", archived: true };
@@ -32,4 +32,14 @@ test("scan lookups preserve board order and separate bindings from review owners
   assert.equal(index.bySession("source"), primary);
   assert.equal(index.reviewOwner("source"), primary);
   assert.equal(index.byId("primary"), primary);
+});
+
+test("split subjects may narrow or reorder, but duplicate input/owners and ambiguous expansions are refused atomically", () => {
+  const one={id:"one",title:"One"},two={id:"two",title:"Two"},newRow={title:"Three"};
+  assert.deepEqual(matchSplitSubjects([two],[one,two],true),[two]);
+  assert.deepEqual(matchSplitSubjects([two,newRow,one],[one,two],true),[two,null,one]);
+  assert.equal(matchSplitSubjects([two,newRow],[one,two],true),null);
+  assert.equal(matchSplitSubjects([two,two],[one,two],true),null);
+  assert.equal(matchSplitSubjects([one],[one,{...one,id:"copy"}],true),null);
+  assert.equal(matchSplitSubjects([two,newRow],[two],false),null);
 });

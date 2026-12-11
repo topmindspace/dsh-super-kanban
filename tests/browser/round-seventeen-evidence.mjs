@@ -15,6 +15,9 @@ export async function verifyEvidenceAndArtifactTrail(page, fixture) {
   const lines = "第一项：完成\n第二项：完成\n第三项：完成\n第四项：验收失败";
   const wrap = "窄屏检查文字".repeat(16), brief = "原文简短";
   const ts = Date.now();
+  // A restored card can only be reanalyzed when a native DSH source is actually attached.
+  pick("art-055").primarySessionId = "synthetic-artifact-session";
+  pick("art-055").sessions = [{ id: "synthetic-artifact-session", title: "Synthetic artifact session" }];
   pick("art-055").evidence = [lines, wrap, brief].map((text, i) => ({
     kind: "assistant", seq: 31 + i, time: ts + i, text, quote: text,
   }));

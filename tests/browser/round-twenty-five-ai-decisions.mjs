@@ -103,7 +103,8 @@ export async function verifyManualAiScanAndQuota(page,fixture) {
   await page.goto(fixture.url);
   const scanButton=page.locator(".sk-scan-button");
   await scanButton.waitFor();assert.match(await scanButton.getAttribute("aria-label"),/仅规则/);
-  assert.match(await scanButton.getAttribute("title"),/Synthetic provider unavailable/);
+  await scanButton.hover();
+  await page.getByRole("tooltip").filter({ hasText: /Synthetic provider unavailable/ }).waitFor();
   assert.equal(await page.locator(".sk-scan-result").count(),0);
   await scanButton.click();
   const receipt=page.locator(".sk-scan-result");await receipt.getByText(receiptText,{exact:true}).waitFor();

@@ -7,7 +7,7 @@ import { t } from "./i18n.mjs";
  * Rules are intentionally conservative: they must produce a useful board even
  * when the model is disabled, over quota, or offline.
  */
-import { clip, extractArtifacts, extractSubtasks } from "./sessions.mjs";
+import { CASUAL_MESSAGES, clip, extractArtifacts, extractSubtasks } from "./sessions.mjs";
 
 export const STATUSES = ["backlog", "in_progress", "blocked", "done"];
 export const PRIORITIES = ["P0", "P1", "P2", "P3"];
@@ -45,9 +45,9 @@ const NEGATIVE_PATTERNS = [
   /(?<!不|没有|没)(?:遗漏|漏掉|漏了)/,
   /不一致/,
   /不对齐/,
-  /\b(?:still broken|doesn'?t work|not working|regression|rollback)\b/i,
+  /\b(?:still (?:broken|fails?|failing)|doesn['’]?t work|not working|regression|rollback)\b/i,
 ];
-const STRONG_NEGATIVE = [/还是不行/, /报错/, /失败/, /不对/, /坏了/, /崩了/, /无法/, /回滚/, /\b(?:still broken|doesn'?t work|not working|rollback)\b/i];
+const STRONG_NEGATIVE = [/还是不行/, /报错/, /失败/, /不对/, /坏了/, /崩了/, /无法/, /回滚/, /\b(?:still (?:broken|fails?|failing)|doesn['’]?t work|not working|rollback)\b/i];
 
 function tagRules() {
   return [
@@ -228,6 +228,10 @@ function inferStatus(parsed) {
     status = stale ? "backlog" : "in_progress";
     attention = stale ? null : "waiting_user";
     reason = stale ? t("曾请求用户确认但已多日无活动") : t("最近回复请求用户确认或提供信息");
+  } else if (todoFresh && lastTodo.incomplete) {
+    status = stale ? "backlog" : "in_progress";
+    attention = stale ? null : "review";
+    reason = t("会话待办记录不完整，不能判断整体进度。");
   } else if (todoFresh && pendingTodos > 0) {
     status = stale ? "backlog" : "in_progress";
     reason = stale ? t("最新待办仍有 {0} 项未完成且已多日无活动", [pendingTodos]) : t("最新待办仍有 {0} 项未完成", [pendingTodos]);
@@ -275,6 +279,36 @@ function inferPriority(parsed, status) {
   return daysIdle > 21 ? "P3" : "P2";
 }
 
+// A keyword describes a problem only when the person reports it. Requirements
+// for handling failures ("add a rollback test") and hypothetical conditions
+// are not incidents. Classify clauses separately so a real report after
+// "but" is still visible, and its severity comes from that report alone.
+const FEEDBACK_CLAUSE = /[，,。；;！？!?\n]+|\.(?=\s|$)|(?:(?<!不)但(?:是)?|可是|不过)|\b(?:but|however)\b/iu;
+const HYPOTHETICAL_FEEDBACK = /(?:如果|假如|假设|一旦|万一|若|有没有|是否|会不会)|\b(?:if|whether|in case)\b/iu;
+const FEATURE_REQUEST = /^(?:但|也|再|请|麻烦|顺便|帮我|能否|能不能|最好|我们需要|需要|可以)*(?:补|加|增加|新增|添加|实现|设计|提供|完善|优化|更新|编写|测试|模拟|支持|处理)|^(?:(?:please|also|then)\s+)*(?:add|implement|document|describe|simulate|test|support|cover|write|update|include)\b/iu;
+const FAILURE_FEATURE = /(?:兜底|重试|错误处理|错误提示|报错提示|回滚(?:说明|机制|功能|流程|操作)|测试(?:用例)?|失败(?:提示|文案|场景)|\b(?:tests?|coverage|handling|handler|fallback|retries|guide|plan|support|documentation|strategy|scenario|message)\b)/iu;
+const RETRY_POLICY = /(?:报错|失败|错误)(?:时|后)(?:则|就|自动)?(?:重试|回滚|提示|记录|返回)/u;
+const OBSERVED_FAILURE = /(?:报错|失败|崩溃|坏|不行|不对)了[呀啊呢嘛]?$/u;
+const BARE_FAILURE_FEATURE = /^(?:请|顺便|麻烦|帮我)*(?:处理|完善)(?:报错|错误|失败)$/u;
+const NEGATED_FAILURE = /(?:不再|没有再?|没再|未(?:再|出现)?|无)(?:出现|发生)?(?:报错|错误|失败|问题)|(?:\bno\s+(?:regression|rollback)\b)/giu;
+
+function feedbackSeverity(text) {
+  let severity = null;
+  for (const raw of text.split(FEEDBACK_CLAUSE)) {
+    // The condition itself is not a claim. A report *before* it is:
+    // "the export still fails if I refresh".
+    const [beforeCondition] = raw.split(HYPOTHETICAL_FEEDBACK, 1);
+    const clause = beforeCondition.trim().replace(NEGATED_FAILURE, " ").replace(RETRY_POLICY, " ");
+    const request = FEATURE_REQUEST.exec(clause);
+    if (BARE_FAILURE_FEATURE.test(clause) || (request &&
+        FAILURE_FEATURE.test(clause.slice(request[0].length)) && !OBSERVED_FAILURE.test(clause))) continue;
+    if (!NEGATIVE_PATTERNS.some(pattern => pattern.test(clause))) continue;
+    if (STRONG_NEGATIVE.some(pattern => pattern.test(clause))) return "high";
+    severity = "normal";
+  }
+  return severity;
+}
+
 /**
  * Only short, follow-up negative feedback counts as an issue. The initial
  * requirement message (often hundreds of chars of product context) must never
@@ -283,15 +317,15 @@ function inferPriority(parsed, status) {
 function negativeFeedbackIssues(parsed, decision, limit = 3) {
   const issues = [];
   if (decision.status === "done" || decision.staleCompleted) return issues;
-  const firstSeq = parsed.users[0]?.seq;
-  const recentUsers = parsed.users.slice(-8).filter((message) => message.seq !== firstSeq);
+  const firstSeq = parsed.users.find(isOwnerInput)?.seq;
+  const recentUsers = parsed.users.slice(-8).filter((message) => message.seq !== firstSeq && isOwnerInput(message));
   const lastSeq = recentUsers[recentUsers.length - 1]?.seq ?? 0;
   for (const message of recentUsers) {
     const text = String(message.text || "").replace(/\s+/g, " ").trim();
     if (text.length > 200) continue; // long text = requirement/context, not feedback
-    if (!NEGATIVE_PATTERNS.some((pattern) => pattern.test(text))) continue;
-    const strong = STRONG_NEGATIVE.some((pattern) => pattern.test(text));
-    if (!strong && text.length > 120) continue;
+    const severity = feedbackSeverity(text);
+    const strong = severity === "high";
+    if (!severity || (!strong && text.length > 120)) continue;
     issues.push({
       text: clip(t("用户反馈：{0}", [text]), 140),
       severity: strong ? "high" : message.seq === lastSeq ? "medium" : "low",
@@ -355,7 +389,7 @@ function buildMilestones(decision) {
 
 function buildReason(parsed, decision) {
   const parts = [decision.reason];
-  if (decision.todoCounts.total > 0) {
+  if (decision.todoCounts.total > 0 && !decision.lastTodo?.incomplete) {
     parts.push(
       t("待办 {0}/{1} 完成{2}", [decision.todoCounts.completed, decision.todoCounts.total, decision.todoFresh ? "" : t("（快照较早，仅供参考）")]),
     );
@@ -395,12 +429,15 @@ function buildKeyFacts(parsed, { goalText, subtasks, issues, artifacts, decision
   };
   if (goalText) push("goal", goalText, parsed.users[0]?.seq || 0);
   const done = subtasks.filter((subtask) => subtask.done).length;
-  if (subtasks.length > 0 && (!decision.pendingUserSeq || decision.todoFresh)) push("progress", t("子任务完成 {0}/{1}", [done, subtasks.length]), subtasks[0]?.seq || 0);
+  if (subtasks.length > 0 && !decision.lastTodo?.incomplete && (!decision.pendingUserSeq || decision.todoFresh)) {
+    const counts = decision.todoFresh ? [decision.todoCounts.completed, decision.todoCounts.total] : [done, subtasks.length];
+    push("progress", t("子任务完成 {0}/{1}", counts), subtasks[0]?.seq || 0);
+  }
   for (const issue of issues.slice(0, 2)) push("issue", issue.text, issue.seq);
   if (artifacts.length > 0) {
     push("artifact", t("产出产物 {0} 个：{1}", [artifacts.length, artifacts.map((item) => item.name).slice(0, 3).join("、")]), artifacts[0].seq);
   }
-  if (decision.lastTodo && subtasks.length === 0) {
+  if (decision.lastTodo && !decision.lastTodo.incomplete && subtasks.length === 0) {
     const todos = decision.lastTodo.todos;
     const completed = todos.filter((todo) => todo.status === "completed").length;
     push("progress", t("待办完成 {0}/{1}", [completed, todos.length]), decision.lastTodo.seq);
@@ -411,12 +448,38 @@ function buildKeyFacts(parsed, { goalText, subtasks, issues, artifacts, decision
   return facts.slice(0, 5);
 }
 
-const CASUAL_MESSAGES = /^(?:你好(?:呀|啊|吗)?|您好(?:呀|啊)?|嗨|哈[啰喽]|哈哈+|早安|早上好|晚上好|晚安|你是谁|在吗|谢谢(?:你|您)?(?:啦|了)?|多谢|感谢(?:你|您)?|再见|拜拜|hi|hey|hello|hello there|good (?:morning|evening|night)|how are you|who are you|are you there|thanks(?: a lot)?|thank you(?: very much)?|bye|goodbye)[\s\p{P}]*$/iu;
 const CASUAL_REPLIES = /^(?:在的|我在|不客气|不用谢|很高兴见到(?:你|您)|有什么(?:我)?可以帮(?:助)?(?:你|您)的(?:吗)?|(?:你|您)需要什么帮助|nice to meet you|you(?:'|’)re welcome|(?:how can i help you|what can i do for you)(?: today)?|i(?:'|’)m here)$/iu;
 
 function isCasualReply({ text, images }) {
   const sentences = text.split(/[。！？!?，,]+|\.(?=\s|$)/u).map((part) => part.trim()).filter(Boolean);
   return !images && sentences.length > 0 && sentences.every((part) => CASUAL_MESSAGES.test(part) || CASUAL_REPLIES.test(part));
+}
+
+function isOwnerInput({ text, images }) {
+  return Boolean(images || (text && !/^<system-reminder[\s>]/i.test(text)));
+}
+
+/**
+ * Cheap admission signal, not a quality score or permission to call a model.
+ * The reader keeps only this boolean, never extra prompt or response text.
+ */
+export function isSmallForAutoAi(parsed, meta) {
+  let ownerCount = 0, hasWork = false, longRequest = false;
+  for (const message of parsed.users || []) {
+    if (!isOwnerInput(message)) continue;
+    const { text, images } = message;
+    ++ownerCount;
+    if (images || !CASUAL_MESSAGES.test(text)) {
+      hasWork = true;
+      if (text?.length >= 120) longRequest = true;
+    }
+    if (hasWork && ownerCount >= 2) return false;
+  }
+  if (!hasWork) return true;
+  if (longRequest || meta.eventCount >= 60 || meta.deliverableCount || meta.errorCount) return false;
+  // parseEvents deduplicates actual and assistant-embedded tool calls by ID;
+  // tool result bodies are deliberately not evidence of a substantive answer.
+  return !(parsed.toolCalls?.length >= 3 || parsed.assistants?.some(message => message.text?.length >= 600));
 }
 
 /** Classify only whole conversations composed of recognizable social messages. */
@@ -454,7 +517,7 @@ export function analyzeSessionRules(parsed, { workspaceTitle = null, workspacePa
   const subtasks = extractSubtasks(parsed);
   const artifacts = extractArtifacts(parsed, { workspacePath: workspacePath || parsed.session?.cwd });
   const progress =
-    decision.pendingUserSeq && !decision.todoFresh ? null :
+    (decision.lastTodo?.incomplete && status !== "done") || (decision.pendingUserSeq && !decision.todoFresh) ? null :
     status === "done"
       ? 100
       : decision.todoFresh && decision.todoCounts.total > subtasks.length
@@ -530,7 +593,7 @@ function asText(value, limit) {
 /**
  * Timeline text candidates for quote→seq recovery, cached per parsed session
  * (WeakMap keeps it GC-friendly; a scan reuses the same parsed object).
- * @type {WeakMap<object, Array<{seq:number, text:string}>>}
+ * @type {WeakMap<object, Array<{seq:number, text:string, kind:string|null}>>}
  */
 const TIMELINE_CACHE = new WeakMap();
 const EMPTY_TIMELINE = Object.freeze([]);
@@ -548,27 +611,30 @@ function timelineOf(parsed) {
   const cached = TIMELINE_CACHE.get(parsed);
   if (cached) return cached;
   const items = [];
-  const push = (seq, text) => {
+  const push = (seq, text, kind = null) => {
     const number = Number(seq);
     const value = typeof text === "string" ? foldWhitespace(text) : "";
     if (!Number.isFinite(number) || number <= 0 || !value) return;
-    items.push({ seq: Math.floor(number), text: value });
+    items.push({ seq: Math.floor(number), text: value, kind });
   };
-  for (const message of parsed.users || []) push(message?.seq, message?.text);
-  for (const message of parsed.assistants || []) push(message?.seq, message?.text);
-  for (const result of parsed.toolResults || []) push(result?.seq, result?.text);
+  for (const message of parsed.users || []) push(message?.seq, message?.text, /^<system-reminder[\s>]/i.test(message?.text || "") ? null : "user");
+  for (const message of parsed.assistants || []) push(message?.seq, message?.text, "assistant");
+  for (const result of parsed.toolResults || []) push(result?.seq, result?.text, result?.isError ? "error" : "tool");
+  for (const call of parsed.toolCalls || []) push(call?.seq, call?.name, "tool");
   for (const snapshot of parsed.todoSnapshots || []) {
-    push(snapshot?.seq, (snapshot?.todos || []).map((todo) => todo?.content || "").join("\n"));
+    for (const todo of snapshot?.todos || []) push(snapshot.seq, todo?.content, "todo");
   }
   for (const deliverable of parsed.deliverables || []) {
-    push(
-      deliverable?.seq,
-      (deliverable?.files || []).map((file) => `${file?.path || ""}${file?.description ? ` —— ${file.description}` : ""}`).join("\n"),
-    );
+    for (const file of deliverable?.files || []) {
+      push(deliverable.seq, file?.path, "deliverable");
+      push(deliverable.seq, file?.description, "deliverable");
+    }
   }
-  for (const error of parsed.errors || []) push(error?.seq, error?.text);
+  for (const error of parsed.errors || []) push(error?.seq, error?.text, "error");
   for (const signal of parsed.signals || []) push(signal?.seq, signal?.text);
   for (const notice of parsed.systemNotices || []) push(notice?.seq, notice?.text);
+  // Presentation captions (e.g. workspace-change labels) are not literal utterances.
+  // An injected system reminder may also be in collectEvidence with a user label.
   for (const item of parsed.evidence || []) push(item.seq, item.quote);
   items.sort((left, right) => left.seq - right.seq || left.text.localeCompare(right.text));
   TIMELINE_CACHE.set(parsed, items);
@@ -610,27 +676,23 @@ export function resolveAnalysisSeq(rawSeq, quote, parsed) {
   return best ? best.seq : null;
 }
 
-/** Verify a literal quote separately from a paraphrased issue or fact. */
-function resolveEvidenceSeq(rawSeq, quote, parsed) {
+/** Verify the rendered quote and its role against the same timeline event. */
+function resolveEvidenceSource(rawSeq, quote, parsed) {
   const supplied = resolveAnalysisSeq(rawSeq, "", parsed);
-  const needle = normalizeNeedle(quote);
-  if (!needle) return supplied;
-  const timeline = timelineOf(parsed);
-  const exact = new Set();
-  const contained = new Set();
-  let suppliedHasText = false;
-  for (const event of timeline) {
-    if (event.seq === supplied) suppliedHasText = true;
+  const needle = foldWhitespace(quote);
+  if (!needle) return null;
+  const exact = new Set(), contained = new Map();
+  for (const event of timelineOf(parsed)) {
     if (!event.text.includes(needle)) continue;
-    if (event.seq === supplied) return supplied;
-    contained.add(event.seq);
+    if (!contained.has(event.seq)) contained.set(event.seq, new Set());
+    if (event.kind) contained.get(event.seq).add(event.kind);
     if (event.text === needle) exact.add(event.seq);
   }
   const matches = exact.size ? exact : contained;
-  if (matches.size === 1) return matches.values().next().value;
-  // A numbered event without a retained excerpt can still be linked by its
-  // original seq. Conflicting text or several possible sources cannot.
-  return matches.size || suppliedHasText ? null : supplied;
+  const seq = contained.has(supplied) ? supplied : matches.size === 1 ? matches.keys().next().value : null;
+  const kinds = contained.get(seq);
+  // Without a unique known source event and native role, there is no quote to display.
+  return kinds?.size === 1 ? { seq, kind: kinds.values().next().value } : null;
 }
 
 /**
@@ -650,6 +712,10 @@ export function normalizeAnalysis(raw, parsed, { engine = "llm", model = null } 
         ? Number(raw.progress)
         : null;
   const progress = numericProgress === null ? null : clamp(numericProgress, 0, 100);
+  const suppliedList = (value, textOf, limit) => Array.isArray(value) &&
+    (value.length === 0 || value.slice(0, limit).some(item => {
+      const text = textOf(item); return typeof text === "string" && text.trim();
+    }));
   const sessionId = parsed?.id || parsed?.sessionId || null;
   const sessionTitle = parsed?.title || parsed?.sessionTitle || null;
   const issues = (Array.isArray(raw.issues) ? raw.issues : [])
@@ -710,25 +776,34 @@ export function normalizeAnalysis(raw, parsed, { engine = "llm", model = null } 
     .map((item, index) => {
       const rawQuote = typeof item.quote === "string" ? item.quote.trim() : "";
       const rawText = typeof item.text === "string" ? item.text.trim() : "";
-      const seq = rawQuote
-        ? resolveEvidenceSeq(item.seq, rawQuote, parsed)
-        : resolveAnalysisSeq(item.seq, rawText, parsed);
+      const literal = rawQuote || rawText;
+      const source = resolveEvidenceSource(item.seq, literal, parsed);
+      if (!source) return null;
+      const {seq, kind} = source;
       const time = seq !== null && parsed?.timeBySeq instanceof Map ? Number(parsed.timeBySeq.get(seq)) || 0 : 0;
       return {
-        id: `e_${(sessionId || "x").slice(-6)}_${item.kind}_${seq ?? "na"}_${index}`,
-        kind: item.kind,
-        text: asText(item.text, 200) || asText(item.quote, 200),
-        quote: asText(item.quote, 80) || asText(item.text, 80),
+        id: `e_${(sessionId || "x").slice(-6)}_${kind}_${seq ?? "na"}_${index}`,
+        kind,
+        text: asText(literal, 200),
+        quote: asText(literal, 80),
         seq,
         time,
         sessionId,
         sessionTitle,
       };
     })
-    .filter((item) => item.text);
+    .filter(Boolean);
 
   return {
     title,
+    // Defaults below are useful when creating a card, not an instruction
+    // to overwrite existing fields. Compact retries intentionally omit them.
+    supplied: {
+      status: STATUSES.includes(raw.status), priority: PRIORITIES.includes(raw.priority),
+      progress: numericProgress !== null || raw.progress === null,
+      tags: suppliedList(raw.tags, tag => tag), issues: suppliedList(raw.issues, item => item?.text, 3),
+      nextSteps: suppliedList(raw.nextSteps, step => step), subtasks: suppliedList(raw.subtasks, item => item?.text, 6),
+    },
     goalText: asText(raw.goal, 100),
     status,
     progress,
@@ -740,10 +815,11 @@ export function normalizeAnalysis(raw, parsed, { engine = "llm", model = null } 
     subtasks,
     milestones,
     evidence,
-    confidence: Number.isFinite(Number(raw.confidence)) ? Math.round(clamp(Number(raw.confidence) * 100, 0, 100)) / 100 : 0.6,
+    confidence: (typeof raw.confidence === "number" || typeof raw.confidence === "string" && raw.confidence.trim()) &&
+      Number.isFinite(Number(raw.confidence)) ? clamp(Number(raw.confidence) * 100, 0, 100) / 100 : null,
     reason: asText(raw.reason, 120),
     engine,
     model,
-    mergeWith: typeof raw.mergeWith === "string" && raw.mergeWith.trim() ? raw.mergeWith.trim() : null,
+    mergeWith: null,
   };
 }

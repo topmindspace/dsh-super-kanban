@@ -1,11 +1,12 @@
 /** Small board projections for transcript-backed commands. Parsed transcripts never cross worker IPC. */
-import { analyzeSessionRules, isCasualConversation, normalizeAnalysis, pendingUserSequence } from "./analyzer-rules.mjs";
+import { analyzeSessionRules, isCasualConversation, isSmallForAutoAi, normalizeAnalysis, pendingUserSequence } from "./analyzer-rules.mjs";
 import { clipText } from "./http.mjs";
 import { EVIDENCE_QUOTE_LIMIT } from "./store.mjs";
-import { completeTodoSeq } from "./sessions.mjs";
+import { completeTodoSeq, LOCAL_SUBTASK_LIMIT } from "./sessions.mjs";
 
 export function compactTaskMeta(source, parsed) {
   const meta = { ...source.metaFromParsed(parsed), pendingUserSeq: pendingUserSequence(parsed) };
+  meta.smallForAutoAi = isSmallForAutoAi(parsed, meta);
   if (meta.origin === "subagent" && meta.parentSession) meta.childEvidence = {
     quote: clipText(parsed.lastAssistantText?.text || "", EVIDENCE_QUOTE_LIMIT), deliveries: parsed.deliverables.length,
   };
@@ -29,6 +30,11 @@ export function sessionContextFromMeta(meta, parsed = null) {
       })()
     : null;
   const todoCounts = meta.todoCounts || { total: 0, completed: 0 };
+  const pending = parsed ? pendingUserSequence(parsed) : meta.pendingUserSeq || 0;
+  const todoTotal = parsedCounts ? parsedCounts.todoTotal : todoCounts.total || 0;
+  const start = parsed ? parsed.turnStarts?.at(-1)?.seq : meta.lastTurnStartSeq;
+  const fresh = (lastTodo?.seq ?? meta.lastTodoSeq ?? 0) > Math.max(start || 0, pending);
+  const partial = parsed ? lastTodo?.incomplete : meta.todoSnapshotIncomplete;
   return {
     sessionId: meta.id,
     title: (parsed && parsed.title) || meta.title || "",
@@ -37,8 +43,9 @@ export function sessionContextFromMeta(meta, parsed = null) {
     lastTurnEnd: mapTurnEndKind(parsed ? parsed.lastTurnEnd?.kind : meta.lastTurnEnd?.kind),
     lastActivityAt: parsed ? parsed.lastActivityAt : meta.lastActivityAt || 0,
     lastEventSeq: parsed ? parsed.lastEvent?.seq || 0 : meta.lastEventSeq || 0,
-    pendingUserSeq: parsed ? pendingUserSequence(parsed) : meta.pendingUserSeq || 0,
-    todoTotal: parsedCounts ? parsedCounts.todoTotal : todoCounts.total || 0,
+    pendingUserSeq: pending,
+    todoCoverage: fresh && (partial || todoTotal > LOCAL_SUBTASK_LIMIT) ? (partial ? "partial" : "clipped") : null,
+    todoTotal,
     todoDone: parsedCounts ? parsedCounts.todoDone : todoCounts.completed || 0,
   };
 }

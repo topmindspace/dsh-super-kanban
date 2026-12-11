@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import messages from "../locales/en.mjs";
+import { boundedTodoProgress } from "../server/todo-progress.mjs";
+import { currentAcceptanceReceipt } from "../server/acceptance.mjs";
 import { createTranslator } from "../server/i18n.mjs";
 
 const args = process.argv.slice(2);
@@ -45,6 +47,8 @@ const output =
   "// Generated from client/ and locales/en.mjs. Run npm run build:client after editing.\n" +
   read("main.js").replace(/^    \/\* include:([\w.-]+) \*\/$/gm, (_, name) => {
     if (name === "locale") return locale;
+    if (name === "todo-progress") return "    " + boundedTodoProgress.toString();
+    if (name === "acceptance") return "    " + currentAcceptanceReceipt.toString();
     included.add(name);
     if (name === "board.css") {
       const css = read(name).replace(/\\|`|\$\{/g, (match) => "\\" + match);

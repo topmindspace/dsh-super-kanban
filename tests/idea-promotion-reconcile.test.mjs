@@ -55,7 +55,8 @@ function mount(opts = {}) {
     document: { documentElement: { lang: "zh" } }, setTimeout, clearTimeout, URL });
   const view = () => {
     i = 0; layout = [];
-    const node = api.NewTaskModal({ idea: openingIdea, latestIdea: latest, ...opts.defaults, projects: [], workspaces: [], defaultWorkspaceId: "w",
+    const node = api.NewTaskModal({ idea: openingIdea, latestIdea: latest, ...opts.defaults, projects: ["p", "other", "custom-project"].map(id => ({ id, name: id })),
+      workspaces: ["w", "other", "w3", "w4", "w5", "w6", "w7"].map(id => ({ id, title: id })), defaultWorkspaceId: "w",
       defaultProjectId: "p", sessionId: "s", onCreate: opts.onCreate || (() => {}),
       onIdeaRefresh: async () => { refreshes++; if (opts.refresh) latest = await opts.refresh(); },
       onClose: () => { closes++; }, pushToast: (msg, tone) => notifications.push({ msg, tone }) });

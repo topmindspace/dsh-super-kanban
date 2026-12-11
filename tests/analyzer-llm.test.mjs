@@ -10,7 +10,6 @@ import assert from "node:assert/strict";
 import {
   createLlmAnalyzer,
   extractJsonObject,
-  selectPromptCandidates,
   buildUserText,
 } from "../server/analyzer-llm.mjs";
 
@@ -132,23 +131,12 @@ test("extractJsonObject returns null when no object can be recovered", () => {
   assert.equal(extractJsonObject("{unclosed"), null);
 });
 
-test("prompt candidates keep stable ties and reserve the bound card even when archived", () => {
-  const cards = [15, 20, 20, 20, 30, 40].map((lastActivityAt, id) => ({ id, lastActivityAt, workspaceId: "w" }));
-  cards[4].origin = "manual";
-  cards[5].archived = true;
-  const ids = (bound, workspaceId) => selectPromptCandidates(cards, bound, workspaceId, 16).map(card => card.id);
-  assert.deepEqual(ids(cards[5], "w"), [5, 1, 2]);
-  assert.deepEqual(ids(null, "w"), [1, 2, 3]);
-  assert.deepEqual(ids(cards[5], null), [5]);
-  assert.deepEqual(ids(null, null), []);
-});
-
-test("buildUserText includes the digest and the existing-task hints", () => {
-  const text = buildUserText("digest-body", [{ id: "t_1", title: "已有的卡", status: "in_progress" }]);
-  assert.match(text, /digest-body/);
-  assert.match(text, /t_1/);
-  assert.match(text, /已有的卡/);
-  assert.match(buildUserText("d", []), /\(无\)/);
+test("the model sees only a bounded current card, never its ID, notes or an unrelated card collection", () => {
+  const card = {id:"board-id",title:"Current task",status:"in_progress",notes:"private-owner-notes"};
+  const text = buildUserText("digest-body",card);
+  assert.match(text,/digest-body/); assert.match(text,/Current task/); assert.match(text,/in_progress/);
+  assert.doesNotMatch(text,/board-id|private-owner-notes/);
+  for (const absent of [null,[card],{...card,archived:true}]) assert.doesNotMatch(buildUserText("d",absent),/Current task/);
 });
 
 /* ------------------------------------------------------------------ */
@@ -292,8 +280,14 @@ test("analyze reissues a truncated result as one compact task within the same bu
   assert.equal(result.tasks.length, 1);
   assert.equal(result.tasks[0].title, OK_TASK.tasks[0].title);
   assert.equal(host.calls.length, 2);
+  for (const request of host.calls) {
+    assert.match(request.system, /本轮完整待办全部完成/);
+    assert.match(request.system, /不代表人工验收/);
+    assert.doesNotMatch(request.system, /若最后一条助手消息表明已交付\/完成/);
+  }
   assert.match(host.calls[0].system, /参考资料/);
   assert.match(host.calls[1].system, /最多一项任务/);
+  assert.ok(host.calls.every(call => call.system.includes("只有确认该列表应清空时才返回空数组")));
   assert.deepEqual(host.calls[1].messages, host.calls[0].messages);
   assert.equal(host.calls[1].maxTokens, host.calls[0].maxTokens);
   assert.deepEqual(analyzer.getBudget(), { limit: 1, calls: 1, attempts: 2, tokens: 345 });

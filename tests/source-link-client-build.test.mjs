@@ -10,7 +10,7 @@ test("source-linked builds preserve the file on no-op and never truncate an open
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const file = path.join(directory, "client.js"), source = path.join(directory, "client/main.js");
   fs.mkdirSync(path.dirname(source));
-  for (const relative of ["scripts/build-client.mjs", "server/i18n.mjs", "locales/en.mjs"]) {
+  for (const relative of ["scripts/build-client.mjs", "server/i18n.mjs", "server/acceptance.mjs", "server/todo-progress.mjs", "locales/en.mjs"]) {
     const target = path.join(directory, relative);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(new URL("../" + relative, import.meta.url), target);

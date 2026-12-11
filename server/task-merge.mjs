@@ -22,6 +22,8 @@ import {
 } from "./store.mjs";
 import { sessionOwnsTodo } from "./sessions.mjs";
 import { issueKey } from "./task-relations.mjs";
+import { boundedTodoProgress } from "./todo-progress.mjs";
+import { currentAcceptanceReceipt } from "./acceptance.mjs";
 import { normalizeRefs, REF_LIMIT, FILE_LIMIT } from "./source-records.mjs";
 
 export {
@@ -269,7 +271,7 @@ export function keepInProgressForUnfinishedUserWork(task, engine) {
     kind: "status",
     from: "done",
     to: "in_progress",
-    by: "ai",
+    by: "ai", engine,
     note: t("{0}建议完成，但仍有 {1}未完成；保持进行中，请手动确认后归档", [label, reason]),
   });
   return true;
@@ -332,6 +334,12 @@ export function reopenIfSubtasksUnfinished(task, previous = []) {
 /** v2 contract: progress follows subtask completion when subtasks exist. */
 export function syncProgressFromSubtasks(task, { clearWhenEmpty = false } = {}) {
   if (!task || (task.lockedFields || []).includes("progress")) return false;
+  const bounded = boundedTodoProgress(task);
+  if (bounded) {
+    if (task.progress === bounded.value) return false;
+    task.progress = bounded.value;
+    return true;
+  }
   const pendingUserSeq = task.status !== "done" ? task.sessionContext?.pendingUserSeq || 0 : 0;
   const next = progressFromSubtasks(task.subtasks, pendingUserSeq);
   if (next === null) {
@@ -410,7 +418,7 @@ export function syncTaskTitleFromSession(task, meta) {
 export function setTaskAcceptanceCriteria(task, value) {
   const previous = typeof task.acceptanceCriteria === "string" ? task.acceptanceCriteria.trim() : "";
   if (value === previous) return false;
-  if (task.status === "done" && task.completionBasis === "user") {
+  if (currentAcceptanceReceipt(task)) {
     task.needsAcceptanceReview = true;
     task.completionBasis = null;
   }
@@ -491,7 +499,10 @@ export function mergeTaskInto(target, source, { state, touchTask }) {
   target.sessions = nextSessions;
   target.primarySessionId ||= source.primarySessionId;
   if (!target.review && source.review) target.review = { ...source.review };
-  target.sessionContext ||= source.sessionContext;
+  // A supporting session contributes evidence, not live status or a failed
+  // turn for a different primary. Older missing context remains unknown.
+  target.sessionContext = [beforeTarget.sessionContext, source.sessionContext]
+    .find(context => effectivePrimary && context?.sessionId === effectivePrimary) || null;
   target.goal = target.goal?.text ? target.goal : source.goal;
   target.evidence = mergeTaskEvidence(target.evidence, source.evidence);
   target.keyFacts = mergeKeyFacts(target.keyFacts, source.keyFacts);

@@ -61,7 +61,7 @@ import { verifyFloatingArchivedSource, verifyFloatingChecklistHandoff, verifyNat
 import { verifyTaskDraftSource, verifyBatchFilterSelection } from "./round-twenty-four-task-flow.mjs";
 import { verifyOverlayAiRecovery, verifyManualAiScanAndQuota } from "./round-twenty-five-ai-decisions.mjs";
 import { verifyColumnDraftLifetime, verifyExportResponse } from "./round-twenty-six-ux.mjs";
-import { verifyFloatingLandingAndSearch } from "./round-twenty-seven-floating.mjs";
+import { verifyFloatingLandingAndSearch, verifyFloatingForegroundEvents } from "./round-twenty-seven-floating.mjs";
 import { verifyCardDecisionFlow } from "./round-twenty-seven-cards.mjs";
 import { verifyBoardChrome } from "./round-twenty-seven-navigation.mjs";
 import { verifyReadingHierarchy } from "./round-twenty-eight-hierarchy.mjs";
@@ -71,6 +71,27 @@ import { verifyBulkAcceptanceEligibility, verifyDrawerReceiptOwnership } from ".
 import { verifySettingsDecisions } from "./round-thirty-two-settings-ux.mjs";
 import { verifyOverviewChoices } from "./round-thirty-two-overview.mjs";
 import { verifyDetailWorkFirst } from "./round-thirty-two-detail.mjs";
+
+import { verifyScheduledWork, verifyScheduleReadFocus } from "./native-schedules.mjs";
+import { verifyWindowCaption } from "./windows-titlebar.mjs";
+import { verifyResponsiveTaskChoices } from "./responsive-task-choices.mjs";
+import { verifyFieldProtection, verifyQuietAiOutcome } from "./r41-assessment-control.mjs";
+import { verifyTaskBrief } from "./r43-task-brief.mjs";
+import { verifyIssueDraft } from "./r44-issue-draft.mjs";
+import { verifyAssessmentTrace } from "./r40-assessment-trace.mjs";
+import { verifyScopedScanReceipt, verifyExternalCreationFilter } from "./r43-scan-receipt.mjs";
+import { sourceConsentCase } from "./r39-source-consent.mjs";
+import { verifyOrientation } from "./r38-orientation.mjs";
+import { partialClaudeCase } from "./r39-partial-scan.mjs";
+import { sourceHandoffCase } from "./r37-source-handoff.mjs";
+import { browseSourceCase } from "./r36-source-browse.mjs";
+import { verifySourceControls, verifyEmptySourceEntry } from "./r35-source-controls.mjs";
+import { projectOverviewCase } from "./r43-project-overview.mjs";
+import { verifyPaneOverlays } from "./r42-side-overlays.mjs";
+import { verifyTaskSelectionIdentity } from "./r47-task-identity.mjs";
+import { verifyAnchoredMenu, verifyToolFilterIntent } from "./r46-board-intent.mjs";
+import { verifyDraftDestinations } from "./r45-draft-destinations.mjs";
+import { verifyToolbarReach, verifySessionHeaderHint } from "./r33-toolbar.mjs";
 
 const { chromium, webkit } = createRequire(import.meta.url)("playwright");
 const engine = process.env.KANBAN_BROWSER_ENGINE === "webkit" ? webkit : chromium;
@@ -94,6 +115,66 @@ try {
     console.log("Passed navigation, idea promotion, continuation review, delivery acceptance, session linking and backup recovery.");
   });
   if (engine === chromium) {
+    for (const language of ["zh", "en"]) {
+      const overview = projectOverviewCase(language); await run(overview.options, overview.verify);
+      await run({extraTasks:1}, (page,url) => verifyPaneOverlays(page,url,language));
+    }
+    console.log("Passed bilingual project decisions, untracked intake and side-pane scoping.");
+    for (const language of ["zh", "en"]) await run({extraTasks:0}, (page, _url, fixture) => verifyDraftDestinations(page, fixture, language));
+    console.log("Passed bilingual missing task destinations, project draft recovery and quoted evidence search.");
+    for (const language of ["zh", "en"]) {
+      await run({extraTasks:36}, (page, _url, fixture) => verifyAnchoredMenu(page, fixture, language));
+      await run({extraTasks:1}, (page, _url, fixture) => verifyToolFilterIntent(page, fixture, language));
+    }
+    console.log("Passed bilingual keyboard menu anchoring and explicit tool-filter retention.");
+    for (const language of ["zh", "en"]) await run({extraTasks:1}, (page, _url, fixture) => verifyTaskSelectionIdentity(page, fixture, language));
+    console.log("Passed bilingual restored-card identity for selections, menus, open details and guarded writes.");
+    await run({}, (page, _url, fixture) => verifyScheduledWork(page, fixture));
+    await run({extraTasks:1}, (page, _url, fixture) => verifyScheduleReadFocus(page, fixture));
+    for (const language of ["zh", "en"]) await run({ extraTasks: 0 }, (page, _url, fixture) => verifySourceControls(page, fixture, language));
+    await run({ extraTasks: 0 }, (page, _url, fixture) => verifySourceControls(page, fixture, "en", true));
+    await run({ empty: true }, (page, _url, fixture) => verifyEmptySourceEntry(page, fixture));
+    for (const language of ["zh", "en"]) {
+      const scenario = browseSourceCase(language);
+      await run(scenario.options, scenario.verify);
+    }
+    for (const language of ["zh", "en"]) {
+      const scenario = sourceHandoffCase(language);
+      await run(scenario.options, scenario.verify);
+    }
+    for (const language of ["zh", "en"]) {
+      await run({ extraTasks: 7 }, (page,url,fixture) => verifyOrientation(page,url,fixture,language));
+    }
+    for (const language of ["zh", "en"]) await run({ extraTasks:1 }, (page,url) => verifyAssessmentTrace(page,url,language));
+    for (const language of ["zh", "en"]) for (const verify of [verifyFieldProtection,verifyQuietAiOutcome]) {
+      await run({extraTasks:1},(page,url)=>verify(page,url,language));
+    }
+    console.log("Passed bilingual field protection, conflict-safe selective unlock and quiet automatic assessment recovery.");
+    for (const language of ["zh", "en"]) await run({extraTasks:0}, (page,url) => verifyTaskBrief(page,url,language));
+    console.log("Passed bilingual task briefs, source-only imports, personal goals and keyboard source navigation.");
+    console.log("Passed bilingual card provenance, manual acceptance boundaries and owned review receipts.");
+    for (const language of ["zh", "en"]) for (const area of ["directory","grant","health"]) {
+      const scenario = sourceConsentCase(language, area);
+      await run(scenario.options, scenario.verify);
+    }
+    console.log("Passed exact-folder setup, cross-window intake consent and source sync failure recovery.");
+    console.log("Passed scoped card hierarchy, project wayfinding, short-pane filter feedback and late-preview navigation.");
+    for (const language of ["zh", "en"]) {
+      const scenario = partialClaudeCase(language);
+      await run(scenario.options, scenario.verify);
+    }
+    console.log("Passed bilingual partial-source scan feedback without widening intake consent.");
+    console.log("Passed disambiguated source folders and owners, confirmed task handoff and keyboard paging.");
+    console.log("Passed visible-only activity, deliberate paused-source browsing and recoverable index failures.");
+    console.log("Passed global/project source settings, explicit and remembered scope permissions, conflicts, pause and legacy fallback.");
+    console.log("Passed lazy native schedules, delivery receipts, paging/retry focus and unavailable host.");
+    await run({ extraTasks: 1 }, (page, _url, fixture) => verifyWindowCaption(page, fixture));
+    console.log("Passed Windows caption geometry, drawer actions and floating controls.");
+    for (const lang of ["zh", "en"]) await run({ extraTasks: 1 }, (page, _url, fixture) => verifyResponsiveTaskChoices(page, fixture, lang));
+    console.log("Passed keyboard-safe responsive task choices and contextual quick chat.");
+    for (const lang of ["zh", "en"]) await run({}, (page, _url, fixture) => verifyToolbarReach(page, fixture, lang));
+    await run({}, (page, _url, fixture) => verifySessionHeaderHint(page, fixture));
+    console.log("Passed responsive toolbar utilities and unclipped desktop action hints.");
     await run({ extraTasks: 0 }, (page, _url, fixture) => verifyHostFirstBoardUnmount(page, fixture));
     console.log("Passed host-dispose-before-React-unmount and a fresh board after reapply.");
     await run({ chatAnswer: longChatReply }, (page, _url, fixture) => verifyLongChatSave(page, fixture));
@@ -185,13 +266,21 @@ try {
     console.log("Passed unavailable overlay recovery, explicit model recipient and concurrent picker refresh.");
     await run({ extraTasks: 0 }, (page, _url, fixture) => verifyManualAiScanAndQuota(page, fixture));
     console.log("Passed actionable AI scan fallback and saved vs draft quota.");
+    await run({ extraTasks:0 }, (page, _url, fixture) => verifyScopedScanReceipt(page, fixture));
+    await run({ extraTasks:0 }, (page, _url, fixture) => verifyExternalCreationFilter(page, fixture));
+    console.log("Passed scoped scan retries with an owned receipt and one pending request, and manual vs automatic source filtering.");
     for (const language of ["zh", "en"]) {
       await run({ extraTasks: 1 }, (page, _url, fixture) => verifyColumnDraftLifetime(page, fixture, language));
       await run({ extraTasks: 1 }, (page, _url, fixture) => verifyExportResponse(page, fixture, language));
     }
     console.log("Passed bilingual scoped column drafts, safe retry and verified backup downloads.");
+    for (const language of ["zh", "en"]) await run({ extraTasks: 0, nativeDraftSessions: true },
+      (page, _url, fixture) => verifyIssueDraft(page, fixture, language));
+    console.log("Passed bilingual single-issue review, exact draft placement, legacy and stale-issue copy-only recovery.");
     await run({ empty: true }, (page, _url, fixture) => verifyFloatingLandingAndSearch(page, fixture));
     console.log("Passed actionable floating landing and search fallback with preserved focus.");
+    await run({ empty: true }, (page, _url, fixture) => verifyFloatingForegroundEvents(page, fixture));
+    console.log("Passed event-driven floating review and no foreground polling on modern hosts.");
     await run({ extraTasks: 0 }, (page, _url, fixture) => verifyCardDecisionFlow(page, fixture));
     console.log("Passed card issue priority and the keyboard route to the first unchecked item.");
     for (const language of ["zh", "en"]) {

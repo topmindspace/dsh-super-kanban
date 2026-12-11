@@ -8,13 +8,21 @@ function taskSignal(task, index, now) {
   const revised = task.needsAcceptanceReview === true && !running && !taskRunningLabel(task)
     ? { kind: "acceptance", label: t("待重新验收"), text: t("验收条件已变更，需重新验收。"), rank: 2 } : null;
   if (task.status === "done") return revised;
-  const dependency = task.relations?.find((link) => link.type === "depends_on" && index.get(link.taskId)?.status !== "done");
-  if (dependency) return { label: t("等待依赖"), text: index.get(dependency.taskId)?.title || t("关联任务不可用"), taskId: dependency.taskId, rank: 1 };
+  let missingDependency = false;
+  for (const link of task.relations || []) {
+    if (link.type !== "depends_on") continue;
+    const target = index.get(link.taskId);
+    if (!target || target.id === task.id) { missingDependency = true; continue; }
+    if (target.status !== "done") return { kind: "dependency", label: t("等待依赖"), text: target.title,
+      taskId: target.id, rank: 1 };
+  }
+  // A stale reference is worth showing, but never hides a prerequisite we can open.
+  if (missingDependency) return { kind: "dependency", label: t("等待依赖"), text: t("关联任务不可用"), rank: 1 };
   const issue = task.issues?.find((item) => item.severity === "high") || task.issues?.[0];
   if (!task.sessionContext?.isLive && task.sessionContext?.lastTurnEnd === "error") {
     const sessionId = task.sessionContext.sessionId || task.primarySessionId;
     const failure = task.issues?.find((item) => item.sessionId === sessionId) || (issue?.sessionId ? null : issue);
-    return { label: t("执行失败"), text: failure?.text || task.ai?.reason, sessionId, rank: 1 };
+    return { kind: "failed", label: t("执行失败"), text: failure?.text || task.ai?.reason, sessionId, rank: 1 };
   }
   if (task.status === "blocked" || issue) return { kind: issue ? "issue" : "blocked", label: t("待处理问题"), text: issue?.text || task.nextSteps?.[0], rank: 1 };
   if (revised) return revised;
@@ -25,7 +33,7 @@ function taskSignal(task, index, now) {
     return { kind: ready ? "acceptance" : "review", label: ready ? t("待验收") : ATTENTION_LABELS.review, text: deliverable?.name || task.ai?.reason, rank: 2 };
   }
   if (!running && Object.hasOwn(ATTENTION_LABELS, task.attention)) {
-    return { label: ATTENTION_LABELS[task.attention], text: task.nextSteps?.[0] || task.ai?.reason, rank: task.attention === "waiting_user" ? 1 : 2 };
+    return { kind: task.attention, label: ATTENTION_LABELS[task.attention], text: task.nextSteps?.[0] || task.ai?.reason, rank: task.attention === "waiting_user" ? 1 : 2 };
   }
   const today = localDateKey(now);
   if (task.dueDate && task.dueDate <= today) {
@@ -42,6 +50,8 @@ function taskSignal(task, index, now) {
 // its own numeric estimate, but the previous turn's checklist cannot stand in for it.
 function taskOverviewProgress(task, items = subtasksOf(task)) {
   if (statusOf(task) === "done") return null;
+  const bounded = boundedTodoProgress(task);
+  if (bounded) return bounded.value === null ? null : { value: bounded.value, label: taskProgressLabel(task), checklist: true };
   const number = pct(task.progress);
   if (items.length && !hasPendingSessionTurn(task) && !(number !== null && task.lockedFields?.includes("progress"))) {
     const done = items.filter(item => item.done).length;
@@ -50,21 +60,23 @@ function taskOverviewProgress(task, items = subtasksOf(task)) {
   return number === null ? null : { value: number, label: taskProgressLabel(task), checklist: false };
 }
 
-// Manual Done and Accept share a backend completion basis. Only the most recent
-// status transition can certify the current result; later notes/edits do not supersede it.
+// Manual Done and explicit Accept share a historical completion basis but do
+// not imply the same action or receipt.
 function manualCompletionInfo(task) {
-  if (!isAccepted(task)) return null;
-  const history = Array.isArray(task.history) ? task.history : [];
-  let verified = false;
-  for (let i = history.length - 1; i >= 0; i--) {
-    const entry = history[i];
-    if (entry?.kind !== "status") continue;
-    // Old DSH histories used the same localized receipt notes as the timeline.
-    verified = entry.to === "done" && entry.by === "user" &&
-      (entry.action === "accept" || (!entry.action && ["确认验收", "Accept"].includes(entry.note)));
-    break;
-  }
+  if (task.status !== "done" || task.completionBasis !== "user" || task.needsAcceptanceReview === true) return null;
+  const verified = isAccepted(task);
   return { verified, label: verified ? t("已人工验收") : t("手动标记完成") };
+}
+
+async function submitAcceptance(taskOrSelection, payload) {
+  const group = Array.isArray(taskOrSelection);
+  const needsGuard = (group ? taskOrSelection : [taskOrSelection]).some(task =>
+    task.status === "done" && task.completionBasis === "user" && !isAccepted(task));
+  try { return await command(needsGuard ? "task.confirmCompleted" : group ? "task.batch" : "task.accept", payload); }
+  catch (error) {
+    if (needsGuard && error.code === "unknown-op") throw new Error(t("当前版本不能记录这次验收。请重启并更新看板后重试。"));
+    throw error;
+  }
 }
 
 // A reading cue on the card, not an attention-queue entry or permission to accept.

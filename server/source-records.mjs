@@ -1,12 +1,17 @@
 import path from "node:path";
 
+export function sameConnection(a, b) {
+  return a.scope === b.scope && a.directory === b.directory && a.tool === b.tool;
+}
+
 export const LOCAL_TOOLS = ["codex", "opencode", "claude", "workbuddy", "antigravity"];
 export const SOURCE_LIMIT = 50;
+export const SOURCE_IGNORE_LIMIT = 500;
 // Scan history is portable: keep coarse per-tool diagnostics, never a directory,
 // session ID, native error, or editable source label. Bound it by the connection limit.
 const sourceScanReasons = {
-  failed: new Set(["missing", "accounts", "permission", "locked", "timeout", "unreadable", "update-failed"]),
-  deferred: new Set(["busy", "changed", "unavailable"]),
+  failed: new Set(["missing", "accounts", "permission", "entry-permission", "locked", "timeout", "unreadable", "update-failed"]),
+  deferred: new Set(["busy", "changed", "unavailable", "intake-limit"]),
 };
 export function normalizeSourceScanIssues(value) {
   if (!Array.isArray(value)) return [];
@@ -39,14 +44,34 @@ const storedDirectory = (v) => validDirectory(v) || (typeof v === "string" && v.
   !v.includes("\0") && (path.win32.isAbsolute(v) || path.posix.isAbsolute(v)));
 export const validSourceId = (id) => typeof id === "string" && /^[\w.-]{1,160}$/.test(id);
 export const sourceKey = (ref) => ref.tool + ":" + ref.nativeId;
+// A saved refresh grant is deliberately not an intake grant. Require the
+// timestamp as well as the positive flag; damaged/older grants fail closed.
+export const importStart = c => c?.autoImport === true && Number.isSafeInteger(c.autoImportSince) &&
+  c.autoImportSince > 0 && c.autoImportSince <= 8640000000000000 ? c.autoImportSince : 0;
+export const importGrant = (enable, since = Date.now()) => enable === true ? { autoImport: true, autoImportSince: since } : {};
+export function normalizeExternalExclusions(value) {
+  return [...new Set((Array.isArray(value) ? value : []).filter(k => {
+    if (typeof k !== "string") return false;
+    const i = k.indexOf(":");
+    return i > 0 && LOCAL_TOOLS.includes(k.slice(0, i)) && validSourceId(k.slice(i + 1));
+  }))];
+}
+export function suppressExternalRefs(state, refs) {
+  if (refs?.length) state.externalImportExclusions = normalizeExternalExclusions(
+    [...(state.externalImportExclusions || []), ...refs.map(sourceKey)]);
+}
 export function normalizeRefs(value) {
   const refs = new Map();
   for (const ref of Array.isArray(value) ? value : []) {
     if (!ref || !LOCAL_TOOLS.includes(ref.tool) || !validSourceId(ref.nativeId) ||
         !storedDirectory(ref.directory) || typeof ref.title !== "string" ||
         !Number.isSafeInteger(ref.at) || ref.at <= 0 || ref.at > 8640000000000000) continue;
-    refs.set(sourceKey(ref), { tool: ref.tool, nativeId: ref.nativeId, directory: ref.directory,
-      title: ref.title.trim().slice(0, 160) || ref.nativeId, at: ref.at });
+    const title = ref.title.trim().slice(0, 160) || ref.nativeId;
+    // Only an ID-shaped label needs its provenance. A genuine title may be
+    // identical to a generated fallback. Old snapshots deliberately lack this bit.
+    const placeholder = ref.tool === "claude" ? "Claude Code · " + ref.nativeId.slice(0, 8) : ref.nativeId;
+    refs.set(sourceKey(ref), { tool: ref.tool, nativeId: ref.nativeId, directory: ref.directory, title, at: ref.at,
+      ...(title === placeholder && typeof ref.titleFallback === "boolean" ? { titleFallback: ref.titleFallback } : {}) });
   }
   return [...refs.values()];
 }
@@ -59,8 +84,8 @@ export function normalizeConnections(value) {
     const key = JSON.stringify([scope, tool, directory]);
     if (result.has(key)) continue;
     result.set(key, { tool, scope, directory, ...(item.autoRefresh === true ? { autoRefresh: true } : {}),
-      ...(item.paused === true ? { paused: true } : {}),
-      ignored: Array.isArray(item.ignored) ? [...new Set(item.ignored.filter(validSourceId))].slice(-500) : [] });
+      ...importGrant(Boolean(importStart(item)), item.autoImportSince), ...(item.paused === true ? { paused: true } : {}),
+      ignored: Array.isArray(item.ignored) ? [...new Set(item.ignored.filter(validSourceId))].slice(-SOURCE_IGNORE_LIMIT) : [] });
     if (result.size === 100) break;
   }
   return [...result.values()];

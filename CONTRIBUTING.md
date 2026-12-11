@@ -13,8 +13,7 @@ and the pull-request flow.
   ships it under `Contents/Resources/app.asar/dsh/`, and the maintainer scripts
   in `dev/` show how to launch that bundled CLI. Use the app/plugin UI when the
   CLI is unavailable.
-- No package installation is required: the plugin and all scripts have **zero
-  third-party dependencies**. `node_modules/` is not used by this repository.
+- Plugin runtime, build tools and Node unit tests need **no third-party packages**. Only the separate browser suite needs Playwright: use its lockfile and install instructions in [the development guide](docs/DEVELOPMENT.md).
 - `bash` + `python3` for the source-install helpers (`install.sh` / `uninstall.sh`)
   — the plugin-page install path does not need them.
 - `git` and the `gh` CLI are convenient but optional for development.
@@ -76,8 +75,8 @@ npm run check:privacy         # scan repository text for personal data / credent
 npm run check:docs            # doc links/anchors, bilingual links, screenshots, README parity, Pages checks
 npm run build:demo            # build standalone dist/demo/ and sync docs/index.html chapters (--check to verify)
 npm run check:version         # package.json / CHANGELOG / market index / compatibility ranges
-npm run check                 # run every check above (what CI verifies)
-node scripts/build-market-index.mjs --check # verify committed docs/index.json and docs/icon.svg match HEAD
+npm run check                 # client, Node tests, validate, privacy, docs and version (not Chromium/pack)
+node scripts/build-market-index.mjs --check # verify the current index metadata and icon; published pins stay immutable
 npm pack --dry-run            # inspect the published tarball contents
 ```
 

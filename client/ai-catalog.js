@@ -177,6 +177,7 @@ function normalizeAiCatalog(payload) {
  * 打开弹窗时拉取；30s 内重开先用缓存渲染再后台刷新；失败不阻塞其它设置保存。
  */
 function useAiCatalog() {
+  const lifetime = React.useRef(boardLifetime).current;
   const initialStatus = () => {
     if (!aiCatalogCache) return { status: "loading", data: null, error: "", announce: "" };
     const base = aiCatalogCache.catalogAvailable ? (aiCatalogCache.models.length ? "ready" : "empty") : "unavailable";
@@ -192,6 +193,7 @@ function useAiCatalog() {
   const requestRef = React.useRef(0);
 
   const load = React.useCallback(async (manual) => {
+    if (!lifetime.active || lifetime !== boardLifetime || !mountedRef.current) return;
     if (busyRef.current) {
       if (!manual || manualBusyRef.current) return;
       // 手动刷新优先打断后台自动加载，避免用户点击「刷新」被静默忽略。
@@ -200,6 +202,8 @@ function useAiCatalog() {
     busyRef.current = true;
     manualBusyRef.current = Boolean(manual);
     const requestId = (requestRef.current += 1);
+    const current = () => mountedRef.current && requestRef.current === requestId &&
+      lifetime.active && lifetime === boardLifetime;
     const controller = new AbortController();
     abortRef.current = controller;
     const timer = setTimeout(() => controller.abort(), AI_CATALOG_TIMEOUT_MS);
@@ -210,10 +214,12 @@ function useAiCatalog() {
     );
     try {
       const payload = await apiRequest(manual ? "/ai/models?refresh=1" : "/ai/models", { signal: controller.signal });
+      // A Cordis owner can retire before React unmounts the old picker. Do not
+      // publish that owner's directory into the next instance's 30-second cache.
+      if (!current()) return;
       const catalog = normalizeAiCatalog(payload);
       aiCatalogCache = { ...catalog, at: Date.now() };
       aiCatalogProviders = catalog.providers;
-      if (!mountedRef.current || requestRef.current !== requestId) return;
       const modelCount = catalog.models.length;
       const status = catalog.catalogAvailable ? (modelCount ? "ready" : "empty") : "unavailable";
       setState({
@@ -224,7 +230,7 @@ function useAiCatalog() {
       });
     } catch (cause) {
       // 卸载 / 过期请求（例如 StrictMode 重挂载）一律静默，避免脏状态覆盖新请求。
-      if (!mountedRef.current || requestRef.current !== requestId) return;
+      if (!current()) return;
       const aborted = Boolean(cause && cause.name === "AbortError");
       const message = aborted
         ? t("读取超时（{0} 秒）", [AI_CATALOG_TIMEOUT_MS / 1000])
@@ -246,7 +252,7 @@ function useAiCatalog() {
         abortRef.current = null;
       }
     }
-  }, []);
+  }, [lifetime]);
 
   React.useEffect(() => {
     mountedRef.current = true;

@@ -67,7 +67,7 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
   };
   const leave = (target) => {
     if (pending.current || blocked || discardTarget) return;
-    if (editing && (editing.text !== editing.originalText || !ideas.some((idea) => idea.id === editing.id))) {
+    if (editing && (editing.text !== editing.originalText || !ideas.some((idea) => idea.id === editing.id && idea.createdAt === editing.createdAt))) {
       setDiscardTarget(target);
     } else if (target === "pad") onClose();
     else finishEdit();
@@ -83,7 +83,7 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
   };
   const reviewedIdea = deleteReview && ideas.find((idea) => idea.id === deleteReview.id);
   const reviewCurrent = Boolean(reviewedIdea && reviewedIdea.updatedAt === deleteReview.expectedUpdatedAt &&
-    reviewedIdea.createdAt === deleteReview.createdAt);
+    reviewedIdea.createdAt === deleteReview.expectedCreatedAt);
   React.useLayoutEffect(() => {
     if (!deleteReview || reviewCurrent) return;
     clearDelete(true);
@@ -104,7 +104,7 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
     if (armedClear.current) { cancelBulk(); return; }
     leave(editing ? "editor" : "pad");
   }, returnFocus);
-  useBodyScrollLock();
+  useBodyScrollLock(dialogRef);
   const active = ideas.filter((idea) => !idea.done).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
   const completed = ideas.filter((idea) => idea.done).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   // Later completions were never reviewed; keep them. If one reviewed idea changes, re-arm from scratch.
@@ -146,7 +146,7 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
   const action = (label, icon, onClick, props = {}) => h("button", {
     type: "button", className: "sk-iconbtn-v3", title: label, "aria-label": label, disabled: busy, onClick, ...props,
   }, icon && h(Icon, { name: icon, size: 14 }));
-  const currentEdit = editing && ideas.find((idea) => idea.id === editing.id);
+  const currentEdit = editing && ideas.find((idea) => idea.id === editing.id && idea.createdAt === editing.createdAt);
   const editConflict = currentEdit && currentEdit.text !== editing.originalText && currentEdit.text !== editing.text.trim();
   const resolveEdit = (keep) => {
     setEditing({ ...editing, originalText: currentEdit.text, text: keep ? editing.text : currentEdit.text });
@@ -158,7 +158,7 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
       if (!text || editConflict) return;
       if (!currentEdit) void mutate("idea.add", { text, slot: recoveredEditSlot }, finishEdit);
       else if (text === currentEdit.text) finishEdit();
-      else void mutate("idea.update", { id: currentEdit.id, expectedUpdatedAt: currentEdit.updatedAt, text }, finishEdit);
+      else void mutate("idea.update", { id: currentEdit.id, expectedUpdatedAt: currentEdit.updatedAt, expectedCreatedAt: editing.createdAt, text }, finishEdit);
     } },
     h("label", { className: "sk-field" }, t("编辑灵感"),
       h("textarea", { ref: editInput, className: "sk-textarea", autoFocus: true, readOnly: busy, rows: 3,
@@ -178,8 +178,8 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
         currentEdit ? t("保存") : t("存为新便签")),
       h("button", { className: "sk-btn ghost", type: "button", disabled: busy, onClick: () => leave("editor") }, t("取消")))) : null;
   const renderRow = (idea) => {
-    if (editing?.id === idea.id) return null;
-    const revision = { id: idea.id, expectedUpdatedAt: idea.updatedAt };
+    if (editing?.id === idea.id && editing.createdAt === idea.createdAt) return null;
+    const revision = { id: idea.id, expectedUpdatedAt: idea.updatedAt, expectedCreatedAt: idea.createdAt };
     const update = (patch, onSuccess) => mutate("idea.update", { ...revision, ...patch }, onSuccess);
     const checkLabel = idea.done ? t("标为未完成") : t("勾选为已完成");
     const confirmingDelete = reviewCurrent && deleteReview.id === idea.id;
@@ -187,7 +187,7 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
     const reviewOrDelete = (event) => {
       if (pending.current || !idea.updatedAt) return;
       if (!confirmingDelete) {
-        const review = { ...revision, createdAt: idea.createdAt };
+        const review = revision;
         armedDelete.current = { review, trigger: event.currentTarget };
         cancelBulk(false);
         setDeleteChanged(false);
@@ -198,7 +198,7 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
       returnAfterDelete.current = event.currentTarget;
       clearDelete();
       // Submit the reviewed snapshot; never borrow a later render's revision.
-      void mutate("idea.delete", { id: deleteReview.id, expectedUpdatedAt: deleteReview.expectedUpdatedAt }, () => inputRef.current?.focus());
+      void mutate("idea.delete", deleteReview, () => inputRef.current?.focus());
     };
     return h("div", { key: idea.id, className: cx("sk-idea-row", idea.done && "is-done", idea.pinned && !idea.done && "is-pinned", freshIdeaId === idea.id && "is-fresh-idea") },
       h("button", { type: "button", className: "sk-iconbtn-v3", disabled: busy || Boolean(editing), "aria-pressed": idea.done,
@@ -208,7 +208,7 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
         h("button", { type: "button", className: "sk-idea-text", title: t("编辑灵感"), disabled: busy || Boolean(editing), onClick: () => {
           cancelBulk(false);
           clearDelete();
-          setEditing({ id: idea.id, text: idea.text, originalText: idea.text });
+          setEditing({ id: idea.id, createdAt: idea.createdAt, text: idea.text, originalText: idea.text });
         } }, idea.text)),
       !editing && !confirmingDelete && !idea.done ? action(idea.pinned ? t("取消置顶") : t("置顶灵感"), "pin",
         () => update({ pinned: !idea.pinned }), { "aria-pressed": idea.pinned }) : null,
@@ -267,7 +267,7 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
               armedClear.current = reviewed; setConfirmClear(reviewed);
             } else if (clearCurrent && armedClear.current === confirmClear) {
               cancelBulk(false);
-              void mutate("idea.clearDone", { items: confirmClear.map(({ id, expectedUpdatedAt }) => ({ id, expectedUpdatedAt })) }, () => inputRef.current?.focus());
+              void mutate("idea.clearDone", { items: confirmClear.map(({ id, createdAt, expectedUpdatedAt }) => ({ id, expectedCreatedAt: createdAt, expectedUpdatedAt })) }, () => inputRef.current?.focus());
             }
           } }, clearCurrent ? t("确认清理（{0}）", [confirmClear.length]) : t("清空已完成灵感")) : null,
         showDone && clearCurrent ? h("button", { type: "button", className: "sk-btn ghost", disabled: busy,

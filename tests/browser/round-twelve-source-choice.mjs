@@ -5,7 +5,7 @@ import path from "node:path";
 // board. The disposable index knows Claude in A and WorkBuddy in B.
 export async function verifySourceDirectoryChoice(page, fixture, language = "zh") {
   const en = language === "en";
-  const s = en ? { projects: "Project", more: "More views", folder: "Project directory", single: "+ Connect Claude Code",
+  const s = en ? { projects: "Projects", more: "More views", folder: "Project directory", single: "+ Connect Claude Code",
     choose: "+ Connect tools (2 folders)", connect: "Connect and preview", sync: "Auto-sync linked sessions (every 5 min)" }
     : { projects: "项目", more: "更多视图", folder: "项目目录", single: "+ 接入 Claude Code", choose: "+ 接入工具（2 个目录）",
       connect: "连接并预览", sync: "自动同步已关联会话（每 5 分钟）" };

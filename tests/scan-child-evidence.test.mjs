@@ -191,3 +191,31 @@ test("a parent rebound while checking a child writes neither stale owner, then r
   assert.equal(byId(again, old)[0].seq, 4); assert.equal(byId(again, next.id)[0].seq, 6);
   assert.equal(again.tasks.length, 2); assert.equal(f.calls(), 1);
 });
+
+test("conflicting parent catalogs never attach the child's answer to either task", async t => {
+  const f = fixture(t), extra = "zzz-other-parent", home=process.env.DSH_HOME;
+  const catalog = id => path.join(home,"storages","session_projcache","sessions",id+".json");
+  const file = f.file(extra), stamp=Date.now()-2_000;
+  fs.mkdirSync(path.dirname(file), {recursive:true});
+  const events=[["session",{id:extra,cwd:home,createdAt:stamp}],["user/message",text("Prepare a second independent work plan")],
+    ["turn/start",{turn:1}],["turn/end",{turn:1,reason:{kind:"completed"}}]];
+  fs.writeFileSync(file,zstdCompressSync(Buffer.from(events.map(([type,data],i)=>JSON.stringify({type,seq:i+1,time:stamp+i,data})).join("\n")+"\n")));
+  fs.writeFileSync(catalog(extra),JSON.stringify({record:{identity:{cwd:home},rows:{subagentCatalog:{val:{head:{values:[{childId:child}]}}}}}}));
+  // A legacy child only has a directory-catalog relationship. It must not
+  // become a top-level task while the catalogs disagree or stay orphaned
+  // after the owner is unambiguous, even without another write to its log.
+  const legacy = [["session",{id:child,cwd:home,createdAt:stamp,delegationDepth:0}],["user/message",text("Follow the primary task")],
+    ["turn/start",{turn:1}],["assistant/message",{message:text("Legacy child answer") }]];
+  fs.writeFileSync(f.file(child), zstdCompressSync(Buffer.from(legacy.map(([type,data],i)=>JSON.stringify({type,seq:i+1,time:stamp+i,data})).join("\n")+"\n")));
+  const inspect = board => board.tasks.flatMap(c=>c.evidence.filter(e=>e.sessionId===child));
+  const first=await f.scan();
+  assert.equal(first.tasks.length,2,"ambiguous child is still subordinate");
+  assert.deepEqual(inspect(first),[],"not even the first directory/candidate wins");
+  f.restart(); f.append(child,5,"This message is not evidence for either parent");
+  assert.deepEqual(inspect(await f.scan()),[]);
+  fs.writeFileSync(catalog(extra),JSON.stringify({record:{identity:{cwd:home},rows:{}}}));
+  const repaired=await f.scan();
+  const owner=repaired.tasks.find(c=>c.primarySessionId===parent);
+  assert.equal(inspect(repaired).length,1);
+  assert.equal(owner.evidence.find(e=>e.sessionId===child)?.quote,"This message is not evidence for either parent");
+});

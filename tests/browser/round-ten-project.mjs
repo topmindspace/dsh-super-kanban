@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 // responses is simulated. No actual DSH board, model call or external request.
 export async function verifyProjectCreateRetry(page, fixture, language = "zh") {
   const en = language === "en";
-  const s = en ? { projects: "Project", more: "More views", create: "New project", field: "Project name",
+  const s = en ? { projects: "Projects", more: "More views", create: "New project", field: "Project name",
     notes: "Project notes", save: "Save project", retry: "Check and retry creation", leave: "Return to project list" }
     : { projects: "项目", more: "更多视图", create: "新建项目", field: "项目名称", notes: "项目备注",
       save: "保存项目", retry: "核对并重试创建", leave: "返回项目列表核对" };

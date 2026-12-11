@@ -73,8 +73,12 @@ export async function verifyQuickChatKeepsReference(page, fixture) {
   const chat = page.getByRole("dialog", { name: "快聊", exact: true });
   const openChat = async (title) => {
     await page.locator(".sk-card").filter({ hasText: title }).locator(".sk-card-open").click();
-    await drawer.getByRole("button", { name: "更多继续操作", exact: true }).click();
-    await drawer.getByRole("menuitem", { name: "就此任务快聊", exact: true }).click();
+    const direct = drawer.getByRole("button", { name: "就此任务快聊", exact: true });
+    if (await direct.isVisible()) await direct.click();
+    else {
+      await drawer.getByRole("button", { name: "更多继续操作", exact: true }).click();
+      await drawer.getByRole("menuitem", { name: "就此任务快聊", exact: true }).click();
+    }
   };
   await openChat("验证交付");
   await chat.locator(".sk-chat-composer textarea").fill("这是给原任务的问题");

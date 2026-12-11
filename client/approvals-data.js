@@ -1,7 +1,23 @@
 const INTERACTION_PRIORITY = { approval: 0, "cua-approval": 1, "plan-review": 2, question: 3 };
 const TOOL_CALL_CACHE_LIMIT = 64;
 const toolCallCache = new Map();
+const toolCallReads = new Map();
 const inflightInteractions = new Set();
+// A key identifies a request within one DSH session; imported/replayed sessions
+// can have the same host key and call id. Keyless legacy carriers are distinct
+// objects, not one permanent approval per session. Keep no strong references.
+const legacyRequestKeys = new WeakMap();
+let nextLegacyRequest = 0;
+function interactionKey(pending, sessionId, kind) {
+  const key = typeof pending?.key === "string" ? pending.key : "";
+  const call = pending?.callId || pending?.review?.callId;
+  let fallback = null;
+  if (!key && !call && pending && typeof pending === "object") {
+    if (!legacyRequestKeys.has(pending)) legacyRequestKeys.set(pending, ++nextLegacyRequest);
+    fallback = legacyRequestKeys.get(pending);
+  }
+  return JSON.stringify([sessionId, kind, key, typeof call === "string" ? call : "", fallback]);
+}
 
 function resolveLocalizedCopy(value) {
   if (typeof value === "string") return value.trim();
@@ -92,7 +108,7 @@ function describePendingInteraction(pending, sessionId, title, extra = {}) {
   const rawKind = typeof pending === "string" ? pending : String(pending?.kind || "");
   const base = {
     id,
-    key: typeof pending?.key === "string" && pending.key ? pending.key : `${rawKind || "pending"}:${id}`,
+    key: interactionKey(pending, id, rawKind),
     kind: rawKind || "unknown",
     label: Object.hasOwn(INTERACTION_LABELS, rawKind) ? INTERACTION_LABELS[rawKind] : t("待处理请求"),
     title: sessionTitle,
@@ -295,58 +311,77 @@ function rememberToolCallCache(cacheKey, value) {
   }
 }
 
+function retireToolCallDetails() {
+  for (const entry of toolCallReads.values()) entry.controller.abort();
+  toolCallReads.clear();
+  toolCallCache.clear();
+}
+
 async function fetchToolCallDetail(sessionId, callId, { fresh = false } = {}) {
-  const sid = String(sessionId || "");
-  const cid = String(callId || "");
-  if (!sid || !cid) return { found: false, toolCall: null };
+  const sid = String(sessionId || ""), cid = String(callId || ""), lifetime = boardLifetime;
+  const missing = { found: false, toolCall: null };
+  if (!sid || !cid || !lifetime.active) return missing;
   const cacheKey = `${sid}\0${cid}`;
   if (!fresh && toolCallCache.has(cacheKey)) {
     const cached = toolCallCache.get(cacheKey);
     rememberToolCallCache(cacheKey, cached);
     return { found: true, toolCall: cached };
   }
-  const payload = await apiRequest(`/session/${encodeURIComponent(sid)}/tool-call?callId=${encodeURIComponent(cid)}`);
-  if (payload?.found && payload.toolCall) {
+  const previous = toolCallReads.get(cacheKey);
+  if (previous && !fresh) return previous.promise;
+  previous?.controller.abort();
+  toolCallCache.delete(cacheKey);
+  const controller = new AbortController(), entry = { controller };
+  toolCallReads.set(cacheKey, entry);
+  const forget = () => { if (toolCallReads.get(cacheKey) === entry) toolCallReads.delete(cacheKey); };
+  controller.signal.addEventListener("abort", forget, { once: true });
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  entry.promise = apiRequest(`/session/${encodeURIComponent(sid)}/tool-call?callId=${encodeURIComponent(cid)}`,
+    { signal: controller.signal }).then(payload => {
+    // The host can reapply the same bundle while a transport still delivers an old
+    // response. Its preview must never overwrite the currently reviewed receipt.
+    if (controller.signal.aborted || !lifetime.active || lifetime !== boardLifetime ||
+        toolCallReads.get(cacheKey) !== entry || payload?.found !== true || payload.toolCall?.callId !== cid) return missing;
     rememberToolCallCache(cacheKey, payload.toolCall);
     return { found: true, toolCall: payload.toolCall };
-  }
-  return { found: false, toolCall: null };
+  }).finally(() => { clearTimeout(timer); controller.signal.removeEventListener("abort", forget); forget(); });
+  return entry.promise;
 }
 
 function useToolCallDetail(sessionId, callId, enabled = true) {
   const cacheKey = sessionId && callId ? `${sessionId}\0${callId}` : "";
   const [attemptNonce, setAttemptNonce] = React.useState(0);
   const [state, setState] = React.useState(() => {
-    if (!enabled || !cacheKey) return { status: "idle", toolCall: null };
-    if (toolCallCache.has(cacheKey)) return { status: "ready", toolCall: toolCallCache.get(cacheKey) };
-    return { status: "loading", toolCall: null };
+    if (!enabled || !cacheKey) return { cacheKey, status: "idle", toolCall: null };
+    if (toolCallCache.has(cacheKey)) return { cacheKey, status: "ready", toolCall: toolCallCache.get(cacheKey) };
+    return { cacheKey, status: "loading", toolCall: null };
   });
   React.useEffect(() => {
     if (!enabled || !sessionId || !callId) {
-      setState({ status: "idle", toolCall: null });
+      setState({ cacheKey, status: "idle", toolCall: null });
       return undefined;
     }
     if (attemptNonce === 0 && toolCallCache.has(cacheKey)) {
-      setState({ status: "ready", toolCall: toolCallCache.get(cacheKey) });
+      setState({ cacheKey, status: "ready", toolCall: toolCallCache.get(cacheKey) });
       return undefined;
     }
     let cancelled = false;
     let retryTimer = null;
-    setState({ status: "loading", toolCall: null });
+    setState({ cacheKey, status: "loading", toolCall: null });
     const load = (attempt) => {
       fetchToolCallDetail(sessionId, callId, { fresh: attemptNonce > 0 || attempt > 0 })
         .then((result) => {
           if (cancelled) return;
           if (result.found && result.toolCall) {
-            setState({ status: "ready", toolCall: result.toolCall });
+            setState({ cacheKey, status: "ready", toolCall: result.toolCall });
           } else if (attempt === 0) {
             retryTimer = setTimeout(() => load(1), 800);
           } else {
-            setState({ status: "missing", toolCall: null });
+            setState({ cacheKey, status: "missing", toolCall: null });
           }
         })
         .catch(() => {
-          if (!cancelled) setState({ status: "missing", toolCall: null });
+          if (!cancelled) setState({ cacheKey, status: "missing", toolCall: null });
         });
     };
     load(0);
@@ -356,5 +391,9 @@ function useToolCallDetail(sessionId, callId, enabled = true) {
     };
   }, [sessionId, callId, enabled, cacheKey, attemptNonce]);
   const reload = React.useCallback(() => setAttemptNonce((value) => value + 1), []);
-  return { ...state, reload };
+  // Effects run after render: do not flash the previous session's details while
+  // a reused card is switching to a similarly named request in another session.
+  const visible = enabled && cacheKey && state.cacheKey === cacheKey ? state
+    : { status: enabled && cacheKey ? "loading" : "idle", toolCall: null };
+  return { ...visible, reload };
 }

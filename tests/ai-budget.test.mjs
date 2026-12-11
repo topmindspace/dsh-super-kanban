@@ -904,7 +904,8 @@ test("task.analyze counts an ignore verdict as a consumed AI call", async (t) =>
   const analyzed = await command(service, "task.analyze", { id: created.json.data.id });
   assert.equal(analyzed.status, 200, JSON.stringify(analyzed.json));
   const data = analyzed.json.data;
-  assert.equal(data.engine, "rules", "an ignore verdict creates/updates no LLM card");
+  assert.equal(data.engine, "llm", "the model, not the local rules, issued this no-change verdict");
+  assert.equal(data.provider,"deepseek-account"); assert.equal(data.model,"deepseek-flash");
   assert.equal(data.aiCalls, 1, "the ignored analysis still consumed one budget unit");
   assert.equal(data.tokens, 920);
   assert.equal(data.ignored, true);
@@ -937,14 +938,20 @@ test("task.analyze uses the resolved route and returns provider/model", async (t
 test("manual analysis recovers a model citation from the session quote through the service", async (t) => {
   const payload = TASK_PAYLOAD();
   payload.tasks[0].keyFacts = [{ text: "已修复登录流程", kind: "progress", seq: 999 }];
-  payload.tasks[0].evidence = [{ kind: "assistant", seq: 3, quote: "已修复登录流程", text: "验证助手引文" }];
+  payload.tasks[0].evidence = [
+    { kind: "user", seq: 3, quote: "已修复登录流程", text: "验证助手引文" },
+    { kind: "user", seq: 3, quote: "已同意发布到线上" },
+  ];
   const host = makeHost({ scripts: [okScript(payload)] });
   const { service } = await setup(t, { sessionIds: ["sess-01"], host });
   const { json: created } = await command(service, "task.create", { title: "Review", sessionId: "sess-01" });
   const analyzed = await command(service, "task.analyze", { id: created.data.id });
   assert.equal(analyzed.status, 200);
   assert.equal(analyzed.json.data.task.keyFacts.find(fact => fact.text === "已修复登录流程").seq, 5);
-  assert.equal(analyzed.json.data.task.evidence.find(row => row.text === "验证助手引文").seq, 5);
+  const evidence = analyzed.json.data.task.evidence;
+  const actual = evidence.find(row => row.quote === "已修复登录流程");
+  assert.deepEqual([actual.seq, actual.kind, actual.text], [5, "assistant", "已修复登录流程"]);
+  assert.ok(evidence.every(row => row.text !== "验证助手引文" && row.quote !== "已同意发布到线上"));
 });
 
 test("task.polishPrompt uses the resolved route and counts one AI call", async (t) => {
@@ -1639,4 +1646,247 @@ test("scan batches spanning midnight keep dispatch-day reservations separate fro
   assert.equal(host.streams.length, 3); assert.equal(board.scan.aiCalls, 3);
   assert.equal(board.usage.date, todayKey(early)); assert.equal(board.usage.budgetUsed, 1);
   assert.equal(board.usage.calls, 3); assert.equal(board.usage.attempts, 3); assert.equal(board.usage.tokens, 4500);
+});
+
+test("model requests do not disclose neighbouring cards; an explicit split review updates only a unique matching subject", async t => {
+  const sid = "scope-case", one = "Prepare guide", two = "Check diagrams";
+  const parts = (items) => ({ignore:false,tasks:items.map(([title,goal])=>({...TASK_PAYLOAD(title).tasks[0],goal}))});
+  const neighbor = {id:"other-card",title:"Unrelated private campaign",origin:"auto",workspaceId:"ws-0",
+    status:"in_progress",lastActivityAt:T0,createdAt:new Date(T0).toISOString(),updatedAt:new Date(T0).toISOString(),sessions:[]};
+  const host=makeHost({scripts:[okScript(parts([[one,"First"],[two,"Second"]])),
+    okScript(parts([[one,"Do not copy"],[two,"Updated second"]])),okScript(parts([[one,"Another card only"]])),ignoreScript()]});
+  const {service}=await setup(t,{sessionIds:[sid],state:{tasks:[neighbor]},host});
+  const board=await runScan(service), initial=board.tasks.find(c=>c.title===two), first=board.tasks.find(c=>c.title===one);
+  assert.ok(initial && first);
+  const content = i=>JSON.stringify(host.streams[i].messages);
+  assert.doesNotMatch(content(0), /Unrelated private campaign|other-card/);
+  const action=()=>command(service,"task.analyze",{id:initial.id});
+  const saved=(await action()).json.data;
+  assert.ok(content(1).includes(two)); assert.ok(!content(1).includes(one)); assert.ok(!content(1).includes(initial.id));
+  assert.equal(saved.task.id,initial.id); assert.equal(saved.task.title,two);assert.equal(saved.task.goal.text,"Updated second");
+  assert.equal(saved.task.creationSource,"llm");
+  assert.equal(saved.task.history.find(h=>h.kind==="create").engine,"llm");
+  const stable=(await call(service)).json.tasks.find(c=>c.id===initial.id);
+  const skipped=(await action()).json.data;
+  assert.equal(skipped.unchanged,true); assert.equal(skipped.aiCalls,1);
+  assert.deepEqual(skipped.task,stable);
+  assert.deepEqual((await call(service)).json.tasks.find(c=>c.id===first.id),first);
+  const ignored = (await action()).json.data;
+  assert.equal(ignored.ignored,true); assert.equal(ignored.engine,"llm"); assert.equal(ignored.aiCalls,1);
+  assert.deepEqual(ignored.task,stable);
+  await command(service,"settings.update",{patch:{aiEnabled:false}});
+  const local = (await action()).json.data;
+  assert.equal(local.unchanged,true); assert.equal(local.engine,"rules"); assert.equal(local.aiCalls,0);
+  assert.deepEqual(local.task,stable,"an unfocused single-session rule cannot stand in for the split subject");
+});
+
+test("creation provenance survives history rollover and export without attributed guesses on old cards", async t => {
+  const history = Array.from({length:20},()=>({kind:"status",by:"ai",note:"Earlier automatic edit"}));
+  history[0] = {kind:"edit",by:"user",engine:"llm"}; history[1].engine = "invalid";
+  const legacy={id:"old-auto",title:"Old task",origin:"auto",status:"backlog",creationSource:"unknown",history,ai:{engine:"llm"}};
+  const {service}=await setup(t,{sessionIds:["local-rules-case"],state:{tasks:[legacy],settings:{aiEnabled:false}}});
+  const rules=(await runScan(service)).tasks.find(c=>c.primarySessionId==="local-rules-case");
+  assert.equal(rules.creationSource,"rules"); assert.equal(rules.history.find(h=>h.kind==="create").engine,"rules");
+  const human=(await command(service,"task.create",{title:"Human-owned",creationSource:"llm"})).json.data;
+  assert.equal(human.creationSource,"manual");
+  for(let i=0;i<23;i++) await command(service,"task.update",{id:human.id,patch:{title:"Human "+i}});
+  const snapshot=(await call(service,{route:"/export"})).json;
+  const all=snapshot.state.tasks, saved=all.find(c=>c.id===human.id), old=all.find(c=>c.id===legacy.id);
+  assert.equal(saved.creationSource,"manual"); assert.ok(!saved.history.some(h=>h.kind==="create"));
+  assert.equal(old.creationSource,undefined);assert.ok(old.history.every(h=>!h.engine));
+});
+
+test("compact retry after a length limit does not erase unrequested fields; explicit empty arrays can clear model-owned data",async t=>{
+  const id="sparse-review";
+  const first=TASK_PAYLOAD("Review migration"); Object.assign(first.tasks[0],{
+    tags:["release"],priority:"P0",issues:[{text:"Pending compatibility check",severity:"high",seq:5}],
+    nextSteps:["Verify both platforms"],subtasks:[{text:"Read change notes",done:false,seq:3}] });
+  const truncated=[{type:"text-delta",index:0,text:'{"tasks":[{"title":"Partial"'},
+    {type:"usage",usage:{totalTokens:40}},{type:"finish",reason:{kind:"max-tokens"}}];
+  const short={title:"Review migration",goal:"Updated narrow goal",status:"in_progress"};
+  const host=makeHost({scripts:[okScript(first),truncated,okScript({tasks:[short]}),okScript({tasks:[{...short,
+    tags:[],issues:[],nextSteps:[],subtasks:[],priority:"P3"}]})]});
+  const {service}=await setup(t,{sessionIds:[id],host});
+  const original=(await runScan(service)).tasks[0];
+  const action=async()=>{const r=await command(service,"task.analyze",{id:original.id}); assert.equal(r.status,200); return r.json.data;};
+  const reduced=await action();
+  assert.equal(reduced.engine,"llm");assert.equal(reduced.task.goal.text,short.goal);
+  assert.equal(reduced.task.priority,"P0");assert.deepEqual(reduced.task.tags,["release"]);
+  assert.deepEqual(reduced.task.issues,original.issues); assert.deepEqual(reduced.task.nextSteps,original.nextSteps);
+  assert.deepEqual(reduced.task.subtasks,original.subtasks); assert.equal(reduced.task.ai.confidence,null);
+  assert.equal(host.streams.length,3);
+  const cleared=(await action()).task;
+  assert.deepEqual(cleared.tags,[]);assert.deepEqual(cleared.issues,[]);assert.deepEqual(cleared.nextSteps,[]);
+  assert.equal(cleared.priority,"P3");assert.ok(!cleared.subtasks.some(x=>x.text==="Read change notes"));
+  assert.ok(cleared.subtasks.some(x=>x.source==="todo"),"native todos remain authoritative");
+});
+
+test("an in-flight first turn is rules-only until it settles, while a lingering DSH writer lock does not delay the finished turn",async t=>{
+  const id="live-first-review",host=makeHost({scripts:[okScript()]});
+  const {home,service}=await setup(t,{sessionIds:[id],host});
+  const file=path.join(home,"sessions","escaped-demo",id,SESSION_FILE_NAME);
+  const now=Date.now(),append=(type,seq,data)=>fs.appendFileSync(file,zlib.zstdCompressSync(Buffer.from(JSON.stringify(event(type,seq,now+seq,data))+"\n")));
+  append("user/message",11,{content:[{type:"text",text:"Check the newest report before sending."}]});
+  append("turn/start",12,{turn:2});fs.writeFileSync(path.join(path.dirname(file),"session.lock"),"");
+  const open=await runScan(service);
+  assert.equal(open.tasks.length,1); assert.equal(open.tasks[0].ai.engine,"rules");
+  assert.equal(open.scan.aiDue,0); assert.equal(open.usage.budgetUsed,0); assert.equal(host.streams.length,0);
+  append("turn/end",13,{turn:2,reason:{kind:"completed"}});
+  const settled=await runScan(service,"incremental");
+  assert.equal(settled.scan.aiCalls,1);assert.equal(settled.tasks[0].ai.engine,"llm");
+  assert.equal(settled.usage.budgetUsed,1);
+  assert.equal((await runScan(service,"incremental")).scan.aiDue,0);
+});
+
+test("a persisted legacy goalObject lock protects the goal during an explicit model review; unlocking just that alias restores opted-in writes",async t=>{
+  const id="legacy-goal-lock",cardId="locked-manual-card";
+  const card={id:cardId,title:"Owner card",origin:"auto",primarySessionId:id,sessions:[{id,title:"Session"}],
+    status:"in_progress",goal:{text:"Original owner goal",status:"active",source:"task"},lockedFields:["goalObject","priority"],priority:"P0"};
+  const host=makeHost({scripts:[okScript(),okScript()]});
+  const {service}=await setup(t,{sessionIds:[id],state:{tasks:[card]},host});
+  const review=async()=>{const out=await command(service,"task.analyze",{id:cardId});assert.equal(out.status,200);return out.json.data.task;};
+  const retained=await review(); assert.equal(retained.goal.text,card.goal.text); assert.equal(retained.priority,"P0");
+  assert.equal((await command(service,"task.unlock",{id:cardId,fields:["goalObject"],expectedUpdatedAt:retained.updatedAt})).status,200);
+  const refreshed=await review(); assert.equal(refreshed.goal.text,TASK_PAYLOAD().tasks[0].goal);
+  assert.equal(refreshed.priority,"P0");assert.deepEqual(refreshed.lockedFields,["priority"]);
+});
+
+test("single-turn substantive work is eligible with consent and budget, not small talk or injected text", async (t) => {
+  const longRequest = "对比两条发布路线，分析迁移成本、验证方案和限制，并给出各自适用的条件。".repeat(5);
+  const longAnswer = "测试记录显示路线甲在短任务下延迟较低，路线乙在大批量任务下内存占用更稳定。建议先比较当前任务的长度分布，再决定采用哪条路线。".repeat(13);
+  const cases = [
+    ["research-request", longRequest, "简短结论"],
+    ["research-report", "比较两个方案", longAnswer],
+    ["research-tools", "检查工作区布局", "已检查", ["one", "two", "three"]],
+    ["ordinary", "今天几号", "星期五"],
+    ["casual", "谢谢", longAnswer],
+    ["injected", "<system-reminder>" + longRequest + "</system-reminder>", longAnswer],
+    ["tool-output", "看看日期", "星期五", ["one"]],
+    ["duplicate-tools", "检查例子", "已检查", ["same", "same", "same"]],
+    ["delegated", "[dsh-mnemon:delegated review]\n" + longRequest, longAnswer],
+  ];
+  const host = makeHost({ scripts: Array.from({ length: 3 }, () => okScript()) });
+  const ids = cases.map(([id]) => id);
+  const { home, service } = await setup(t, { sessionIds: ids,
+    state: { settings: { aiEnabled: false }, usage: { date: todayKey(), calls: 148, tokens: 100 } }, host });
+  for (const [index, [id, user, assistant, callIds = []]] of cases.entries()) {
+    const events = [];
+    const add = (type, data) => events.push(event(type, events.length + 1, T0 + events.length * 1000, data));
+    const text = (message) => [{ type: "text", text: message }];
+    add("session", { id, cwd: path.join(home, `workspace-${index}`), createdAt: T0 });
+    add("user/message", { content: text(user) });
+    add("turn/start", { turn: 1 });
+    for (const callId of callIds) {
+      add("tool/call", { name: "read", callId, arguments: { path: "docs/example.md" } });
+      add("tool/result", { toolCallId: callId, message: { content: text(longAnswer) } });
+    }
+    add("assistant/message", { message: { content: text(assistant) } });
+    add("turn/end", { turn: 1, reason: { kind: "completed" } });
+    writeFileDeep(path.join(home, "sessions", "escaped-demo", id, SESSION_FILE_NAME),
+      zlib.zstdCompressSync(Buffer.from(events.map(item => JSON.stringify(item)).join("\n") + "\n")));
+  }
+  assert.equal((await runScan(service)).scan.aiCalls, 0);
+  service.stop();
+  // Upgrade a genuine rules-only board whose small-session decision predates the new signal.
+  const { sessions } = readCacheFile(home);
+  for (const [id, { meta }] of Object.entries(sessions)) {
+    assert.equal(meta.smallForAutoAi, !ids.slice(0, 3).includes(id), id);
+    delete meta.smallForAutoAi;
+  }
+  assert.ok(!JSON.stringify(sessions).includes(longAnswer), "cache must not retain report or tool-result bodies");
+  writeCacheFile(home, sessions);
+  const reopened = createKanbanService({ ctx: host.ctx });
+  t.after(() => reopened.stop());
+  await command(reopened, "settings.update", { patch: { aiEnabled: true } });
+  const first = await runScan(reopened, "incremental");
+  assert.equal(first.scan.aiDue, 3, "only long genuine instructions/answers or three distinct tool calls are due");
+  assert.equal(first.scan.aiCalls, 2, "normal daily cap applies");
+  assert.equal(first.scan.aiDeferredReason, "daily");
+  await command(reopened, "settings.update", { patch: { dailyAiCallLimit: 500 } });
+  const second = await runScan(reopened, "incremental");
+  assert.equal(second.scan.aiCalls, 1);
+  assert.deepEqual(aiTasks(second, "llm").map(task => task.primarySessionId).sort(), ids.slice(0, 3).sort());
+  assert.equal((await runScan(reopened, "incremental")).scan.aiCalls, 0, "unchanged evidence does not spend again");
+  assert.equal(host.streams.length, 3);
+});
+
+test("owner-role host reminders neither create rule cards nor spend a fresh AI unit; mixed human work survives", async t => {
+  const id = "mixed-owner", phantom = "host-notice", notice = "<system-reminder>private injected housekeeping text</system-reminder>";
+  const ask = "Compare the two release paths and document how to verify a recovered task.";
+  const host = makeHost({ scripts: Array.from({length: 3}, () => okScript()) });
+  const { home, service } = await setup(t, {sessionIds:[id, phantom], state:{settings:{aiEnabled:false}}, host});
+  const line = text => ({type:"text",text});
+  const file = sid => path.join(home,"sessions","escaped-demo",sid,SESSION_FILE_NAME);
+  const frame = (type,seq,data) => zlib.zstdCompressSync(Buffer.from(JSON.stringify(event(type,seq,T0+seq,data))+"\n"));
+  for (const sid of [id,phantom]) {
+    const messages = [frame("session",1,{id:sid,createdAt:T0,cwd:home}), frame("user/message",2,{content:[line(notice)]})];
+    if (sid===id) messages.push(frame("user/message",3,{content:[line(notice+"\n"+ask),line(notice)]}));
+    messages.push(frame("turn/start",4,{turn:1}),frame("assistant/message",5,{message:{content:[line("Checked the candidate release.")]}}),
+      frame("deliverables/presented",6,{files:[{path:"report.md"}]}),frame("turn/end",7,{turn:1,reason:{kind:"completed"}}));
+    fs.writeFileSync(file(sid),Buffer.concat(messages));
+  }
+  const cards = (await runScan(service)).tasks;
+  assert.deepEqual(cards.map(c=>c.primarySessionId),[id], "no task or review for a host-only prompt");
+  assert.match(cards[0].goal.text,/Compare the two/);
+  assert.doesNotMatch(JSON.stringify(cards[0]),/private injected/,"no goal, evidence or fact claims machine text as owner input");
+  await command(service,"settings.update",{patch:{aiEnabled:true}});
+  assert.equal((await runScan(service)).scan.aiCalls,1);
+  assert.match(JSON.stringify(host.streams[0]),/Compare the two/);
+  assert.doesNotMatch(JSON.stringify(host.streams[0]),/private injected/);
+  service.stop();
+  const {sessions} = readCacheFile(home);
+  // Simulate the pre-fix cache. Its raw count includes system wrappers.
+  sessions[id].meta.aiUserCount = 2; delete sessions[id].meta.lastOwnerIntentSeq;
+  sessions[id].meta.aiAt = new Date(T0-3600_000).toISOString();
+  writeCacheFile(home,sessions);
+  const next=createKanbanService({ctx:host.ctx}); t.after(()=>next.stop());
+  fs.appendFileSync(file(id),frame("user/message",8,{content:[line(notice)]}));
+  assert.equal((await runScan(next,"incremental")).scan.aiCalls,0, "a later reminder is not a changed instruction");
+  fs.appendFileSync(file(id),frame("user/message",9,{content:[line("Actually use the staging build first, then repeat the verification.")]}));
+  assert.equal((await runScan(next,"incremental")).scan.aiCalls,1, "legacy counts must not hide a real newer instruction");
+  assert.equal(host.streams.length,2);
+});
+
+test("restoring a local point cannot fund a provider call after today's stricter limit is spent", async t => {
+  const { home, service, host } = await setup(t, {
+    state: { settings: { dailyAiCallLimit: 150 }, usage: { budgetUsed: 10 } },
+  });
+  const ok = reply => (assert.equal(reply.status, 200, JSON.stringify(reply.json).slice(0, 300)), reply.json.data);
+  const op = async (name, payload) => ok(await command(service, name, payload));
+  const restore = async payload => op("backup.restore", { ...payload, ...await op("backup.preview", payload) });
+  const file = path.join(home, "storages", "super-kanban", "state.json");
+  await restore({ backup: { state: JSON.parse(fs.readFileSync(file, "utf8")) } });
+  const [point] = await op("backup.points", {});
+  await op("settings.update", { patch: { dailyAiCallLimit: 10 } });
+  const polish = () => op("task.polishPrompt", { prompt: "Synthetic draft" });
+  assert.equal((await polish()).reason, "daily-budget");
+  await restore({ restorePointId: point.id });
+  assert.equal((await polish()).reason, "daily-budget");
+  assert.equal(host.streams.length, 0);
+});
+
+test("a restored board does not regenerate a locally deleted automatic source unless its card is actually in the backup", async t => {
+  const id = "sess-deleted";
+  const { home, service, host } = await setup(t, { sessionIds: [id], state: { settings: { aiEnabled: false } } });
+  const file = path.join(home, "storages", "super-kanban", "state.json");
+  const snapshot = () => ({ state: JSON.parse(fs.readFileSync(file, "utf8")) });
+  const op = async (name, payload) => {
+    const result = await command(service, name, payload);
+    assert.equal(result.status, 200, JSON.stringify(result.json).slice(0, 300));
+    return result.json.data;
+  };
+  const restore = async backup => op("backup.restore", { backup, ...await op("backup.preview", { backup }) });
+  const empty = snapshot();
+  const [card] = (await runScan(service)).tasks;
+  assert.equal(card.primarySessionId, id);
+  const withCard = snapshot();
+  await op("task.delete", { id: card.id, expectedUpdatedAt: card.updatedAt });
+  assert.deepEqual(snapshot().state.suppressedSessions, [id]);
+  await restore(empty);
+  assert.deepEqual((await runScan(service)).tasks, [], "a backup containing no card is not an instruction to track this source again");
+  assert.deepEqual(snapshot().state.suppressedSessions, [id]);
+  await restore(withCard);
+  assert.deepEqual(snapshot().state.suppressedSessions, []);
+  assert.equal((await runScan(service)).tasks[0]?.id, card.id, "explicitly restoring the card still works");
+  assert.equal(host.streams.length, 0);
 });

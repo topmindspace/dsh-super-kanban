@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { boundedTodoProgress } from "../server/todo-progress.mjs";
+import { currentAcceptanceReceipt } from "../server/acceptance.mjs";
 
 const source = (name) => fs.readFileSync(new URL("../client/" + name, import.meta.url), "utf8");
 const t = (key, values = []) => key.replace(/\{(\d+)\}/g, (_, index) => values[index]);
@@ -39,12 +41,13 @@ function harness(globals = {}) {
     useEffect: effect, useLayoutEffect: effect, useMemo: (fn) => fn(),
   };
   const ctx = vm.createContext({
+    boundedTodoProgress,
     React, h, t, activeLanguage: () => "zh", VIEW_MODES: { list: "列表", schedule: "日程", hierarchy: "层级" },
     cx: (...classes) => classes.filter(Boolean).join(" "), Icon: () => null, OptionPills: () => null,
     compareTasks: (a, b) => a.id.localeCompare(b.id), localDateKey: () => "2026-12-09",
     taskSchedule: (list) => ({ today: list.filter((item) => item.dueDate), undated: list.filter((item) => !item.dueDate) }),
-    statusOf: (item) => item.status, progressOf: (item) => item.progress, isAccepted: () => false,
-    STATUS_ORDER: ["backlog"], PRIORITY_ORDER: ["P2"], STATUS_META: { backlog: { label: "待办" } },
+    statusOf: (item) => item.status, progressOf: (item) => item.progress, isAccepted: task => Boolean(currentAcceptanceReceipt(task)),
+    STATUS_ORDER: ["backlog"], PRIORITY_ORDER: ["P2"], STATUS_META: { backlog: { label: "待办" }, done:{label:"完成"} },
     goalInfoOf: () => null, artifactsOf: () => [], primaryArtifactOf: () => null, sessionContextOf: () => ({}),
     taskRunningLabel: () => "", taskScopeLabel: () => "", taskProgressLabel: () => "",
     subtasksOf: (task) => task.subtasks || [], pct: v => v == null ? null : Number(v),
@@ -53,7 +56,7 @@ function harness(globals = {}) {
     unfinishedSubtasks: () => 0, dueLabel: () => "", renderPendingInteractions: () => null,
     ...globals,
   });
-  vm.runInContext([source("task-signal.js"), source("task-views.js"), source("board-page.js")].join("\n"), ctx);
+  vm.runInContext([source("task-signal.js"), source("native-schedules.js"), source("task-views.js"), source("board-page.js")].join("\n"), ctx);
   return {
     ctx, render(fn) {
       cursor = 0;
@@ -327,4 +330,18 @@ test("schedule buttons use the click time's local calendar across DST and an idl
     clock = Date.parse("2026-11-02T00:01:00-05:00"); button("设今天");
     assert.deepEqual(writes, [["t0001","2026-03-08"],["t0001","2026-11-02"],["t0001","2026-11-02"]]);
   } finally { if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous; }
+});
+
+
+test("batch acceptance includes manually completed work but never re-accepts an existing receipt or falls back on old hosts", async () => {
+  const tasks = fixtures(3).map((task,i) => ({ ...task, status:"done", completionBasis:"user", updatedAt:"r"+i,
+    acceptanceCriteria:"Review report", ...(i === 1 ? { acceptedAt:"2026-09-10T08:00:00.000Z" } : {}) }));
+  for (const stale of [false,true]) {
+    const v = batchView(tasks, stale ? Object.assign(new Error("unknown op"), {code:"unknown-op",status:400}) : null);
+    v.check(0); v.check(1); v.click("批量验收");
+    await new Promise(setImmediate);
+    assert.deepEqual(v.calls, [{op:"task.confirmCompleted",payload:{accept:true,ids:["t0000"],revisions:{t0000:"r0"}}}]);
+    assert.equal(get(v.tree(),"选择 Task 0").props.checked, stale);
+    if (stale) assert.match(v.notices.at(-1), /不能记录这次验收/);
+  }
 });

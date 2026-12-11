@@ -194,7 +194,7 @@ function MaintenanceView({ data, reload, pushToast, startScan, onScanDetails, on
         historyError ? h("div", { className: "sk-inline-actions" },
           h("p", { role: "alert" }, historyError),
           h("button", { className: "sk-btn", type: "button", onClick: readHistory }, t("重试"))) : scanHistory?.length ? scanHistory.map((entry) => h("div", { className: "sk-management-row", key: entry.startedAt },
-          h("span", null, `${entry.workspaceTitle || t("全部工作区")} · ${relTimeValue(entry.finishedAt)}`, h("small", { className: "sk-note-tiny" }, " · ", entry.message)),
+          h("span", null, [scanTriggerLabel(entry), entry.workspaceTitle || t("全部工作区"), relTimeValue(entry.finishedAt)].filter(Boolean).join(" · "), h("small", { className: "sk-note-tiny" }, " · ", entry.message)),
           h("button", { className: "sk-btn", type: "button", onClick: () => onScanDetails(entry.startedAt) }, t("查看明细")))) :
           h("p", null, scanHistory ? t("暂无扫描记录") : t("正在读取扫描明细…"))),
       h("p", null, data.storage?.conflict === "state" ? t("其他 DSH 实例或本地工具已更新看板。本实例不会覆盖它；请关闭共用此目录的实例，再重启一个以载入最新数据。") : data.storage?.conflict === "cache" ? t("其他实例已更新会话缓存，本实例已暂停扫描。请关闭共用此目录的实例，再重启一个；任务仍可编辑。") : data.storage?.requiresRestart ? t("无法读取看板存储，请检查后重启 DSH")
@@ -283,11 +283,18 @@ function MaintenanceView({ data, reload, pushToast, startScan, onScanDetails, on
     h("section", { className: "sk-management-card" },
       h("h3", null, t("回收站与合并记录")),
       (maintenance.recovery || []).length ? maintenance.recovery.slice().reverse().map((entry) =>
-        h("div", { className: "sk-management-row", key: entry.id },
+        h("div", { className: "sk-management-row", key: entry.receipt || entry.id },
           h("span", null, entry.title),
           h("button", { type: "button", className: "sk-btn", disabled: busy,
             onClick: () => run(async () => {
-              const { data: restored } = await command("task.restore", { id: entry.id });
+              if (!entry.receipt) throw new Error(t("当前版本不能核对这条回收记录。请重启并更新看板后重试。"));
+              let restored;
+              try { ({data: restored} = await command("task.restoreReviewed", {id: entry.id, receipt: entry.receipt})); }
+              catch (cause) {
+                if (cause.code === "revision-conflict") await reload(true);
+                if (cause.code === "unknown-op") throw new Error(t("当前版本不能核对这条回收记录。请重启并更新看板后重试。"));
+                throw cause;
+              }
               const skipped = restored?.skippedRelations || 0;
               const deferred = restored?.deferredRelations || 0;
               const outcome = skipped ? t("已恢复任务，{0} 条关系因冲突或目标不存在而跳过。", [skipped]) : t("任务已恢复");

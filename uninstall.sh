@@ -25,7 +25,14 @@ PROFILE_DIR="$DSH_HOME/profiles/$PROFILE"
 BACKUP="$PROFILE_DIR/super-kanban-profile-backup.json"
 MODULE="$PROFILE_DIR/node_modules/dsh-super-kanban"
 YES=0
-[ "${1:-}" = "-y" ] || [ "${1:-}" = "--yes" ] && YES=1
+usage() { echo "Usage: ./uninstall.sh [-y | --yes | --help]. To check without changing the profile: ./install.sh --check"; }
+if [ "$#" -gt 1 ]; then usage >&2; exit 2; fi
+case "${1:-}" in
+  "") ;;
+  -y|--yes) YES=1 ;;
+  -h|--help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
 
 echo "Super Kanban uninstaller — profile: $PROFILE_DIR"
 if [ -e "$MODULE" ] && [ ! -L "$MODULE" ]; then

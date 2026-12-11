@@ -35,6 +35,7 @@ export async function verifySubtaskWriteOwnership(page, fixture) {
     await page.locator('.sk-card[data-task-id="t_delivery"] .sk-card-open').click();
     const drawer = page.locator(".sk-drawer"), field = drawer.getByRole("textbox", { name: "新增子任务", exact: true });
     const add = button(drawer, "添加"), importTodos = button(drawer, "从会话导入待办");
+    await drawer.locator(".sk-checklist-start").click();
     gate = hold("task.addSubtask", true);
     await field.fill("第一条，已交给服务器"); await field.press("Enter");
     assert.equal(await gate.arrived.promise, 200);

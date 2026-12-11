@@ -64,4 +64,32 @@ export async function verifyChangedAcceptance(page, fixture) {
   assert.ok(empty.ok()); await drawerButton("已人工验收").waitFor();
   assert.equal(db().acceptanceCriteria, ""); assert.equal(db().status, "done");
   assert.equal(receipts().length, 3); assert.equal(db().needsAcceptanceReview, undefined);
+
+  // Moving a card back to Done records a manual status, not a second acceptance.
+  // An old hot-reloaded host must reject promotion without faking a receipt.
+  await drawerButton("关闭任务详情").click();
+  for (const status of ["in_progress","done"]) {
+    const moved = await page.request.post(endpoint,{headers:{Origin:fixture.url},data:{
+      op:"task.move",payload:{id:created.id,status,expectedUpdatedAt:db().updatedAt}}});
+    assert.ok(moved.ok(),await moved.text());
+  }
+  assert.equal(db().acceptedAt,undefined);
+  await page.reload();
+  await board.waitFor(); await revealDone(); await card.locator(".sk-card-open").click();
+  const summary=drawer.locator(".sk-acceptance-summary");
+  await summary.getByText("手动标记完成",{exact:true}).waitFor();
+  const confirm=summary.getByRole("button",{name:"确认验收",exact:true});
+  const prior=receipts().length, originalRevision=db().updatedAt;
+  const guard = route => route.request().postDataJSON()?.op === "task.confirmCompleted"
+    ? route.fulfill({status:400,json:{ok:false,error:"unknown-op",message:"unknown op"}}) : route.continue();
+  await page.route(endpoint,guard);
+  await confirm.click();
+  await page.getByText(/当前版本不能记录这次验收/).waitFor();
+  assert.equal(receipts().length,prior);
+  assert.equal(db().updatedAt,originalRevision);
+  await page.unroute(endpoint,guard);
+  const [promoted]=await Promise.all([opResponse("task.confirmCompleted"),confirm.click()]);
+  assert.ok(promoted.ok());assert.equal(promoted.request().postDataJSON().payload.expectedUpdatedAt,originalRevision);
+  await drawerButton("已人工验收").waitFor();
+  assert.equal(receipts().length,prior+1);assert.equal(db().acceptedAt,receipts().at(-1).at);
 }

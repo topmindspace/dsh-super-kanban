@@ -1,34 +1,23 @@
-function ProjectOverview({ tasks, summary, historicalOpen, settings, aiRoute, workspace, onOpen, onHistory, onAiSettings }) {
-  const dsh = Boolean(workspace || tasks.some((task) => taskTools(task).includes("dsh")));
-  const rows = summary.attention.slice(0, 3);
-  if (rows.length < 3) {
-    const selected = new Set(rows.map(({ task }) => task.id));
-    const active = tasks.filter((task) => !task.archived && statusOf(task) !== "done" && !selected.has(task.id));
-    active.sort((a, b) => Number(Boolean(taskRunningLabel(b))) - Number(Boolean(taskRunningLabel(a))) || compareTasks(a, b));
-    rows.push(...active.slice(0, 3 - rows.length).map((task) => ({ task })));
-  }
-  const rulesOnly = settings.aiEnabled === false || aiRoute?.ok === false;
-  const analysis = [
-    summary.llm ? t("AI 研判 {0} 项", [summary.llm]) : "",
-    summary.rules ? t("规则整理 {0} 项", [summary.rules]) : "",
-    summary.analyzedAt ? t("最近研判 {0}", [relTime(summary.analyzedAt)]) : t("暂无研判结果"),
-    rulesOnly ? t("本地规则模式") : "",
-  ].filter(Boolean).join(" · ");
-  return h("section", { className: "sk-project-overview", "aria-label": t("优先跟进") },
-    h("div", { className: "sk-overview-heading" },
-      h("div", null, h("h3", null, t("优先跟进")),
-        dsh ? h("p", { title: aiRoute?.ok === false ? aiRoute.message : undefined }, analysis) : null),
-      dsh && rulesOnly && onAiSettings
-        ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: onAiSettings }, t("配置联网研判")) : null),
-    rows.length ? h("ul", { className: "sk-overview-items" }, rows.map(({ task, signal }) => {
-      const sources = (task.externalRefs || []).map((ref) => [toolNameOf(ref.tool), ref.title].filter(Boolean).join(" · "));
-      return h("li", { key: task.id }, h("button", { type: "button", className: "sk-text", onClick: () => onOpen(task.id) },
-        h("span", null, task.title),
-        h("small", { title: signal?.text }, signal ? [signal.label, signal.text].filter(Boolean).join(" · ") :
-          taskRunningLabel(task) || STATUS_META[statusOf(task)].label),
-        sources.length ? h("small", { className: "sk-project-linked-source", title: sources.join(listSeparator()) },
-          t("已关联：{0}", [sources[0]]), sources.length > 1 ? ` +${sources.length - 1}` : null) : null));
-    })) : h("p", { className: "sub" }, t("暂无待跟进任务")),
+// The board already lists work in progress. Its overview only leads to a
+// decision backed by a signal; an ordinary backlog card is not an alert.
+function ProjectOverview({ summary, historicalOpen, onOpen, onHistory, onApproval }) {
+  const next = summary.attention[0];
+  const task = next?.task, signal = next?.signal;
+  const approval = task?.pendingSessions?.find(item => item?.canAct && item.canAnswer?.());
+  const remaining = signal?.kind === "acceptance" ? unfinishedSubtasks(task) : 0;
+  const section = signal?.kind === "issue" ? "issues" : remaining ? "remaining" :
+    signal?.kind === "acceptance" && primaryArtifactOf(artifactsOf(task))?.kind === "deliverable" ? "delivery" : null;
+  const action = approval && onApproval ? t("查看请求") : section === "issues" ? t("查看问题") :
+    section === "remaining" ? t("查看剩余 {0} 项子任务", [remaining]) : section === "delivery" ? t("查看交付物") : t("查看任务详情");
+  return h("section", { className: "sk-project-overview", "aria-label": t("接下来关注") },
+    next ? h("div", { className: "sk-overview-decision" },
+      h("h3", null, t("接下来关注")),
+      h("button", { type: "button", className: "sk-overview-next", "aria-haspopup": "dialog",
+        onClick: () => approval && onApproval ? onApproval(approval.key) : onOpen(task.id, section) },
+        h("strong", { title: task.title }, task.title),
+        h("small", { title: signal.text || undefined }, [signal.label, signal.text && signal.text !== task.title && signal.text !== signal.label ? signal.text : ""].filter(Boolean).join(" · ")),
+        h("span", { className: "sk-overview-next-action" }, action, " ›"))) :
+      h("p", { className: "sk-overview-quiet" }, summary.open || summary.done ? t("近期任务没有待处理事项") : t("暂无近期任务")),
     historicalOpen > 0 ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: onHistory },
       t("查看历史未完成任务（{0}）", [historicalOpen])) : null);
 }
@@ -56,7 +45,7 @@ function useProjectActivity(scope, connections) {
       forcing = forceNext;
       forceNext = false;
       try {
-        const { data } = await command("source.activity", { scope, refresh: forcing }, signal);
+        const { data } = await command("source.activity", { scope, refresh: forcing, joinableOnly: true }, signal);
         if (!signal.aborted && !forceNext) {
           setSnapshot({ key, data, error: "" });
           delay = interval;
@@ -101,60 +90,120 @@ function useProjectActivity(scope, connections) {
   };
 }
 
-function ProjectActivity({ scope, connections, tasks, onSource, onTask, onManage, onCreated, pushToast }) {
+// Only add a folder when the same tool is connected more than once. Prefer
+// the shortest distinguishing suffix, including when two folders share a name.
+function activityFolder(row, connections) {
+  const path = sourceDirectoryKey(row.directory);
+  if (!path) return "";
+  const others = connections.filter(c => c.tool === row.tool).map(c => sourceDirectoryKey(c.directory)).filter(dir => dir && dir !== path);
+  if (!others.length) return "";
+  const parts = path.split("/").filter(Boolean);
+  for (let n = 1; n <= parts.length; n++) {
+    const suffix = parts.slice(-n).join("/");
+    if (others.every(dir => dir !== suffix && !dir.endsWith("/" + suffix))) return suffix;
+  }
+  return path; // A filesystem root, or one complete path is another's suffix.
+}
+
+function linkedSourceLabel(owner, scope, browse = false) {
+  const here = scope.startsWith("ws:") ? scope === "ws:" + owner.workspaceId : scope === "project:" + owner.projectId;
+  const location = !here && ((owner.projectId && owner.projectName) || (owner.workspaceId && owner.workspaceTitle));
+  const label = location ? location + " · " + owner.title : owner.title;
+  if (owner.archived) return t("已归档：{0}", [label]);
+  if (!here) return t("已在其他范围：{0}", [label]);
+  return browse ? t("查看任务：{0}", [label]) : t("已关联：{0}", [label]);
+}
+
+function ProjectActivity({ scope, connections, tasks, onSource, onCreated, pushToast }) {
   const { activity, unavailable, refresh } = useProjectActivity(scope, connections);
   const [expanded, setExpanded] = React.useState(false);
   const [busy, setBusy] = React.useState("");
-  const canLink = tasks.some((task) => !task.archived && (scope.startsWith("ws:")
-    ? scope === "ws:" + task.workspaceId : scope === "project:" + task.projectId));
-  const owners = new Map();
-  for (const task of tasks) {
-    for (const ref of task.externalRefs || []) owners.set(ref.tool + ":" + ref.nativeId, task);
-  }
-  // A connection may be removed in a different window while this panel has rows.
+  const group = React.useRef(null), addTrigger = React.useRef(null);
+  // Never propose an owned source, even when it is on another board or archived.
+  // Also handles older hosts which ignore the joinableOnly option and a card
+  // created in another window after our last activity read.
+  const owned = new Set(tasks.flatMap(task => (task.externalRefs || []).map(ref => ref.tool + ":" + ref.nativeId)));
   const activeConnections = new Set(connections.map(({ tool, directory }) => JSON.stringify([tool, directory])));
-  const rows = (activity?.rows || []).filter((r) => activeConnections.has(JSON.stringify([r.tool, r.directory])));
-  const tools = [...new Set(connections.map((c) => toolNameOf(c.tool)))];
-  async function create(row, key) {
+  const rows = (activity?.rows || []).filter(r => activeConnections.has(JSON.stringify([r.tool, r.directory])) && !owned.has(r.tool + ":" + r.nativeId));
+  React.useEffect(() => {
+    const previous = addTrigger.current;
+    if (!previous || previous.isConnected) return;
+    addTrigger.current = null;
+    if (previous.ownerDocument.activeElement === previous.ownerDocument.body)
+      (group.current?.querySelector(".sk-overview-session-title") || group.current)?.focus({ preventScroll: true });
+  });
+  const errors = activity?.errors || [];
+  const reached = activity?.coverage ? activity.coverage.read + errors.length : null;
+  const incomplete = reached !== null ? reached < activity.coverage.total : Boolean(activity?.more && !rows.length);
+  const failed = Boolean(unavailable || (errors.length && (activity?.coverage ? !activity.coverage.read : errors.length >= connections.length)));
+  const retry = () => h("button", { type: "button", className: "sk-btn", onClick: refresh }, t("刷新来源"));
+  const reasons = () => errors.map((item) => h("p", { key: item.tool + ":" + item.directory },
+    toolNameOf(item.tool), connections.filter((c) => c.tool === item.tool).length > 1 ? " · " + item.directory : "", " · ", item.error));
+  async function create(row, key, trigger) {
     if (busy) return;
+    addTrigger.current = trigger;
     setBusy(key);
     try {
       const { data:task } = await command("source.apply", { token: row.token, nativeId: row.nativeId, action: "create" });
       await onCreated(task);
-      pushToast(t("已加入项目看板"), "info");
+      // The board owns the success receipt and the filtered-card handoff.
     } catch (error) {
       pushToast(error.message, "error");
       if (error.status === 409) refresh();
     } finally { setBusy(""); }
   }
-  return h("section", { className: "sk-project-activity", "aria-label": t("其他工具动态") },
-    h("div", { className: "sk-overview-heading" },
-      h("div", null, h("h3", null, t("其他工具动态")), h("p", null, tools.join(" · "))),
-      h("button", { type: "button", className: "sk-text", onClick: onManage }, t("查看全部会话"))),
+  return h("section", { ref: group, tabIndex: -1, className: "sk-project-activity", "aria-label": t("可加入看板的会话") },
+    h("div", { className: "sk-overview-heading" }, h("h3", null, t("可加入看板的会话")), h("small", null, t("最近 7 天"))),
     !activity && !unavailable ? h("p", { className: "sub", role: "status" }, t("正在读取本地会话…")) : null,
-    activity && !rows.length && !activity.errors?.length ? h("p", { className: "sub" }, t("已接入的工具近 7 天没有可显示的会话。")) : null,
-    rows.length ? h("ul", { className: "sk-overview-items sk-overview-session-list" }, rows.slice(0, expanded ? rows.length : 3).map((row) => {
+    activity && !rows.length && !errors.length && !unavailable && !incomplete ? h("p", { className: "sub" }, activity.more
+      ? t("当前预览中没有可加入的会话，可查看本地会话。") : t("近期没有可加入的会话。")) : null,
+    failed ? h("div", { className: "sk-activity-warning" }, h("strong", { role: "status" },
+      unavailable && rows.length ? t("未能刷新，以下是上次读取的动态。") : t("暂时无法读取近期会话")),
+      unavailable ? h("p", null, unavailable) : reasons(), retry()) : null,
+    incomplete && !unavailable ? h("p", { className: "sub" }, reached === null
+      ? t("概览未列全，可按连接查看会话。")
+      : t("概览已检查 {0}/{1} 个连接，其余可按连接查看。", [reached, activity.coverage.total])) : null,
+    rows.length ? h("ul", { className: "sk-overview-items sk-overview-session-list" }, rows.slice(0, expanded ? rows.length : 2).map((row) => {
       const key = row.tool + ":" + row.nativeId;
-      const owner = owners.get(key);
-      const pick = (link) => onSource({ scope, directory: row.directory, tool: row.tool, nativeId: row.nativeId, link });
+      const folder = activityFolder(row, connections);
       return h("li", { key },
-        h("button", { type: "button", className: "sk-text", onClick: () => owner ? onTask(owner.id) : pick(false) },
+        h("button", { type: "button", className: "sk-text sk-overview-session-title", "aria-haspopup": "dialog",
+          title: t("查看会话：{0}", [row.title]),
+          onClick: () => onSource({ scope, directory: row.directory, tool: row.tool, nativeId: row.nativeId }) },
           h("span", null, row.title),
-          h("small", null, [toolNameOf(row.tool), relTime(row.at)].filter(Boolean).join(" · ")),
-          owner ? h("small", { className: "sk-project-linked-source", title: owner.title }, t("已关联：{0}", [owner.title])) : null),
-        owner ? null : h("div", { className: "sk-inline-actions" },
-          h("button", { type: "button", className: "sk-btn", disabled: Boolean(busy), onClick: () => create(row, key) }, busy === key ? t("处理中…") : t("建为待办")),
-          canLink ? h("button", { type: "button", className: "sk-text", onClick: () => pick(true) }, t("关联任务")) : null));
+          h("small", { className: folder ? "sk-activity-source" : undefined, title: folder ? row.directory : undefined },
+            [toolNameOf(row.tool), folder, relTime(row.at)].filter(Boolean).join(" · "))),
+        unavailable || !row.token ? null : h("button", { type: "button", className: "sk-btn", disabled: Boolean(busy),
+          onClick: event => create(row, key, event.currentTarget) }, busy === key ? t("处理中…") : t("建为待办")));
     })) : null,
-    rows.length > 3 ? h("button", { type: "button", className: "sk-text", "aria-expanded": expanded,
-      onClick: () => setExpanded((value) => !value) }, expanded ? t("收起动态") : t("展开近期动态")) : null,
-    unavailable || activity?.errors?.length ? h("details", null, h("summary", null, t("部分工具未能检查")),
-      unavailable ? h("p", null, unavailable) : activity.errors.map((item) =>
-        h("p", { key: item.tool + ":" + item.directory }, toolNameOf(item.tool), " · ", item.error)),
-      h("button", { type: "button", className: "sk-btn", onClick: refresh }, t("刷新来源"))) : null);
+    rows.length > 2 ? h("button", { type: "button", className: "sk-text", "aria-expanded": expanded,
+      onClick: () => setExpanded((value) => !value) }, expanded ? t("收起") : t("再看 {0} 个会话", [rows.length - 2])) : null,
+    !failed && errors.length ? h("details", null, h("summary", null, t("部分工具未能检查")), reasons(), retry()) : null);
 }
 
-function ProjectSuggestions({ scope, directories, connections, reload, onManage }) {
+// Summary and manager share these labels; selecting a tool for discovery is not permission to create cards.
+function sourceImportChoice(checked, disabled, change, contextId) {
+  return h("label", { className: "sk-source-auto" },
+    h("input", { type: "checkbox", checked, disabled, "aria-describedby": contextId,
+      onChange: event => change(event.target.checked) }), t("自动建为待办"));
+}
+function sourceImportNote() {
+  return t("只为开启后有新活动的会话建卡，最多回看近 7 天。只读本机标题和活动时间，不调用 AI。");
+}
+function sourceAutomationState(c) {
+  if (c.paused) return t("已暂停");
+  if (c.importConflict) return t("自动建卡归属冲突");
+  if (c.autoImport && c.autoRefresh) return t("自动建卡并更新");
+  if (c.autoImport) return t("自动建为待办");
+  return c.autoRefresh ? t("自动刷新已关联会话") : t("手动加入");
+}
+// Configuration and the latest sync outcome are separate: intake may fail
+// even if automatic refresh of already-linked sessions is switched off.
+function sourceSyncFeedback(c) {
+  if (c.sync?.error) return t("上次刷新失败：{0}", [c.sync.error]);
+  return c.sync?.at ? t("上次更新 {0}", [new Date(c.sync.at).toLocaleTimeString(displayLocale(), { hour: "2-digit", minute:"2-digit" })]) : "";
+}
+function ProjectSuggestions({ scope, directories, connections, reload, onManage, supportsAutoImport, active = true }) {
   const [open, setOpen] = React.useState(false);
   const [preferred, setDirectory] = React.useState(directories[0]);
   const directory = directories.find((dir) => dir === preferred) ||
@@ -166,7 +215,8 @@ function ProjectSuggestions({ scope, directories, connections, reload, onManage 
   // Every visit owns its reads, writes and offers, even for A → B → A.
   // Polling the same scope/folder or adding a different folder preserves it.
   const visit = React.useMemo(() => ({ live: false, read: null, writing: false, offer: null }), [scope, directoryKey]);
-  const { result = null, checked = [], busy = "", error = "" } = snapshot?.visit === visit ? snapshot : {};
+  const { result = null, checked = [], busy = "", error = "", grantedTools = null } = snapshot?.visit === visit ? snapshot : {};
+  const contextId = React.useId();
   const selectorFocused = React.useRef(false), findButton = React.useRef(null);
   React.useLayoutEffect(() => {
     if (preferred !== directory) setDirectory(directory);
@@ -198,7 +248,7 @@ function ProjectSuggestions({ scope, directories, connections, reload, onManage 
     const read = visit.read = new AbortController();
     const current = () => visit.live && visit.read === read && !read.signal.aborted;
     visit.offer = null;
-    update({ busy: "find", error: "", checked: [], result: null });
+    update({ busy: "find", error: "", checked: [], result: null, grantedTools: null });
     try {
       const { data } = await command("source.suggest", { scope, directory, refresh }, read.signal);
       if (current() && (refresh || data.tools.length || data.errors.length)) {
@@ -211,17 +261,24 @@ function ProjectSuggestions({ scope, directories, connections, reload, onManage 
   React.useEffect(() => {
     let dismissed = false;
     try { dismissed = sessionStorage.getItem(dismissKey) === "1"; } catch { /* optional */ }
-    if (auto && !dismissed && !visit.offer) void find(false);
-  }, [visit, auto]);
+    if (active && auto && !dismissed && !visit.offer) void find(false);
+  }, [active, visit, auto]);
   const available = (result?.tools || []).filter((tool) => !connections.some((c) =>
     c.scope === scope && sourceDirectoryKey(c.directory) === directoryKey && c.tool === tool));
   const selected = checked.filter((tool) => available.includes(tool));
+  // The folder visit already owns its scope and token. Also bind an unsaved
+  // intake opt-in to the exact tools that can still be added in this visit.
+  const selectionKey = selected.length ? JSON.stringify([...selected].sort()) : null;
+  const autoImport = Boolean(grantedTools && grantedTools === selectionKey);
+  React.useLayoutEffect(() => {
+    if (grantedTools && !autoImport) update({ grantedTools: null });
+  }, [visit, grantedTools, autoImport]);
   async function connect() {
     if (!visit.live || visit.read || visit.writing || !selected.length || !result?.token || visit.offer !== result) return;
     visit.writing = true;
     update({ busy: "connect", error: "" });
     try {
-      await command("source.connectSuggested", { token: result.token, tools: selected, autoRefresh: autoSyncOnConnect });
+      await command("source.connectSuggested", { token: result.token, tools: selected, autoRefresh: autoSyncOnConnect, ...(supportsAutoImport && autoImport ? { autoImport: true } : {}) });
       if (!visit.live) return;
       visit.offer = null;
       update({ result: null, checked: [] }); setOpen(false);
@@ -250,7 +307,7 @@ function ProjectSuggestions({ scope, directories, connections, reload, onManage 
     className: "sk-project-discovery", "aria-label": t("同目录工具") },
     h("summary", null, available.length ? t("可接入 {0}", [available.map((tool) => toolNameOf(tool)).join(" · ")]) : t("工具来源设置")),
     h("div", { className: "sk-discovery-head" },
-      h("button", { type:"button", className:"sk-btn", onClick: onManage }, t("管理连接")),
+      h("button", { type:"button", className:"sk-btn", onClick: () => onManage(directory) }, t("管理连接")),
       h("button", { type:"button", className:"sk-btn", ref:findButton, disabled:!!busy, onClick:() => find(true) },
         busy === "find" ? t("正在查找…") : result ? t("重新查找") : t("查找同目录工具")),
       directories.length > 1 ? h("select", { className:"sk-select", value:directory, disabled:!!busy,
@@ -264,17 +321,22 @@ function ProjectSuggestions({ scope, directories, connections, reload, onManage 
       } }), t("自动发现同目录工具"))),
     error ? h("p", { role:"alert",className:"sk-error-detail" },error) : null,
     connectedHere.length ? h("fieldset", { className:"sk-project-source-toggles" },
-      h("legend", null, t("在项目中显示")),
+      h("legend", null, t("启用连接")),
       connectedHere.map((connection) => h("label", { key:connection.tool },
         h("input", { type:"checkbox", disabled:!!busy, checked:!connection.paused,
-          onChange:(e) => void setVisible(connection, e.target.checked) }), toolNameOf(connection.tool)))) : null,
+          "aria-label":toolNameOf(connection.tool), "aria-describedby":contextId + "-state-" + connection.tool,
+          onChange:(e) => void setVisible(connection, e.target.checked) }), toolNameOf(connection.tool),
+        h("small", { id:contextId + "-state-" + connection.tool, className:"sk-note-tiny" }, sourceAutomationState(connection))))) : null,
     result ? h("div", { className:"sk-discovery-body" },
       available.length ? h("fieldset", null, h("legend", null,t("这些工具在此目录近 7 天有会话")),
         available.map((tool) => h("label", {key:tool},h("input",{type:"checkbox",disabled:!!busy,checked:selected.includes(tool),
-          onChange:() => update(({ checked = [] }) => ({ checked: checked.includes(tool) ? checked.filter((k) => k !== tool) : [...checked, tool] }))}),toolNameOf(tool))),
+          onChange:() => update(({ checked = [] }) => ({ checked: checked.includes(tool) ? checked.filter((k) => k !== tool) : [...checked, tool], grantedTools: null }))}),toolNameOf(tool))),
         h("label", { className: "sk-discovery-autosync" },
           h("input", { type: "checkbox", disabled: !!busy, checked: autoSyncOnConnect,
             onChange: (e) => setAutoSyncOnConnect(e.target.checked) }), t("自动同步已关联会话（每 5 分钟）")),
+        supportsAutoImport ? h(React.Fragment, null,
+          sourceImportChoice(autoImport, !!busy || !selected.length, value => update({ grantedTools: value ? selectionKey : null }), contextId),
+          h("small", { id: contextId, className: "sk-note-tiny" }, sourceImportNote())) : null,
         h("button",{type:"button",className:"sk-btn primary",disabled:!!busy || !selected.length,onClick:connect},
           t("接入所选工具（{0}）", [selected.length]))) : h("p",{role:"status"}, result.errors?.length ? t("已检查的工具中暂无匹配") : t("未发现可新增的近期来源")),
       result.errors?.length ? h("details",null,h("summary",null,t("部分工具未能检查")), result.errors.map((r) =>
@@ -282,16 +344,31 @@ function ProjectSuggestions({ scope, directories, connections, reload, onManage 
       h("button",{type:"button",className:"sk-text",disabled:!!busy,onClick:dismiss},t("收起提示"))) : null);
 }
 
-function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks, onChanged, onOpen, onBoard, onClose }) {
+function LocalSourcesDialog({ paneBound = false, initial, connections, projects, workspaces, tasks, supportsAutoImport, onChanged, onOpen, onBoard, onClose }) {
   const [scope, setScope] = React.useState(initial.scope);
   const importing = scope === "new";
   const saved = connections.filter((item) => item.scope === scope);
-  const [setupOpen, setSetupOpen] = React.useState(Boolean(initial.tools) || !saved.length);
+  // Entering management from a named folder/connection is navigation only:
+  // put that binding first and keep the same folder for "Add another tool".
+  const managedFolder = scope === initial.scope && initial.manage ? sourceDirectoryKey(initial.manageDirectory) : "";
+  const rank = c => sourceDirectoryKey(c.directory) !== managedFolder ? 2 : initial.tool && c.tool !== initial.tool ? 1 : 0;
+  if (managedFolder) saved.sort((a,b) => rank(a) - rank(b)); // saved is a filtered copy
+  const managed = managedFolder ? saved.find(c => rank(c) === 0) : null;
+  const requested = saved.find((c) => c.tool === initial.tool && sourceDirectoryKey(c.directory) === sourceDirectoryKey(initial.directory));
+  // A generic browse entry should never read a paused binding just because it was saved first.
+  // Keep explicitly selected manual previews possible, even when auto activity is paused.
+  const browseFirst = initial.tool ? requested : saved.find((c) => !c.paused);
+  const first = managedFolder ? managed : browseFirst || saved[0];
+  const [setupOpen, setSetupOpen] = React.useState(Boolean(initial.manage || initial.tools) || !browseFirst);
+  // The automatic first preview may finish after the person has already
+  // chosen Connections. Only explicit connect/browse actions can navigate then.
+  const managerWanted = React.useRef(Boolean(initial.manage)), firstBrowsePending = React.useRef(false);
+  const [adding, setAdding] = React.useState(Boolean(initial.tools || (managedFolder && !managed)) || !saved.length);
+  const [importGrant, setImportGrant] = React.useState(null);
   const [autoSyncNew, setAutoSyncNew] = React.useState(true);
-  const first = saved.find((c) => c.tool === initial.tool && sourceDirectoryKey(c.directory) === sourceDirectoryKey(initial.directory)) || saved[0];
   const [tool, setTool] = React.useState(first?.tool || "codex");
-  const [checkedTools, setCheckedTools] = React.useState(initial.tools || (first ? [first.tool] : []));
-  const [directory, setDirectory] = React.useState(initial.tools ? initial.directory : first?.directory || initial.directory || "");
+  const [checkedTools, setCheckedTools] = React.useState(initial.tools || (!initial.manage && first ? [first.tool] : []));
+  const [directory, setDirectory] = React.useState(initial.tools ? initial.directory : (managedFolder && initial.manageDirectory) || first?.directory || initial.directory || "");
   const [preview, setPreview] = React.useState(null);
   const [directories, setDirectories] = React.useState(null);
   // null follows suggestions; "" requires an explicit replacement for a lost target.
@@ -321,6 +398,8 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
   const linkInput = React.useRef(null);
   const linkOrigin = React.useRef(null);
   const focusPending = React.useRef(false);
+  const resultFocus = React.useRef(null), receiptButton = React.useRef(null);
+  const previousPage = React.useRef(null), nextPage = React.useRef(null);
   const titleId = React.useId();
   const [review, setReview] = React.useState(null);
   const reviewRef = React.useRef(null), keepConnection = React.useRef(null), disconnectTrigger = React.useRef(null);
@@ -340,7 +419,7 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
   const close = () => {
     if (pending.current) return;
     if (reviewRef.current) endReview();
-    else onClose();
+    else onClose(scope);
   };
   React.useLayoutEffect(() => {
     if (busy) return;
@@ -350,9 +429,11 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
       returnTo.current = null;
     }
   }, [review, canDisconnect, busy]);
-  const topLayer = useTopLayerPopover(mask, true);
+  // A top-layer popover uses the viewport as containing block, even with position:absolute.
+  // Only the global board needs to rise above sibling host surfaces.
+  const topLayer = useTopLayerPopover(mask, !paneBound);
   useDialogFocus(dialog, close);
-  useBodyScrollLock();
+  useBodyScrollLock(dialog);
   const connection = saved.find((c) => c.tool === tool && sourceDirectoryKey(c.directory) === sourceDirectoryKey(directory));
   const activeConnection = React.useRef(null);
   activeConnection.current = connection;
@@ -372,6 +453,20 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
   const chosen = destinationChoice === null ? suggestion : destinations.find(d => d.value === destinationChoice);
   const destination = chosen?.value || "";
   const selectValue = destinationChoice === null && suggestion ? "__suggested" : destination;
+  const targetScope = importing ? destination : scope;
+  const newTools = checkedTools.filter(item => !connections.some(c => c.scope === targetScope && c.tool === item &&
+    sourceDirectoryKey(c.directory) === sourceDirectoryKey(importDirectory)));
+  const allSelectedSaved = Boolean(targetScope && importDirectory && checkedTools.length && !newTools.length);
+  // A tentative opt-in belongs to the exact visible destination and selected tools. A live
+  // suggestion, or another window adding/removing a connection, cannot move or revive it.
+  const grantKey = targetScope && importDirectory && newTools.length && (targetScope !== "new" || projectName.trim()) ?
+    JSON.stringify([targetScope, targetScope === "new" ? projectName.trim() : "", sourceDirectoryKey(importDirectory),
+      [...checkedTools].sort(), [...newTools].sort()]) : null;
+  const autoImportNew = Boolean(grantKey && grantKey === importGrant);
+  const setAutoImportNew = enabled => setImportGrant(enabled ? grantKey : null);
+  React.useLayoutEffect(() => {
+    if (importGrant && importGrant !== grantKey) setImportGrant(null);
+  }, [grantKey, importGrant]);
   React.useLayoutEffect(() => {
     if (importing && destinationChoice && !destination) {
       // A different folder or board update made the reviewed workspace/project ineligible.
@@ -379,18 +474,17 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
       setDestinationChoice(""); requestId.current = null;
     }
   }, [importing, destinationChoice, destination]);
-  const chooseDirectory = (value) => { setDirectory(value); requestId.current = null; };
-  const eligibleIds = new Set(eligible.map((task) => task.id));
+  const chooseDirectory = (value) => { setDirectory(value); setAutoImportNew(false); requestId.current = null; };
   const selectedTask = eligible.find((task) => task.id === target);
   const targetOptions = linkId && taskPickerOptions(eligible, null, targetQuery, selectedTask);
   const owners = new Map();
   for (const task of tasks) for (const ref of task.externalRefs || []) if (ref.tool === tool) owners.set(ref.nativeId, task);
   const reset = () => { livePreview.current = null; setPreview(null); setReadRequest(null); setLinkId(""); setTarget(""); setFilter("all"); setQuery(""); setSubmittedQuery(""); setAllTime(false); setNotice(""); setError(""); };
-  const run = async (fn) => {
+  const run = async (fn, firstBrowse = false) => {
     if (pending.current) return;
-    pending.current = true; setBusy(true); setError(""); setNotice("");
+    pending.current = true; firstBrowsePending.current = firstBrowse; setBusy(true); setError(""); setNotice("");
     try { await fn(); } catch (cause) { setError(cause.message); }
-    finally { pending.current = false; setBusy(false); }
+    finally { pending.current = false; firstBrowsePending.current = false; setBusy(false); }
   };
   const discover = () => run(async () => {
     const response = await command("source.directories", { tools: checkedTools });
@@ -400,6 +494,11 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
     offset: preview?.offset ?? readRequest?.view?.offset ?? 0, nextScope: scope, nextTool: tool, nextDirectory: directory });
   const beginRead = (request) => {
     const active = dialog.current?.ownerDocument?.activeElement;
+    if (active?.dataset?.skSourcePage) {
+      resultFocus.current = { kind: "page", direction: active.dataset.skSourcePage, origin: active };
+    } else if (resultFocus.current?.kind === "page" && active !== retryButton.current) {
+      resultFocus.current = null;
+    }
     if (active && (active === retryButton.current || active.closest?.(".sk-source-row, .sk-source-results nav"))) {
       focusPending.current = true;
       linkOrigin.current = null;
@@ -425,7 +524,17 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
   const readPreview = async (request) => {
     const { payload, view, firstLoad } = request;
     beginRead(request);
-    const result = await command("source.preview", payload);
+    let result;
+    try { result = await command("source.preview", payload); }
+    catch (cause) {
+      if (!firstLoad || !managerWanted.current) throw cause;
+      setReadRequest(null); return; // A superseded preview must not obscure connection management.
+    }
+    if (firstLoad && managerWanted.current) {
+      setReadRequest(null);
+      await onChanged(); // Existing metadata can have changed; do not change tab, form choices, or focus.
+      return;
+    }
     const nextTool = payload.tools[0];
     setTool(nextTool); setCheckedTools([nextTool]); setScope(result.data.scope); setDirectory(result.data.directory); setDirectories(null); setSetupOpen(false);
     if (view) {
@@ -446,24 +555,38 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
     const nextDirectory = selected?.directory || directory.trim();
     const dest = importing ? destination : scope;
     if (importing && (!dest || !nextDirectory || !nextTools.length || (dest === "new" && !projectName.trim()))) return;
+    if (!nextTools.length || !nextDirectory) return;
     if (dest === "new" && !requestId.current) requestId.current = newCreationIntentId();
-    const existingOnly = Boolean(selected || (connection && nextTools.length === 1 && nextTool === connection.tool));
+    const allKnown = nextTools.length && nextTools.every(item => connections.some(c => c.scope === dest && c.tool === item &&
+      sourceDirectoryKey(c.directory) === sourceDirectoryKey(nextDirectory)));
+    const existingOnly = Boolean(selected || allKnown);
     const view = currentView();
     await readPreview({ kind: "preview", firstLoad,
       view: !selected && !setupOpen && (submittedQuery || filter !== "all" || allTime || view.offset) ? view : null,
       payload: { scope: dest, tools: nextTools, directory: nextDirectory, existingOnly,
-        ...(!existingOnly ? { autoRefresh: autoSyncNew } : {}),
+        ...(!existingOnly ? { autoRefresh: autoSyncNew, ...(supportsAutoImport && autoImportNew ? { autoImport: true } : {}) } : {}),
         ...(dest === "new" ? { name: projectName.trim(), requestId: requestId.current } : {}) } });
-  });
+  }, firstLoad && Boolean(selected));
   React.useEffect(() => {
     if (preview) selectedRow.current?.scrollIntoView({ block: "nearest" });
   }, [preview]);
   React.useLayoutEffect(() => {
     if (busy || !focusPending.current) return;
     focusPending.current = false;
+    const intent = resultFocus.current;
+    resultFocus.current = null;
+    const doc = dialog.current?.ownerDocument;
+    if (intent && doc?.activeElement && doc.activeElement !== doc.body && doc.activeElement !== intent.origin) return;
+    if (intent?.kind === "page" && error && retryButton.current) {
+      resultFocus.current = { ...intent, origin: retryButton.current };
+      retryButton.current.focus(); return;
+    }
+    const pager = intent?.direction === "next" ? [nextPage.current, previousPage.current] : [previousPage.current, nextPage.current];
+    const result = intent?.kind === "page" ? pager.find(button => button && !button.disabled) :
+      intent?.kind === "receipt" ? receiptButton.current : null;
     const linkTarget = linkId ? linkInput.current : linkOrigin.current?.querySelector("[data-sk-link-trigger]");
     const target = linkTarget?.isConnected === false ? null : linkTarget;
-    (target || retryButton.current || searchInput.current)?.focus();
+    (result || target || retryButton.current || searchInput.current)?.focus();
   }, [busy, linkId, error]);
   const switchConnection = (selected) => {
     if (!selected || selected === connection || pending.current) return;
@@ -473,30 +596,43 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
   React.useEffect(() => {
     if (opened.current) return;
     opened.current = true;
-    if (first && !initial.tools) void scan(first, true);
+    if (browseFirst && !initial.tools && !initial.manage && !managerWanted.current) void scan(browseFirst, true);
   }, []);
   const apply = (row, action) => {
     const current = activeConnection.current;
     if (!current || current.scope !== scope || current.tool !== tool ||
         sourceDirectoryKey(current.directory) !== sourceDirectoryKey(directory) || !preview || preview !== livePreview.current) return;
     if (action === "unignore" && (filter !== "ignored" || !current.ignored?.includes(row.nativeId))) return;
+    const origin = dialog.current?.ownerDocument.activeElement;
     return run(async () => {
+      let confirmedTask;
       try {
         if (action === "unignore") {
           await command("source.restoreIgnored", { scope, tool, directory, nativeId: row.nativeId });
         } else {
           if (filter === "ignored" || !preview.token) return;
-          await command("source.apply", { token: preview.token, nativeId: row.nativeId, action,
+          const result = await command("source.apply", { token: preview.token, nativeId: row.nativeId, action,
             id: action === "link" ? target : undefined,
             ...(action === "link" && selectedTask?.updatedAt ? { expectedUpdatedAt: selectedTask.updatedAt } : {}) });
+          if (action === "link" || action === "create") confirmedTask = result.data?.id;
         }
       } catch (cause) {
         // A stale token or changed ownership requires a new read, never a replay of a write.
-        if (cause.status === 409) beginRead({ kind: "list", view: currentView() });
+        if (cause.status === 409) {
+          beginRead({ kind: "list", view: currentView() });
+          if (origin?.closest?.(".sk-source-row")) {
+            resultFocus.current = { kind: "retry", origin }; focusPending.current = true;
+          }
+        }
         throw cause;
       }
       setLinkId(""); setTarget("");
-      setNotice(action === "ignore" ? t("已忽略") : action === "unignore" ? t("已恢复") : t("已加入项目看板"));
+      const message = action === "ignore" ? t("已忽略") : action === "unignore" ? t("已恢复") :
+        action === "link" ? t("已关联到任务") : t("已加入项目看板");
+      setNotice(confirmedTask ? { message, id: confirmedTask, nativeId: row.nativeId, scope, tool, directory } : message);
+      if (confirmedTask && origin?.closest?.(".sk-source-row")) {
+        resultFocus.current = { kind: "receipt", origin }; focusPending.current = true;
+      }
       await onChanged();
       if (action === "ignore" || action === "unignore" || filter === "new") {
         await loadPage({ offset: preview.offset || 0 });
@@ -537,12 +673,22 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
   const ignored = new Set(connection?.ignored || []);
   const statusOf = (row) => ignored.has(row.nativeId) ? "ignored" : owners.has(row.nativeId) ? "linked" : "new";
   const rows = (preview?.rows || []).filter((r) => filter === "all" ? statusOf(r) !== "ignored" : statusOf(r) === filter);
+  const receipt = typeof notice === "object" && connection && !setupOpen && sameSource(notice, connection) ? notice : null;
+  const receiptOwner = receipt && owners.get(receipt.nativeId)?.id === receipt.id ? owners.get(receipt.nativeId) : null;
+  const noticeText = receipt ? (receiptOwner ? receipt.message : busy ? "" : t("看板上暂未找到这条关联，可刷新来源核对。")) :
+    (typeof notice === "string" ? notice : "");
   const selectTool = (value) => {
     const selection = checkedTools.includes(value) ? checkedTools.filter((name) => name !== value) : [...checkedTools, value];
-    setNotice(""); setError(""); setDirectories(null); setCheckedTools(selection);
+    setNotice(""); setError(""); setDirectories(null); setCheckedTools(selection); setAutoImportNew(false);
     if (importing) requestId.current = null;
   };
-  const maskProps = { ref: mask, popover: topLayer ? "manual" : undefined, className: "sk-modal-mask sk-source-mask", "data-window-drag-exclude": "",
+  const manage = () => { managerWanted.current = true; setCheckedTools([]); setAutoImportNew(false); setAdding(false); setSetupOpen(true); };
+  const configure = (c, op, value) => run(async () => {
+    const key = { scope: c.scope, tool: c.tool, directory: c.directory };
+    await command(op, { ...key, ...(op === "source.pause" ? { paused: !value } : { enabled: value }) });
+    await onChanged();
+  });
+  const maskProps = { ref: mask, popover: !paneBound && topLayer ? "manual" : undefined, className: "sk-modal-mask sk-source-mask", "data-window-drag-exclude": "",
     onMouseDown: (event) => { if (event.target === event.currentTarget) { event.preventDefault(); close(); } } };
   const dialogProps = { className: "sk-modal sk-source-modal", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, ref: dialog };
   if (review) return h("div", maskProps, h("section", dialogProps,
@@ -553,7 +699,7 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
       h("p", { role: "status" }, !reviewedSource ? t("来源连接已断开") : !canDisconnect
         ? t("此连接的忽略记录已变化，尚未断开。请重新核对。")
         : t("将清除此连接的 {0} 条忽略记录，重新接入不会恢复。已关联的任务和会话快照会保留。", [review.expectedIgnored.length])),
-      reviewedSource ? h("p", { className: "sub" }, t("要暂时停用并保留忽略记录，请返回取消勾选「在项目中显示」。")) : null,
+      reviewedSource ? h("p", { className: "sub" }, t("只想暂停？取消「启用连接」即可，已有卡片和忽略记录都会保留。")) : null,
       error ? h("p", { role: "alert", className: "sk-error-detail" }, error) : null),
     h("div", { className: "sk-modal-foot" },
       h("button", { type: "button", className: "sk-btn", ref: keepConnection, disabled: busy, onClick: close },
@@ -567,10 +713,10 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
         h("div", null, h("h3", { id: titleId }, importing ? t("从工具导入项目") : t("本地工具")),
           h("p", { className: "sub" }, importing ? t("选择近期工作的目录，再决定归入哪个项目。") : projectLabel)),
         !importing && saved.length > 0 ? h("div", { className: "sk-source-mode-tabs", role: "group", "aria-label": t("本地工具") },
-          h("button", { type: "button", className: "sk-pill", "aria-pressed": !setupOpen, disabled: busy || !connection,
-            onClick: () => { setSetupOpen(false); if (!preview && connection) void scan(connection); } }, t("近期会话")),
-          h("button", { type: "button", className: "sk-pill", "aria-pressed": setupOpen, disabled: busy,
-            onClick: () => { setCheckedTools(tool ? [tool] : []); setSetupOpen(true); } }, t("连接与同步（{0}）", [saved.length]))) : null),
+          h("button", { type: "button", className: "sk-pill", "aria-pressed": !setupOpen, disabled: !connection || (busy && !firstBrowsePending.current),
+            onClick: () => { managerWanted.current = false; setSetupOpen(false); if (!preview && connection) void scan(connection); } }, t("近期会话")),
+          h("button", { type: "button", className: "sk-pill", "aria-pressed": setupOpen, disabled: busy && !firstBrowsePending.current,
+            onClick: manage }, t("连接与同步（{0}）", [saved.length]))) : null),
       h("div", { className: "sk-modal-body" },
         !importing && !setupOpen && connection ? h("div", { className: "sk-connected-strip" },
           h("div", null, saved.length > 1 && saved.length <= 4 ? h("div", { className: "sk-tools-row sk-connection-tabs", role: "group", "aria-label": t("切换来源连接") },
@@ -582,29 +728,38 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
             })) : saved.length > 4 ? h("select", { className: "sk-select", "aria-label": t("切换来源连接"),
             disabled: busy, value: saved.indexOf(connection), onChange: (e) => switchConnection(saved[Number(e.target.value)]) },
             saved.map((c,i) => h("option", { key: i, value:i }, toolNameOf(c.tool) + " · " + c.directory)))
-            : h("strong", null, toolNameOf(tool)), h("small", { title: directory }, directory)),
+            : h("strong", null, toolNameOf(tool)), h("small", { title: directory }, directory),
+            supportsAutoImport || connection.paused ? h("small", { className: "sk-note-tiny" }, sourceAutomationState(connection)) : null,
+            connection.sync?.error || connection.sync?.at ? h("small", { className: connection.sync.error ? "sk-source-conn-err" : "sk-note-tiny",
+              role: connection.sync.error ? "status" : undefined }, sourceSyncFeedback(connection)) : null),
           h("div", { className: "sk-inline-actions" },
             h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: () => scan() }, busy ? t("处理中…") : t("刷新来源")),
-            h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => { setCheckedTools([tool]); setSetupOpen(true); } }, t("管理连接")))) : null,
+            h("button", { type: "button", className: "sk-text", disabled: busy, onClick: manage }, t("管理连接")))) : null,
         setupOpen || importing || !connection ? h("div", { className: "sk-source-setup" },
         !importing && saved.length > 0 ? h("div", { className: "sk-source-conn-list", "aria-label": t("已连接的目录") },
-          saved.map((c) => h("div", { key: c.tool + ":" + c.directory, className: cx("sk-source-conn-card", c.paused && "is-paused") },
+          saved.map((c, index) => h("div", { key: c.tool + ":" + c.directory, role: "group",
+            "aria-label": [projectLabel, toolNameOf(c.tool), c.directory].filter(Boolean).join(" · "),
+            className: cx("sk-source-conn-card", c.paused && "is-paused") },
             h("div", { className: "sk-source-conn-main" },
               h("div", { className: "sk-source-conn-head" },
                 h("strong", null, toolNameOf(c.tool)),
-                h("span", { className: cx("sk-source-conn-badge", c.paused ? "is-paused" : "is-live") }, c.paused ? t("已暂停显示") : t("已连接")),
-                c.sync?.error ? h("span", { className: "sk-source-conn-err", title: c.sync.error }, t("上次刷新失败：{0}", [c.sync.error])) :
-                  c.sync?.at ? h("span", { className: "sk-note-tiny" }, t("上次更新 {0}", [new Date(c.sync.at).toLocaleTimeString(displayLocale(), { hour: "2-digit", minute: "2-digit" })])) : null),
-              h("small", { className: "sk-source-conn-dir", title: c.directory }, c.directory)),
+                h("span", { className: cx("sk-source-conn-badge", c.paused ? "is-paused" : "is-live") }, sourceAutomationState(c)),
+                c.sync?.error || c.sync?.at ? h("span", { className: c.sync.error ? "sk-source-conn-err" : "sk-note-tiny" }, sourceSyncFeedback(c)) : null),
+              h("small", { className: "sk-source-conn-dir", title: c.directory }, c.directory),
+              c.importConflict ? h("small", { className: "sk-source-conn-err", role: "status" },
+                t("多个项目为这个工具和目录开启了自动建卡。请只在一个项目保留；已关联会话仍按原设置更新。")) : null),
             h("div", { className: "sk-source-conn-controls" },
               h("label", { className: "sk-settings-check" },
                 h("input", { type: "checkbox", checked: !c.paused, disabled: busy,
-                  onChange: (e) => run(async () => { await command("source.pause", { ...c, paused: !e.target.checked }); await onChanged(); }) }),
-                t("在项目中显示")),
+                  "data-sk-initial-focus": initial.manage && (managedFolder ? c === managed : index === 0) ? true : undefined,
+                  onChange: (e) => configure(c, "source.pause", e.target.checked) }),
+                t("启用连接")),
               h("label", { className: "sk-settings-check" },
                 h("input", { type: "checkbox", checked: c.autoRefresh === true, disabled: busy || c.paused,
-                  onChange: (e) => run(async () => { await command("source.autoRefresh", { ...c, enabled: e.target.checked }); await onChanged(); }) }),
-                t("自动同步")),
+                  onChange: (e) => configure(c, "source.autoRefresh", e.target.checked) }),
+                t("自动刷新已关联会话")),
+              supportsAutoImport ? sourceImportChoice(c.autoImport === true, busy || c.paused,
+                value => configure(c, "source.autoImport", value), titleId + "-rules") : null,
               h("button", { type: "button", className: "sk-btn ghost", disabled: busy, onClick: () => {
                 setSetupOpen(false);
                 if (c === connection) void scan(c);
@@ -613,11 +768,16 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
               h("button", { type: "button", className: "sk-text", disabled: busy,
                 ref: sameSource(returnTo.current, c) ? disconnectTrigger : undefined,
                 onClick: () => { if (!pending.current) showReview(c); } }, t("断开连接")))))) : null,
+        saved.length && !importing && supportsAutoImport ? h("small", { id: titleId + "-rules", className: "sk-note-tiny" }, sourceImportNote()) : null,
+        saved.length && !importing && !adding ? h("div", { className: "sk-inline-actions" },
+          h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: () => { setCheckedTools([]); setAutoImportNew(false); setAdding(true); } },
+            t("添加其他工具"))) : null,
+        !saved.length || adding || importing ? h(React.Fragment, null,
         h("fieldset", { className: "sk-tool-picker", disabled: busy },
           h("legend", null, !importing && saved.length > 0 ? t("添加其他工具") : t("工具 · 可多选")),
           Object.entries(TOOL_NAMES).filter(([key]) => key !== "dsh").map(([key, name]) =>
             h("label", { key },
-              h("input", { type: "checkbox", value: key, checked: checkedTools.includes(key), "data-sk-initial-focus": key === "codex" ? true : undefined,
+              h("input", { type: "checkbox", value: key, checked: checkedTools.includes(key), "data-sk-initial-focus": !saved.length && key === "codex" ? true : undefined,
                 onChange: () => selectTool(key) }),
               name, ["claude", "workbuddy", "antigravity"].includes(key) ? h("small", null, t("实验")) : null))),
         h("label", { className: "sk-field" }, t("项目目录"), h("input", { className: "sk-input", value: directory, disabled: busy,
@@ -637,7 +797,7 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
         importing && directory.trim() ? h("div", { className: "sk-source-fields" },
           h("label", { className: "sk-field" }, t("归入项目"), h("select", { className: "sk-select", disabled: busy,
             value: selectValue, onChange: (e) => {
-              setDestinationChoice(e.target.value === "__suggested" ? null : e.target.value); requestId.current = null;
+              setDestinationChoice(e.target.value === "__suggested" ? null : e.target.value); setAutoImportNew(false); requestId.current = null;
             } },
             !selectValue ? h("option", { value: "", disabled: true }, t("请选择归入的项目")) : null,
             suggestion ? h("option", { value: "__suggested" }, t("自动建议：{0}", [suggestion.label])) : null,
@@ -647,25 +807,31 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
             disabled: busy, maxLength: TEXT_LIMITS.projectName, value: projectName, onChange: (e) => {
               setNameOverride(e.target.value); setDestinationChoice("new"); requestId.current = null;
             } })) : null) : null,
+        allSelectedSaved ? h("p", { role: "status", className: "sk-note-tiny" }, t("这些工具已连接，将沿用保存的设置。")) : h(React.Fragment, null,
+        checkedTools.length !== newTools.length ? h("p", { className: "sk-note-tiny" }, t("以下选择只用于新连接，已有设置不变。")) : null,
         h("label", { className: "sk-source-auto" },
           h("input", { type: "checkbox", checked: autoSyncNew, disabled: busy, onChange: (e) => setAutoSyncNew(e.target.checked) }),
-          h("span", null, t("自动同步已关联会话（每 5 分钟）"), h("small", null, t("只读查看此目录最近 7 天的会话标题与活动时间。由你选择加入看板的记录。")))),
+          h("span", null, t("自动同步已关联会话（每 5 分钟）"))),
+        supportsAutoImport ? h(React.Fragment, null, sourceImportChoice(autoImportNew, busy || !grantKey, setAutoImportNew, titleId + "-new"),
+          h("small", { className: "sk-note-tiny", id: titleId + "-new" }, sourceImportNote())) :
+          h("small", { className: "sk-note-tiny" }, t("只读查看此目录最近 7 天的会话标题与活动时间。由你选择加入看板的记录。"))),
         h("div", { className: "sk-inline-actions" },
-          h("button", { type: "button", className: preview ? "sk-btn" : "sk-btn primary", disabled: busy || !checkedTools.length || !directory.trim() || (importing && (!destination || (destination === "new" && !projectName.trim()))), onClick: () => scan() }, busy ? t("处理中…") : importing && destination === "new" ? t("创建项目并预览") : connection && checkedTools.length === 1 && checkedTools[0] === tool ? t("刷新来源") : t("连接并预览")),
-          connection && !importing ? h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => setSetupOpen(false) }, t("收起设置")) : null)) : null,
+          h("button", { type: "button", className: preview ? "sk-btn" : "sk-btn primary", disabled: busy || !checkedTools.length || !directory.trim() || (importing && (!destination || (destination === "new" && !projectName.trim()))), onClick: () => scan() }, busy ? t("处理中…") : importing && destination === "new" ? t("创建项目并预览") : allSelectedSaved ? t("查看本地会话") : t("连接并预览")),
+          connection && !importing ? h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => setAdding(false) }, t("收起设置")) : null)) : null) : null,
         connection && !setupOpen ? h("label", { className: "sk-source-auto" },
-          h("input", { type: "checkbox", checked: connection.autoRefresh === true, disabled: busy,
-            onChange: (e) => { const enabled = e.target.checked; run(async () => { await command("source.autoRefresh", { ...connection, enabled }); await onChanged(); }); } }),
-          h("span", null, t("自动刷新已关联会话"), h("small", null, connection.autoRefresh && connection.sync?.error
-            ? t("上次刷新失败：{0}", [connection.sync.error]) : connection.sync?.at
-            ? t("上次更新 {0}", [new Date(connection.sync.at).toLocaleTimeString(displayLocale(), { hour: "2-digit", minute:"2-digit" })])
-            : t("约每 5 分钟更新标题和活动时间")))) : null,
+          h("input", { type: "checkbox", checked: connection.autoRefresh === true, disabled: busy || connection.paused,
+            onChange: (e) => configure(connection, "source.autoRefresh", e.target.checked) }),
+          h("span", null, t("自动刷新已关联会话"), h("small", null, t("约每 5 分钟更新标题和活动时间")))) : null,
         error ? h("div", { className: "sk-inline-actions" },
           h("p", { role: "alert", className: "sk-error-detail" }, error),
           connection && !setupOpen && readRequest && (readRequest.kind === "list" || readRequest.payload.existingOnly) ?
             h("button", { ref: retryButton, type: "button", className: "sk-btn", disabled: busy,
-              onClick: () => void run(() => readRequest.kind === "list" ? loadPage(readRequest.view) : readPreview(readRequest)) }, t("重试读取")) : null) : null,
-        notice ? h("p", { role: "status", className: "sub" }, notice) : null,
+              onClick: () => void run(() => readRequest.kind === "list" ? loadPage(readRequest.view) : readPreview(readRequest),
+                readRequest.firstLoad === true && readRequest.payload?.existingOnly === true) }, t("重试读取")) : null) : null,
+        noticeText ? h("div", { className: "sk-inline-actions sk-source-receipt" },
+          h("span", { role: "status", className: "sub" }, noticeText),
+          receiptOwner && !rows.some(row => row.nativeId === receipt.nativeId) ? h("button", { type: "button", ref: receiptButton,
+            className: "sk-btn", disabled: busy, onClick: () => onOpen(receiptOwner.id) }, linkedSourceLabel(receiptOwner, scope, true)) : null) : null,
         busy && !preview && !setupOpen ? h("p", { role: "status", className: "sub" }, t("正在读取本地会话…")) : null,
         connection && !setupOpen ? h("section", { className: "sk-source-results", "aria-busy": busy, "aria-label": t("本地会话") },
           h("div", { className: "sk-source-results-head" }, h("h4", null, filter === "ignored" ? t("已忽略") : allTime ? t("全部历史") : t("近期会话"))),
@@ -685,10 +851,14 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
             [["all",t("未忽略")],["new",t("可加入")],["linked",t("已关联")],["ignored",t("已忽略")]].map(([key,label]) =>
               h("button", { key, type: "button", "aria-pressed": filter === key, disabled: busy,
                 onClick: () => void run(() => loadPage({ nextFilter: key, nextQuery: query.trim() })) }, label, key === "ignored" ? ` ${ignored.size}` : ""))),
-          rows.some((row) => statusOf(row) === "new") && ["all", "new"].includes(filter) ? h("p", { className: "sub" }, t("建为待办或关联已有任务后，会话才会出现在看板。")) : null,
+          !connection.autoImport && rows.some((row) => statusOf(row) === "new") && ["all", "new"].includes(filter) ? h("p", { className: "sub" }, t("建为待办或关联已有任务后，会话才会出现在看板。")) : null,
+          preview?.indexWarning && filter === "ignored" ? h("div", { className: "sk-activity-warning" },
+            h("strong", { role: "status" }, t("暂时读不到标题，仍可按会话 ID 搜索或恢复。")), h("p", null, preview.indexWarning),
+            h("button", { type: "button", ref: retryButton, className: "sk-btn", disabled: busy,
+              onClick: () => void run(() => loadPage(currentView())) }, t("重试读取"))) : null,
           !rows.length && preview ? h("div", { className: "sk-inline-actions" },
             h("p", { className: "sub", role: "status" }, busy ? t("正在读取会话…") :
-              submittedQuery ? t("没有匹配的会话") : t("此范围内暂无可显示的会话")),
+              submittedQuery ? preview.indexWarning ? t("没有匹配的会话 ID") : t("没有匹配的会话") : t("此范围内暂无可显示的会话")),
             !busy && submittedQuery ? h("button", { type: "button", className: "sk-text",
               onClick: () => { setQuery(""); void run(() => loadPage({ nextQuery: "" })); } }, t("清除搜索")) : null,
             !busy && !allTime && filter !== "ignored" ? h("button", { type: "button", className: "sk-text",
@@ -696,9 +866,10 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
           rows.map((row) => {
             const owner = owners.get(row.nativeId);
             return h("article", { className: "sk-source-row", key: row.nativeId, ref: row.nativeId === initial.nativeId ? selectedRow : null },
-              h("strong", null, row.title || row.nativeId), h("small", null, row.at ? `${toolNameOf(tool)} · ${new Date(row.at).toLocaleString(displayLocale())}` : t("索引中已找不到这条会话")),
+              h("strong", null, row.title || row.nativeId), h("small", null, row.at ? `${toolNameOf(tool)} · ${new Date(row.at).toLocaleString(displayLocale())}` : preview.indexWarning ? toolNameOf(tool) : t("本次索引中未查到会话标题")),
               filter === "ignored" ? h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => apply(row,"unignore") }, t("恢复")) :
-                owner ? h("button", { type: "button", className: "sk-text", onClick: () => onOpen(owner.id) }, owner.archived ? t("已归档：{0}", [owner.title]) : eligibleIds.has(owner.id) ? t("查看任务：{0}", [owner.title]) : t("已在其他范围：{0}", [owner.title])) :
+                owner ? h("button", { type: "button", className: "sk-text", ref: receiptOwner === owner && receipt.nativeId === row.nativeId ? receiptButton : undefined,
+                  onClick: () => onOpen(owner.id) }, linkedSourceLabel(owner, scope, true)) :
                 !preview.token ? null : linkId === row.nativeId ? h("div", { className: "sk-source-link" },
                   eligible.length > 50 ? h("input", { ref: linkInput, className: "sk-input", type: "search", value: targetQuery,
                     "aria-label": t("搜索可关联的任务"), placeholder: t("搜索可关联的任务"), maxLength: 160,
@@ -725,19 +896,20 @@ function LocalSourcesDialog({ initial, connections, projects, workspaces, tasks,
           }),
           !preview && readRequest?.view?.offset ? h("p", { className: "sk-note-tiny" }, t("第 {0} 页", [Math.floor(readRequest.view.offset / 50) + 1])) : null,
           preview?.more || preview?.offset ? h("nav", { className: "sk-inline-actions", "aria-label": t("本地会话分页") },
-            h("button", { className: "sk-btn", type: "button", disabled: busy || !preview.offset,
+            h("button", { className: "sk-btn", type: "button", ref: previousPage, "data-sk-source-page": "previous", disabled: busy || !preview.offset,
               onClick: () => void run(() => loadPage({ offset: preview.offset - 50 })) }, t("上一页")),
             h("span", { className: "sk-note-tiny", "aria-live": "polite" }, t("第 {0} 页", [Math.floor((preview.offset || 0) / 50) + 1])),
-            h("button", { className: "sk-btn", type: "button", disabled: busy || !preview.more,
+            h("button", { className: "sk-btn", type: "button", ref: nextPage, "data-sk-source-page": "next", disabled: busy || !preview.more,
               onClick: () => void run(() => loadPage({ offset: (preview.offset || 0) + 50 })) }, t("下一页"))) : null) : null),
-      h("div", { className: "sk-modal-foot" }, h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: close }, t("关闭")),
+      h("div", { className: "sk-modal-foot" }, h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: close }, initial.fromSettings ? t("返回看板设置") : t("关闭")),
         !importing && connection ? h("button", { type: "button", className: "sk-btn primary", disabled: busy,
           onClick: () => onBoard(scope) }, t("打开项目看板")) : null)));
 }
 
-function ProjectsView({ onSources, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onEdit, onNew, today, onScan, scanBusy }) {
+function ProjectsView({ searchFieldRef, pageHeading = false, onSources, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onEdit, onNew, today, onScan, scanBusy }) {
   const [query, setQuery] = React.useState("");
-  const projectSearch = React.useRef(null);
+  const fallbackSearch = React.useRef(null), projectSearch = searchFieldRef || fallbackSearch;
+  const groupHeading = pageHeading ? "h2" : "h3";
   const byWorkspace = new Map();
   const byProject = new Map();
   const add = (groups, id, task) => {
@@ -831,9 +1003,8 @@ function ProjectsView({ onSources, connections = [], projects, workspaces, tasks
       snapshot.running ? t("{0} 项运行中", [snapshot.running]) : "",
       overdue ? t("{0} 项逾期", [overdue]) : "",
     ].filter(Boolean).join(" · ");
-    const focusLine = snapshot.attention.length
-      ? { tone: "warn", text: snapshot.attention[0].signal.label + " · " + snapshot.attention[0].task.title }
-      : project.dueDate
+    const nextAttention = snapshot.attention[0];
+    const focusLine = nextAttention ? null : project.dueDate
         ? { tone: "meta", text: dueLabel({ ...project, status: group.length > 0 && done === group.length ? "done" : "backlog" }, today) }
         : project.notes
           ? { tone: "note", text: project.notes.replace(/\s+/g, " ").trim() }
@@ -854,7 +1025,7 @@ function ProjectsView({ onSources, connections = [], projects, workspaces, tasks
     ];
     return h("article", {
       key: project.id,
-      className: cx("sk-project-card", group.length === 0 && "is-empty-project", waiting > 0 && "has-waiting"),
+      className: cx("sk-project-card", group.length === 0 && "is-empty-project"),
       onClick: (event) => {
         if (event.target?.closest?.("button,a,input,details,.sk-quick-trigger")) return;
         open("board");
@@ -871,6 +1042,14 @@ function ProjectsView({ onSources, connections = [], projects, workspaces, tasks
         h("i", { style: { width: `${progressPct}%` } })) : null,
       h("div", { className: "sk-project-body" },
         h("p", { className: "sk-project-metrics", title: aiTooltip || coreMetrics }, coreMetrics),
+        nextAttention ? h("button", {
+          type: "button", className: "sk-project-attention",
+          title: nextAttention.signal.label + " · " + nextAttention.task.title,
+          onClick: () => open("attention"),
+        }, h(Icon, { name: "alert", size: 13 }),
+          h("strong", null, t("{0} 项待处理", [waiting])),
+          h("span", { className: "sk-project-attention-preview" }, nextAttention.signal.label + " · " + nextAttention.task.title),
+          h(Icon, { name: "chevron", size: 12, className: "sk-project-attention-chevron" })) : null,
         focusLine ? h("p", { className: cx("sk-project-focus", "is-" + focusLine.tone), title: focusLine.text }, focusLine.text) : null,
         connectedTools.length || detectedList?.length ? h("div", { className: "sk-project-tools-slot" },
           connectedTools.slice(0, 3).map((label) => h("span", { key: label, className: "sk-project-tool-tag" }, label)),
@@ -888,8 +1067,8 @@ function ProjectsView({ onSources, connections = [], projects, workspaces, tasks
             },
           }, "+ " + (single ? t("接入 {0}", [detectedToolsText]) : t("接入工具（{0} 个目录）", [detectedList.length]))) : null) : null),
       h("div", { className: "sk-inline-actions sk-project-foot" },
-        h("button", { type: "button", className: "sk-btn primary", "aria-label": t("查看项目看板 {0}", [project.name]), onClick: () => open("board") }, t("打开项目")),
-        waiting ? h("button", { type: "button", className: "sk-btn", onClick: () => open("attention") }, t("{0} 项待处理", [waiting])) : null,
+        h("button", { type: "button", className: "sk-project-open sk-text", "aria-label": t("查看项目看板 {0}", [project.name]),
+          onClick: () => open("board") }, t("打开项目"), h(Icon, { name: "arrow", size: 13 })),
         h("span", { className: "sk-grow" }),
         h(QuickMenuButton, {
           label: t("更多项目操作：{0}", [project.name]),
@@ -907,10 +1086,10 @@ function ProjectsView({ onSources, connections = [], projects, workspaces, tasks
   const firstAction = emptyBoard && defaults.length && onScan ? "scan" : emptyBoard && onSources ? "import" : "new";
   return h("section", { className: "sk-collection sk-projects", "aria-label": t("项目管理") },
     h("div", { className: "sk-projects-head" },
-      h("h2", null, t("项目")),
+      pageHeading ? null : h("h2", null, t("项目")),
       (workspacesInBoard.length + projects.length > 1 || query) ? h("div", { className: "sk-search-v3" },
         h(Icon, { name: "search", size: 14 }),
-        h("input", { ref: projectSearch, value: query, placeholder: t("搜索项目或工作区"), "aria-label": t("搜索项目或工作区"), onChange: (event) => setQuery(event.target.value) }),
+        h("input", { ref: projectSearch, value: query, "aria-keyshortcuts": "/", placeholder: t("搜索项目或工作区"), "aria-label": t("搜索项目或工作区"), onChange: (event) => setQuery(event.target.value) }),
         query ? h("button", { type: "button", className: "sk-search-clear", "aria-label": t("清除搜索"), onClick: () => { setQuery(""); projectSearch.current?.focus(); } }, h(Icon, { name: "close", size: 13 })) : null) : null,
       onScan ? h("button", { type: "button", className: cx("sk-btn", firstAction === "scan" && "primary"), disabled: scanBusy, onClick: onScan }, t("扫描 DSH 会话")) : null,
       onSources ? h("button", { type: "button", className: cx("sk-btn", firstAction === "import" && "primary"), onClick: () => onSources({ scope: "new" }) }, t("从工具导入项目")) : null,
@@ -919,9 +1098,9 @@ function ProjectsView({ onSources, connections = [], projects, workspaces, tasks
       onChange:(e) => toggleDiscovery(e.target.checked) }), " ", t("自动发现同目录工具")) : null,
     auto && onSources && lookupErrors.length ? h("details", { className:"sk-projects-guide" }, h("summary", null, t("部分工具未能检查")),
       lookupErrors.map((message) => h("p", { key:message }, message))) : null,
-    defaults.length ? h("section", { className: "sk-project-section" }, h("h3", null, t("工作区项目"), h("span", null, t("按 DSH 工作区自动生成"))),
+    defaults.length ? h("section", { className: "sk-project-section" }, h(groupHeading, null, t("工作区项目"), h("span", null, t("按 DSH 工作区自动生成"))),
       h("div", { className: "sk-project-grid" }, defaults.map((workspace) => card({ id: workspace.id, name: workspace.title }, true)))) : null,
-    (!term || custom.length > 0) && h("section", { className: "sk-project-section" }, h("h3", null, t("自建项目"), h("span", null, t("手动创建，可跨工作区"))),
+    (!term || custom.length > 0) && h("section", { className: "sk-project-section" }, h(groupHeading, null, t("自建项目"), h("span", null, t("手动创建，可跨工作区"))),
       custom.length ? h("div", { className: "sk-project-grid" }, custom.map((project) => card(project)))
         : h("p", { className: "sk-project-metrics" }, t("需要跨工作区归组时，再新建项目。"))),
     archived.length ? h("details", { className: "sk-project-archive", open: term ? true : undefined },

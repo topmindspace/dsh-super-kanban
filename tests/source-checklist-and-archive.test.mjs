@@ -204,8 +204,8 @@ test("an archived first slot never consumes an active sibling's model verdict or
   const llm = { listProviders: () => [{ id: "mock" }], async *stream() {
     calls++;
     yield { type: "text-delta", index: 0, text: JSON.stringify({ tasks: [
-      { title: "Old source slot", tags: ["retired-slot"], status: "in_progress" },
-      { title: "Active source slot", tags: ["active-slot"], status: "in_progress" },
+      { title: "Active second slot", tags: ["active-slot"], status: "in_progress" },
+      { title: "Archived first slot", tags: ["retired-slot"], status: "in_progress" },
     ] }) };
     yield { type: "finish", reason: { kind: "stop" } };
   }};
@@ -261,4 +261,91 @@ test("archive/restore races cancel analysis reads and model writeback, releasing
   assert.equal(b.usage.budgetUsed, 1); assert.equal(calls, 1);
   await cmd("task.archive", { archived: false });
   assert.equal((await cmd("task.analyze")).status, 200); assert.equal(calls, 2);
+});
+
+test("a partially readable native checklist never certifies completion, including after a restart or a completed older snapshot", async t => {
+  const { f, ok, append, snapshot, end, scan, card } = fixture(t, state => { state.tasks[0].acceptanceCriteria = ""; });
+  snapshot([["First milestone", true]]); end(); await scan();
+  assert.equal(card().completionBasis, "session_todos");
+  append("todo/write", { todos: [{ content: "First milestone", status: "completed" }, { status: "pending" }] }); end();
+  await scan(); let current = card();
+  assert.notEqual(current.status, "done"); assert.notEqual(current.completionBasis, "session_todos"); assert.equal(current.progress, null);
+  assert.equal(current.sessionContext.todoCoverage, "partial");
+  assert.ok(current.subtasks.some(item => item.text === "First milestone"), "a broken projection cannot remove known work");
+  assert.ok(!/待办 1\/1|子任务完成 1\/1|1\/1 todo/i.test(current.ai.reason + JSON.stringify(current.keyFacts)));
+  f.restart(); current = (await ok("task.analyze")).task;
+  assert.notEqual(current.status, "done"); assert.equal(current.progress, null);
+  // An unrecognized replacement is not permission to reuse yesterday's complete snapshot.
+  append("todo/write", { todos: "unsupported shape" }); end(); await scan();
+  assert.equal(card().sessionContext.todoCoverage, "partial"); assert.equal(card().progress, null);
+  snapshot([["First milestone", true], ["Publish after review", false]]); end(); await scan();
+  assert.equal(card().progress, 50); assert.notEqual(card().sessionContext.todoCoverage, "partial");
+  snapshot([["First milestone", true], ["Publish after review", true]]); end(); await scan();
+  assert.equal(card().status, "done"); assert.equal(card().progress, 100); assert.equal(card().completionBasis, "session_todos");
+});
+
+test("a bounded checklist shows a real open action and uses the whole source denominator, not its first 12 rows", async t => {
+  const { f, ok, command, snapshot, end, scan, card } = fixture(t, state => { state.tasks[0].acceptanceCriteria = ""; });
+  const sourceRows = Array.from({ length: 12 }, (_, i) => ["Completed " + i, true]);
+  snapshot([...sourceRows, ["Unfinished sign-off", false]]); end(); await scan();
+  const current = card();
+  assert.notEqual(current.status, "done"); assert.equal(current.progress, 92);
+  assert.equal(current.sessionContext.todoCoverage, "clipped"); assert.equal(current.sessionContext.todoTotal, 13);
+  assert.equal(current.subtasks.length, 12);
+  assert.ok(current.subtasks.some(x => x.text === "Unfinished sign-off" && !x.done));
+  assert.equal((await command("task.accept")).status, 409, "the actual remaining action is visible and blocks ordinary acceptance");
+  f.restart(); assert.equal((await ok("task.analyze")).task.progress, 92);
+  await ok("task.update", { patch: { progress: 34 }, lockFields: ["progress"] }); await scan();
+  assert.equal(card().progress, 34, "manual progress still wins");
+});
+
+for (const previous of ["rules", "llm", "accepted"]) test(previous + ": an unchanged pre-upgrade partial checklist is reconciled without buying another verdict or dropping human acceptance", async t => {
+  const { f, append, end, scan, card } = fixture(t, state => { state.tasks[0].acceptanceCriteria = ""; });
+  append("todo/write", { todos: [{ content: "Readable step", status: "completed" }, null] }); end(); await scan();
+  const cacheFile = path.join(f.home, "storages", "super-kanban", "sessions-cache.json");
+  const cache = JSON.parse(fs.readFileSync(cacheFile)); delete cache.sessions[sid].meta.todoSnapshotIncomplete;
+  fs.writeFileSync(cacheFile, JSON.stringify(cache));
+  const state = f.disk(), before = state.tasks[0], accepted = previous === "accepted";
+  delete before.sessionContext.todoCoverage; before.status = "done"; before.progress = 100;
+  before.completionBasis = accepted ? "user" : "session_todos"; before.ai.engine = previous === "llm" ? "llm" : "rules";
+  if (accepted) { before.lockedFields = ["status"]; before.acceptedAt = new Date().toISOString();
+    before.history.push({kind:"status",from:"in_progress",to:"done",by:"user",action:"accept",at:before.acceptedAt}); }
+  fs.writeFileSync(f.stateFile, JSON.stringify(state)); f.restart();
+  const updated = await scan();
+  assert.equal(updated.usage.budgetUsed, 0); assert.equal(card().sessionContext.todoCoverage, "partial");
+  assert.equal(card().status === "done", accepted); assert.equal(card().progress, accepted ? 100 : null);
+  assert.equal(card().ai.engine, previous === "llm" ? "llm" : "rules");
+  if (accepted) assert.equal(card().acceptedAt, before.acceptedAt);
+  const stamp = card().updatedAt; await scan(); assert.equal(card().updatedAt, stamp, "migration settles on the same source");
+});
+
+test("an explicit mock AI Done and 100% cannot convert partial todos into a current or historical completion", async t => {
+  const { f, append, end } = fixture(t, state => { state.tasks[0].acceptanceCriteria = ""; });
+  append("todo/write", {todos:[{content:"Readable work",status:"completed"},{status:"pending"}]}); end();
+  const state = f.disk(); state.settings.aiEnabled = true; createStore({dshHome:f.home}).saveState(state);
+  let calls=0;
+  const host = {logger:{warn(){},info(){}},get(name){
+    if (name==="agentDefaultModel") return {currentSelection:()=>({provider:"fixture",model:"fixture"})};
+    if (name==="llm") return {listProviders:()=>[{id:"fixture"}],async *stream(opts) {
+      calls++; assert.match(JSON.stringify(opts.messages),/partial/);
+      yield {type:"text-delta",index:0,text:JSON.stringify({tasks:[{title:"Review checklist",status:"done",progress:100}]})};
+      yield {type:"finish",reason:{kind:"stop"}};
+    }};
+  }};
+  const service=createKanbanService({ctx:host}); t.after(()=>service.stop());
+  const result=await request(service,"/command",{op:"task.analyze",payload:{id}});
+  assert.equal(result.status,200); assert.equal(calls,1); assert.equal(result.data.data.engine,"llm");
+  const current=result.data.data.task; assert.notEqual(current.status,"done"); assert.equal(current.progress,null);
+  assert.equal(current.completionBasis,null);
+  const source=await request(service, "/session/"+sid); assert.equal(source.data.session.todoIncomplete,true);
+});
+
+test("Import todos withdraws a superseded native Done immediately, without waiting for a scan", async t => {
+  const { ok, append, snapshot, end, scan, card } = fixture(t, state => { state.tasks[0].acceptanceCriteria = ""; });
+  snapshot([["Known step", true]]); end(); await scan();
+  assert.equal(card().completionBasis, "session_todos");
+  append("todo/write", { todos: [null, { content:"Known step", status:"completed" }] }); end();
+  const imported = await ok("task.importTodos");
+  assert.equal(imported.status, "in_progress"); assert.equal(imported.completionBasis, null); assert.equal(imported.progress, null);
+  const replay = await ok("task.importTodos"); assert.equal(replay.updatedAt, imported.updatedAt);
 });

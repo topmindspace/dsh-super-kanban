@@ -60,7 +60,7 @@ function fixture(t, failOnce) {
       await new Promise(setImmediate);
     }
   }
-  return { cmd, board, settled, writes, store, download: () => request(service, "/export"),
+  return { cmd, board, settled, writes, store, stop: () => service.stop(), download: () => request(service, "/export"),
     endTurn(seq) { observe({ id }, { type: "turn/end", seq, data: { reason: { kind: "completed" } } }); },
     async scan() {
       assert.equal((await cmd("scan.start", { mode: "incremental" })).status, 200);
@@ -124,4 +124,22 @@ test("a new live turn promotes a pending cache-only retry back to a full checkpo
   const disk = JSON.parse(fs.readFileSync(f.store.stateFile));
   assert.equal(disk.tasks[0].review.seq, 99);
   assert.notEqual(disk.savedAt, first.storage.savedAt);
+});
+
+test("stopping after a cache-only failure retries that file without replacing the saved board", { timeout: 10_000 }, async t => {
+  const f = fixture(t, "cache"), completed = await f.scan();
+  assert.deepEqual({ ...f.writes }, { state: 1, cache: 1 });
+  f.stop();
+  assert.deepEqual({ ...f.writes }, { state: 1, cache: 2 });
+  assert.equal(JSON.parse(fs.readFileSync(f.store.stateFile)).savedAt, completed.storage.savedAt);
+  assert.ok(JSON.parse(fs.readFileSync(f.store.cacheFile)).sessions["synthetic-session"]);
+});
+
+test("stopping before the live-turn debounce persists the owner's unread result", { timeout: 10_000 }, async t => {
+  const f = fixture(t); await f.scan();
+  f.endTurn(99);
+  assert.equal((await f.board()).tasks[0].review.seq, 99);
+  f.stop();
+  assert.deepEqual({ ...f.writes }, { state: 2, cache: 2 });
+  assert.equal(JSON.parse(fs.readFileSync(f.store.stateFile)).tasks[0].review.seq, 99);
 });

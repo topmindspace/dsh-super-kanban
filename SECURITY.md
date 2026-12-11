@@ -39,7 +39,7 @@ does not collect telemetry.
   `$DSH_HOME/storages/super-kanban/` using atomic file writes.
 - DSH session logs are read **read-only** from `$DSH_HOME/sessions/` and the
   project cache under `$DSH_HOME/storages/`.
-- Opening Projects or a project board checks known project directories for visible sessions in the last seven days. Users can disable automatic detection in either view. Existing off preferences are honored. The check returns tool names and per-tool errors. Saving connections and adding sessions to cards require explicit user actions. The project activity panel reads titles from enabled saved connections only. Pausing a source stops automatic reads and invalidates activity actions for that source. Activity does not send source data to the model.
+- Opening Projects or a project board checks known project directories for visible sessions in the last seven days. Users can disable automatic detection in either view. Existing off preferences are honored. The check returns tool names and per-tool errors. Saving a connection requires an explicit choice. By default, an owner also chooses which sessions to add. Enabling automatic to-dos for one tool, folder and destination allows new matching sessions to create cards there without another prompt; it does not authorize other connections or destinations. The project activity panel reads titles from enabled saved connections only. Pausing a source stops automatic reads and invalidates activity actions for that source. Activity does not send source data to the model.
 - Recent-directory discovery runs on request for the selected tools and returns directory names, matching tools and activity times. A project preview then reads sessions for the selected absolute directory. SQLite indexes are opened read-only. Claude Code reads bounded head and tail slices of candidate transcripts to verify the first identifiable main-session working directory. Project discovery returns tool matches only. A session preview can additionally extract explicit title metadata. Linking stores the tool, native ID, directory, title, and activity time. Optional background refresh looks up previously linked sessions. These operations make no model requests.
 - When the owner selects a file as task evidence, the browser submits its name, size and modification time. The owner can preview and opt in to saving up to 1,200 characters of UTF-8 text. Board exports include these records and excerpts. Unlinking a session retains saved file records, which the owner can remove individually.
 - Local host logs may contain session ids and error messages for
@@ -54,8 +54,7 @@ does not collect telemetry.
   all resolved by DSH and its credentials seam. The plugin never reads
   `~/.dsh/.credentials.yaml`, never receives or stores the token, and never
   writes credentials into board data, logs or exports.
-- The only requests the plugin makes are to the local DSH web server
-  (`/super-kanban/api/*`, same-origin). There is no analytics endpoint, no
+- The board browser calls its own DSH origin (`/super-kanban/api/*`); the plugin does not open a listening port. Whether the DSH web server is reachable off the machine depends on the host configuration. This API still requires an admitted owner. There is no analytics endpoint, no
   update check, no remote configuration fetch and no telemetry.
 - The browser half may only fetch from the same origin; it does not load
   external fonts, images or scripts.
@@ -64,7 +63,7 @@ does not collect telemetry.
 
 ### Where model requests go (data recipients)
 
-- Analysis sends a system prompt, a **compacted session digest** (≤1.5KB per session) and up to three related task IDs, short titles and statuses. The digest can contain recent messages, todo and error summaries, and file paths.
+- Analysis sends a system prompt, a **compacted session digest** (≤1.5KB per session) and, only when there is a corresponding card, that card’s short title and status. It does not include neighboring cards or board task IDs. The digest can contain recent messages, todo and error summaries, and file paths.
 - Handoff generation is local. Choosing **AI 润色** sends the current draft of up to 3,000 characters to the configured model, including any criteria, paths and source references present in the draft.
 - Project and task notes stay in board state and are included in local exports.
 - Quick chat sends its mode instruction and the submitted text (up to 4,000

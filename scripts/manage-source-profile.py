@@ -84,19 +84,58 @@ def confirm_source(profile, data, module, checkout, action):
     return declared or link
 
 
+def inspect_profile(profile, checkout):
+    """Read the on-disk source registration without acquiring a writer lock."""
+    manifest = profile / "package.json"
+    lock = profile / "package.json.lock"
+    module = profile / "node_modules" / PLUGIN
+    if os.path.lexists(lock):
+        raise SystemExit("ERROR: DSH profile is busy. Retry the read-only check when its operation finishes.")
+    if not manifest.is_file():
+        raise SystemExit("ERROR: profile manifest not found; no source installation verified.")
+    before = manifest.stat()
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    confirm_source(profile, data, module, checkout, "check")
+    if PLUGIN not in data.get("dependencies", {}):
+        raise SystemExit("ERROR: this checkout is not declared as a source dependency in the profile.")
+    if not module.is_symlink() or not module.exists():
+        raise SystemExit("ERROR: the source module link is missing or is not a link to this checkout.")
+    bundles = data.get("dsh", {}).get("profile", {}).get("bundles", [])
+    if not isinstance(bundles, list) or PLUGIN not in bundles:
+        raise SystemExit("ERROR: source module found, but its profile bundle is not enabled.")
+    after = manifest.stat()
+    if (os.path.lexists(lock) or not os.path.samestat(before, after)
+            or (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size)):
+        raise SystemExit("ERROR: DSH profile changed during inspection; retry the read-only check.")
+    version = json.loads((checkout / "package.json").read_text(encoding="utf-8")).get("version")
+    if not isinstance(version, str) or not version:
+        raise ValueError("checkout package version is missing")
+    print(f"  profile : this source checkout ({version}) is linked and enabled on disk")
+
+
 def install(profile, manifest, module, plugin_dir):
     original = manifest.read_text(encoding="utf-8")
     data = json.loads(original)
     confirm_source(profile, data, module, plugin_dir, "install")
-    data.setdefault("dependencies", {})[PLUGIN] = f"link:{plugin_dir}"
+    deps = data.setdefault("dependencies", {})
     bundles = data.setdefault("dsh", {}).setdefault("profile", {}).setdefault("bundles", [])
     if not isinstance(bundles, list):
         raise ValueError("profile bundles must be a list")
+    # confirm_source proved any existing declaration is this checkout. A
+    # re-install must not rewrite two files DSH observes (or capture a bogus
+    # "before install" snapshot just because a valid link had no backup).
+    manifest_ready = PLUGIN in deps and PLUGIN in bundles
+    link_ready = module.is_symlink() and module.resolve() == plugin_dir.resolve()
+    if manifest_ready and link_ready:
+        print("  profile : already linked and enabled; no profile changes or reload needed")
+        return
+    if PLUGIN not in deps:
+        deps[PLUGIN] = f"link:{plugin_dir}"
     if PLUGIN not in bundles:
         bundles.append(PLUGIN)
 
     with tempfile.TemporaryDirectory(dir=manifest.parent) as temp:
-        staged_manifest = stage_manifest(temp, manifest, data)
+        staged_manifest = None if manifest_ready else stage_manifest(temp, manifest, data)
         module.parent.mkdir(exist_ok=True)
         previous_link = os.readlink(module) if module.is_symlink() else None
         backup = profile / "super-kanban-profile-backup.json"
@@ -109,20 +148,25 @@ def install(profile, manifest, module, plugin_dir):
                 print(f"  backup  : {backup} (first-install snapshot; not auto-restored)")
             except FileExistsError:
                 pass
-        with tempfile.TemporaryDirectory(dir=module.parent) as module_temp:
-            staged_link = Path(module_temp) / "plugin"
-            staged_link.symlink_to(plugin_dir, target_is_directory=True)
-            os.replace(staged_link, module)
-            try:
-                os.replace(staged_manifest, manifest)
-            except OSError:
-                if previous_link is None:
-                    module.unlink()
-                else:
-                    staged_link.symlink_to(previous_link, target_is_directory=True)
-                    os.replace(staged_link, module)
-                raise
+        if link_ready:
+            os.replace(staged_manifest, manifest)
+        else:
+            with tempfile.TemporaryDirectory(dir=module.parent) as module_temp:
+                staged_link = Path(module_temp) / "plugin"
+                staged_link.symlink_to(plugin_dir, target_is_directory=True)
+                os.replace(staged_link, module)
+                if staged_manifest is not None:
+                    try:
+                        os.replace(staged_manifest, manifest)
+                    except OSError:
+                        if previous_link is None:
+                            module.unlink()
+                        else:
+                            staged_link.symlink_to(previous_link, target_is_directory=True)
+                            os.replace(staged_link, module)
+                        raise
     print("  profile : dependency + bundle selection written")
+    print('Installed. Reload the DSH window or restart DSH to open "任务看板" from the sidebar.')
 
 
 def uninstall(profile_dir, manifest, module, plugin_dir):
@@ -164,6 +208,8 @@ def uninstall(profile_dir, manifest, module, plugin_dir):
 
 
 def manage(action, profile, plugin_dir):
+    if action == "check":
+        return inspect_profile(profile, plugin_dir)
     if action not in {"install", "uninstall"}:
         raise ValueError("invalid source profile operation")
     manifest = profile / "package.json"

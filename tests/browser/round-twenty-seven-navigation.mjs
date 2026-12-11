@@ -15,6 +15,17 @@ function reviewedHost() {
       toolName:"fixture-tool", reason:"Verify only: " + "longreason".repeat(18), answerable:true, answer:value => test.decisions.push(value) } }],
     ["fixture-running", { running: true }],
   ]);
+  if (search.has("replay")) {
+    status.clear();
+    for (const id of ["A","B"]) {
+      status.set(id, {pendingInteraction:{kind:"approval",key:"imported:1",callId:"shared:1",
+        toolName:"fixture-tool",reason:"Review for " + id,answerable:true,
+        async answer(value) {
+          test.decisions.push([id,value]);
+          if (id === "A") await new Promise(resolve => { test.release = resolve; });
+        } }});
+    }
+  }
   window.__ModuleLoader__ = { load({ factory }) {
     const slots = new Map(), React = window.React;
     factory(() => React).apply({
@@ -75,6 +86,17 @@ export async function verifyBoardChrome(page, fixture, language = "zh") {
   assert.deepEqual(await containedControls(),[], "long project names must not push primary actions off the board");
   const review = button(banner,en?"Review request":"查看请求");
   await review.focus(); await page.keyboard.press("Enter"); await page.getByRole("dialog").waitFor();
+  const symmetric = async el => el.evaluate(node => {
+    const css = getComputedStyle(node);
+    return css.borderInlineStartWidth === css.borderInlineEndWidth &&
+      css.borderInlineStartColor === css.borderInlineEndColor;
+  });
+  assert.ok(await symmetric(banner), "approval stays prominent by order and its visible action");
+  const approval = page.getByRole("dialog").locator(".sk-approval-card").first();
+  await approval.waitFor();
+  assert.ok(await symmetric(approval));
+  assert.ok(await approval.locator(".sk-approval-badge").innerText());
+
   assert.deepEqual(await page.evaluate(()=>window.__boardChrome.decisions),[],"opening details isn't approval");
   await page.keyboard.press("Escape"); await page.getByRole("dialog").waitFor({state:"hidden"});
   assert.ok(await review.evaluate(el => el === document.activeElement));
@@ -97,6 +119,21 @@ export async function verifyBoardChrome(page, fixture, language = "zh") {
   assert.equal(await remove.count(), 0);
   assert.ok(await filter.evaluate(el => el === document.activeElement));
   await button(root(page), en ? "Remove filter: Running only" : "移除筛选：仅运行中").click();
+
+  // Imported sessions can retain the same native request and call ids. Paging
+  // while A's receipt is pending must show and settle B, without touching A again.
+  await page.goto(fixture.url + "/?lang=" + language + "&replay=1");
+  await button(root(page),en?"Review request":"查看请求").click();
+  const queue = page.getByRole("dialog"), deny = button(queue,en?"Reject":"拒绝");
+  await queue.getByText("Review for A",{exact:true}).waitFor();
+  await deny.click(); await page.waitForFunction(() => !!window.__boardChrome.release);
+  await button(queue,en?"Next":"下一项").click();
+  await queue.getByText("Review for B",{exact:true}).waitFor();
+  await deny.click();
+  await page.waitForFunction(() => window.__boardChrome.decisions.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.__boardChrome.decisions), [["A","rejected"],["B","rejected"]]);
+  await page.evaluate(() => window.__boardChrome.release());
+  await page.keyboard.press("Escape");
 
   for (const [surface,pane] of [["main",320],["side",320],["side",405]]) {
     await navigate(surface,pane);

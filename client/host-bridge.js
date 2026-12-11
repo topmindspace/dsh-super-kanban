@@ -49,6 +49,11 @@ function apply(ctx) {
   // DSH may reapply this factory before running the previous effect's destructor.
   retireHost?.();
   const lifetime = boardLifetime = { active: true };
+  let releaseHints;
+  ctx.effect(() => {
+    releaseHints = installActionHints(lifetime);
+    return () => releaseHints?.();
+  }, "super-kanban: action hints");
   localeService = ctx.get("locale");
   ctx.effect(() => {
     const tag = ensureStyle(), ownerKey = Symbol.for("dsh-super-kanban/style-owner");
@@ -74,20 +79,33 @@ function apply(ctx) {
     const state = ctx.get("sessions")?.list?.getSnapshot?.();
     return Object.values(state?.byId || {}).find(s => s?.retainedBy?.mainView > 0)?.id;
   };
+  const foregroundWatchers = new Map();
+  const refreshForegroundStores = () => {
+    // Cordis may notify about an optional provider before ctx.get has switched.
+    Promise.resolve().then(() => {
+      if (lifetime.active) for (const rebind of [...foregroundWatchers.values()]) rebind();
+    });
+  };
   const cleanup = () => {
     if (retireHost !== cleanup) return;
     retireHost = null;
+    for (const stop of foregroundWatchers.keys()) stop();
+    releaseHints?.(); releaseHints = null;
     retireBoardLifetime(lifetime);
     cancelSide();
     resourceRequest += 1;
     pendingHandoff = null;
     aiCatalogCache = null;
-    if (typeof aiCatalogProviders?.clear === "function") aiCatalogProviders.clear();
-    if (typeof toolCallCache?.clear === "function") toolCallCache.clear();
+    aiCatalogProviders = [];
+    retireToolCallDetails();
     retireModalLayers(lifetime);
   };
   retireHost = cleanup;
   ctx.effect(() => cleanup, "super-kanban: cleanup");
+  ctx.inject?.(["sidebarRight"], (scope) => {
+    refreshForegroundStores();
+    scope.effect(() => refreshForegroundStores, "super-kanban: watch optional session mount");
+  });
   // Desktop file RPCs and the right-sidebar plugin are optional. A Cordis
   // child, not the whole board, follows their service appearance/removal.
   let fileScope = null;
@@ -125,6 +143,18 @@ function apply(ctx) {
       : code === "remote-access/denied" ? "denied" : code === "session/not-found" ? "not-found" : "failed";
     return archiveOutcome(false, reason);
   }
+  // rc.5 sidebar commands are normally synchronous. Compatible adapters may
+  // instead return an explicit refusal or a delayed receipt; bounded by the
+  // original navigation budget, never interpret the Promise object as success.
+  function sidebarReceipt(value, deadline) {
+    const accepted = result => result !== false && result?.ok !== false;
+    if (typeof value?.then !== "function") return accepted(value);
+    return new Promise(resolve => {
+      const timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()));
+      Promise.resolve(value).then(result => { clearTimeout(timer); resolve(accepted(result)); },
+        () => { clearTimeout(timer); resolve(false); });
+    });
+  }
   // DSH may keep an old Session binding and sidebar alive behind a global panel.
   // Resolve a *current* surface on each check. null is superseded, false is unavailable;
   // the action returns undefined only when its selected surface is not ready yet.
@@ -161,8 +191,14 @@ function apply(ctx) {
         if (!waiting && panel == null && surface.id === id) {
           seen = true;
           try {
-            const value = action(surface);
-            if (value !== undefined) return value;
+            const value = action(surface, deadline);
+            if (value !== undefined) {
+              if (typeof value?.then !== "function") return value;
+              const receipt = await value;
+              if (!lifetime.active || request !== resourceRequest || navigation?.aborted ||
+                  hostApi.activePanel() != null || readSurface()?.id !== id) return null;
+              return receipt;
+            }
           } catch (error) {
             if (!/no session surface is mounted/i.test(String(error?.message))) return false;
           }
@@ -294,10 +330,11 @@ function apply(ctx) {
             if (mounted && target && mounted !== target) return null;
             if (mounted || typeof sidebar.mounted?.getSnapshot !== "function") {
               try {
-                if (sidebar.openTab(SIDE_KIND, target ? { params: { sessionId: target } } : undefined) !== false) {
-                  setFloatingOpen(false);
-                  return true;
-                }
+                const receipt = sidebarReceipt(sidebar.openTab(SIDE_KIND, target ? { params: { sessionId: target } } : undefined), deadline);
+                const accepted = typeof receipt === "boolean" ? receipt : await receipt;
+                if (stale() || (selected && selectedSession() !== selected) ||
+                    (mounted && mountedSession(ctx.get("sidebarRight")) !== mounted)) return null;
+                if (accepted) { setFloatingOpen(false); return true; }
                 break;
               } catch (error) {
                 // DSH may publish its session before the sidebar actions have mounted.
@@ -392,6 +429,48 @@ function apply(ctx) {
         return null;
       }
     },
+    // Coverage means both the global layout and our authoritative session
+    // store are observable. Old hosts may expose a screen() read only.
+    watchCurrentSession(listener, onCoverage) {
+      if (!lifetime.active || typeof listener !== "function") return null;
+      let release = [], active = true;
+      const notify = () => { if (active && lifetime.active) listener(); };
+      const clear = () => {
+        for (const off of release.splice(0)) { try { off(); } catch { /* retired host */ } }
+      };
+      const observe = (store) => {
+        if (typeof store?.getSnapshot !== "function" || typeof store?.subscribe !== "function") return false;
+        try {
+          const off = store.subscribe(notify);
+          if (typeof off !== "function") return false;
+          release.push(off);
+          return true;
+        } catch { return false; }
+      };
+      const rebind = () => {
+        if (!active || !lifetime.active) return;
+        clear();
+        let covered = false;
+        try {
+          const sidebar = ctx.get("sidebarRight");
+          const panelObserved = observe(ctx.get("layout")?.panelInfo);
+          const viewObserved = typeof sidebar?.mounted?.getSnapshot === "function" ? observe(sidebar.mounted) :
+            typeof sidebar?.screen !== "function" && observe(ctx.get("sessions")?.list);
+          covered = panelObserved && viewObserved;
+        } catch { /* an incomplete old host retains a visible-only fallback */ }
+        onCoverage?.(covered);
+        notify();
+      };
+      const stop = () => {
+        if (!active) return;
+        active = false;
+        foregroundWatchers.delete(stop);
+        clear();
+      };
+      foregroundWatchers.set(stop, rebind);
+      rebind();
+      return stop;
+    },
     /** 关闭正在显示的右侧看板标签页；其他标签页不受影响。 */
     closeSide() {
       let closed = false;
@@ -444,7 +523,7 @@ function apply(ctx) {
       overlayChatStore.set({ ...(seed || {}), token: Date.now() });
       return true;
     },
-    async prepareSession(workspaceId, prompt) {
+    async prepareSession(workspaceId, prompt, mayPlace) {
       const superseded = { reason: "superseded" };
       if (!lifetime.active) return superseded;
       const ui = ctx.get("uiWorkspace");
@@ -453,7 +532,7 @@ function apply(ctx) {
       if (!workspaceId || typeof ui?.openWorkspace !== "function" || typeof sessions?.binding !== "function" ||
           typeof input?.requestDraftInitialization !== "function") return null;
       cancelSide();
-      const attempt = openAttempt, current = () => lifetime.active && attempt === openAttempt;
+      const attempt = openAttempt, current = () => lifetime.active && attempt === openAttempt && (!mayPlace || mayPlace());
       let placement = null;
       try {
         const receipt = await ui.openWorkspace(workspaceId, (sessionId) => {
@@ -486,10 +565,8 @@ function apply(ctx) {
         .map((segment, index) => index === 0 && /^[a-z]:$/i.test(segment) ? segment : encodeURIComponent(segment))
         .join("/");
       const address = "dsh-resource://file/session/" + encodeURIComponent(sid) + "/" + encodedPath;
-      return (await withSourceSession(sid, () => sidebarSurface("openResource"), ({ sidebar }) => {
-        const result = sidebar.openResource(address);
-        return result !== false && result?.ok !== false;
-      })) === true;
+      return (await withSourceSession(sid, () => sidebarSurface("openResource"),
+        ({ sidebar }, deadline) => sidebarReceipt(sidebar.openResource(address), deadline))) === true;
     },
     watchNativeFiles(listener) {
       fileListeners.add(listener);
@@ -529,9 +606,9 @@ function apply(ctx) {
     async openTerminal(sessionId) {
       if (typeof sessionId !== "string" || !sessionId) return false;
       return withSourceSession(sessionId, () => ctx.get("sidebarRightTabs")?.get?.("terminal") ? sidebarSurface("openTab") : null,
-        ({ sidebar }) => sidebar.openTab("terminal", { params: {} }) !== false); // show a tab; never run a command
+        ({ sidebar }, deadline) => sidebarReceipt(sidebar.openTab("terminal", { params: {} }), deadline)); // show a tab; never run a command
     },
-    async placeDraft(sessionId, prompt) {
+    async placeDraft(sessionId, prompt, mayPlace) {
       const sid = String(sessionId || "");
       if (!sid) return { ok: false, reason: "missing-session" };
       const readSurface = () => {
@@ -547,6 +624,7 @@ function apply(ctx) {
         return { id: main.length === 1 ? main[0][0] : undefined, sessions, input };
       };
       const outcome = await withSourceSession(sid, readSurface, ({ sessions, input }) => {
+        if (mayPlace && !mayPlace()) return { ok: false, reason: "superseded" };
         const binding = sessions.binding(sid);
         if (binding) return { ok: true, result: input.requestDraftInitialization(binding, {
           prompt: String(prompt || ""), whenDraftExists: "keep",

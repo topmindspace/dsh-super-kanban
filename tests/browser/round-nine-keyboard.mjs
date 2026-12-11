@@ -30,6 +30,7 @@ export async function verifyDrawerKeyboardScope(page, fixture) {
     await project.press("Alt+ArrowDown"); // The OS may open a native option picker, but never a different card.
     await heading(first).waitFor();
     await page.keyboard.press("Enter"); // Accept the unchanged native option.
+    await drawer.locator(".sk-checklist-start").click();
     await subtask.fill("未提交的合成子任务");
     await subtask.press("Alt+ArrowDown"); await heading(first).waitFor();
     assert.equal(await subtask.inputValue(), "未提交的合成子任务");

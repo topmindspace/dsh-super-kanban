@@ -38,7 +38,7 @@ const RAW = "https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/mai
 const BLOB = `${REPO}/blob/main/`;
 
 /** Public Markdown that ships with the repository (relative to the root). */
-const PUBLIC_DOCS = [
+const REQUIRED_DOCS = [
   "README.md",
   "README.en.md",
   "CHANGELOG.md",
@@ -64,9 +64,26 @@ const PUBLIC_DOCS = [
   ".github/PULL_REQUEST_TEMPLATE.md",
 ];
 
+// Core guides must exist. Also check newly added public guides immediately,
+// without requiring the author to register them. Local notes and symlinks
+// are not part of a public guide inventory.
+function publicDocs(root) {
+  const files = new Set(REQUIRED_DOCS);
+  for (const dir of ["docs", "docs/plugin"]) {
+    const base = path.join(root, dir);
+    if (!fs.lstatSync(base, { throwIfNoEntry: false })?.isDirectory()) continue;
+    for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+      if (entry.isFile() && !entry.name.startsWith(".") && /\.md$/iu.test(entry.name) && !/\.local\.md$/iu.test(entry.name)) {
+        files.add(dir + "/" + entry.name);
+      }
+    }
+  }
+  return [...files].sort();
+}
+
 /** Files that must exist for the public repository to be self-consistent. */
 const REQUIRED_FILES = [
-  ...PUBLIC_DOCS,
+  ...REQUIRED_DOCS,
   "LICENSE",
   "package.json",
   "index.mjs",
@@ -378,7 +395,7 @@ function checkReadmeParity(root, failures) {
 }
 
 /** Every screenshot must be referenced at least once and every reference must exist. */
-function checkScreenshots(root, failures, warnings) {
+function checkScreenshots(root, failures, warnings, docs) {
   const dir = path.join(root, "docs/screenshots");
   if (!fs.existsSync(dir)) {
     fail(failures, "docs/screenshots/ is missing");
@@ -387,7 +404,7 @@ function checkScreenshots(root, failures, warnings) {
   const files = fs.readdirSync(dir).filter((entry) => fs.statSync(path.join(dir, entry)).isFile());
   if (files.length === 0) fail(failures, "docs/screenshots/ is empty");
   const referenced = new Set();
-  for (const relative of PUBLIC_DOCS) {
+  for (const relative of docs) {
     const absolute = path.join(root, relative);
     if (!fs.existsSync(absolute)) continue;
     const text = readText(absolute);
@@ -408,8 +425,8 @@ function checkScreenshots(root, failures, warnings) {
 }
 
 /** Public docs must not describe the pre-0.3 `plugin/` layout any more. */
-function checkStaleLayout(root, failures) {
-  for (const relative of PUBLIC_DOCS) {
+function checkStaleLayout(root, failures, docs) {
+  for (const relative of docs) {
     const absolute = path.join(root, relative);
     if (!fs.existsSync(absolute)) continue;
     const markdown = readText(absolute);
@@ -542,18 +559,19 @@ export function runCheckDocs({ root = ROOT } = {}) {
   checkRequiredFiles(root, failures);
   if (failures.length === before) note(`required files (${String(REQUIRED_FILES.length)})`);
 
+  const docs = publicDocs(root);
   const markdownFailures = [];
-  for (const relative of PUBLIC_DOCS) {
+  for (const relative of docs) {
     const absolute = path.join(root, relative);
     if (!fs.existsSync(absolute)) continue;
     checkMarkdownFile(root, absolute, markdownFailures);
   }
   failures.push(...markdownFailures);
-  if (markdownFailures.length === 0) note(`markdown links and anchors (${String(PUBLIC_DOCS.length)} files)`);
+  if (markdownFailures.length === 0) note(`markdown links and anchors (${String(docs.length)} files)`);
 
   checkReadmeParity(root, failures);
-  checkScreenshots(root, failures, warnings);
-  checkStaleLayout(root, failures);
+  checkScreenshots(root, failures, warnings, docs);
+  checkStaleLayout(root, failures, docs);
   checkLandingPage(root, failures);
   checkWorkflowYaml(root, failures);
   checkWorkflowReferences(root, failures);

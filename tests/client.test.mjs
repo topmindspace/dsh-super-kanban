@@ -109,6 +109,11 @@ test("acceptance timeline labels survive a language switch and legacy records", 
     const events = plugin.timelineEvents([{ id: "t", history }], "all", 0);
     assert.equal(events.length, 3);
     for (const event of events) assert.equal(event.label, plugin.t("已验收"));
+    const ambiguous = [{ action: "accept", by: "ai" }, { note: "确认验收" }, { action: "accept", by: "user", to: "in_progress" }]
+      .map(event => ({ ...event, kind: "status", at: "2026-01-01" }));
+    for (const event of plugin.timelineEvents([{ id: "ambiguous", history: ambiguous }], "all", 0)) {
+      assert.equal(event.label, plugin.t("状态变化"), "an automatic, unknown or non-completing action is not acceptance");
+    }
   }
 });
 
@@ -159,7 +164,7 @@ test("the idea pad orders pinned notes first and task conversion submits the sou
   assert.equal(requests.shift(), idea.id);
 
   const modal = plugin.NewTaskModal({ idea, defaultProjectId: "project", defaultWorkspaceId: "workspace",
-    projects: [], workspaces: [], pushToast() {}, onCreate() {} });
+    projects: [{ id: "project", name: "Project" }], workspaces: [{ id: "workspace", title: "Workspace" }], pushToast() {}, onCreate() {} });
   const title = [...elements(modal)].find((node) => node.type === "input" && node.props?.["data-sk-initial-focus"]);
   assert.equal(title.props.value, "Search offline");
   const create = [...elements(modal)].find((node) => node.type === "button" && renderedText(node) === "创建任务");
@@ -228,12 +233,13 @@ test("task search reuses saved fields and picks up live paths, task IDs, and che
   const { plugin } = loadClient({}, { inspect: true });
   const match = plugin.createTaskSearch();
   let reads = 0;
-  const task = { id: "work-201", subtasks: [{ text: "核对告警" }], evidence: [{ get text() { reads++; return "Deployment log"; } }] };
+  const task = { id: "work-201", primarySessionId: "native-303", sessionContext: { title: "Design review" }, subtasks: [{ text: "核对告警" }], evidence: [{ get text() { reads++; return "Deployment log"; }, quote: "Retry the green build" }] };
   assert.equal(match(task, []), true);
   assert.equal(reads, 0);
   assert.equal(match(task, ["work-201", "核对告警", "deployment"]), true);
   assert.equal(match({ ...task, writeOverlap: { path: "/tmp/current.md" } }, ["current.md"]), true);
   assert.equal(match(task, ["current.md"]), false);
+  assert.equal(match(task, ["green build", "design review", "native-303"]), true);
   assert.equal(reads, 1);
   assert.equal(plugin.createTaskSearch()({ ...task, evidence: [{ text: "Updated record" }] }, ["updated"]), true);
 });
@@ -324,18 +330,18 @@ test("board shows first scan phase progress and a direct route to organize new t
 test("list selection discards hidden IDs and select-all works from a partial selection", () => {
   const changes = [];
   const { plugin, seedNextState } = loadClient({}, { inspect: true, onState: (value) => changes.push(value) });
-  const tasks = [{ id: "a", title: "A" }, { id: "b", title: "B" }, { id: "c", title: "C" }];
-  seedNextState(["hidden", "a"], []);
+  const tasks = [{ id: "a", title: "A", createdAt:"start-a" }, { id: "b", title: "B" }, { id: "c", title: "C" }];
+  seedNextState([{id:"hidden", createdAt:null}, {id:"a", createdAt:"start-a"}], []);
   const nodes = [...elements(plugin.TaskCollection({
     mode: "list", tasks, signals: new Map(), taskActions: { handlers: () => ({}), button: () => null },
   }))];
   const selectAll = nodes.find((node) => node.type === "button" && renderedText(node) === "全选");
   assert.equal(selectAll.props.disabled, false);
   selectAll.props.onClick();
-  assert.deepEqual(Array.from(changes.pop()).sort(), ["a", "b", "c"]);
+  assert.deepEqual(Array.from(changes.pop(), c=>[c.id, c.createdAt]).sort(), [["a","start-a"],["b",null],["c",null]]);
   const selectB = nodes.find((node) => node.type === "input" && node.props["aria-label"] === "选择 B");
   selectB.props.onChange({ target: { checked: true } });
-  assert.deepEqual(Array.from(changes.pop()).sort(), ["a", "b"]);
+  assert.deepEqual(Array.from(changes.pop(), c=>[c.id, c.createdAt]).sort(), [["a","start-a"],["b",null]]);
 });
 
 test("drawer order follows filtered workspaces, parent tasks and due dates", () => {
@@ -537,7 +543,7 @@ test("the main toolbar keeps views and filters in one row and scan details in th
   assert.ok([...elements(toolbar)].some((node) => node.type === "select" && node.props?.["aria-label"] === "按工作区或自建项目筛选"));
   assert.ok([...elements(toolbar)].some((node) => node.type === "select" && node.props?.["aria-label"] === "任务时间范围"));
   const scan = [...elements(view)].find((node) => node.props?.["aria-label"] === "扫描会话");
-  assert.match(scan.props.title, /低价值跳过 1/);
+  assert.match(scan.props["data-sk-tip"], /低价值跳过 1/);
   assert.doesNotMatch(renderedText(view), /低价值跳过 1/);
 });
 
@@ -1089,7 +1095,7 @@ test("a workspace timeline includes custom project tasks and deduplicates shared
       artifacts: [{ kind: "deliverable", sessionId: "exact-source", seq: 8, time: now - 1000, path: "duplicate.md" },
         { kind: "deliverable", sessionId: "file-source", seq: 10, time: now - 3000, path: "checklist.md" }] },
     { id: "linked-task", title: "关联任务", workspaceId: "ws-one", status: "done", evidence: [source],
-      history: [{ at: new Date(now - 2000).toISOString(), kind: "status", note: "确认验收" },
+      history: [{ at: new Date(now - 2000).toISOString(), kind: "status", by: "user", to: "done", note: "确认验收" },
         { at: new Date(now - 4000).toISOString(), kind: "edit", note: "解决问题：补齐构建权限" }] },
     { id: "other", title: "其他工作区任务", workspaceId: "ws-two", projectId: "virtual", status: "done", evidence: [source] },
   ];
@@ -1126,7 +1132,8 @@ test("attention counts tasks and opens each exact pending session even when the 
   ]), opens);
   const count = [...elements(view)].find((node) => node.props?.className === "sk-view-count");
   assert.equal(renderedText(count).trim(), "2");
-  assert.match(renderedText(rows), /^交付任务.*高优先级依赖/);
+  assert.deepEqual([...elements(rows)].filter(node => node.props?.className === "sk-task-row-title").map(renderedText),
+    ["交付任务", "高优先级依赖"], "a live request keeps priority over a P0 blocker");
   const buttons = [...elements(rows)].filter((node) => node.type === "button" && renderedText(node) === "打开会话");
   assert.deepEqual(buttons.map((node) => node.props["aria-label"]), ["打开会话：发布核验（待审批）", "打开会话：方案讨论（待审阅方案）"]);
   for (const node of buttons) node.props.onClick();
@@ -1681,7 +1688,7 @@ test("attention offers bulk review organization and list supports review filter 
     { id: "d1", title: "Done 1", status: "done", attention: null, archived: false },
   ];
   const signals = new Map([
-    ["r1", { label: "待确认进度", rank: 2 }],
+    ["r1", { kind: "review", label: "待确认进度", rank: 2 }],
     ["r2", { kind: "acceptance", label: "等待交付验收", rank: 2 }],
   ]);
   let organized = false;
@@ -1697,7 +1704,7 @@ test("attention offers bulk review organization and list supports review filter 
 
   const notices = [];
   const selectedList = (rows) => {
-    seedNextState(["r1", "r2"], []);
+    seedNextState([{id:"r1", createdAt:null}, {id:"r2", createdAt:null}], []);
     return plugin.TaskCollection({
       mode: "list", tasks: rows, signals, preset: "review",
       taskActions: { handlers: () => ({}), button: () => null },
@@ -1945,6 +1952,34 @@ test("settleInteraction guards against concurrent duplicate clicks and unlocks a
   assert.equal(retry.ok, true);
 });
 
+test("an approval queue remembers the session as well as the carrier key; an in-flight answer never blocks another session with the same host key", async () => {
+  const { plugin } = loadClient({}, { inspect:true });
+  const sent = [], release = Promise.withResolvers();
+  const carrier = id => ({ kind:"approval", key:"provider-local:1", callId:"call:1", answerable:true,
+    async answer(value) { sent.push([id, value]); if (id === "A") await release.promise; } });
+  const statuses = new Map(["A","B"].map(id => [id,{pendingInteraction:carrier(id)}]));
+  const [a,b] = plugin.collectLiveApprovals([], statuses, {sessionTitle:id=>id}).actionable;
+  const modal = plugin.ApprovalModal({items:[a,b],initialKey:b.key,openSession() {},onClose() {}});
+  const selected = [...elements(modal)].find(row => row.type?.name === "PendingInteractionCard");
+  assert.equal(selected.props.item.id, "B", "directly opening B must not review A");
+  const waiting = plugin.settleInteraction(a, "reject");
+  try {
+    assert.equal((await plugin.settleInteraction(a, "allow")).busy, true);
+    assert.equal((await plugin.settleInteraction(b, "reject")).ok, true);
+  } finally { release.resolve(); await waiting; }
+  assert.deepEqual(sent, [["A","rejected"],["B","rejected"]]);
+});
+
+test("keyless legacy replacements reset confirmation while different projections of the same carrier still share their lock", () => {
+  const { plugin } = loadClient({}, { inspect:true });
+  const first = { kind:"question", questions:[{id:"confirm",question:"Continue?"}] };
+  const key = carrier => plugin.describePendingInteraction(carrier,"one session","Fixture").key;
+  assert.equal(key(first), key(first));
+  assert.notEqual(key(first), key({...first}));
+  const host = {kind:"approval",key:"provider-local",callId:"callA"};
+  assert.notEqual(key(host),key({...host,callId:"callB"}));
+});
+
 test("collectLiveApprovals surfaces both linked tasks and unlinked active sessions ordered by urgency", () => {
   const { plugin } = loadClient({}, { inspect: true });
   const statuses = new Map([
@@ -2021,7 +2056,7 @@ test("board banner, task card action bar, attention card, and floating strip wir
   cardApproveBtn.props.onClick({ stopPropagation() { stopped = true; } });
   assert.equal(stopped, true);
   assert.equal(drawerOpened, false);
-  assert.deepEqual(openedApprovals, ["approval:live-1"]);
+  assert.deepEqual(openedApprovals, [enrichedTask.pendingSessions[0].key]);
 
   // 3. Inline PendingInteractionCard settles via Allow once and keeps Open session available.
   const toasts = [];
@@ -2054,7 +2089,7 @@ test("board banner, task card action bar, attention card, and floating strip wir
   const stripBtn = [...elements(strip)].find((node) => node.type === "button" && renderedText(node) === "审批");
   assert.ok(stripBtn);
   stripBtn.props.onClick({ stopPropagation() {} });
-  assert.deepEqual(stripPicked, ["approval:live-1"]);
+  assert.deepEqual(stripPicked, [enrichedTask.pendingSessions[0].key]);
 
   // 5. ApprovalModal supports multi-item paging and safe close without rejecting.
   const secondCarrier = { key: "approval:live-2", kind: "approval", toolName: "terminal_send", reason: "Send command", answerable: true, async answer() {} };
@@ -2064,7 +2099,7 @@ test("board banner, task card action bar, attention card, and floating strip wir
   let closed = false;
   const modal = modalPlugin.ApprovalModal({
     items: [enrichedTask.pendingSessions[0], secondItem],
-    initialKey: "approval:live-1",
+    initialKey: enrichedTask.pendingSessions[0].key,
     openSession: () => {},
     pushToast: () => {},
     onClose: () => { closed = true; },
@@ -2074,7 +2109,7 @@ test("board banner, task card action bar, attention card, and floating strip wir
   const closeBtn = [...elements(modal)].find((node) => node.type === "button" && renderedText(node) === "关闭");
   assert.ok(nextBtn && closeBtn);
   nextBtn.props.onClick();
-  assert.equal(modalChanges.pop(), "approval:live-2");
+  assert.equal(modalChanges.pop(), secondItem.key);
   closeBtn.props.onClick();
   assert.equal(closed, true);
 
@@ -2255,7 +2290,7 @@ test("an empty recent project links directly to its connected sessions and its o
   assert.equal(filters.activity, "history");
 });
 
-test("project overview distinguishes confirmed AI analysis from rules and puts actionable items first", () => {
+test("project overview recommends a real decision only; evidence counts remain accurate outside the task summary", () => {
   const { plugin } = loadClient({}, { inspect:true });
   const at = new Date().toISOString();
   const tasks = [
@@ -2271,9 +2306,14 @@ test("project overview distinguishes confirmed AI analysis from rules and puts a
   const overview = plugin.ProjectOverview({ tasks, summary:plugin.projectSnapshot(tasks, signals), settings:{},
     aiRoute:{ ok:true }, onOpen:(id) => opened.push(id) });
   const copy = renderedText(overview);
-  assert.match(copy, /AI 研判 1 项.*规则整理 1 项/);
-  assert.match(copy, /AI task.*等待批准.*Rules task.*修复测试失败.*Imported task.*已关联：Codex · Local follow-up/);
-  assert.doesNotMatch(copy, /Archived/);
+  const summary = plugin.projectSnapshot(tasks, signals);
+  assert.equal(summary.llm, 1); assert.equal(summary.rules, 1);
+  assert.equal(summary.attention.length, 2);
+  assert.match(copy, /AI task.*等待批准/);
+  assert.doesNotMatch(copy, /Rules task|Imported task|Local follow-up|Archived|暂无研判结果|规则整理/);
+  const quiet = plugin.ProjectOverview({ summary: plugin.projectSnapshot(tasks, new Map()), historicalOpen: 2 });
+  assert.match(renderedText(quiet), /近期任务没有待处理事项.*查看历史未完成任务（2）/);
+  assert.doesNotMatch(renderedText(quiet), /Imported task|Rules task/);
   const first = [...elements(overview)].find((node) => node.type === "button" && renderedText(node).includes("AI task"));
   first.props.onClick();
   assert.deepEqual(opened, ["ai"]);
@@ -2401,7 +2441,7 @@ test("list view groups and handles attention, serializes batch edits, and requir
   assert.deepEqual(accepted, ["t1"]);
 
   const selectedList = (review = null) => {
-    seedNextState(["t1"], [], 0, { initial: null, value: review });
+    seedNextState([{id:"t1", createdAt:null}], [], 0, { initial: null, value: review });
     return plugin.TaskCollection({
       mode: "list", listGroup: "flat", onListGroup: () => {}, tasks, signals,
       taskActions: { handlers: () => ({}), button: () => null },

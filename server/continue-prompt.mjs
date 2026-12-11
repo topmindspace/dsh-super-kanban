@@ -1,5 +1,5 @@
 import { t } from "./i18n.mjs";
-import { badRequest, clipText } from "./http.mjs";
+import { badRequest, clipText, conflict } from "./http.mjs";
 import { positiveSeqOrNull } from "./store.mjs";
 
 const STATUS_LABELS = {
@@ -18,6 +18,17 @@ export function buildContinuePrompt(task, payload, { metaForSessionId, sessionCo
   const selected = typeof payload.sessionId === "string" && payload.sessionId ? payload.sessionId : primaryId;
   if (selected && selected !== primaryId && !task.sessions?.some((item) => item.id === selected)) {
     throw badRequest(t("请从当前任务的关联会话中选择"));
+  }
+  if (Object.hasOwn(payload, "issueFocus")) {
+    // A read receipt for the exact unresolved issue displayed to the user, not
+    // a request to gather new evidence, call a model or change the card.
+    const focus = payload.issueFocus, expected = focus?.issue;
+    const matches = expected && typeof expected.text === "string" && expected.text.trim()
+      ? (task.issues || []).filter(issue => ["text", "id", "source", "sessionId", "seq", "severity"]
+        .every(key => (issue[key] ?? null) === (expected[key] ?? null))) : [];
+    if (task.archived || !focus?.createdAt || !focus.updatedAt || task.createdAt !== focus.createdAt ||
+        task.updatedAt !== focus.updatedAt || matches.length !== 1) throw conflict(t("问题或任务已变化，请重新打开。"));
+    return { verifiedIssue: matches[0].text, taskId: task.id, createdAt: task.createdAt, updatedAt: task.updatedAt, target, sessionId: selected };
   }
   const meta = selected ? metaForSessionId(selected) : null;
   const sessionContext = selected === primaryId && task.sessionContext ? task.sessionContext : sessionContextFromMeta(meta);

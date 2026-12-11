@@ -19,6 +19,9 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { normalizeRepositoryUrl } from "./validate.mjs";
+import { IMPLICIT_PACK_FILES } from "./check-package.mjs";
+
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function parseArgs(argv) {
@@ -26,6 +29,7 @@ function parseArgs(argv) {
   for (const arg of argv) {
     if (arg === "--help" || arg === "-h") return { help: true };
     if (arg === "--dry-run") options.dryRun = true;
+    else if (arg === "--verify-pin") options.verifyPin = true;
     else if (arg.startsWith("--root=")) options.root = path.resolve(arg.slice("--root=".length));
     else return { unknown: arg };
   }
@@ -54,6 +58,48 @@ export function checkCleanWorktree(root) {
   }
 }
 
+/** A Git installation and npm must receive the same declared package files.
+ * Compare Git objects, not the generated index or mutable working-tree bytes.
+ * This repository declares literal files/directories; stop on future npm globs
+ * rather than silently interpret them as Git pathspecs with different rules. */
+export function checkPinnedPackage(root, pin, target, files) {
+  if (![pin, target].every(ref => /^[0-9a-f]{40}$/u.test(ref))) throw new Error("expected a full Git object ID for release comparison");
+  if (!Array.isArray(files) || !files.length || files.some(item => typeof item !== "string" ||
+      !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\/?$/u.test(item) || item.split("/").some(part => part === ".." || part === "."))) {
+    throw new Error("cannot verify release package paths; review the package.json files list before tagging");
+  }
+  const paths = [...new Set([...IMPLICIT_PACK_FILES, ...files].map(s => s.replace(/\/$/u, "")))];
+  const changed = run("git", ["diff", "--name-only", "-z", "--no-ext-diff", pin, target, "--",
+    ...paths.map(p => ":(top,literal)" + p)], { cwd: root, capture: true }).stdout.split("\0").filter(Boolean);
+  if (changed.length) throw new Error("market pin and release package differ: " + changed.slice(0, 8).join(", ") +
+    ". Do not replace a published pin or tag. Prepare a new version for changed package files.");
+}
+
+function checkMarketPin(root) {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  const index = JSON.parse(fs.readFileSync(path.join(root, "docs/index.json"), "utf8"));
+  const source = index.plugins?.find(p => p.name === pkg.name)?.versions?.find(v => v.version === pkg.version)?.source;
+  if (source?.type === "npm") {
+    // This workflow publishes to public npm. A custom registry can serve a
+    // different package at the same name and version.
+    if (source.registry !== undefined && source.registry !== "https://registry.npmjs.org" && source.registry !== "https://registry.npmjs.org/") {
+      throw new Error("market source uses a different npm registry than this release");
+    }
+    return;
+  }
+  if (source?.type !== "git" || !/^[0-9a-f]{40}$/u.test(source.commit)) throw new Error("missing exact release source in the market index");
+  // Comparing two root trees proves nothing about a package installed from a
+  // different repository or a subdirectory of the same commit.
+  const repository = normalizeRepositoryUrl(pkg);
+  if (!repository || typeof source.url !== "string" || !source.url.startsWith("https://") ||
+      normalizeRepositoryUrl({ repository: source.url }) !== repository || source.path !== undefined) {
+    throw new Error("market Git source must install the root of this package's repository; verify the index before tagging");
+  }
+  const head = run("git", ["rev-parse", "HEAD"], { cwd: root, capture: true }).stdout.trim();
+  run("git", ["merge-base", "--is-ancestor", source.commit, head], { cwd: root, capture: true });
+  checkPinnedPackage(root, source.commit, head, pkg.files);
+}
+
 /** The steps that must pass before tagging. */
 export function runChecks(root) {
   const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
@@ -68,7 +114,7 @@ function readVersion(root) {
 function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
-    console.log("Usage: node scripts/release.mjs [--dry-run] [--root=<repo>]");
+    console.log("Usage: node scripts/release.mjs [--dry-run | --verify-pin] [--root=<repo>]");
     return 0;
   }
   if (options.unknown) {
@@ -77,6 +123,7 @@ function main() {
   }
   const root = options.root;
   try {
+    if (options.verifyPin) { checkMarketPin(root); console.log("Verified release source against the market index."); return 0; }
     const version = readVersion(root);
     console.log(`Super Kanban release helper — v${version}`);
     checkCleanWorktree(root);
@@ -89,6 +136,7 @@ function main() {
     if (options.dryRun) run(process.execPath, ["scripts/build-market-index.mjs", "--check"], { cwd: root });
     else run(process.execPath, ["scripts/build-market-index.mjs"], { cwd: root });
 
+    checkMarketPin(root);
     console.log("\nRunning checks (this can take a minute)...");
     runChecks(root);
     console.log("✓ tests, validator, privacy, docs and version checks passed");

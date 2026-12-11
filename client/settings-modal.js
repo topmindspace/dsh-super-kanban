@@ -156,7 +156,7 @@ function ModelModal({ settings, onClose, onSave, onRefresh, returnFocus }) {
   }, [current, edit, changed, rejected, stale]);
   const close = () => { if (!pending.current) onClose(); };
   useDialogFocus(dialogRef, close, returnFocus);
-  useBodyScrollLock();
+  useBodyScrollLock(dialogRef);
   const pick = (draft) => {
     if (pending.current) return;
     const choice = aiModelValue(aiModelRef(draft));
@@ -251,9 +251,11 @@ function settingsPrefChanges(before, next, latest) {
     !same(value, before[key]) && !same(value, latest[key])));
 }
 
-// Native selects keep the current value readable without showing every alternative at once.
-function settingsChoice(label, value, options, onChange) {
-  return h("label", { className: "sk-setting-choice" },
+// Short, stable choices can sit side by side; longer or custom lists keep a native picker.
+function settingsChoice(label, value, options, onChange, roomy = false) {
+  if (roomy && options.length <= 4) return h("div", { className: "sk-setting-choice", "data-sk-reflow": "" },
+    h("span", null, label), h(OptionPills, { label, value, options, onChange, segmented: true, compact: true }));
+  return h("div", { className: "sk-setting-choice", "data-sk-reflow": "" },
     h("span", null, label), h("select", { className: "sk-select", "aria-label": label, value,
       onChange: event => onChange(event.target.value) },
     options.map(option => h("option", { key: option.value, value: option.value }, option.label))));
@@ -275,7 +277,59 @@ function settingsModelState(route) {
   return route.message || t("AI 模型不可用");
 }
 
-function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs, usage, onPrefsChange, onClose, onSave, onRefresh, onMaintenance, pushToast }) {
+// The global entry lists saved board configuration; opening it never enumerates a tool's history.
+function ExternalSourceScopes({ workspaces, projects, connections, initialScope, onManage }) {
+  const returnScope = typeof initialScope === "string" ? initialScope : initialScope?.scope;
+  const [choice, choose] = React.useState(returnScope || "");
+  const [discovery, setDiscovery] = useProjectDiscovery();
+  const options = [
+    ...projects.filter(p => !p.archived).map(p => ({ scope: "project:" + p.id, name: p.name,
+      type: t("自建项目"), directory: workspaces.find(w => w.id === p.workspaceId && w.included !== false)?.path || "" })),
+    ...workspaces.filter(w => w.included !== false && w.path).map(w => ({ scope: "ws:" + w.id, name: w.title,
+      type: t("DSH 工作区"), directory: w.path })),
+  ];
+  const byScope = new Map(options.map(o => [o.scope, []]));
+  for (const connection of connections) byScope.get(connection.scope)?.push(connection);
+  const connected = options.filter(o => byScope.get(o.scope).length);
+  const others = options.filter(o => !byScope.get(o.scope).length);
+  // If an explicit destination disappears, never replace it with a different project.
+  const selected = choice ? options.find(o => o.scope === choice) : connected[0] || others[0];
+  const scoped = selected ? byScope.get(selected.scope) : [];
+  const needsReview = c => Boolean(c.sync?.error || c.importConflict);
+  const shown = [...scoped].sort((a,b) => Number(needsReview(b)) - Number(needsReview(a))).slice(0,3);
+  // If a returning row has disappeared (including a recovered warning outside
+  // the visible three), return to this scope's manager, never another binding.
+  const returnRow = returnScope === selected?.scope && shown.find(c => c.tool === initialScope?.tool && c.directory === initialScope?.directory);
+  const option = o => h("option", { key: o.scope, value: o.scope }, o.name + " · " + o.type);
+  return h("details", { className: "sk-settings-group sk-source-scopes", open: initialScope ? true : undefined },
+    h("summary", null, t("外部工具连接")),
+    h("div", { className: "sk-settings-group-body" },
+      h("p", { className: "sk-settings-hint" }, t("按项目和目录保存。选择项目只查看设置，不会扫描或更改连接。")),
+      options.length ? h("label", { className: "sk-setting-choice" },
+        h("span", null, t("管理范围")), h("select", { className: "sk-select", value: selected?.scope || "", onChange: e => choose(e.target.value) },
+          !selected ? h("option", { value: "", disabled: true }, t("请选择归入的项目")) : null,
+          connected.length ? h("optgroup", { label: t("已有连接") }, connected.map(option)) : null,
+          others.length ? h("optgroup", { label: t("尚未连接") }, others.map(option)) : null)) : null,
+      selected ? h("div", { className: "sk-scope-summary", role: "group", "aria-label": t("已有连接") }, scoped.length ? h(React.Fragment, null, shown.map(c =>
+        h("button", { type: "button", className: "sk-scope-connection", key: c.tool + ":" + c.directory, title: c.directory,
+          "data-sk-initial-focus": c === returnRow ? true : undefined, onClick: () => onManage({ scope:selected.scope, name:selected.name, tool:c.tool, directory:c.directory,
+            manageDirectory:c.directory, manage:true, fromSettings:true }) },
+          h("span", null, h("strong", null, toolNameOf(c.tool)), " · ", sourceAutomationState(c)),
+          h(Icon, { name:"chevron", size:12 }), h("small", { dir:"auto" }, c.directory),
+          c.sync?.error ? h("small", { className:"sk-source-conn-err" }, sourceSyncFeedback(c)) : null)),
+        scoped.length > 3 ? h("small", null, t("另有 {0} 个连接", [scoped.length - 3])) : null) : t("这个范围还没有连接工具。")) : null,
+      h("div", { className: "sk-inline-actions" },
+        selected ? h("button", { type: "button", className: "sk-btn", "data-sk-initial-focus": returnScope === selected.scope && !returnRow ? true : undefined,
+          onClick: () => onManage({ scope: selected.scope, name: selected.name, directory: selected.directory, manage: true, fromSettings: true }) },
+          t("管理连接")) : null,
+        h("button", { type: "button", className: selected ? "sk-text" : "sk-btn", "data-sk-initial-focus": returnScope === "new" ? true : undefined,
+          onClick: () => onManage({ scope: "new", fromSettings: true, returnScope: selected?.scope }) }, t("从工具导入项目"))),
+      h("div", null, h("label", { className: "sk-settings-check" },
+        h("input", { type: "checkbox", checked: discovery, onChange: e => setDiscovery(e.target.checked) }), t("自动发现同目录工具")),
+        h("p", { className: "sk-settings-hint" }, t("立即生效，只提示本机候选工具，不会接入或建卡。")))));
+}
+
+function SettingsModal({ settings, route, initialAi = false, returnFocus, modelOpen, onModel, workspaces, projects = [], connections = [], initialSourceScope, prefs, usage, onPrefsChange, onClose, onSave, onRefresh, onMaintenance, onSources, pushToast }) {
   const liveSettings = settingsFormValues(settings);
   const [draft, setDraft] = React.useState(() => liveSettings);
   const [saving, setSaving] = React.useState(false);
@@ -307,6 +361,7 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
   }, [settings, saving]);
   const [entryDraft, setEntryDraft] = React.useState(() => prefs);
   const dialogRef = React.useRef(null);
+  const roomy = useRoomyPanel(dialogRef);
   const titleId = React.useId();
   const [exitTo, setExitTo] = React.useState(null);
   const exitRef = React.useRef(null), keepRef = React.useRef(null), returnTo = React.useRef(null);
@@ -338,7 +393,7 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
     conflicts.length && !needsRead ? h("div", { className: "sk-inline-actions" },
       h("button", { type: "button", className: "sk-btn", disabled: saving || reading, onClick: () => resolve(false) }, t("采用当前设置")),
       h("button", { type: "button", className: "sk-btn", disabled: saving || reading, onClick: () => resolve(true) }, t("保留我的修改"))) : null) : null;
-  const leave = (to) => to === "maintenance" ? onMaintenance() : onClose();
+  const leave = (to) => to?.fromSettings ? onSources(to) : to === "maintenance" ? onMaintenance() : onClose();
   const keepEditing = () => {
     if (pendingSave.current) return;
     exitRef.current = null; setExitTo(null);
@@ -359,8 +414,14 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
     }
   }, [exitTo, saving]);
   const close = () => requestExit("close");
-  useDialogFocus(dialogRef, close);
-  useBodyScrollLock();
+  useDialogFocus(dialogRef, close, returnFocus);
+  React.useEffect(() => {
+    if (initialAi) {
+      const heading = dialogRef.current?.querySelector("[data-sk-ai-settings]");
+      heading?.focus({preventScroll:true}); heading?.scrollIntoView({block:"start"});
+    }
+  }, [initialAi]);
+  useBodyScrollLock(dialogRef);
   const frozen = () => pendingSave.current || Boolean(exitRef.current);
   const set = (patch) => { if (!frozen()) setDraft((value) => ({ ...value, ...patch })); };
   const dailyLimit = liveSettings.dailyAiCallLimit;
@@ -430,7 +491,7 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
           draft.autoScan ? settingsChoice(t("扫描间隔"), draft.scanIntervalSeconds,
             [...new Set([60, 120, 300, 600, draft.scanIntervalSeconds])].sort((a, b) => a - b)
               .map(seconds => ({ value: seconds, label: seconds % 60 ? t("{0} 秒", [seconds]) : t("{0} 分钟", [seconds / 60]) })),
-            value => set({ scanIntervalSeconds: Number(value) })) : null,
+            value => set({ scanIntervalSeconds: Number(value) }), roomy) : null,
           settingsChoice(t("近期任务范围"), draft.initialDays,
             [...new Set([3, 7, 14, 30, 90, 180, 365, draft.initialDays])].sort((a, b) => a - b)
               .map(days => ({ value: days, label: t("最近 {0} 天", [days]) })), value => set({ initialDays: Number(value) })),
@@ -448,11 +509,14 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
                   draft.excludeWorkspaces.includes(workspace.id) ? t("已排除 · ") : "", workspace.title))))
                 : h("p", { className: "sk-settings-hint" }, t("没有可选择的工作区。")),
               draft.autoScan ? h("p", { className: "sk-settings-hint" }, t("会话轮次结束时可提前更新，定时扫描补齐遗漏")) : null))),
+        onSources ? h(ExternalSourceScopes, { workspaces, projects, connections, initialScope: initialSourceScope, onManage: requestExit }) : null,
         h("section", { className: "sk-settings-section", "aria-labelledby": titleId + "-ai" },
-          h("h4", { id: titleId + "-ai" }, t("AI 与模型")),
+          h("h4", { id: titleId + "-ai", tabIndex:-1, "data-sk-ai-settings":"" }, t("AI 与模型")),
           h("div", { className: "sk-setting-line" },
             h("div", null, h("b", null, t("AI 联网研判")), h("p", { id: titleId + "-privacy" },
-              t("开启后，会话摘要和相关任务标题将发给所选模型。"))),
+              t("开启后，所选模型会收到会话摘要，以及当前关联卡片的标题和状态（如有）。"),
+              draft.aiEnabled ? " " + (draft.autoScan ? t("自动扫描也可调用模型；验收由你确认。") :
+                t("仅在你发起扫描或重判时可调用；验收由你确认。")) : "")),
             h("button", { type: "button", className: cx("sk-switch", draft.aiEnabled && "on"), role: "switch",
               "aria-checked": draft.aiEnabled, "aria-label": t("AI 联网研判"), "aria-describedby": titleId + "-privacy",
               onClick: () => set({ aiEnabled: !draft.aiEnabled }) }, h("i"))),
@@ -567,15 +631,15 @@ function SettingsModal({ settings, route, modelOpen, onModel, workspaces, prefs,
       ),
       exitTo ? h(React.Fragment, null,
         h("div", { className: "sk-modal-body" },
-          h("p", null, exitTo === "maintenance" ? t("进入维护前，要保存刚才改动的设置吗？") : t("关闭前，要保存刚才改动的设置吗？")),
+          h("p", null, exitTo?.fromSettings ? t("管理工具连接前，要保存刚才改动的设置吗？") : exitTo === "maintenance" ? t("进入维护前，要保存刚才改动的设置吗？") : t("关闭前，要保存刚才改动的设置吗？")),
           conflictBox, saveError ? h("p", { role: "alert", className: "sk-error-detail" }, saveError) : null),
         h("div", { className: "sk-modal-foot", style: { flexWrap: "wrap" } },
           h("button", { type: "button", className: "sk-btn", ref: keepRef, disabled: saving, onClick: keepEditing }, t("继续编辑")),
           h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: () => {
             if (!pendingSave.current && exitRef.current === exitTo) leave(exitTo);
-          } }, exitTo === "maintenance" ? t("放弃修改并前往维护") : t("放弃修改并关闭")),
+          } }, exitTo?.fromSettings ? t("放弃修改并管理连接") : exitTo === "maintenance" ? t("放弃修改并前往维护") : t("放弃修改并关闭")),
           h("button", { type: "button", className: "sk-btn primary", disabled: saving || needsRead || Boolean(conflicts.length), onClick: () => save(exitTo) },
-            saving ? t("保存中…") : exitTo === "maintenance" ? t("保存并前往维护") : t("保存并关闭")))) : null,
+            saving ? t("保存中…") : exitTo?.fromSettings ? t("保存并管理连接") : exitTo === "maintenance" ? t("保存并前往维护") : t("保存并关闭")))) : null,
     ),
   );
 }

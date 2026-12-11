@@ -1,13 +1,14 @@
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { t } from "./i18n.mjs";
-import { badRequest, conflict, notFound } from "./http.mjs";
+import { badRequest, clipText, conflict, notFound } from "./http.mjs";
 import { TEXT_LIMITS } from "./store.mjs";
 import {
-  SOURCE_LIMIT,
+  SOURCE_LIMIT, SOURCE_IGNORE_LIMIT, sameConnection,
   LOCAL_TOOLS,
   validDirectory,
   validSourceId,
+  normalizeRefs, importStart, importGrant, suppressExternalRefs,
   sourceKey,
   REF_LIMIT,
   FILE_LIMIT,
@@ -17,9 +18,18 @@ import {
 
 const PROJECT_NAME_LIMIT = TEXT_LIMITS.projectName;
 
-export function sameConnection(a, b) {
-  return a.scope === b.scope && a.directory === b.directory && a.tool === b.tool;
+// Metadata from an auxiliary session must not rename a card. Only upgrade
+// the originating session's own placeholder while the card still uses it.
+function ownsSourcePlaceholder(task, ref) {
+  if (task.hasDshSource || task.primarySessionId || task.sessions?.length || task.externalRefs[0] !== ref ||
+      task.title !== clipText(ref.title, TEXT_LIMITS.title)) return false;
+  if (ref.titleFallback !== undefined) return ref.titleFallback === true && task.sourceTitleKey === sourceKey(ref);
+  // Compatibility with Claude cards created before placeholder provenance was
+  // recorded. Other adapters historically used a raw native ID, not proof.
+  return ref.tool === "claude" && ref.title === "Claude Code · " + ref.nativeId.slice(0, 8);
 }
+
+export { sameConnection } from "./source-records.mjs";
 
 export function connectionId(key) {
   return JSON.stringify([key.scope, key.tool, key.directory]);
@@ -47,11 +57,33 @@ export function createLocalSourceController({
 }) {
   const previews = new Map();
   const activityTokens = new Map();
-  let previewBusy = false;
   let sourceGeneration = 0;
   let pendingManualSource = null;
   let pendingAutoSource = null;
   const refreshStatus = new Map();
+  // Revisions belong to this controller only. A stop/pause/reconnect while a
+  // job is queued must not lend the new binding's authority to the old read.
+  const bindingEpoch = new Map(), refreshEpoch = new Map(), importEpoch = new Map();
+  const epoch = (map, key) => map.get(connectionId(key)) || 0;
+  const advance = (map, key) => map.set(connectionId(key), epoch(map, key) + 1);
+  const cancelSourceJob = job => {
+    if (!job) return;
+    job.cancelled = true;
+    job.abort.abort();
+  };
+  function startManualRead(keys) {
+    if (pendingManualSource) throw conflict(t("正在读取本地会话，请稍后重试"));
+    return pendingManualSource = { keys, cancelled: false, abort: new AbortController() };
+  }
+  function finishManualRead(job) {
+    if (pendingManualSource === job) pendingManualSource = null;
+  }
+  function retireManualRead() {
+    const old = pendingManualSource;
+    pendingManualSource = null;
+    cancelSourceJob(old);
+  }
+  const intakeLimit = 10, intakeWindow = 7 * 86400000;
   let backgroundBusy = false;
   const suggestions = new Map();
   const pendingSuggestions = new Map();
@@ -59,7 +91,25 @@ export function createLocalSourceController({
   const pendingMatches = new Map();
   const activityIndex = new Map();
   const activityJobs = new Map();
-  let activeActivityReads = 0;
+  // All subscribers await the same *validated* result. Removing an owner
+  // aborts the real worker; its eventual settlement cannot remove a successor.
+  function trackedRead(registry, id, context, run) {
+    const job = { ...context, abort: new AbortController() };
+    registry.set(id, job);
+    job.promise = run(job).finally(() => {
+      if (registry.get(id) === job) registry.delete(id);
+    });
+    return job.promise;
+  }
+  function retireRead(registry, id) {
+    const job = registry.get(id);
+    if (!job) return;
+    registry.delete(id);
+    job.abort.abort();
+  }
+  function retireReads(registry, affects = () => true) {
+    for (const [id, job] of registry) if (affects(job)) retireRead(registry, id);
+  }
 
   function validateSourceDirectory(scope, input) {
     if (!validDirectory(input)) throw badRequest(t("请选择工具并填写绝对目录"));
@@ -97,6 +147,7 @@ export function createLocalSourceController({
     switch (reason) {
       case "missing": safe = notFound(t("未找到此工具的本机会话索引")); break;
       case "accounts": safe = badRequest(t("此索引含多个账号，无法确认当前账号的会话范围")); break;
+      case "entry-permission": safe = badRequest(t("部分已关联会话无法读取，其余会话仍按原设置处理。")); break;
       case "permission": safe = badRequest(t("无法读取索引，请检查 DSH 对工具数据目录的读取权限")); break;
       case "locked": safe = conflict(t("工具正在写入索引，请稍后刷新")); break;
       case "timeout": safe = conflict(t("读取超过 8 秒，请重试或直接选择项目目录")); break;
@@ -106,20 +157,40 @@ export function createLocalSourceController({
     return safe;
   }
 
-  async function readSource(input) {
-    try { return await localPreview(input); }
-    catch (error) { throw sourceError(error); }
+  const discoveryWarning = result => result?.warning === "permission" ?
+    t("部分索引条目无读取权限，仅显示已确认的目录。") : "";
+
+  async function readSource(input, signal) {
+    try {
+      const result = await localPreview(input, { signal });
+      if (input.matchOnly || input.discover || input.matchDirectories) return result;
+      if (!Array.isArray(result?.rows)) throw new Error("incompatible");
+      // The public preview, action token and saved ref share this projection.
+      // Unrecognized adapter fields and rows outside this read never reach callers.
+      const ids = input.ids && new Set(input.ids);
+      return { rows: normalizeRefs(result.rows.filter(r => r?.tool === input.tool &&
+          r.directory === input.directory && (!ids || ids.has(r.nativeId)))),
+        more: result.more === true, ...(result.warning === "permission" ? { warning: "permission" } : {}) };
+    } catch (error) {
+      if (signal?.aborted) throw conflict(t("连接未生效，请重新预览"));
+      throw sourceError(error);
+    }
   }
 
-  function sourceUpdates(key, rows, activeOnly = false) {
-    const byId = new Map(rows.map((row) => [sourceKey(row), row]));
+  function sourceUpdates(key, rows) {
+    const byId = new Map(rows.filter(row => row.tool === key.tool && row.directory === key.directory).map((row) => [sourceKey(row), row]));
     const updates = new Map();
     for (const task of getState().tasks) {
-      if (!withinScope(task, key.scope) || (activeOnly && task.archived)) continue;
+      if (task.archived || !withinScope(task, key.scope)) continue;
       for (const ref of task.externalRefs || []) {
-        const next = byId.get(sourceKey(ref));
-        if (ref.directory !== key.directory || !next || next.at < ref.at ||
-            (ref.title === next.title && ref.at === next.at)) continue;
+        let next = byId.get(sourceKey(ref));
+        if (ref.directory !== key.directory || !next || next.at < ref.at) continue;
+        // A temporary loss of the index label is not a rename. Keep the last
+        // known text (including a genuine ID-shaped name) and take newer activity.
+        if (next.titleFallback === true && ref.titleFallback !== true) {
+          next = { ...ref, at: next.at };
+        }
+        if (ref.title === next.title && ref.titleFallback === next.titleFallback && ref.at === next.at) continue;
         if (!updates.has(task.id)) updates.set(task.id, new Map());
         updates.get(task.id).set(sourceKey(ref), next);
       }
@@ -135,70 +206,177 @@ export function createLocalSourceController({
       for (const ref of task.externalRefs) {
         const next = changes.get(sourceKey(ref));
         if (!next) continue;
-        const oldTitle = ref.title;
+        const rename = !lockedTitle && !next.titleFallback && next.title && next.title !== ref.title && ownsSourcePlaceholder(task, ref);
         ref.title = next.title;
+        if (next.titleFallback !== undefined) ref.titleFallback = next.titleFallback;
+        else delete ref.titleFallback;
         ref.at = next.at;
         task.lastActivityAt = Math.max(task.lastActivityAt || 0, next.at);
-        // Only upgrade machine-generated placeholder titles (e.g. "Claude Code · a1b2c3d4"); never overwrite real task titles.
-        if (!lockedTitle && next.title && next.title !== oldTitle) {
-          const isPlaceholder = /^(?:Codex|OpenCode|Claude Code|WorkBuddy|Antigravity)\s*·\s*[a-f0-9]{6,}$/i.test(task.title || "");
-          if (isPlaceholder) {
-            task.title = next.title.slice(0, TEXT_LIMITS.title);
-          }
-        }
+        if (rename) task.title = clipText(next.title, TEXT_LIMITS.title);
+        if (!next.titleFallback && task.sourceTitleKey === sourceKey(ref)) delete task.sourceTitleKey;
       }
       touchTask(task);
     }
   }
 
-  // An automatic board scan and the standalone timer share both consent and
-  // cooldown. Explicit, user-requested scans may refresh unpaused sources now.
-  const nextRefreshAt = (key) => refreshStatus.get(connectionId(key))?.next || 0;
-  const dueForAutoRefresh = (connection, now = Date.now()) =>
-    connection?.autoRefresh === true && !connection.paused && nextRefreshAt(connection) <= now;
-
-  // Timer and board scans read the same linked IDs and recheck ownership after I/O.
-  async function refreshConnection(key, { generation, signal, automatic }) {
-    const job = pendingAutoSource = { key, automatic, cancelled: false };
-    const id = connectionId(key);
-    const halt = () => {
-      const connection = getState().localSources.find((c) => sameConnection(c, key));
-      // Consent may be revoked, or a manual refresh may have completed while
-      // this read was in flight. This is an intentional skip, not a scan error.
-      if (automatic && !dueForAutoRefresh(connection)) return { status: "skipped", updated: [] };
-      if (isStopped() || isStateWriteBlocked() || signal?.aborted) return { status: "deferred", reason: "unavailable", updated: [] };
-      if (job.cancelled || generation !== sourceGeneration || !connection || connection.paused) {
-        return { status: "deferred", reason: "changed", updated: [] };
+  // Take one registry snapshot per decision, even with 100 connections. A new
+  // check after I/O gets a fresh snapshot, including exclusions and ownership.
+  function scopeLookup() {
+    const state = getState(), excluded = new Set(state.settings?.excludeWorkspaces || []);
+    const projects = new Map(state.projects.map(p => ["project:" + p.id, p]));
+    let workspaces;
+    return key => {
+      if (key.scope.startsWith("project:")) {
+        const project = projects.get(key.scope);
+        return Boolean(project && !project.archived && !excluded.has(project.workspaceId));
       }
+      const id = key.scope.slice(3);
+      if (excluded.has(id)) return false;
+      if (boardWorkspaces && !workspaces) workspaces = new Map(boardWorkspaces().map(w => [w.id, w]));
+      const ws = workspaces ? workspaces.get(id) : workspaceFromPayload?.({ workspaceId: id });
+      return ws?.included !== false && validDirectory(ws?.path) && path.resolve(ws.path) === key.directory;
+    };
+  }
+  const activeScope = key => scopeLookup()(key);
+
+  // Different connections may name the same index directory. Intake is
+  // board-wide by native identity; never resolve two destinations by array order.
+  const importTarget = key => JSON.stringify([key.tool, key.directory]);
+  function conflictingTargets(active = scopeLookup()) {
+    const seen = new Set(), conflicts = new Set();
+    for (const c of getState().localSources) if (importStart(c) && !c.paused && active(c)) {
+      const id = importTarget(c);
+      if (seen.has(id)) conflicts.add(id);
+      seen.add(id);
+    }
+    return conflicts;
+  }
+  const importConflict = key => conflictingTargets().has(importTarget(key));
+
+  const nextRefreshAt = key => refreshStatus.get(connectionId(key))?.next || 0;
+  const dueForAutoRefresh = (c, now = Date.now()) =>
+    (c?.autoRefresh === true || importStart(c)) && !c.paused && nextRefreshAt(c) <= now;
+  const readPlan = key => ({ key, binding: epoch(bindingEpoch, key), refresh: epoch(refreshEpoch, key),
+    intake: epoch(importEpoch, key), grant: importStart(key), linked: key.autoRefresh === true });
+
+  function excludedForIntake(key) {
+    const state = getState();
+    const ids = new Set((state.externalImportExclusions || []).filter(k => k.startsWith(key.tool + ":")).map(k => k.slice(key.tool.length + 1)));
+    for (const task of state.tasks) {
+      for (const ref of task.externalRefs || []) if (ref.tool === key.tool) ids.add(ref.nativeId);
+    }
+    // Also protect a pre-intake deletion still retained for undo. Older states
+    // did not have a durable external-intake suppression record.
+    for (const item of state.recovery || []) if (item.kind === "delete") {
+      for (const ref of item.task?.externalRefs || []) if (ref.tool === key.tool) ids.add(ref.nativeId);
+    }
+    for (const c of state.localSources) if (c.tool === key.tool && c.directory === key.directory) {
+      for (const id of c.ignored || []) ids.add(id);
+    }
+    return ids;
+  }
+
+  function externalTask(key, ref, fromSource = false) {
+    const project = getState().projects.find(p => "project:" + p.id === key.scope);
+    const bound = project?.workspaceId && workspaceFromPayload({ workspaceId: project.workspaceId });
+    const workspaceId = key.scope.startsWith("ws:") ? key.scope.slice(3) :
+      bound?.included !== false && validDirectory(bound?.path) && path.resolve(bound.path) === ref.directory ? bound.id : null;
+    // Explicit manual actions keep their normal default project. A standing
+    // workspace grant does not grant automatic intake to a later bound project.
+    const projectId = key.scope.startsWith("project:") ? key.scope.slice(8) :
+      fromSource ? null : defaultProjectForWorkspace(workspaceId)?.id;
+    const task = createTask({ title: ref.title, workspaceId, projectId }, { fromSource });
+    // Several tools may use the same native ID. Removing the first reference
+    // must not give an auxiliary session authority to rename this card.
+    if (ref.titleFallback === true) task.sourceTitleKey = sourceKey(ref);
+    task.lastActivityAt = ref.at;
+    return task;
+  }
+
+  // The scan and the timer share the same lane. Explicit scans may refresh
+  // existing refs, but only an exact, still-current intake grant can add cards.
+  async function refreshConnection(plan, { generation, signal, automatic, remaining }) {
+    const { key } = plan, id = connectionId(key);
+    const job = pendingAutoSource = { key, automatic, cancelled: false, abort: new AbortController() };
+    const readSignal = signal ? AbortSignal.any([signal, job.abort.signal]) : job.abort.signal;
+    const current = () => getState().localSources.find(c => sameConnection(c, key));
+    const hasGrant = () => plan.grant && epoch(importEpoch, key) === plan.intake &&
+      importStart(current()) === plan.grant && !importConflict(key);
+    const mayImport = () => remaining > 0 && hasGrant();
+    const mayRefresh = () => !automatic || (plan.linked && current()?.autoRefresh === true && epoch(refreshEpoch, key) === plan.refresh);
+    const halt = () => {
+      const c = current();
+      if (automatic && !dueForAutoRefresh(c)) return { status: "skipped", updated: [] };
+      if (isStopped() || isStateWriteBlocked() || signal?.aborted) return { status: "deferred", reason: "unavailable", updated: [] };
+      if (job.cancelled || generation !== sourceGeneration || epoch(bindingEpoch, key) !== plan.binding || !c || c.paused || !activeScope(c))
+        return { status: "deferred", reason: "changed", updated: [] };
       return null;
+    };
+    const fail = (error, updated = []) => {
+      const reason = sourceReadReasons.get(error);
+      refreshStatus.set(id, { at: refreshStatus.get(id)?.at, error: reason ? error.message : t("任务更新未应用"),
+        next: Date.now() + 900000 });
+      return { status: "failed", reason: reason || "update-failed", updated };
     };
     try {
       let halted = halt();
       if (halted) return halted;
       localScope(key);
       const ids = new Set();
-      for (const task of getState().tasks) {
+      if (mayRefresh()) for (const task of getState().tasks) {
         if (task.archived || !withinScope(task, key.scope)) continue;
-        for (const ref of task.externalRefs || []) {
-          if (ref.tool === key.tool && ref.directory === key.directory) ids.add(ref.nativeId);
-        }
+        for (const ref of task.externalRefs || []) if (ref.tool === key.tool && ref.directory === key.directory) ids.add(ref.nativeId);
       }
-      const rows = ids.size ? (await readSource({ tool: key.tool, directory: key.directory, ids: [...ids] })).rows : [];
+      const linked = ids.size ? await readSource({ tool: key.tool, directory: key.directory,
+        ids: [...ids], ...(key.tool === "claude" ? {partialLinked:true} : {}) }, readSignal) : { rows:[] };
+      halted = halt();
+      if (halted) return halted;
+      let candidates = [], intakeError, moreIntake = false;
+      if (mayImport()) {
+        const owned = [...excludedForIntake(key)];
+        try {
+          const result = await readSource({ tool: key.tool, directory: key.directory, importSince: plan.grant, page: { filter: "new", owned } }, readSignal);
+          moreIntake = result.more === true;
+          const now = Date.now(), floor = Math.max(plan.grant, now - intakeWindow);
+          candidates = normalizeRefs(result.rows).filter(r => r.tool === key.tool && r.directory === key.directory &&
+            r.at >= floor && r.at <= now).slice(0, SOURCE_LIMIT);
+        } catch (e) { intakeError = e; }
+      }
       halted = halt();
       if (halted) return halted;
       localScope(key);
-      const updates = sourceUpdates(key, rows, true);
-      if (updates.size) commitState(() => applySourceUpdates(updates), "task");
-      refreshStatus.set(id, { at: Date.now(), next: Date.now() + 300000 });
-      return { status: "complete", updated: [...updates.keys()] };
+      const updates = mayRefresh() ? sourceUpdates(key, linked.rows.filter(r => ids.has(r.nativeId))) : new Map();
+      // Re-evaluate consent, ownership, ignored/deleted IDs and directory on
+      // the post-I/O board; no await separates these checks and the transaction.
+      const granted = hasGrant();
+      const excluded = granted && candidates.length ? excludedForIntake(key) : null;
+      candidates = excluded ? candidates.filter(r => !excluded.has(r.nativeId)) : [];
+      // Hitting exactly ten is fine. Report a deferral only if the cap hid
+      // known candidates, or prevented this still-authorized read altogether.
+      const limited = granted && (remaining === 0 || candidates.length > remaining ||
+        (moreIntake && candidates.length === remaining));
+      candidates = candidates.slice(0, remaining);
+      const created = [];
+      if (updates.size || candidates.length) commitState(() => {
+        applySourceUpdates(updates);
+        for (const ref of candidates) {
+          const task = externalTask(key, ref, true);
+          task.externalRefs = [ref];
+          created.push(task.id);
+        }
+      }, "task");
+      const failure = (intakeError && mayImport() ? intakeError : null) ||
+        (mayRefresh() && linked.warning === "permission" ? sourceError(new Error("entry-permission")) : null);
+      if (failure) return { ...fail(failure, [...updates.keys()]), created };
+      // Do not claim to have serviced intake deferred by the shared cap or a
+      // changed grant. The timer or next board scan can pick it up immediately.
+      if (!importStart(current()) || importConflict(key) || (remaining && importStart(current()) === plan.grant && epoch(importEpoch, key) === plan.intake))
+        refreshStatus.set(id, { at: Date.now(), next: Date.now() + 300000 });
+      else refreshStatus.delete(id);
+      return { ...(limited ? { status: "deferred", reason: "intake-limit" } : { status: "complete" }),
+        updated: [...updates.keys()], created };
     } catch (error) {
-      const halted = halt();
-      if (halted) return halted;
-      // Only readSource's localized, whitelisted errors may reach source metadata.
-      const readReason = sourceReadReasons.get(error);
-      refreshStatus.set(id, { at: refreshStatus.get(id)?.at, error: readReason ? error.message : t("任务更新未应用"),
-        next: Date.now() + 900000 });
-      return { status: "failed", reason: readReason || "update-failed", updated: [] };
+      return halt() || fail(error);
     } finally { pendingAutoSource = null; }
   }
 
@@ -208,39 +386,43 @@ export function createLocalSourceController({
     const projects = new Set(state.projects.filter((p) => !p.archived && (!workspaceId || p.workspaceId === workspaceId))
       .map((p) => "project:" + p.id));
     const now = Date.now();
+    const active = scopeLookup();
     const targets = state.localSources.filter((c) => (automatic ? dueForAutoRefresh(c, now) : !c.paused) &&
-      (c.scope.startsWith("project:") ? projects.has(c.scope) : !workspaceId || c.scope === "ws:" + workspaceId));
+      (c.scope.startsWith("project:") ? projects.has(c.scope) : !workspaceId || c.scope === "ws:" + workspaceId) && active(c));
     if (!targets.length) return { updated: [], issues: [] };
     for (const key of targets) invalidateActivity(key);
     const unavailable = isStopped() || isStateWriteBlocked() || signal?.aborted;
-    if (unavailable || backgroundBusy || previewBusy) {
+    if (unavailable || backgroundBusy || pendingManualSource) {
       const reason = unavailable ? "unavailable" : "busy";
       return { updated: [], issues: normalizeSourceScanIssues(targets.map(({ tool }) => ({ tool, status: "deferred", reason }))) };
     }
     const generation = sourceGeneration;
-    const updated = new Set();
-    const issues = [];
+    const updated = new Set(), created = new Set(), issues = [];
+    // Capture every grant before any I/O, not when a queued operation starts.
+    const plans = (targets.some(c => importStart(c)) ? targets.sort((a, b) => nextRefreshAt(a) - nextRefreshAt(b)) : targets).map(readPlan);
     backgroundBusy = true;
     try {
-      for (const key of targets) {
-        const result = await refreshConnection(key, { generation, signal, automatic });
+      for (const plan of plans) {
+        const result = await refreshConnection(plan, { generation, signal, automatic, remaining: intakeLimit - created.size });
         for (const id of result.updated) updated.add(id);
+        for (const id of result.created || []) created.add(id);
         if (result.status === "failed" || result.status === "deferred") {
-          issues.push({ tool: key.tool, status: result.status, reason: result.reason });
+          issues.push({ tool: plan.key.tool, status: result.status, reason: result.reason });
         }
       }
     } finally { backgroundBusy = false; }
-    return { updated: [...updated], issues: normalizeSourceScanIssues(issues) };
+    return { updated: [...updated], ...(created.size ? { created: [...created] } : {}), issues: normalizeSourceScanIssues(issues) };
   }
 
   async function refreshNextSource() {
-    if (backgroundBusy || previewBusy || isStopped() || isStateWriteBlocked()) return;
+    if (backgroundBusy || pendingManualSource || isStopped() || isStateWriteBlocked()) return;
     const now = Date.now();
-    const eligible = getState().localSources.filter((c) => dueForAutoRefresh(c, now));
+    const active = scopeLookup();
+    const eligible = getState().localSources.filter((c) => dueForAutoRefresh(c, now) && active(c));
     const key = eligible.sort((a, b) => nextRefreshAt(a) - nextRefreshAt(b))[0];
     if (!key) return;
     backgroundBusy = true;
-    try { await refreshConnection(key, { generation: sourceGeneration, automatic: true }); }
+    try { await refreshConnection(readPlan(key), { generation: sourceGeneration, automatic: true, remaining: intakeLimit }); }
     finally { backgroundBusy = false; }
   }
 
@@ -262,13 +444,13 @@ export function createLocalSourceController({
     const candidates = LOCAL_TOOLS.filter((tool) => !getState().localSources.some((c) => sameConnection(c, { scope, tool, directory })));
     const results = await Promise.all(candidates.map(async (tool) => {
       try {
-        const result = await localPreview({ tool, directory, matchOnly: true });
+        const result = await localPreview({ tool, directory, matchOnly: true }, { signal: job.abort.signal });
         return { tool, matched: result.matched === true };
       } catch (error) {
         return { tool, error: error.message === "missing" ? null : sourceError(error).message };
       }
     }));
-    if (isStopped() || job.cancelled) throw conflict(t("项目已变化，请重新选择目标"));
+    if (isStopped() || job.abort.signal.aborted) throw conflict(t("项目已变化，请重新选择目标"));
     verifyProjectDirectory(scope, directory);
     const tools = results.filter((r) => r.matched).map((r) => r.tool);
     const errors = results.filter((r) => r.error);
@@ -284,25 +466,23 @@ export function createLocalSourceController({
     if (refresh) matchCache.delete(key);
     const cached = matchCache.get(key);
     if (cached?.expires > Date.now()) return cached.results;
-    if (pendingMatches.has(key)) return pendingMatches.get(key);
+    if (pendingMatches.has(key)) return pendingMatches.get(key).promise;
     if (pendingMatches.size >= 2) throw conflict(t("正在读取本地会话，请稍后重试"));
     const generation = sourceGeneration;
-    const job = Promise.all(LOCAL_TOOLS.map(async (tool) => {
-      try {
-        const result = await localPreview({ tool, matchDirectories: directories });
-        return { tool, directories: new Set(result.directories) };
-      } catch (error) {
-        return { tool, error: error.message === "missing" ? null : sourceError(error).message };
-      }
-    }));
-    pendingMatches.set(key, job);
-    try {
-      const results = await job;
+    return trackedRead(pendingMatches, key, {}, async job => {
+      const results = await Promise.all(LOCAL_TOOLS.map(async (tool) => {
+        try {
+          const result = await localPreview({ tool, matchDirectories: directories }, { signal: job.abort.signal });
+          return { tool, directories: new Set(result.directories), error: discoveryWarning(result) };
+        } catch (error) {
+          return { tool, error: error.message === "missing" ? null : sourceError(error).message };
+        }
+      }));
       if (generation !== sourceGeneration || isStopped()) throw conflict(t("项目已变化，请重新选择目标"));
       if (matchCache.size >= 16) matchCache.delete(matchCache.keys().next().value);
       matchCache.set(key, { results, expires: Date.now() + 300000 });
       return results;
-    } finally { if (pendingMatches.get(key) === job) pendingMatches.delete(key); }
+    });
   }
 
   function requestedTools(payload) {
@@ -325,35 +505,39 @@ export function createLocalSourceController({
   function invalidateActivity(key) {
     const id = connectionId(key);
     activityIndex.delete(id);
-    activityJobs.delete(id);
+    retireRead(activityJobs, id);
   }
 
-  function recentSourceActivity(key) {
+  function recentSourceActivity(key, force) {
     const id = connectionId(key);
+    // Simultaneous explicit refreshes join one fresh read rather than
+    // repeatedly aborting each other's workers across open board windows.
+    if (force && !activityJobs.get(id)?.forced) invalidateActivity(key);
     const cached = activityIndex.get(id);
     if (cached?.until > Date.now()) return cached.result;
-    if (activityJobs.has(id)) return activityJobs.get(id);
-    if (activeActivityReads >= 10) return { error: t("正在读取本地会话，请稍后重试") };
+    if (activityJobs.has(id)) return activityJobs.get(id).promise;
+    if (activityJobs.size >= 10) return { error: t("正在读取本地会话，请稍后重试") };
     const generation = sourceGeneration;
     const { ignored } = getConnection(key);
     const input = ignored.length ? { ...key, page: { filter: "all", offset: 0, ignored } } : key;
-    activeActivityReads++;
-    const read = readSource(input).then(({ rows, more }) => {
-      if (isStopped() || generation !== sourceGeneration || activityJobs.get(id) !== read) return { cancelled: true };
-      const result = { rows, more };
-      if (activityIndex.size >= 100) activityIndex.delete(activityIndex.keys().next().value);
+    return trackedRead(activityJobs, id, { forced: force }, async job => {
+      const current = () => !job.abort.signal.aborted && !isStopped() && generation === sourceGeneration;
+      let result;
+      try {
+        const { rows, more } = await readSource(input, job.abort.signal);
+        result = { rows, more };
+      } catch (error) {
+        return current() ? { error: error.message } : { cancelled: true };
+      }
+      if (!current()) return { cancelled: true };
+      if (!activityIndex.has(id) && activityIndex.size >= 100) activityIndex.delete(activityIndex.keys().next().value);
       activityIndex.set(id, { result, until: Date.now() + 60000 });
       return result;
-    }, (error) => ({ error: error.message })).finally(() => {
-      activeActivityReads--;
-      if (activityJobs.get(id) === read) activityJobs.delete(id);
     });
-    activityJobs.set(id, read);
-    return read;
   }
 
   const commands = {
-    async "source.activity"({ scope, refresh }) {
+    async "source.activity"({ scope, refresh, joinableOnly }) {
       if (typeof scope !== "string") throw badRequest(t("请选择可用项目"));
       if (scope.startsWith("project:") && scope.length > 8) projectAssignment(scope.slice(8));
       else if (!scope.startsWith("ws:") || scope.length <= 3 || !boardWorkspaces().some((w) => w.id === scope.slice(3) && w.included !== false)) {
@@ -362,21 +546,26 @@ export function createLocalSourceController({
       const connections = getState().localSources.filter((c) => c.scope === scope && !c.paused);
       const generation = sourceGeneration;
       const keys = connections.slice(0, 10).map(({ tool, directory }) => ({ scope, tool, directory }));
-      if (refresh === true) for (const key of keys) invalidateActivity(key);
       const results = await Promise.all(keys.map(async (key) => {
-        try { return { key, result: await recentSourceActivity(localScope(key)) }; }
-        catch (error) { return { key, result: { error: error.message } }; }
+        const binding = epoch(bindingEpoch, key);
+        try { return { key, binding, result: await recentSourceActivity(localScope(key), refresh === true) }; }
+        catch (error) { return { key, binding, result: { error: error.message } }; }
       }));
       if (isStopped() || generation !== sourceGeneration) throw conflict(t("项目已变化，请重新选择目标"));
 
       const rows = new Map();
       const errors = [];
+      let read = 0;
       let truncated = connections.length > keys.length;
-      for (const { key, result } of results) {
+      for (const { key, binding, result } of results) {
         const current = getState().localSources.find((c) => sameConnection(c, key));
-        if (!current || current.paused || result.cancelled) continue;
+        // A fast source can finish before its peer. Recheck ownership again
+        // at delivery, before issuing any reusable action token for its rows.
+        if (!current || current.paused || result.cancelled || binding !== epoch(bindingEpoch, key)) continue;
+        if (result.rows && activityIndex.get(connectionId(key))?.result !== result) continue;
         if (result.error) { errors.push({ tool: key.tool, directory: key.directory, error: result.error }); continue; }
         try { localScope(current); } catch { continue; }
+        read++;
         const ignored = new Set(current.ignored);
         for (const row of result.rows) {
           if (ignored.has(row.nativeId)) continue;
@@ -385,6 +574,12 @@ export function createLocalSourceController({
         }
         truncated ||= result.more;
       }
+      // The overview is for sessions not already on any board. Filter before
+      // its six-row cutoff, using current ownership (including archived tasks).
+      // The ordinary activity API keeps its original linked + unlinked feed.
+      if (joinableOnly === true) {
+        for (const task of getState().tasks) for (const ref of task.externalRefs || []) rows.delete(sourceKey(ref));
+      }
       const ordered = [...rows.values()].sort((a, b) => b.row.at - a.row.at || sourceKey(a.row).localeCompare(sourceKey(b.row)));
       const visible = ordered.slice(0, 6);
       const tokens = new Map();
@@ -392,8 +587,10 @@ export function createLocalSourceController({
         tokens.set(key, storeSourcePreview(key, visible.filter((r) => r.key === key).map((r) => r.row), true));
       }
       return {
+        ...(joinableOnly === true ? { joinableOnly: true } : {}),
         rows: visible.map(({ key, row }) => ({ ...row, token: tokens.get(key) })),
         more: truncated || ordered.length > visible.length,
+        coverage: { read, total: getState().localSources.filter((c) => c.scope === scope && !c.paused).length },
         errors,
       };
     },
@@ -406,7 +603,9 @@ export function createLocalSourceController({
         scope: item?.scope,
         directory: verifyProjectDirectory(item?.scope, item?.directory),
       }));
+      const generation = sourceGeneration;
       const results = await matchDirectories([...new Set(entries.map((item) => item.directory))].sort(), refresh === true);
+      if (generation !== sourceGeneration || isStopped()) throw conflict(t("项目已变化，请重新选择目标"));
       const matches = [];
       for (const { scope, directory } of entries) {
         verifyProjectDirectory(scope, directory);
@@ -414,7 +613,7 @@ export function createLocalSourceController({
           !getState().localSources.some((c) => sameConnection(c, { scope, directory, tool: r.tool }))).map((r) => r.tool);
         if (tools.length) matches.push({ scope, directory, tools });
       }
-      return { matches, errors: results.filter((r) => r.error) };
+      return { matches, errors: results.filter(r => r.error).map(({tool, error}) => ({tool, error})) };
     },
 
     async "source.suggest"(payload) {
@@ -428,11 +627,7 @@ export function createLocalSourceController({
       }
       if (pendingSuggestions.has(key)) return pendingSuggestions.get(key).promise;
       if (pendingSuggestions.size >= 2) throw conflict(t("正在读取本地会话，请稍后重试"));
-      const job = { scope, directory, cancelled: false };
-      job.promise = suggestSources(scope, directory, job);
-      pendingSuggestions.set(key, job);
-      try { return await job.promise; }
-      finally { pendingSuggestions.delete(key); }
+      return trackedRead(pendingSuggestions, key, { scope, directory }, job => suggestSources(scope, directory, job));
     },
 
     "source.connectSuggested"(payload) {
@@ -447,23 +642,33 @@ export function createLocalSourceController({
       const added = selected.filter((key) => !state.localSources.some((c) => sameConnection(c, key)));
       if (state.localSources.length + added.length > 100) throw badRequest(t("本地来源连接已达上限"));
       const enableAuto = payload.autoRefresh === true;
-      for (const key of added) state.localSources.push({ ...key, ignored: [], ...(enableAuto ? { autoRefresh: true } : {}) });
+      for (const key of added) state.localSources.push({ ...key, ignored: [], ...(enableAuto ? { autoRefresh: true } : {}), ...importGrant(payload.autoImport) });
       return { scope, directory, tools: selected.map((c) => c.tool) };
     },
 
     async "source.directories"(payload) {
       const tools = requestedTools(payload);
-      if (previewBusy) throw conflict(t("正在读取本地会话，请稍后重试"));
-      previewBusy = true;
+      // This explicit chooser may list directories beyond the board; unlike
+      // a preview it belongs to no connection, but still belongs to this service.
+      const job = startManualRead([]);
       try {
-        if (!payload.tools) return await readSource({ tool: tools[0], discover: true });
-        const results = await Promise.allSettled(tools.map((tool) => readSource({ tool, discover: true })));
+        const results = await Promise.allSettled(tools.map((tool) => readSource({ tool, discover: true }, job.abort.signal)));
+        if (isStopped() || job.cancelled) throw conflict(t("项目已变化，请重新选择目标"));
+        if (!payload.tools) {
+          const [only] = results;
+          if (only.status === "rejected") throw only.reason;
+          const { warning, ...result } = only.value;
+          const error = discoveryWarning({warning});
+          return { ...result, ...(error ? { errors:[{tool:tools[0], error}] } : {}) };
+        }
         const merged = new Map();
         const errors = [];
         let more = false;
         for (const [i, result] of results.entries()) {
           const tool = tools[i];
           if (result.status === "rejected") { errors.push({ tool, error: result.reason.message }); continue; }
+          const warning = discoveryWarning(result.value);
+          if (warning) errors.push({tool, error:warning});
           more ||= result.value.more;
           for (const { directory, at } of result.value.directories) {
             const row = merged.get(directory) || { directory, at, tools: [] };
@@ -474,7 +679,7 @@ export function createLocalSourceController({
         }
         const rows = [...merged.values()].sort((a, b) => b.at - a.at || a.directory.localeCompare(b.directory));
         return { directories: rows.slice(0, SOURCE_LIMIT), more: more || rows.length > SOURCE_LIMIT, errors };
-      } finally { previewBusy = false; }
+      } finally { finishManualRead(job); }
     },
 
     async "source.preview"(payload) {
@@ -492,16 +697,15 @@ export function createLocalSourceController({
       } else key = localScope(payload);
       const keys = tools.map((tool) => ({ ...key, tool }));
       if (payload.existingOnly === true) keys.forEach(getConnection);
-      if (previewBusy) throw conflict(t("正在读取本地会话，请稍后重试"));
-      previewBusy = true;
       const generation = sourceGeneration;
-      const job = pendingManualSource = { keys, cancelled: false };
+      const job = startManualRead(keys);
+      const startedBinding = epoch(bindingEpoch, key);
       try {
         const ignoredFor = () => getState().localSources.find((item) => sameConnection(item, key))?.ignored || [];
         const ignored = ignoredFor();
         const firstPage = ignored.length ? { ...key, page: { filter: "all", ignored } } : key;
         const reads = await Promise.allSettled(keys.map((item, index) =>
-          readSource(index === 0 ? firstPage : { ...item, matchOnly: true })));
+          readSource(index === 0 ? firstPage : { ...item, matchOnly: true }, job.abort.signal)));
         for (const [index, read] of reads.entries()) {
           if (read.status === "rejected") {
             if (keys.length > 1) read.reason.message = keys[index].tool + " · " + read.reason.message;
@@ -517,7 +721,11 @@ export function createLocalSourceController({
         if (!importing || project) localScope(key);
         if (project && added.length) throw conflict(t("项目已变化，请重新选择目标"));
         if (state.localSources.length + added.length > 100) throw badRequest(t("本地来源连接已达上限"));
-        const updates = sourceUpdates(key, result.rows);
+        // A paused connection can be browsed explicitly, without updating cards.
+        // A pause/resume during the read cannot lend the new binding to the old result.
+        const current = state.localSources.find(c => sameConnection(c, key));
+        const updates = !current?.paused && startedBinding === epoch(bindingEpoch, key)
+          ? sourceUpdates(key, result.rows) : new Map();
         const enableAuto = payload.autoRefresh === true;
         if (added.length || updates.size) commitState(() => {
           const currentState = getState();
@@ -527,17 +735,16 @@ export function createLocalSourceController({
               workspaceId: null, archived: false,
             }, { name: payload.name.trim() }));
           }
-          for (const item of added) currentState.localSources.push({ ...item, ignored: [], ...(enableAuto ? { autoRefresh: true } : {}) });
+          for (const item of added) currentState.localSources.push({ ...item, ignored: [], ...(enableAuto ? { autoRefresh: true } : {}), ...importGrant(payload.autoImport) });
           applySourceUpdates(updates);
         }, updates.size ? "task" : "settings");
-        for (const item of keys) {
-          if (pendingAutoSource && sameConnection(pendingAutoSource.key, item)) pendingAutoSource.cancelled = true;
-          refreshStatus.set(connectionId(item), { at: Date.now(), next: Date.now() + 300000 });
-          invalidateActivity(item);
-        }
+        // Browsing one recent page (or simply matching a sibling tool) does
+        // not service all linked IDs, clear errors, or reset the sync clock.
+        if (updates.size && pendingAutoSource && sameConnection(pendingAutoSource.key, key)) cancelSourceJob(pendingAutoSource);
+        for (const item of keys) invalidateActivity(item);
         const token = storeSourcePreview(key, result.rows);
         return { ...result, tools, scope: key.scope, directory: key.directory, token };
-      } finally { previewBusy = false; pendingManualSource = null; }
+      } finally { finishManualRead(job); }
     },
 
     async "source.list"(payload) {
@@ -548,25 +755,30 @@ export function createLocalSourceController({
           !Number.isSafeInteger(offset) || offset < 0 || offset > 10_000 || offset % SOURCE_LIMIT !== 0 || typeof query !== "string" || query.length > 160) {
         throw badRequest(t("本地会话筛选无效"));
       }
-      if (previewBusy) throw conflict(t("正在读取本地会话，请稍后重试"));
       const ownedIds = () => filter === "linked" || filter === "new"
         ? [...new Set(getState().tasks.flatMap((task) => (task.externalRefs || []).filter((ref) => ref.tool === key.tool).map((ref) => ref.nativeId)))].sort()
         : [];
-      const owned = ownedIds();
-      previewBusy = true;
       const generation = sourceGeneration;
-      const job = pendingManualSource = { keys: [key], cancelled: false };
+      const job = startManualRead([key]);
       try {
+        const owned = ownedIds();
         let result;
         if (filter === "ignored") {
-          const found = ignored.length ? await readSource({ ...key, ids: ignored }).catch(() => ({ rows: [] })) : { rows: [] };
+          // Restoring an ignored ID only needs the saved list. Distinguish an unreadable
+          // index from a successful lookup that no longer contains that ID.
+          let warning = "";
+          const found = ignored.length ? await readSource({ ...key, ids: ignored }, job.abort.signal).catch((error) => {
+            warning = error.message; // already normalized by readSource
+            return { rows: [] };
+          }) : { rows: [] };
           const byId = new Map(found.rows.map((row) => [row.nativeId, row]));
           const term = query.trim().toLowerCase();
           const rows = ignored.slice().reverse().map((nativeId) => byId.get(nativeId) || { nativeId });
           const matching = rows.filter((row) => `${row.title || ""} ${row.nativeId}`.toLowerCase().includes(term));
-          result = { rows: matching.slice(offset, offset + SOURCE_LIMIT), more: matching.length > offset + SOURCE_LIMIT };
+          result = { rows: matching.slice(offset, offset + SOURCE_LIMIT), more: matching.length > offset + SOURCE_LIMIT,
+            ...(warning ? { indexWarning: warning } : {}) };
         } else {
-          result = await readSource({ ...key, page: { allTime, offset, query: query.trim(), filter, owned, ignored } });
+          result = await readSource({ ...key, page: { allTime, offset, query: query.trim(), filter, owned, ignored } }, job.abort.signal);
         }
         if (isStopped() || job.cancelled || generation !== sourceGeneration) throw conflict(t("连接未生效，请重新预览"));
         if (JSON.stringify(ignored) !== JSON.stringify(getConnection(key).ignored) ||
@@ -574,7 +786,7 @@ export function createLocalSourceController({
           throw conflict(t("会话列表已变化，请重新查看此页"));
         }
         return { ...result, offset, filter, token: filter === "ignored" ? null : storeSourcePreview(key, result.rows) };
-      } finally { previewBusy = false; pendingManualSource = null; }
+      } finally { finishManualRead(job); }
     },
 
     "source.restoreIgnored"(payload) {
@@ -600,6 +812,16 @@ export function createLocalSourceController({
       if (payload.enabled) connection.autoRefresh = true;
       else delete connection.autoRefresh;
       return { enabled: connection.autoRefresh === true, _key: key };
+    },
+
+    "source.autoImport"(payload) {
+      if (typeof payload.enabled !== "boolean") throw badRequest(t("请选择有效操作"));
+      const key = localScope(payload);
+      const connection = getConnection(key);
+      const wasEnabled = Boolean(importStart(connection));
+      if (payload.enabled && !wasEnabled) Object.assign(connection, importGrant(true));
+      if (!payload.enabled) { delete connection.autoImport; delete connection.autoImportSince; }
+      return { enabled: Boolean(importStart(connection)), _key: { ...key, changed: wasEnabled !== payload.enabled } };
     },
 
     "source.disconnect"(payload) {
@@ -632,8 +854,11 @@ export function createLocalSourceController({
       const linked = state.tasks.find((task) => task.externalRefs?.some((r) => sourceKey(r) === sourceKey(ref)));
       if (payload.action === "ignore" || payload.action === "unignore") {
         if (linked && payload.action === "ignore") throw conflict(t("该会话已关联任务，请刷新来源"));
+        if (payload.action === "ignore" && !connection.ignored.includes(ref.nativeId) && connection.ignored.length >= SOURCE_IGNORE_LIMIT) {
+          throw badRequest(t("每个来源最多可忽略 500 个会话。请先核对忽略名单。"));
+        }
         connection.ignored = connection.ignored.filter((id) => id !== ref.nativeId);
-        if (payload.action === "ignore") connection.ignored = [...connection.ignored, ref.nativeId].slice(-500);
+        if (payload.action === "ignore") connection.ignored.push(ref.nativeId);
         invalidateActivity(connection);
         return { ignored: payload.action === "ignore" };
       }
@@ -652,13 +877,7 @@ export function createLocalSourceController({
         checkRevision(task, payload.expectedUpdatedAt);
         if (task.archived || !withinScope(task, preview.scope)) throw badRequest(t("请选择当前项目的活动任务"));
       } else {
-        const project = state.projects.find((item) => "project:" + item.id === preview.scope);
-        const boundWorkspace = project?.workspaceId && workspaceFromPayload({ workspaceId: project.workspaceId });
-        const workspaceId = preview.scope.startsWith("ws:") ? preview.scope.slice(3)
-          : boundWorkspace?.included !== false && validDirectory(boundWorkspace?.path) && path.resolve(boundWorkspace.path) === ref.directory ? boundWorkspace.id : null;
-        const projectId = preview.scope.startsWith("project:") ? preview.scope.slice(8) : defaultProjectForWorkspace(workspaceId)?.id;
-        task = createTask({ title: ref.title, workspaceId, projectId });
-        task.lastActivityAt = ref.at;
+        task = externalTask(preview, ref);
       }
       if (payload.action === "link" && !task.externalRefs?.length && !task.localFiles?.length) task.hasDshSource = true;
       if ((task.externalRefs?.length || 0) >= REF_LIMIT) throw badRequest(t("此任务的本地会话已达上限"));
@@ -703,16 +922,23 @@ export function createLocalSourceController({
       const refs = (task.externalRefs || []).filter((ref) => ref.tool !== payload.tool || ref.nativeId !== payload.nativeId);
       if (refs.length === (task.externalRefs?.length || 0)) return task;
       checkRevision(task, payload.expectedUpdatedAt);
+      suppressExternalRefs(getState(), (task.externalRefs || []).filter(ref => ref.tool === payload.tool && ref.nativeId === payload.nativeId));
       task.externalRefs = refs;
+      if (task.sourceTitleKey === sourceKey(payload)) delete task.sourceTitleKey;
       touchTask(task);
       return task;
     },
   };
 
   function onCommandSettled(op, payload, connKey) {
+    if (op === "source.autoImport" && connKey.changed) {
+      advance(importEpoch, connKey);
+      refreshStatus.delete(connectionId(connKey));
+    }
     if (op === "source.autoRefresh" || op === "source.pause" || op === "source.disconnect") {
+      advance(op === "source.autoRefresh" ? refreshEpoch : bindingEpoch, connKey);
       if (pendingAutoSource && sameConnection(pendingAutoSource.key, connKey) &&
-          (op !== "source.autoRefresh" || pendingAutoSource.automatic)) pendingAutoSource.cancelled = true;
+          (op !== "source.autoRefresh" || pendingAutoSource.automatic)) cancelSourceJob(pendingAutoSource);
       refreshStatus.delete(connectionId(connKey));
     }
     if (op === "source.pause") {
@@ -726,17 +952,19 @@ export function createLocalSourceController({
     if (op === "source.disconnect" || op === "board.reset" || op === "backup.restore") {
       const affects = (record) => op !== "source.disconnect" || (record.scope === connKey.scope && record.directory === connKey.directory);
       for (const [token, record] of suggestions) if (affects(record)) suggestions.delete(token);
-      for (const job of pendingSuggestions.values()) if (affects(job)) job.cancelled = true;
+      retireReads(pendingSuggestions, affects);
       if (op === "source.disconnect") {
-        if (pendingManualSource && pendingManualSource.keys.some((key) => sameConnection(key, connKey))) pendingManualSource.cancelled = true;
+        if (pendingManualSource && pendingManualSource.keys.some((key) => sameConnection(key, connKey))) retireManualRead();
         invalidateActivity(connKey);
       } else {
         sourceGeneration++;
-        pendingMatches.clear();
+        cancelSourceJob(pendingAutoSource);
+        retireManualRead();
+        retireReads(pendingMatches);
         matchCache.clear();
         refreshStatus.clear();
         activityIndex.clear();
-        activityJobs.clear();
+        retireReads(activityJobs);
       }
       for (const [token, key] of previews) {
         if (op !== "source.disconnect" || sameConnection(key, connKey)) previews.delete(token);
@@ -749,22 +977,24 @@ export function createLocalSourceController({
 
   function clearCaches() {
     sourceGeneration++;
-    pendingMatches.clear();
+    retireReads(pendingMatches);
     previews.clear();
     activityTokens.clear();
     suggestions.clear();
     matchCache.clear();
     refreshStatus.clear();
     activityIndex.clear();
-    activityJobs.clear();
-    if (pendingManualSource) pendingManualSource.cancelled = true;
-    if (pendingAutoSource) pendingAutoSource.cancelled = true;
-    for (const job of pendingSuggestions.values()) job.cancelled = true;
-    pendingSuggestions.clear();
+    retireReads(activityJobs);
+    retireManualRead();
+    cancelSourceJob(pendingAutoSource);
+    retireReads(pendingSuggestions);
   }
 
   function metadataSources() {
-    return getState().localSources.map((c) => ({ ...c, sync: refreshStatus.get(connectionId(c)) || null }));
+    const active = scopeLookup(), conflicts = conflictingTargets(active);
+    return getState().localSources.map((c) => ({ ...c,
+      ...(importStart(c) && !c.paused && conflicts.has(importTarget(c)) && active(c) ? { importConflict: true } : {}),
+      sync: refreshStatus.get(connectionId(c)) || null }));
   }
 
   return {

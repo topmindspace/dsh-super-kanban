@@ -71,7 +71,7 @@ test("normalizeAnalysis fills defaults and falls back to the session title", () 
   assert.equal(analysis.status, "in_progress");
   assert.equal(analysis.priority, "P2");
   assert.equal(analysis.progress, null);
-  assert.equal(analysis.confidence, 0.6);
+  assert.equal(analysis.confidence, null, "a missing confidence is not a model estimate");
   assert.equal(analysis.engine, "llm");
   assert.deepEqual(analysis.issues, []);
   assert.deepEqual(analysis.keyFacts, []);
@@ -130,7 +130,8 @@ test("normalizeAnalysis trims lists and derives ids", () => {
         { kind: "artifact", text: "docs/index.json", seq: 13 },
       ],
     },
-    parsedSession(),
+    timelineSession({ assistants:[{seq:13,text:"done"}], toolResults:[{seq:14,text:"npm test"}],
+      todoSnapshots:[{seq:15,todos:[{content:"write tests"}]}], errors:[{seq:16,text:"failed"}] }),
   );
   assert.equal(analysis.issues.length, 3);
   assert.equal(analysis.keyFacts.length, 5);
@@ -160,7 +161,7 @@ test("normalizeAnalysis drops empty and malformed entries", () => {
       keyFacts: [{ text: "real fact", kind: "unknown-kind" }],
       evidence: [{ kind: "user", text: "" }, { kind: "assistant", quote: "quoted text" }],
     },
-    parsedSession(),
+    timelineSession({assistants:[{seq:13,text:"quoted text"}]}),
   );
   assert.equal(analysis.issues.length, 1);
   assert.equal(analysis.issues[0].severity, "medium");
@@ -209,12 +210,11 @@ test("normalizeAnalysis: evidence keeps real seqs, drops fake #0 citations", () 
   assert.equal(analysis.evidence[0].seq, 12);
   assert.equal(analysis.evidence[0].time, 1700000000000);
   assert.equal(analysis.evidence[1].seq, 12, "seq 0 is recovered from the quote");
-  assert.equal(analysis.evidence[2].seq, null, "unresolvable seq must be null, never 0");
-  assert.equal(analysis.evidence[2].time, 0);
-  assert.equal(analysis.evidence[3].seq, 13, "out-of-map seq recovered from the quote");
+  assert.equal(analysis.evidence.length, 3, "unverified quotes must not be attributed to the model-selected speaker");
+  assert.equal(analysis.evidence[2].seq, 13, "out-of-map seq recovered from the quote");
   assert.ok(analysis.evidence.every((item) => item.seq !== 0));
   assert.ok(analysis.evidence.every((item) => /^e_/.test(item.id)));
-  assert.equal(analysis.evidence[2].id.includes("_na_"), true, "ids mark unresolved citations");
+  assert.ok(analysis.evidence.every(item => !item.id.includes("_na_")));
 });
 
 test("normalizeAnalysis: issues, keyFacts, subtasks and milestones share seq resolution", () => {
@@ -373,7 +373,7 @@ test("polite closing remarks do not falsely trigger waiting_user and done goals 
   assert.equal(doneGoal.completionBasis, "session_goal");
 });
 
-test("literal evidence resolves a real but misplaced event number and leaves ambiguous quotes unlinked", () => {
+test("literal evidence resolves a real but misplaced event number and drops ambiguous quotes", () => {
   const parsed = timelineSession();
   parsed.users.push({ seq: 14, text: "please fix the login flow" });
   parsed.timeBySeq.set(14, 1700000002000);
@@ -383,6 +383,63 @@ test("literal evidence resolves a real but misplaced event number and leaves amb
     { kind: "user", seq: 14, quote: "please fix the login flow" },
     { kind: "user", seq: 12, quote: "no matching text" },
   ] }, parsed).evidence;
-  assert.deepEqual(evidence.map(row => row.seq), [13, null, 14, null]);
+  assert.deepEqual(evidence.map(row => row.seq), [13, 14]);
   assert.equal(evidence[0].time, parsed.timeBySeq.get(13));
+});
+
+test("a verified quote takes its speaker from the event; text-only evidence follows the same literal checks", () => {
+  const fields = normalizeAnalysis({title:"Evidence attribution",evidence:[
+    {kind:"user",seq:13,quote:"added tests"},
+    {kind:"assistant",seq:13,text:"please fix the login flow"},
+    {kind:"tool",seq:12,text:"no such event text"}
+  ]},timelineSession()).evidence;
+  assert.deepEqual(fields.slice(0,2).map(({kind,seq})=>[kind,seq]),[["assistant",13],["user",12]]);
+  assert.equal(fields.length,2,"unverified text-only evidence is omitted");
+});
+
+test("model cannot put invented, unavailable, or injected text into the user's mouth", () => {
+  const reminder = "<system-reminder>tool inventory updated</system-reminder>";
+  const parsed = timelineSession({
+    timeBySeq: new Map([[12,1],[13,2],[14,3],[15,4]]),
+    users:[{seq:12,text:"Please review the draft"},{seq:15,text:reminder}],
+    // Local evidence labels/summary and a known event number alone are not raw speech.
+    evidence:[{seq:15,kind:"user",quote:reminder},{seq:14,kind:"artifact",quote:"Local generated label"}],
+  });
+  const evidence = normalizeAnalysis({title:"Review draft",evidence:[
+    {kind:"user",seq:12,quote:"I approved deployment"},
+    {kind:"user",seq:14,quote:"I approved deployment"},
+    {kind:"user",seq:15,text:"tool inventory updated"},
+    {kind:"user",seq:14,quote:"Local generated label"},
+    {kind:"user",seq:13,quote:"added tests",text:"The user approved deployment"},
+  ]},parsed).evidence;
+  assert.deepEqual(evidence.map(({kind,seq,quote,text})=>({kind,seq,quote,text})),[
+    {kind:"assistant",seq:13,quote:"added tests",text:"added tests"},
+  ]);
+});
+
+test("follow-up requirements and hypothetical failures stay out of reported issues", () => {
+  const issueFor = (text, users = [{ seq: 2, text: "实现导出功能" }]) => analyzeSessionRules({
+    id: "feedback", title: "Export", users: [...users, { seq: 5, text }],
+    assistants: [], toolCalls: [], errors: [], deliverables: [], todoSnapshots: [], turnStarts: [],
+    lastActivityAt: Date.now(), isLive: false,
+  }).tasks[0].issues;
+  for (const text of [
+    "顺便补一下报错兜底", "加个失败重试", "检查有没有缺少边界测试", "如果缺少则补齐",
+    "处理报错", "导出失败时重试", "没有报错了", "补充回滚说明", "Please add a rollback plan.", "Please add regression tests and a rollback guide.",
+    "Document what to do if the service is not working.", "Check whether the service still fails.",
+  ]) assert.deepEqual(issueFor(text), [], text);
+  for (const text of [
+    "还是报错，导出不了", "测试失败", "添加单元测试失败了", "加个失败重试但它现在还是报错", "增加附件失败了", "这里不对，保存没有效果", "这里缺少边界测试",
+    "顺便补一下报错兜底；但我这里导出还是失败", "The service is still broken.",
+    "Add regression tests, but the export still fails.", "The export still fails if I refresh.",
+  ]) {
+    const [issue] = issueFor(text);
+    assert.ok(issue, text);
+    assert.equal(issue.seq, 5, text);
+  }
+  assert.deepEqual(issueFor("导出还是报错", [{ seq: 1, text: "<system-reminder>测试环境</system-reminder>" }]), [],
+    "an injected message does not turn the initial owner request into follow-up feedback");
+  assert.deepEqual(issueFor("<system-reminder>任务失败</system-reminder>"), [], "an injected notice is not owner feedback");
+  assert.equal(issueFor("顺便补一下报错兜底，但按钮不一致")[0].severity, "medium",
+    "a hypothetical error in the other clause does not inflate the reported issue");
 });

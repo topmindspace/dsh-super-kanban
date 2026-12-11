@@ -107,7 +107,14 @@ test("pending owner work, an open turn even past the idle cutoff, and a newly li
   await f.reason(null);
   fs.writeFileSync(path.join(dir,"session.lock"),"fixture");await f.reason("active");
   fs.unlinkSync(path.join(dir,"session.lock"));await f.reason(null);
+  f.log([header(),...done,owner(4,"<system-reminder>Wake pending</system-reminder>")]);await f.reason("active");
   f.log([header(),...done,owner(4,"hi")]);await f.reason("active");
+  // A native delivery can wake a reused session after its last terminal turn.
+  // It isn't human work, but the previous turn can no longer certify idle.
+  const reminder=event("user/message",4,{source:{kind:"schedule"},content:[{type:"text",text:"Check the daily report"}]});
+  f.log([header(),...done,reminder]);await f.reason("active");
+  f.log([header(),...done,reminder,event("turn/start",5,{}),event("turn/end",6,{reason:{kind:"completed"}})]);
+  await f.reason(null);
   f.log([header(),...done,event("turn/start",4,{})]);await f.reason("active");
   f.log([header(),owner(1,"not yet answered")]);await f.reason("unverified");
 });

@@ -351,3 +351,70 @@ test("new-workspace drafts remain owned by the active request and plugin; a real
   assert.equal((await f.host.prepareSession("retired", "no")).reason, "superseded");
   assert.deepEqual(written, [["new", "current"]]);
 });
+
+test("floating review follows native foreground events, coverage loss and disposal without stale listeners", async () => {
+  const store = initial => {
+    let value = initial;
+    const listeners = new Set();
+    return {
+      getSnapshot: () => value,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+      change(next) { value = next; for (const listener of [...listeners]) listener(); },
+      size: () => listeners.size,
+    };
+  };
+  const panels = store({activePanelId:null}), mounted = store("alpha");
+  const sessions = store({phase:"ready",byId:{backup:{retainedBy:{mainView:1}}}});
+  const f = fixture({layout:{panelInfo:panels},sidebarRight:{mounted},sessions:{list:sessions}});
+  await Promise.resolve(); // initial optional-provider announcement
+  const foreground = [], observed = [];
+  const stop = f.host.watchCurrentSession(() => foreground.push(f.host.currentSession()), ok => observed.push(ok));
+  assert.deepEqual(observed,[true]);
+  assert.deepEqual(foreground,["alpha"]);
+  assert.deepEqual([panels.size(),mounted.size(),sessions.size()],[1,1,0]);
+  panels.change({activePanelId:"settings"}); mounted.change("beta"); panels.change({activePanelId:null});
+  assert.deepEqual(foreground,["alpha",null,null,"beta"]);
+
+  delete f.services.sidebarRight; f.refresh(); await Promise.resolve();
+  assert.deepEqual([panels.size(),mounted.size(),sessions.size()],[1,0,1]);
+  assert.equal(foreground.at(-1),"backup");
+  f.services.sidebarRight={screen:()=>({sessionId:"older"})}; f.refresh(); await Promise.resolve();
+  assert.equal(observed.at(-1),false,"screen() has no observable session state; remain on the legacy fallback");
+  assert.equal(foreground.at(-1),"older");
+  assert.deepEqual([panels.size(),mounted.size(),sessions.size()],[1,0,0]);
+
+  f.unload(); stop();
+  assert.deepEqual([panels.size(),mounted.size(),sessions.size()],[0,0,0]);
+  const length=foreground.length;
+  panels.change({activePanelId:null}); mounted.change("late");
+  assert.equal(foreground.length,length,"late old host events may not restore a retired session");
+});
+
+test("sidebar, terminal and resource previews honor a real refusal, including async providers, instead of acknowledging the request object", async () => {
+  for (const value of [() => ({ok:false}), async () => ({ok:false}), async () => false, async () => { throw Error("fixture refused"); }, async () => {}]) {
+    let panel = "super-kanban";
+    const sidebar = {mounted:{getSnapshot:() => "source"}, openTab:value, openResource:value};
+    const { host } = fixture({ layout:{panelInfo:{getSnapshot:()=>({activePanelId:panel})}, selectPanel:v=>{panel=v;}},
+      uiWorkspace:{openSession(){panel=null;}}, sidebarRight:sidebar,
+      sidebarRightTabs:{get:()=>({}),register(){}} });
+    const expected = await Promise.resolve().then(value).then(v => v !== false && v?.ok !== false, () => false);
+    assert.equal(await host.openSide("source","page"), expected, "side pane dispatch");
+    assert.equal(panel, expected ? null : "super-kanban", "restore the originating board only after a real refusal");
+    assert.equal(await host.openTerminal("source"), expected, "terminal dispatch");
+    assert.equal(await host.openResource("source","report.md"), expected, "resource dispatch");
+  }
+});
+
+test("late successful sidebar receipts never claim the newly selected session", async () => {
+  for (const kind of ["side","terminal","resource"]) {
+    const gate = Promise.withResolvers();
+    let panel = null, mounted = "A";
+    const sidebar = {mounted:{getSnapshot:()=>mounted},openTab:()=>gate.promise,openResource:()=>gate.promise};
+    const { host } = fixture({layout:{panelInfo:{getSnapshot:()=>({activePanelId:panel})}},
+      sidebarRight:sidebar,sidebarRightTabs:{get:()=>({}),register(){}}});
+    const opening = kind === "side" ? host.openSide("A") : kind === "terminal" ? host.openTerminal("A") : host.openResource("A","notes.md");
+    mounted = "B"; gate.resolve();
+    assert.notEqual(await opening, true, kind);
+    assert.equal(panel,null); assert.equal(mounted,"B");
+  }
+});

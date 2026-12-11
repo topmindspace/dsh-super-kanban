@@ -31,6 +31,44 @@ function OptionPills({ options, value, onChange, label, labelledBy, disabled = f
   );
 }
 
+// Use the dialog's real width: a 320px dock inside a large window is still narrow.
+// Render one interactive choice at a time. If resizing removes the focused control,
+// return focus to its selected alternative (or to the overflow trigger), without writing.
+function useRoomyPanel(rootRef, closestPanel) {
+  const [roomy, setRoomy] = React.useState(false);
+  const previous = React.useRef(false), pendingFocus = React.useRef(null);
+  React.useLayoutEffect(() => {
+    const panel = closestPanel ? rootRef.current?.closest(closestPanel) : rootRef.current;
+    if (!panel?.ownerDocument || typeof panel.getBoundingClientRect !== "function") return;
+    const win = panel.ownerDocument.defaultView;
+    const measure = () => {
+      const next = panel.getBoundingClientRect().width >= 500;
+      if (previous.current === next) return;
+      previous.current = next;
+      const active = panel.ownerDocument.activeElement, group = active?.closest("[data-sk-reflow]");
+      pendingFocus.current = group && panel.contains(group) ? { group, active } : null;
+      setRoomy(next);
+    };
+    measure();
+    if (win?.ResizeObserver) {
+      const observer = new win.ResizeObserver(measure);
+      observer.observe(panel);
+      return () => observer.disconnect();
+    }
+    win?.addEventListener("resize", measure);
+    return () => win?.removeEventListener("resize", measure);
+  }, [rootRef, closestPanel]);
+  React.useLayoutEffect(() => {
+    const pending = pendingFocus.current;
+    pendingFocus.current = null;
+    if (!pending || pending.active.isConnected || !pending.group.isConnected) return;
+    const doc = pending.group.ownerDocument;
+    if (doc.activeElement !== doc.body) return;
+    pending.group.querySelector('select:not(:disabled),button[aria-pressed="true"]:not(:disabled),button[aria-haspopup="menu"],button[data-sk-reflow-default]')?.focus({ preventScroll: true });
+  }, [roomy]);
+  return roomy;
+}
+
 function SurfacePicker({ value, onChange, className, label = t("看板形态") }) {
   return h(OptionPills, {
     label,
@@ -125,6 +163,92 @@ function Icon({ name, size = 16, style, className }) {
 
 /* ================================ styles ============================== */
 
+// Top-layer menus and hints use viewport coordinates; embedded owners may be
+// offset from either edge and can resize without resizing the host window.
+function visibleOverlayBox(pane) {
+  const rect = pane?.getBoundingClientRect();
+  return { left: Math.max(0, rect?.left ?? 0), top: Math.max(0, rect?.top ?? 0),
+    right: Math.min(window.innerWidth, rect?.right ?? window.innerWidth), bottom: Math.min(window.innerHeight, rect?.bottom ?? window.innerHeight) };
+}
+
+// One non-interactive, top-layer hint for this plugin. Never bind per-card
+// listeners or touch the host's own buttons. Native titles elsewhere keep
+// their normal mouse behavior; keyboard users can read those hints too.
+function installActionHints(lifetime) {
+  const doc = document, win = window;
+  if (!doc.addEventListener || !doc.body) return () => {};
+  const scope = ".sk-page,.sk-floating,.sk-overlay-host,.sk-host-header";
+  let button = null, tip = null, timer = 0, watch = null, resize = null;
+  const tipId = "sk-action-hint-" + Math.random().toString(36).slice(2);
+  const hide = () => {
+    clearTimeout(timer); timer = 0; watch?.disconnect(); watch = null; resize?.disconnect(); resize = null;
+    if (button?.hasAttribute("aria-describedby")) {
+      const ids = button.getAttribute("aria-describedby").split(/\s+/);
+      if (ids.includes(tipId)) {
+        const rest = ids.filter(id => id !== tipId).join(" ");
+        if (rest) button.setAttribute("aria-describedby", rest);
+        else button.removeAttribute("aria-describedby");
+      }
+    }
+    tip?.remove(); tip = null; button = null;
+  };
+  function hint(el, keyboard) {
+    if (!el || !el.closest(scope) || el.matches(":disabled,[aria-expanded=true]")) return "";
+    if (el.dataset.skTip) return el.dataset.skTip === el.textContent.trim() ? "" : el.dataset.skTip;
+    if (el.title) return keyboard && el.title !== el.textContent.trim() ? el.title : "";
+    return el.textContent.trim() ? "" : el.getAttribute("aria-label") || "";
+  }
+  function show(target, keyboard) {
+    const el = target?.closest?.("button");
+    const label = hint(el, keyboard);
+    if (!label) { hide(); return; }
+    if (button === el && (tip || timer)) return;
+    hide(); button = el;
+    const render = () => {
+      timer = 0;
+      if (!lifetime.active || !el.isConnected || !el.getClientRects().length || !hint(el, keyboard)) { hide(); return; }
+      tip = doc.createElement("div"); tip.className = "sk-action-hint";
+      tip.id = tipId; tip.setAttribute("role", "tooltip"); tip.textContent = hint(el, keyboard);
+      if (tip.textContent !== (el.getAttribute("aria-label") || el.textContent.trim())) {
+        const descriptions = el.getAttribute("aria-describedby");
+        el.setAttribute("aria-describedby", descriptions ? descriptions + " " + tipId : tipId);
+      }
+      // Local tooltip tokens inherit the actual panel's host theme. A manual
+      // popover escapes its clipping/stacking context but never takes focus.
+      const topLayer = typeof tip.showPopover === "function";
+      if (topLayer) tip.setAttribute("popover", "manual");
+      (topLayer ? el.closest(scope) : doc.body).appendChild(tip);
+      if (topLayer) { try { tip.showPopover(); } catch { hide(); return; } }
+      const pane = el.closest(".sk-page.is-side"), gap = 6, edge = 5;
+      const place = () => {
+        if (!tip || !el.isConnected) return;
+        const box = visibleOverlayBox(pane), anchor = el.getBoundingClientRect();
+        if (pane) tip.style.maxWidth = "min(28rem," + Math.max(1, box.right - box.left - edge * 2) + "px)";
+        const {width,height} = tip.getBoundingClientRect();
+        const x = Math.max(box.left + edge, Math.min(box.right - width - edge, anchor.left + (anchor.width - width) / 2));
+        const y = anchor.bottom + gap + height <= box.bottom - edge ? anchor.bottom + gap : anchor.top - gap - height;
+        tip.style.left = x + "px"; tip.style.top = Math.max(box.top + edge, y) + "px";
+      };
+      place();
+      if (pane && typeof ResizeObserver === "function") { resize = new ResizeObserver(place); resize.observe(pane); }
+      if (typeof IntersectionObserver === "function") {
+        // Only watch the current anchor, not every change in a streaming session.
+        watch = new IntersectionObserver(([entry]) => { if (button === el && (!entry.isIntersecting || !el.isConnected)) hide(); });
+        watch.observe(el);
+      }
+    };
+    if (keyboard) render(); else timer = setTimeout(render, 260);
+  }
+  const over = e => { if (e.pointerType !== "touch") show(e.target, false); };
+  const out = e => { if (button && !(e.relatedTarget?.nodeType && button.contains(e.relatedTarget))) hide(); };
+  const focus = e => { if (e.target?.matches?.(":focus-visible")) show(e.target, true); else hide(); };
+  const key = e => { if (e.key === "Escape" || e.key === "Enter" || e.key === " ") hide(); };
+  const events = [[doc,"pointerover",over],[doc,"pointerout",out],[doc,"pointerdown",hide],
+    [doc,"focusin",focus],[doc,"focusout",hide],[doc,"keydown",key],[win,"scroll",hide],[win,"resize",hide],[win,"blur",hide]];
+  for (const [owner,name,fn] of events) owner.addEventListener(name, fn, true);
+  return () => { for (const [owner,name,fn] of events) owner.removeEventListener(name, fn, true); hide(); };
+}
+
 function ensureStyle() {
   const tagId = "dsh-super-kanban/style.css";
   let tag = document.querySelector(`style[data-plugin-css="${tagId}"]`);
@@ -157,8 +281,8 @@ function retireModalLayers(lifetime) {
   // Disconnect immediately; later React cleanup for the same layer is a no-op.
   for (const [release, owner] of [...ownedModalCleanups]) if (owner === lifetime) release(false);
 }
-function hasOpenDialog() {
-  return typeof document !== "undefined" && Boolean(document[modalStateKey]?.stack.length);
+function hasOpenDialog(root) {
+  return typeof document !== "undefined" && Boolean(document[modalStateKey]?.stack.some(layer => !layer.pane || layer.pane === root));
 }
 
 const FOCUSABLE_SELECTOR = [
@@ -181,6 +305,12 @@ function focusableIn(node) {
 /** 对话框：初始焦点 + Tab 焦点陷阱 + 关闭后焦点归还；Esc 交给最上层对话框。 */
 function useDialogFocus(rootRef, onEscape, returnFocus) {
   const lifetime = React.useRef(boardLifetime).current;
+  // A side dialog is modal to its board, not to the whole DSH document. This
+  // also reapplies the accessibility scope when a nested modal reveals its parent.
+  React.useLayoutEffect(() => {
+    const node = rootRef.current;
+    if (node?.closest?.(".sk-page.is-side") && node.getAttribute("aria-modal") === "true") node.setAttribute("aria-modal", "false");
+  });
   const escapeRef = React.useRef(onEscape);
   React.useEffect(() => {
     escapeRef.current = onEscape;
@@ -189,8 +319,12 @@ function useDialogFocus(rootRef, onEscape, returnFocus) {
     if (!lifetime.active) return;
     const node = rootRef.current;
     const doc = node?.ownerDocument || document, state = modalState(doc);
-    const token = { node, store: dialogCountStore };
+    const pane = node?.closest?.(".sk-page.is-side") || null;
+    const token = { node, pane, store: dialogCountStore };
+    const ownsEvent = target => state.stack.findLast(layer => !layer.pane || layer.pane.contains(target)) === token;
     const previous = returnFocus?.current || doc.activeElement;
+    const headerTool = previous?.closest?.("[data-sk-header-tool]");
+    const headerPane = headerTool?.closest('[data-super-kanban="page"]');
     state.stack.push(token);
     updateDialogCount(state);
     const initial = node?.querySelector("[data-sk-initial-focus]") || focusableIn(node)[0];
@@ -201,7 +335,7 @@ function useDialogFocus(rootRef, onEscape, returnFocus) {
       node.focus({ preventScroll: true });
     }
     const onKeyDown = (event) => {
-      if (state.stack.at(-1) !== token || isComposingKey(event)) return;
+      if (!ownsEvent(event.target) || isComposingKey(event)) return;
       if (event.target?.closest?.(".sk-quick-menu")) return;
       if (event.key === "Escape") {
         event.preventDefault();
@@ -231,7 +365,7 @@ function useDialogFocus(rootRef, onEscape, returnFocus) {
     };
     // 焦点若被脚本/鼠标拖出对话框，拉回第一个可聚焦元素。
     const onFocusIn = (event) => {
-      if (state.stack.at(-1) !== token) return;
+      if (!ownsEvent(event.target)) return;
       if (node && !node.contains(event.target)) {
         const items = focusableIn(node);
         if (items[0]) items[0].focus({ preventScroll: true });
@@ -247,14 +381,15 @@ function useDialogFocus(rootRef, onEscape, returnFocus) {
       const index = state.stack.indexOf(token);
       if (index >= 0) state.stack.splice(index, 1);
       updateDialogCount(state);
-      if (!restore || !wasTop || !lifetime.active) return;
+      if (!restore || !wasTop || !lifetime.active || (pane && doc.activeElement !== doc.body && !pane.contains(doc.activeElement))) return;
       const fallback = returnFocus?.current;
-      const target = previous && previous.isConnected
-        ? previous
-        : fallback && fallback.isConnected
-          ? fallback
-          : null;
-      const next = state.stack.at(-1)?.node;
+      // ResizeObserver/React may not have committed the folded toolbar yet. Use the
+      // current width of this exact pane, not whether the old button is still attached.
+      const folded = headerPane?.isConnected && (!headerTool.isConnected ||
+        Number(headerTool.dataset.skHeaderTool) >= visibleHeaderTools(headerPane.clientWidth));
+      const overflow = folded ? headerPane.querySelector(".sk-header-actions .sk-quick-trigger") : null;
+      const target = overflow || (previous?.isConnected ? previous : fallback?.isConnected ? fallback : null);
+      const next = state.stack.findLast(layer => !layer.pane || layer.pane === pane)?.node;
       const safeTarget = next && !next.contains(target) ? focusableIn(next)[0] || next : target;
       safeTarget?.focus?.({ preventScroll: true });
     };
@@ -264,11 +399,11 @@ function useDialogFocus(rootRef, onEscape, returnFocus) {
 }
 
 // Release only this surface's scroll lock, even across host reload and reversed unmount order.
-function useBodyScrollLock() {
+function useBodyScrollLock(dialogRef) {
   const lifetime = React.useRef(boardLifetime).current;
   React.useEffect(() => {
     const body = document.body;
-    if (!lifetime.active || !body) return;
+    if (!lifetime.active || !body || dialogRef.current?.closest?.('.sk-page.is-side')) return;
     const state = modalState(document), token = {};
     if (!state.locks.size) {
       state.previousOverflow = body.style.overflow;

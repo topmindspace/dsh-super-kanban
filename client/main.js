@@ -10,6 +10,8 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const React = require("react");
     /* include:locale */
+    /* include:acceptance */
+    /* include:todo-progress */
     const h = React.createElement;
 
     const PANEL_ID = "super-kanban";
@@ -87,14 +89,14 @@ window.__ModuleLoader__.load({
     const STATUS_ORDER = ["backlog", "in_progress", "blocked", "done"];
     const COLUMN_PAGE_SIZE = 30;
     const TASK_DRAG_TYPE = "application/x-dsh-super-kanban-task";
-    const VIEW_MODES = { get attention() { return t("待处理"); }, get board() { return t("看板"); }, get projects() { return t("项目"); }, get timeline() { return t("时间线"); }, get schedule() { return t("日程"); }, get list() { return t("列表"); }, get hierarchy() { return t("层级"); }, get artifacts() { return t("产出"); }, get maintenance() { return t("维护"); } };
+    const VIEW_MODES = { get attention() { return t("待处理"); }, get board() { return t("看板"); }, get projects() { return displayLocale() === "zh-CN" ? t("项目") : t("项目总览"); }, get timeline() { return t("时间线"); }, get schedule() { return t("日程"); }, get list() { return t("列表"); }, get hierarchy() { return t("层级"); }, get artifacts() { return t("产出"); }, get maintenance() { return t("维护"); } };
     const PRIMARY_VIEW_KEYS = ["board", "attention", "projects", "list", "timeline", "artifacts"];
     const LIST_GROUP_LABELS = { get flat() { return t("平铺"); }, get hierarchy() { return t("按工作区"); }, get schedule() { return t("按到期日"); } };
     const RELATION_LABELS = { get parent() { return t("父任务"); }, get depends_on() { return t("依赖任务"); }, get related() { return t("相关任务"); } };
     const ATTENTION_LABELS = { get waiting_user() { return t("待你确认"); }, get review() { return t("待确认进度"); }, get acceptance() { return t("待验收"); }, get interrupted() { return t("执行中断"); } };
     const INTERACTION_LABELS = { get approval() { return t("待审批"); }, get question() { return t("待回答"); }, get "plan-review"() { return t("待审阅方案"); } };
     const DEFAULT_INITIAL_DAYS = 7;
-    const COMPLETION_LABELS = { get user() { return t("人工确认"); }, get session_goal() { return t("DSH 目标完成"); }, get session_todos() { return t("本轮待办已完成"); }, get history_completed() { return t("历史会话已完成"); } };
+    const COMPLETION_LABELS = { get session_goal() { return t("DSH 目标完成"); }, get session_todos() { return t("本轮待办已完成"); }, get history_completed() { return t("历史会话已完成"); } };
     let pendingHandoff = null;
 
     function localDateKey(now) {
@@ -180,12 +182,15 @@ window.__ModuleLoader__.load({
     }
 
     function taskProgressLabel(task) {
+      const bounded = boundedTodoProgress(task);
+      if (bounded) return bounded.value === null ? t("进度未知") : t("会话待办 {0}/{1}", [bounded.done, bounded.total]);
       if (task.lockedFields?.includes("progress") && pct(task.progress) !== null) return t("手动 {0}%", [pct(task.progress)]);
       if (!hasPendingSessionTurn(task)) {
         const items = subtasksOf(task);
         if (items.length) return t("{0}/{1} 项", [items.filter((item) => item.done).length, items.length]);
       }
-      if (task.status === "done") return COMPLETION_LABELS[task.completionBasis] || t("已完成");
+      if (task.status === "done") return task.needsAcceptanceReview === true ? t("待重新验收") :
+        manualCompletionInfo(task)?.label || COMPLETION_LABELS[task.completionBasis] || t("已完成");
       const value = pct(task.progress);
       return value === null ? t("进度未知") : task.ai?.engine === "llm" ? t("估计 {0}%", [value]) : `${value}%`;
     }
@@ -197,7 +202,7 @@ window.__ModuleLoader__.load({
     }
 
     function isAccepted(task) {
-      return task.status === "done" && task.completionBasis === "user" && task.needsAcceptanceReview !== true;
+      return Boolean(currentAcceptanceReceipt(task));
     }
 
     function acceptanceActionLabel(task) {
@@ -205,8 +210,11 @@ window.__ModuleLoader__.load({
     }
 
     /** 任务归属：工作区 › 自建项目。两者都有时一起显示，避免只见项目、不见工作区。 */
-    function taskScopeLabel(task) {
-      return [task.workspaceTitle, task.projectName].filter(Boolean).join(" › ");
+    function taskScopeLabel(task, context) {
+      // Only omit a dimension already named by this board. Same names, unbound
+      // tasks, and workspaces inside a cross-workspace project remain distinct.
+      return [context?.workspace && task.workspaceId === context.workspace ? "" : task.workspaceTitle,
+        context?.project && task.projectId === context.project ? "" : task.projectName].filter(Boolean).join(" › ");
     }
 
     function canAcceptTask(task, artifact = primaryArtifactOf(artifactsOf(task))) {
@@ -491,6 +499,8 @@ window.__ModuleLoader__.load({
     }
 
     function progressOf(task) {
+      const bounded = boundedTodoProgress(task);
+      if (bounded) return bounded.value ?? 0;
       if (task.lockedFields?.includes("progress") && pct(task.progress) !== null) return pct(task.progress);
       if (hasPendingSessionTurn(task)) return pct(task.progress) ?? 0;
       const subtasks = subtasksOf(task);
@@ -613,11 +623,11 @@ window.__ModuleLoader__.load({
       if (!raw) return null;
       const analyzedAt = raw.analyzedAt ? Date.parse(raw.analyzedAt) : NaN;
       return {
-        engine: raw.engine === "llm" ? "llm" : "rules",
+        engine: ["llm", "rules"].includes(raw.engine) ? raw.engine : null,
         model: String(raw.model || "").trim(),
         // 旧任务没有 provider（老数据），保持空串即可，UI 降级为只显示 model。
         provider: String(raw.provider || "").trim(),
-        confidence: Number.isFinite(Number(raw.confidence)) ? Math.round(Math.max(0, Math.min(1, Number(raw.confidence))) * 100) : null,
+        confidence: ((typeof raw.confidence === "number" || (typeof raw.confidence === "string" && raw.confidence.trim())) && Number.isFinite(Number(raw.confidence))) ? Math.round(Math.max(0, Math.min(1, Number(raw.confidence))) * 100) : null,
         analyzedAt: Number.isFinite(analyzedAt) ? analyzedAt : null,
         reason: String(raw.reason || "").trim(),
       };
@@ -826,7 +836,7 @@ window.__ModuleLoader__.load({
         area.tabIndex = -1;
         area.style.position = "fixed";
         area.style.opacity = "0";
-        (previous?.closest?.('[aria-modal="true"]') || document.body).appendChild(area);
+        (previous?.closest?.('[role="dialog"]') || document.body).appendChild(area);
         area.select();
         return document.execCommand("copy");
       } catch {
@@ -839,7 +849,7 @@ window.__ModuleLoader__.load({
 
     /* include:continuation.js */
 
-    function TaskIssues({ task, text, change, submit, busy, clear, inputRef, openSourceSession, panelRef }) {
+    function TaskIssues({ task, text, change, submit, busy, clear, inputRef, openSourceSession, onDraft, panelRef }) {
       const severity = { high: 0, medium: 1, low: 2 };
       const issues = [...(task.issues || [])].sort((a, b) => (severity[a.severity] ?? 9) - (severity[b.severity] ?? 9));
       const hasIssues = issues.length > 0;
@@ -852,6 +862,8 @@ window.__ModuleLoader__.load({
           h("span", null, issue.text),
           issue.sessionId ? h("button", { className: "sk-text", type: "button", onClick: () => openSourceSession(issue.sessionId) },
             issue.seq ? t("来源 #{0}", [issue.seq]) : t("打开来源")) : null,
+          onDraft ? h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => onDraft(issue),
+            "aria-label": t("起草处理方案：{0}", [issue.text]) }, t("起草处理方案")) : null,
           h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: () => submit(issue.text, true) }, t("标记解决")))),
         issues.length > 3 ? h("button", { type: "button", className: "sk-text sk-issues-more", "aria-expanded": showAll,
           onClick: () => setShowAll(value => !value) }, showAll ? t("收起") : t("展开全部 {0} 项", [issues.length])) : null,
@@ -885,7 +897,7 @@ window.__ModuleLoader__.load({
 
     function TaskLinks(props) {
       const [opened, setOpened] = React.useState(false);
-      return h("details", { className: "sk-drawer-sec sk-relation-editor",
+      return h("details", { className: "sk-drawer-sec sk-relation-editor", ref: props.panelRef,
         onToggle: (event) => { if (event.currentTarget.open) setOpened(true); } },
         h("summary", null, t("会话与任务关系")),
         opened ? h(TaskLinksBody, { ...props, key: props.task.id }) : null);
@@ -1142,8 +1154,10 @@ window.__ModuleLoader__.load({
       return h(React.Fragment, null,
         h("div", { className: "sk-planning-fields" },
           h("label", { className: "sk-field" }, t("项目"),
-            h("select", { className: "sk-select", value: values.projectId, onChange: (event) => update({ projectId: event.target.value }) },
+            h("select", { className: "sk-select", "aria-label": t("项目"), value: values.projectId, onChange: (event) => update({ projectId: event.target.value }) },
               h("option", { value: "" }, t("未归属")),
+              values.projectId && !projects.some((project) => project.id === values.projectId)
+                ? h("option", { value: values.projectId, disabled: true }, t("原项目（不可用）")) : null,
               projects.filter((project) => !project.archived || project.id === values.projectId)
                 .map((project) => h("option", { key: project.id, value: project.id }, project.name + (project.archived ? t("（已归档）") : ""))))),
           h("label", { className: "sk-field" }, t("到期日"),
@@ -1298,7 +1312,9 @@ window.__ModuleLoader__.load({
       const statusLabelId = `${idPrefix}-status-label`;
       const priorityLabelId = `${idPrefix}-priority-label`;
       const workspaceInputId = `${idPrefix}-workspace`;
-      const useWorkspacePills = (workspaces || []).length > 0 && (workspaces || []).length <= 6;
+      const missingWorkspace = Boolean(workspaceId && !(workspaces || []).some((item) => item.id === workspaceId));
+      const missingProject = Boolean(planning.projectId && !(projects || []).some((item) => item.id === planning.projectId && !item.archived));
+      const useWorkspacePills = !missingWorkspace && (workspaces || []).length > 0 && workspaces.length <= 6;
       const askToDiscard = () => {
         if (savingRef.current || confirming.current) return;
         confirming.current = true;
@@ -1327,21 +1343,22 @@ window.__ModuleLoader__.load({
         onClose();
       };
       useDialogFocus(dialogRef, close);
-      useBodyScrollLock();
+      useBodyScrollLock(dialogRef);
 
       const manualDraft = { title: title.trim(), goal: goal.trim(), acceptanceCriteria: acceptanceCriteria.trim(), status, priority,
         workspaceId: workspaceId || undefined, sessionId: draftSessionId || undefined, ...planning };
       const receipt = !idea && createIntent.current?.key === manualCardKey(manualDraft) ? createIntent.current : null;
       // A task already written after a lost response must still be allowed to replay its exact receipt.
       const sourceTaken = linkSource && linkedCard && !receipt?.uncertain;
+      const invalidDestination = !receipt?.uncertain && (missingWorkspace || missingProject);
       const create = async () => {
-        if (receipt?.blocked || sourceTaken || !title.trim() || savingRef.current || confirmedWrite.current || confirming.current || cannotPromote ||
+        if (receipt?.blocked || sourceTaken || invalidDestination || !title.trim() || savingRef.current || confirmedWrite.current || confirming.current || cannotPromote ||
           (idea && liveRef.current !== latestIdea)) return;
         savingRef.current = true;
         setSaving(true);
         try {
           const { data: task } = idea
-            ? await command("idea.promote", { ...manualDraft, id: idea.id, expectedUpdatedAt: latestIdea.updatedAt })
+            ? await command("idea.promote", { ...manualDraft, id: idea.id, expectedUpdatedAt: latestIdea.updatedAt, expectedCreatedAt: idea.createdAt })
             : await createManualCard(createIntent, manualDraft, board);
           confirmedWrite.current = true;
           pushToast(t("任务已创建"), "info");
@@ -1393,7 +1410,7 @@ window.__ModuleLoader__.load({
             { disabled: saving || confirmDiscard, "aria-busy": saving || undefined,
               inert: inertProp(confirmDiscard), onFocusCapture: (event) => { lastField.current = event.target; },
               style: { border: 0, minWidth: 0, margin: 0, padding: 0, display: "flex", flex: "none", flexDirection: "column", gap: "inherit" } },
-            h("p", { className: "sub" }, t("手动任务不会被自动扫描修改，可稍后从来源会话补充上下文。")),
+            h("p", { className: "sub" }, source.id && linkSource ? t("关联后，扫描可补充会话待办和交付物；验收由你确认。") : t("独立任务不会随 DSH 会话自动更新。")),
             source.id ? h("div", { className: "sk-field" },
               h("label", { className: "sk-inline-actions", title: source.id },
                 h("input", { type:"checkbox", checked:linkSource, disabled:saving || Boolean(receipt?.uncertain), "aria-describedby":idPrefix+"-source",
@@ -1484,8 +1501,11 @@ window.__ModuleLoader__.load({
                       "select",
                       { id: workspaceInputId, className: "sk-select sk-select-full", value: workspaceId, onChange: (event) => setWorkspaceId(event.target.value) },
                       h("option", { value: "" }, t("不指定")),
+                      missingWorkspace ? h("option", { value: workspaceId, disabled: true }, t("原工作区（不可用）")) : null,
                       (workspaces || []).map((workspace) => h("option", { key: workspace.id, value: workspace.id }, workspace.title)),
                     ),
+                invalidDestination && missingWorkspace ? h("span", { role: "alert", className: "sk-error-detail" },
+                  t("原工作区已不可用。请选择其他工作区，或选择“不指定”。")) : null,
               ),
             ),
             h("details", { className: "sk-new-planning" },
@@ -1500,8 +1520,10 @@ window.__ModuleLoader__.load({
                 h("label", { htmlFor: criteriaInputId }, t("验收条件（可选）")),
                 h("textarea", { id: criteriaInputId, className: "sk-textarea", value: acceptanceCriteria, maxLength: TEXT_LIMITS.acceptanceCriteria, rows: 2,
                   placeholder: t("写下可检查的结果或验证步骤"), onChange: (event) => setAcceptanceCriteria(event.target.value) }))),
-            h("details", { className: "sk-new-planning", open: Boolean(idea || defaultProjectId) || undefined },
+            h("details", { className: "sk-new-planning", open: Boolean(idea || defaultProjectId || missingProject) || undefined },
               h("summary", null, t("项目、到期日与备注")),
+              invalidDestination && missingProject ? h("p", { role: "alert", className: "sk-error-detail" },
+                t("原项目已不可用。请选择其他项目，或选择“未归属”。")) : null,
               h(TaskPlanningFields, { values: planning, update: (patch) => setPlanning((value) => ({ ...value, ...patch })), projects })),
           )),
           h(
@@ -1517,7 +1539,7 @@ window.__ModuleLoader__.load({
               unavailable ? h("button", { type: "button", className: "sk-btn ghost", onClick: askToDiscard }, t("放弃草稿并关闭"))
                 : h("button", { type: "button", className: "sk-btn ghost", onClick: close, disabled: saving }, t("取消")),
               h("button", { type: "button", className: "sk-btn primary", onClick: create,
-                disabled: !title.trim() || receipt?.blocked || sourceTaken || saving || confirmedWrite.current || cannotPromote }, saving ? t("创建中…") : receipt?.uncertain && !receipt.blocked ? t("核对并重试创建") : t("创建任务"))),
+                disabled: !title.trim() || receipt?.blocked || sourceTaken || invalidDestination || saving || confirmedWrite.current || cannotPromote }, saving ? t("创建中…") : receipt?.uncertain && !receipt.blocked ? t("核对并重试创建") : t("创建任务"))),
           ),
         ),
       );
@@ -1582,7 +1604,7 @@ window.__ModuleLoader__.load({
 
     function QuickMenuButton({ label, expanded, onOpen }) {
       return h("button", {
-        type: "button", className: "sk-iconbtn-v3 sk-quick-trigger", title: label, "aria-label": label,
+        type: "button", className: "sk-iconbtn-v3 sk-quick-trigger", "data-sk-tip": label, "aria-label": label,
         "aria-haspopup": "menu", "aria-expanded": expanded,
         onClick: (event) => {
           if (expanded) {
@@ -1594,7 +1616,7 @@ window.__ModuleLoader__.load({
     }
 
     function QuickMenu({ anchor, items, label, onClose }) {
-      const menuRef = React.useRef(null);
+      const menuRef = React.useRef(null), placedAt = React.useRef(null);
       const dismiss = (returnFocus = false) => {
         if (returnFocus && anchor.trigger.isConnected) anchor.trigger.focus({ preventScroll: true });
         onClose();
@@ -1605,19 +1627,34 @@ window.__ModuleLoader__.load({
         try {
           if (typeof node.showPopover === "function" && !node.matches?.(":popover-open")) node.showPopover();
         } catch { /* popover unsupported or already open */ }
-        const width = node.offsetWidth;
-        const height = node.offsetHeight;
-        const scope = anchor.trigger.closest(".sk-drawer, .sk-page")?.getBoundingClientRect();
-        const scopeLeft = Math.max(8, (scope?.left ?? 0) + 8);
-        const scopeRight = Math.min(window.innerWidth, scope?.right ?? window.innerWidth) - width - 8;
-        const right = scopeRight >= scopeLeft ? scopeRight : window.innerWidth - width - 8;
-        const bottom = window.innerHeight - height - 8;
-        const left = anchor.x > right ? Math.min(anchor.right - width, right) : anchor.x;
-        const top = anchor.y > bottom ? Math.min(anchor.above - height, bottom) : anchor.y;
-        node.style.left = `${Math.max(scopeRight >= scopeLeft ? scopeLeft : 8, left)}px`;
-        node.style.top = `${Math.max(8, top)}px`;
+        const trigger = anchor.trigger, pane = trigger.closest(".sk-page.is-side");
+        const origin = trigger.getBoundingClientRect();
+        const place = () => {
+          if (!trigger.isConnected) return;
+          const box = visibleOverlayBox(pane);
+          if (pane) {
+            node.style.setProperty("--sk-menu-width", Math.max(1, box.right - box.left - 16) + "px");
+            node.style.setProperty("--sk-menu-height", Math.max(1, box.bottom - box.top - 16) + "px");
+          }
+          const width = node.offsetWidth, height = node.offsetHeight;
+          const scope = trigger.closest(".sk-drawer,.sk-page")?.getBoundingClientRect();
+          const minX = Math.max(box.left, scope?.left ?? 0) + 8;
+          const maxX = Math.min(box.right, scope?.right ?? box.right) - width - 8;
+          const minY = box.top + 8, maxY = box.bottom - height - 8;
+          const rect = trigger.getBoundingClientRect(), dx = rect.left - origin.left, dy = rect.top - origin.top;
+          placedAt.current = rect;
+          const x = anchor.x + dx, y = anchor.y + dy;
+          const left = x > maxX ? Math.min(anchor.right + dx - width, maxX) : x;
+          const top = y > maxY ? Math.min(anchor.above + dy - height, maxY) : y;
+          node.style.left = Math.max(maxX >= minX ? minX : box.left + 8, left) + "px";
+          node.style.setProperty("--sk-menu-top", Math.max(minY, top) + "px");
+        };
+        place();
+        const observer = pane && typeof ResizeObserver === "function" ? new ResizeObserver(place) : null;
+        if (observer) observer.observe(pane);
         node.querySelector("button:not([disabled])")?.focus({ preventScroll: true });
         return () => {
+          observer?.disconnect();
           try {
             if (typeof node.hidePopover === "function" && node.matches?.(":popover-open")) node.hidePopover();
           } catch { /* already closed */ }
@@ -1628,15 +1665,22 @@ window.__ModuleLoader__.load({
           if (!menuRef.current?.contains(event.target) && !anchor.trigger.contains(event.target)) dismiss();
         };
         const scroll = (event) => {
-          if (!(event.target instanceof Node && menuRef.current?.contains(event.target))) dismiss();
+          // Wheel/keyboard scrolling a sibling (including a drawer body beneath its fixed
+          // header), or a delayed scroll already accounted for at open, does not move the menu.
+          const trigger = anchor.trigger, target = event.target;
+          if (trigger.isConnected && target !== window && !target?.contains?.(trigger)) return;
+          const rect = trigger.isConnected && trigger.getBoundingClientRect(), previous = placedAt.current;
+          if (!rect || !previous || Math.abs(rect.left - previous.left) > 0.5 || Math.abs(rect.top - previous.top) > 0.5)
+            dismiss(menuRef.current?.contains(document.activeElement));
         };
         document.addEventListener("pointerdown", outside, true);
         window.addEventListener("scroll", scroll, true);
-        window.addEventListener("resize", onClose);
+        const resize = () => dismiss(menuRef.current?.contains(document.activeElement));
+        window.addEventListener("resize", resize);
         return () => {
           document.removeEventListener("pointerdown", outside, true);
           window.removeEventListener("scroll", scroll, true);
-          window.removeEventListener("resize", onClose);
+          window.removeEventListener("resize", resize);
         };
       }, [anchor, onClose]);
 
@@ -1649,7 +1693,7 @@ window.__ModuleLoader__.load({
         }
         if (event.key === "Tab") {
           event.stopPropagation();
-          const dialog = anchor.trigger.closest('[aria-modal="true"]');
+          const dialog = anchor.trigger.closest('[role="dialog"]');
           if (!dialog) {
             dismiss(true);
             return;
@@ -1688,6 +1732,7 @@ window.__ModuleLoader__.load({
               item.icon ? h(Icon, { name: item.icon, size: 14 }) : null, item.label)));
     }
 
+    /* include:native-schedules.js */
     /* include:task-views.js */
 
     /* include:projects.js */
@@ -1842,11 +1887,11 @@ window.__ModuleLoader__.load({
         { id: "entry", label: prefs.floatEnabled ? t("隐藏悬浮入口") : t("显示悬浮入口"), icon: prefs.floatEnabled ? "eyeOff" : "eye",
           run: () => updatePrefs({ floatEnabled: !prefs.floatEnabled }) },
       ];
-      return h("div", { className: "sk-host-header" },
-        h("button", { type: "button", className: "sk-header-btn", title: t("打开{0}", [SURFACES[prefs.surface]]),
+      return h("div", { className: "sk-host-header", "data-window-drag-exclude": "" },
+        h("button", { type: "button", className: "sk-header-btn", "data-sk-tip": t("打开{0}", [SURFACES[prefs.surface]]),
           "aria-label": t("打开{0}", [SURFACES[prefs.surface]]), onClick: () => open(prefs.surface) },
           h(Icon, { name: "board", size: 16 })),
-        h("button", { type: "button", className: "sk-header-btn sk-header-caret", title: t("切换看板形态"), "aria-label": t("切换看板形态"),
+        h("button", { type: "button", className: "sk-header-btn sk-header-caret", "data-sk-tip": t("切换看板形态"), "aria-label": t("切换看板形态"),
           "aria-haspopup": "menu", "aria-expanded": Boolean(anchor),
           onClick: (event) => setAnchor(anchor ? false : quickMenuAnchor(event, "button")) },
           h(Icon, { name: "chevronDown", size: 12 })),
@@ -1863,7 +1908,18 @@ window.__ModuleLoader__.load({
       return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
     }
 
-    function ProjectModal({ project, workspaces, supportsCreateReceipt = false, guardedCreateAt, onClose, onSave, onChanged }) {
+    function ProjectModal({ project: liveProject, editingId = liveProject?.id, workspaces, supportsCreateReceipt = false, guardedCreateAt, onClose, onSave, onChanged }) {
+      // A restore may remove an open editor's target, or later reuse its ID.
+      // Keep the human draft, but never turn that editor into Create or silently reattach it.
+      const lastKnown = React.useRef(liveProject);
+      const [lostTarget, setLostTarget] = React.useState(false);
+      const missing = Boolean(editingId && (lostTarget || !liveProject));
+      React.useLayoutEffect(() => {
+        if (!editingId || lostTarget) return;
+        if (!liveProject) setLostTarget(true);
+        else lastKnown.current = liveProject;
+      }, [editingId, liveProject, lostTarget]);
+      const project = missing ? lastKnown.current : liveProject;
       const values = {
         name: project?.name || "", notes: project?.notes || "", dueDate: project?.dueDate || "",
         workspaceId: project?.workspaceId || "", archived: project?.archived === true,
@@ -1905,7 +1961,7 @@ window.__ModuleLoader__.load({
       };
       React.useLayoutEffect(() => { if (outcome && !busy) outcomeNote.current?.focus(); }, [outcome, busy]);
       useDialogFocus(dialogRef, () => confirming.current ? keepEditing() : closeModal());
-      useBodyScrollLock();
+      useBodyScrollLock(dialogRef);
       const change = (key, value) => {
         if (!pending.current && !outcomeRef.current && !confirming.current) setDraft((prev) => ({ ...prev, [key]: value }));
       };
@@ -1918,11 +1974,11 @@ window.__ModuleLoader__.load({
         setError("");
       };
       React.useEffect(() => {
-        if (project && !busy && base.current.revision !== project.updatedAt && !changes.conflicts.length) reconcile(true);
-      }, [project?.updatedAt, draft, busy]);
+        if (project && !missing && !busy && base.current.revision !== project.updatedAt && !changes.conflicts.length) reconcile(true);
+      }, [project?.updatedAt, draft, busy, missing]);
       const save = async (event) => {
         event.preventDefault();
-        if (pending.current || confirming.current || committed.current || outcomeRef.current === "collision" || changes.conflicts.length || !draft.name.trim()) return;
+        if (missing || pending.current || confirming.current || committed.current || outcomeRef.current === "collision" || changes.conflicts.length || !draft.name.trim()) return;
         pending.current = true; setBusy(true); setError("");
         try {
           if (!project) {
@@ -1957,6 +2013,7 @@ window.__ModuleLoader__.load({
             }
           }
           setError(cause.message);
+          if (editingId && cause.code === "not-found") setLostTarget(true);
           if (project && cause.code === "revision-conflict") await onChanged();
         } finally { pending.current = false; setBusy(false); }
       };
@@ -1964,7 +2021,7 @@ window.__ModuleLoader__.load({
         if (event.target === event.currentTarget) { event.preventDefault(); closeModal(); }
       } },
         h("form", { className: "sk-modal", ref: dialogRef, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, onSubmit: save },
-          h("h3", { id: titleId }, project ? t("编辑项目") : t("新建项目")),
+          h("h3", { id: titleId }, editingId ? t("编辑项目") : t("新建项目")),
           h("div", { className: "sk-modal-body", hidden: confirmDiscard, style: confirmDiscard ? { display: "none" } : undefined }, h("fieldset", {
             disabled: busy || Boolean(outcome) || confirmDiscard, "aria-busy": busy || undefined,
             onFocusCapture: event => { lastField.current = event.target; },
@@ -1995,7 +2052,9 @@ window.__ModuleLoader__.load({
               maxLength: TEXT_LIMITS.notes, value: draft.notes, onChange: set("notes") })),
             project ? h("label", { className: "sk-inline-actions" }, h("input", { type: "checkbox", checked: draft.archived,
               onChange: (event) => change("archived", event.target.checked) }), t("归档项目（保留任务）")) : null,
-            changes.conflicts.length ? h(DraftConflict, { fields: changes.conflicts, onResolve: reconcile }) : null),
+            !missing && changes.conflicts.length ? h(DraftConflict, { fields: changes.conflicts, onResolve: reconcile }) : null),
+            missing ? h("p", { role: "alert", className: "sk-error-detail" },
+              t("原项目已不存在。草稿仍可复制，不能保存；请关闭后重新选择项目。")) :
             outcome ? h("p", { role: "alert", tabIndex: -1, ref: outcomeNote, className: "sk-error-detail" },
               outcome === "collision" ? t("无法核对这次创建，不会再次提交。请返回项目列表检查。")
                 : t("项目可能已经创建。重试会核对原请求，尚未创建才会补建。离开会结束这份草稿，请先在项目列表检查。")) :
@@ -2011,7 +2070,7 @@ window.__ModuleLoader__.load({
             h("button", { className: "sk-btn ghost", type: "button", disabled: busy, onClick: outcome ? leaveUnconfirmed : closeModal },
               outcome ? t("返回项目列表核对") : t("取消")),
             outcome === "collision" ? null : h("button", { className: "sk-btn primary", type: "submit",
-              disabled: busy || changes.conflicts.length > 0 || !draft.name.trim() },
+              disabled: missing || busy || changes.conflicts.length > 0 || !draft.name.trim() },
               busy ? t("保存中…") : outcome ? t("核对并重试创建") : t("保存项目")))));
     }
 
@@ -2151,14 +2210,38 @@ window.__ModuleLoader__.load({
       return { value, total, label: total ? t("读取会话 {0}/{1}", [value, total]) : scan.message || t("正在发现会话…") };
     }
 
-    function ScanDetails({ startedAt, tasks, busy, onClose, onRetry, onRescanSources, onTask, onList, openSession }) {
+    function scanTriggerLabel(scan) {
+      if (scan?.retryOf) return t("手动重试");
+      if (scan?.trigger === "manual" || scan?.manual === true) return t("手动扫描");
+      // Older storage fills a missing manual flag with false. That is not proof of automation.
+      if (scan?.trigger === "automatic") return t("自动扫描");
+      return "";
+    }
+    function scanModelReceipt(scan) {
+      if (!scan) return "";
+      const { aiCalls: results, aiAttempts: requests } = scan;
+      if (Number.isSafeInteger(results) && results > 0) return t("收到 {0} 次模型研判", [results]);
+      if (results === 0 && Number.isSafeInteger(requests) && requests > 0) return t("模型已尝试 {0} 次，未返回研判", [requests]);
+      // Older logs had absent counters normalized to zero; interrupted scans may be missing final accounting.
+      if (results === 0 && requests === 0 && ["automatic","manual"].includes(scan.trigger) &&
+        scan.state === "done" && !scan.cancelled) return t("未调用模型");
+      return "";
+    }
+    function scanAiIssue(scan, background = false) {
+      if (scan?.state !== "done" || scan.cancelled) return false;
+      if (scan.aiFailures > 0) return true;
+      if (!(scan.aiDue > 0 || scan.aiPending > 0 || scan.aiBudgetUsed > 0)) return false;
+      return Boolean(scan.aiFallbackReason || (background ? ["daily","storage"].includes(scan.aiDeferredReason) : scan.aiDeferredReason));
+    }
+
+    function ScanDetails({ startedAt, tasks, busy, onClose, onRetry, onRescanSources, onAiSettings, onTask, onList, openSession }) {
       const dialog = React.useRef(null);
       const titleId = React.useId();
       const [detail, setDetail] = React.useState(null);
       const [error, setError] = React.useState("");
       const [limit, setLimit] = React.useState(30);
       useDialogFocus(dialog, onClose);
-      useBodyScrollLock();
+      useBodyScrollLock(dialog);
       React.useEffect(() => {
         let active = true;
         command("scan.details", { startedAt }).then(({ data }) => { if (active) setDetail(data); },
@@ -2168,8 +2251,10 @@ window.__ModuleLoader__.load({
       const ids = detail ? [...new Set([...detail.createdIds, ...detail.updatedIds])] : [];
       const selected = ids.map((id) => tasks.get(id)).filter(Boolean);
       const reasons = { "session-changed": t("会话日志已更新，请重新扫描"),
+        "session-identity-mismatch": t("日志与会话 ID 不一致，请检查日志是否放错目录后重试"),
         "session-log-too-large": t("日志超出读取大小上限"), "empty-session-log": t("日志中没有可读取的会话事件"),
         "invalid-session-file": t("会话日志格式无效"), "zstd-decompress-failed": t("会话日志解压失败"),
+        "split-subject-unmatched": t("研判结果无法对应到具体卡片，原卡未改。可从任务详情单独重判。"),
         unreadable: t("暂时无法读取会话日志"), "apply-failed": t("任务更新未应用") };
       const sourceIssues = detail?.scan.externalSourceIssues || [];
       const sourceReasons = {
@@ -2177,13 +2262,19 @@ window.__ModuleLoader__.load({
         permission: t("无法读取索引，请检查 DSH 对工具数据目录的读取权限"), locked: t("工具正在写入索引，请稍后刷新"),
         timeout: t("读取超过 8 秒，请重试或直接选择项目目录"), unreadable: t("无法读取此版本的本地索引，请检查版本或访问权限"),
         "update-failed": t("任务更新未应用"), busy: t("正在读取本地会话，请稍后重试"),
+        "intake-limit": t("本轮最多自动建 10 张卡，后续扫描会继续。"),
+        "entry-permission": t("部分已关联会话无法读取，其余会话仍按原设置处理。"),
         changed: t("来源设置已变化，请重新扫描"), unavailable: t("本次未能刷新，请稍后重试"),
       };
       return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "", onMouseDown: (event) => event.target === event.currentTarget && onClose() },
         h("section", { className: "sk-modal sk-scan-details", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, ref: dialog },
           h("h3", { id: titleId }, t("扫描明细")),
           h("div", { className: "sk-modal-body" }, error ? h("p", { role: "alert" }, error) : detail ? h(React.Fragment, null,
-            h("p", null, detail.scan.workspaceTitle || t("全部工作区"), " · ", detail.scan.message),
+            h("p", { className:"sk-scan-detail-scope" }, [scanTriggerLabel(detail.scan) || t("触发方式未记录"),
+              detail.scan.workspaceTitle || t("全部工作区"), scanModelReceipt(detail.scan)].filter(Boolean).join(" · ")),
+            h("p", null, detail.scan.message),
+            scanAiIssue(detail.scan) && onAiSettings ? h("button", {type:"button", className:"sk-text",
+              onClick:onAiSettings}, t("查看研判设置")) : null,
             detail.failures.length ? h("section", null, h("h4", null, t("{0} 个失败会话", [detail.failures.length])),
               detail.failures.slice(0, limit).map((failure) => h("div", { className: "sk-management-row", key: failure.id },
                 h("span", null, failure.title, h("small", { className: "sk-note-tiny" }, " · ", reasons[failure.reason] || reasons.unreadable)),
@@ -2193,7 +2284,8 @@ window.__ModuleLoader__.load({
               sourceIssues.slice(0, limit).map(({ tool, status, reason, count }) => {
                 const name = Object.hasOwn(TOOL_NAMES, tool) ? toolNameOf(tool) : t("外部来源");
                 return h("div", { className: "sk-management-row", key: [tool, status, reason].join(":") },
-                  h("span", null, status === "failed" ? t("{0} · {1} 个连接刷新失败", [name, count]) :
+                  h("span", null, reason === "entry-permission" ? t("{0} · {1} 个连接仅部分刷新", [name, count]) :
+                    status === "failed" ? t("{0} · {1} 个连接刷新失败", [name, count]) :
                     t("{0} · {1} 个连接待重试", [name, count])),
                   h("small", { className: "sk-note-tiny" }, sourceReasons[reason] || sourceReasons.unavailable));
               }),

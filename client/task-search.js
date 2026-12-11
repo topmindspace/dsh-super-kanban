@@ -2,6 +2,7 @@ function taskSearchText(task) {
   return [
     task.id, task.title, goalInfoOf(task)?.text, task.acceptanceCriteria,
     task.projectName, task.notes, task.dueDate, task.workspaceTitle,
+    task.primarySessionId || task.sessionContext?.sessionId, task.sessionContext?.title,
     ...(task.externalRefs || []).flatMap((ref) => [ref.title, ref.nativeId, TOOL_NAMES[ref.tool]]),
     ...(task.localFiles || []).map((file) => file.name),
     ...(task.tags || []),
@@ -11,7 +12,7 @@ function taskSearchText(task) {
     ...(Array.isArray(task.nextSteps) ? task.nextSteps : []),
     ...artifactsOf(task).flatMap((item) => [item.name, item.path, item.absPath]),
     ...(Array.isArray(task.sessions) ? task.sessions.flatMap((session) => [session?.title, session?.id]) : []),
-    ...(Array.isArray(task.evidence) ? task.evidence.map((item) => item?.text) : []),
+    ...(Array.isArray(task.evidence) ? task.evidence.flatMap((item) => [item?.text, item?.quote]) : []),
   ].filter(Boolean).join(" ").toLowerCase();
 }
 

@@ -1,3 +1,11 @@
+// A restore may reuse an ID for a different card. Revisions protect writes;
+// the creation stamp identifies the card the user actually chose to act on.
+function taskChoice(task) { return {id:task.id, createdAt:task.createdAt ?? null}; }
+function taskChoiceKey(task) { return JSON.stringify([task.id, task.createdAt ?? null]); }
+function sameTaskChoice(choice, task) {
+  return Boolean(choice && task && choice.id === task.id && (choice.createdAt ?? null) === (task.createdAt ?? null));
+}
+
 async function copyWithToast(value, label, pushToast) {
   const ok = await copyToClipboard(value);
   pushToast(ok ? t("{0}已复制", [label]) : t("浏览器拦截了剪贴板，请手动复制"), ok ? "info" : "error");
@@ -38,11 +46,40 @@ function isReviewCard(task) {
   return !task.archived && (task.needsAcceptanceReview === true || (task.status !== "done" && ["review", "acceptance"].includes(task.attention)));
 }
 
+// Group the selected signal, not every fact on the card. A session asking
+// for input stays visible even when its task also has a blocker or deadline.
+function attentionSection(signal) {
+  if (signal.rank === 0 || signal.kind === "waiting_user") return "reply";
+  if (signal.rank === 1 || signal.kind === "interrupted") return "unblock";
+  if (signal.kind === "review" || signal.kind === "acceptance") return "review";
+  return "follow";
+}
+
+const ATTENTION_ORDER = { reply: 0, unblock: 1, review: 2, follow: 3 };
+function compareAttentionTasks(a, first, b, second) {
+  return ATTENTION_ORDER[attentionSection(first)] - ATTENTION_ORDER[attentionSection(second)] ||
+    first.rank - second.rank || compareTasks(a, b);
+}
+
+function attentionSectionTitle(key) {
+  if (key === "reply") return t("等你回应");
+  if (key === "unblock") return t("问题与阻碍");
+  if (key === "review") return t("待核对的结果");
+  return t("其他跟进");
+}
+
 function taskCollectionRows(tasks, mode, preset, signals, now) {
   if (mode === "attention") {
-    const rows = tasks.filter((task) => signals.has(task.id))
-      .sort((a, b) => signals.get(a.id).rank - signals.get(b.id).rank || compareTasks(a, b));
-    return { rows };
+    const rows = tasks.filter(task => signals.has(task.id))
+      .sort((a, b) => compareAttentionTasks(a, signals.get(a.id), b, signals.get(b.id)));
+    const attention = [];
+    for (const task of rows) {
+      const key = attentionSection(signals.get(task.id));
+      if (attention.at(-1)?.key !== key) attention.push({ key, open: true, items: [] });
+      attention.at(-1).items.push(task);
+    }
+    // Drawer navigation, project summaries and pagination use the same order.
+    return { rows, attention };
   }
   let matches = tasks;
   if (preset === "review") matches = tasks.filter(isReviewCard);
@@ -127,7 +164,7 @@ function TaskEmptyState({ title, help, onAction, label, children }) {
     onAction && label ? h("button", { className: "sk-btn", type: "button", onClick: onAction }, label) : null);
 }
 
-function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, tasks, projects = [], signals, unlinkedPending = [], onOpen, onAccept, onContinue, onPreviewArtifact, onSetDueDate, taskActions, openSession, reload, pushToast, emptyText, emptyHelp, onClear, clearLabel, preset = "", onPreset, onOrganizeReview,
+function TaskCollection({ mode, scopeContext, pageKey = "", listGroup = "flat", onListGroup, tasks, projects = [], signals, unlinkedPending = [], onOpen, onAccept, onContinue, onPreviewArtifact, onSetDueDate, taskActions, openSession, reload, pushToast, emptyText, emptyHelp, onClear, clearLabel, preset = "", onPreset, onOrganizeReview,
   collection = taskCollectionRows(tasks, mode === "list" ? listGroup : mode, preset, signals, Date.now()) }) {
   const [checked, setChecked] = React.useState([]);
   const [busy, setBusy] = React.useState(false);
@@ -137,7 +174,7 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
     setDeleteReview(null);
     deleteTrigger.current?.focus({ preventScroll: true });
   };
-  const lastSelectedId = React.useRef("");
+  const rangeAnchor = React.useRef(null);
   const effectiveMode = mode === "list" && listGroup !== "flat" ? listGroup : mode;
   const isListMode = mode === "list";
   const sorted = collection.rows;
@@ -146,6 +183,7 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
   const scroller = React.useRef(null);
   const scope = JSON.stringify([pageKey, mode, listGroup, preset]);
   const groups = React.useMemo(() => {
+    if (effectiveMode === "attention") return collection.attention;
     if (effectiveMode === "hierarchy") return [...collection.hierarchy].map(([key, group]) => ({
       key, title: group.title, items: group.rows, open: disclosures.get("workspace:" + key) ?? true,
     }));
@@ -182,7 +220,7 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
     setRequested({ scope, page });
   });
   const casualCount = isListMode ? tasks.filter((task) => task.casualConversation).length : 0;
-  const reviewCount = isListMode || mode === "attention" ? tasks.filter(isReviewCard).length : 0;
+  const reviewCount = isListMode ? tasks.filter(isReviewCard).length : 0;
   const togglePreset = (name, enabled) => {
     onPreset(enabled ? name : "");
     setChecked([]);
@@ -196,14 +234,15 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
       onChange: (event) => togglePreset("review", event.target.checked) }), t("仅显示待确认（{0}）", [reviewCount])) : null;
   const openFilter = preset === "open" ? h("label", { className: "sk-inline-actions" },
     h("input", { type: "checkbox", checked: true, onChange: () => togglePreset("open", false) }), t("仅显示未完成")) : null;
-  const checkedIds = new Set(checked);
-  const selected = checkedIds.size ? sorted.filter((task) => checkedIds.has(task.id)) : [];
-  const active = selected.map((task) => task.id);
+  const choices = new Map(checked.map(choice => [choice.id, choice]));
+  const selected = choices.size ? sorted.filter(task => sameTaskChoice(choices.get(task.id), task)) : [];
+  const active = selected.map((task) => task.id), checkedIds = new Set(active);
+  const retained = () => active.map(id => choices.get(id));
   // Keep all pages in the current result, but never reselect a card that left the result on a previous filter.
   React.useLayoutEffect(() => {
-    if (checked.length !== active.length) setChecked(active);
+    if (checked.length !== active.length) setChecked(retained());
   }, [checked, sorted]);
-  React.useLayoutEffect(() => { lastSelectedId.current = ""; }, [scope]);
+  React.useLayoutEffect(() => { rangeAnchor.current = null; }, [scope]);
   // An SSE refresh can replace or reorder the list between the two clicks. A
   // change to another card is fine; a change to a reviewed card is not.
   const confirmBatchDelete = Boolean(deleteReview && deleteReview.scope === scope &&
@@ -221,22 +260,23 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
   const activeProjects = projects.filter((item) => !item.archived);
   const toggleRowCheck = (task, isChecked, shiftKey) => {
     setDeleteReview(null);
-    if (shiftKey && lastSelectedId.current && lastSelectedId.current !== task.id) {
-      const from = sorted.findIndex((item) => item.id === lastSelectedId.current);
+    if (shiftKey && rangeAnchor.current && !sameTaskChoice(rangeAnchor.current, task)) {
+      const from = sorted.findIndex(item => sameTaskChoice(rangeAnchor.current, item));
       const to = sorted.findIndex((item) => item.id === task.id);
       if (from >= 0 && to >= 0) {
         const [start, end] = from < to ? [from, to] : [to, from];
-        const slice = sorted.slice(start, end + 1).map((item) => item.id);
+        const slice = sorted.slice(start, end + 1);
+        const within = new Set(slice.map(item => item.id));
         const next = isChecked
-          ? [...new Set([...active, ...slice])].slice(0, 200)
-          : active.filter((id) => !slice.includes(id));
+          ? [...retained(), ...slice.filter(item => !checkedIds.has(item.id)).map(taskChoice)].slice(0, 200)
+          : retained().filter(choice => !within.has(choice.id));
         setChecked(next);
-        lastSelectedId.current = task.id;
+        rangeAnchor.current = taskChoice(task);
         return;
       }
     }
-    lastSelectedId.current = task.id;
-    setChecked(isChecked ? [...active, task.id] : active.filter((id) => id !== task.id));
+    rangeAnchor.current = taskChoice(task);
+    setChecked(isChecked ? [...retained(), rangeAnchor.current] : retained().filter(choice => choice.id !== task.id));
   };
   const selectedRevisions = (targets = selected) => {
     // Missing timestamps disappear in JSON. Never silently omit a guard for
@@ -261,7 +301,8 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
     setBusy(true);
     setDeleteReview(null);
     try {
-      const result = await command("task.batch", { ...patch, ids, revisions });
+      const payload = { ...patch, ids, revisions };
+      const result = patch.accept ? await submitAcceptance(targets, payload) : await command("task.batch", payload);
       pushToast(patch.delete ? t("已将 {0} 项任务移入回收站", [result.data.count]) :
         typeof patch.archived === "boolean" ? t("已更新 {0} 张任务卡，DSH 会话未改动。", [result.data.count]) : t("已更新 {0} 项任务", [result.data.count]), "info");
       setChecked([]);
@@ -300,7 +341,7 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
       openFilter,
       casualFilter,
       effectiveMode === "list" && sorted.length > 0 ? h("button", { className: "sk-btn", type: "button", disabled: busy || active.length >= Math.min(sorted.length, 200),
-        onClick: () => { setDeleteReview(null); setChecked(sorted.slice(0, 200).map((task) => task.id)); } },
+        onClick: () => { setDeleteReview(null); setChecked(sorted.slice(0, 200).map(taskChoice)); } },
         sorted.length > 200 ? t("选择前 200 项") : t("全选")) : null)) : null;
 
   const statusLockedByArchive = selected.some((task) => task.archived);
@@ -392,7 +433,8 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
       ? (task.completionBasis === "user" ? manualCompletionInfo(task)?.label : taskProgressLabel(task))
       : taskOverviewProgress(task)?.label;
     const rowMeta = [offPageParent ? t("父任务") + ": " + offPageParent.title : "",
-      effectiveMode === "hierarchy" ? task.projectName : taskScopeLabel(task), task.archived ? t("已归档") : status,
+      effectiveMode === "hierarchy" ? (scopeContext?.project && scopeContext.project === task.projectId ? "" : task.projectName)
+        : taskScopeLabel(task, scopeContext), task.archived ? t("已归档") : status,
       progress && progress !== t("进度未知") && progress !== status ? progress : "",
       task.priority !== "P2" || task.lockedFields?.includes("priority") ? task.priority : "",
       signal?.kind === "due" ? "" : dueLabel(task), artifacts.length === 1 ? t("1 项产出") : artifacts.length ? t("{0} 项产出", [artifacts.length]) : ""];
@@ -406,7 +448,10 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
       // Each row leads with a single useful next step. Reviewing evidence and
       // jumping to an unchecked item never write to the card or send a message.
       const checklist = remaining && onOpen ? ["checklist", t("查看剩余 {0} 项子任务", [remaining]), () => onOpen(task.id, "remaining")] : null;
-      const issue = signal?.kind === "issue" && onOpen ? ["issues", t("查看问题"), () => onOpen(task.id, "issues")] : null;
+      const issue = task.issues?.length && onOpen ? ["issues", t("查看问题"), () => onOpen(task.id, "issues")] : null;
+      const dependency = signal?.kind === "dependency" && signal.taskId && onOpen
+        ? ["dependency", t("查看前置任务"), () => onOpen(signal.taskId)] : null;
+      const details = onOpen ? ["details", t("查看任务详情"), () => onOpen(task.id)] : null;
       const receipt = reviewDelivery ? ["delivery", t("查看交付物"), () => onOpen(task.id, "delivery")] : null;
       const preview = !receipt && primaryArtifact?.path && onPreviewArtifact
         ? ["preview", primaryArtifact.kind === "deliverable" ? t("查看交付物") : t("查看文件"), () => onPreviewArtifact(task, primaryArtifact)] : null;
@@ -414,10 +459,11 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
       const resume = onContinue && statusOf(task) !== "done"
         ? ["continue", t("继续"), () => onContinue(task, ready ? "verify" : statusOf(task) === "blocked" ? "unblock" : "continue")] : null;
       const accept = ready && !remaining && onAccept ? ["accept", acceptanceActionLabel(task), () => onAccept(task)] : null;
-      const lead = checklist || (failedId && session) || issue || receipt || accept || resume || session || preview;
-      if (lead) actions.push(lead, ...[receipt || preview, session, resume, accept].filter(a => a && a !== lead));
+      const lead = checklist || (failedId && session) || dependency || issue || receipt || accept ||
+        (signal?.kind === "waiting_user" && session) || details || resume || session || preview;
+      if (lead) actions.push(lead, ...[issue, receipt || preview, session, resume, accept].filter(a => a && a !== lead));
     }
-    return h("li", { key: task.id, className: cx("sk-task-row", (pending.length > 0 || actions.length > 0) && "has-session-actions"),
+    return h("li", { key: taskChoiceKey(task), className: cx("sk-task-row", (pending.length > 0 || actions.length > 0) && "has-session-actions"),
       style: { "--sk-depth": Math.min(depth, 5) }, ...taskActions.handlers(task) },
       effectiveMode === "list" ? h("input", {
         type: "checkbox", "aria-label": t("选择 {0}", [task.title]), checked: checkedIds.has(task.id),
@@ -437,7 +483,7 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
       actions.length ? h("div", { className: "sk-attention-actions" },
         actions.map(([key, label, invoke], index) => h("button", {
           key, className: cx("sk-btn", index === 0 ? "primary" : "ghost"), type:"button", onClick: (event) => {
-            if (key === "delivery" || key === "checklist" || key === "issues") event?.currentTarget?.focus({ preventScroll: true });
+            if (["delivery", "checklist", "issues", "dependency", "details"].includes(key)) event?.currentTarget?.focus({ preventScroll: true });
             invoke();
           },
         }, label))) : null,
@@ -445,10 +491,11 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
   };
 
   if (effectiveMode === "schedule") {
-    if (!groups.length) return h("div", { className: "sk-collection" }, listHeaderBar,
+    const schedules = h(NativeSchedules, { openSession });
+    if (!groups.length) return h("div", { className: "sk-collection" }, listHeaderBar, schedules,
       h(TaskEmptyState, { title: tasks.length ? t("当前范围没有未完成的任务") : emptyText, help: !tasks.length ? emptyHelp : null,
         onAction: !tasks.length ? onClear : null, label: clearLabel }));
-    return h("div", { ref: scroller, className: "sk-collection", "aria-label": t("任务日程") }, listHeaderBar, pager,
+    return h("div", { ref: scroller, className: "sk-collection", "aria-label": t("任务日程") }, listHeaderBar, schedules, pager,
       window.sections.map(({ key, title, items, visible, open }) => {
         const rows = open ? h("ul", { className: "sk-task-list" }, visible.map((task) => row(task, 0, { allowQuickDate: key === "undated" }))) : null;
         return key === "undated"
@@ -478,14 +525,19 @@ function TaskCollection({ mode, pageKey = "", listGroup = "flat", onListGroup, t
         open ? h("ul", { className: "sk-task-list" }, visible.map(({ task, depth, parent }) =>
           row(task, depth, { offPageParent: parent && !pageIds.has(parent.id) ? parent : null }))) : null)));
   }
-  const rows = h("ul", { className: "sk-task-list" }, sorted.slice(window.start, window.end).map((task) => row(task)));
+  const taskList = (items) => h("ul", { className: "sk-task-list" }, items.map((task) => row(task)));
+  const rows = mode === "attention" ? window.sections.map(({ key, items, visible }) => {
+    const title = attentionSectionTitle(key);
+    return h("section", { key, className: "sk-attention-section", "aria-label": title },
+      h("div", { className: "sk-attention-section-head" }, h("h2", null, title, h("span", null, items.length)),
+        key === "review" && items.length >= 2 && onOrganizeReview
+          ? h("button", { className: "sk-text", type: "button", onClick: onOrganizeReview }, t("批量整理")) : null),
+      taskList(visible));
+  }) : taskList(sorted.slice(window.start, window.end));
   return h("div", { ref: scroller, className: "sk-collection" },
     attentionUnlinked.length > 0 ? h("div", { className: "sk-attention-unlinked" },
       h("div", { className: "sk-attention-unlinked-head" }, t("活跃会话待处理（{0}）", [attentionUnlinked.length])),
       h(AttentionSessionPage, { key: scope, sessions: attentionUnlinked, openSession, pushToast })) : null,
-    mode === "attention" && reviewCount >= 2 && onOrganizeReview ? h("div", { className: "sk-batchbar" },
-      h("span", null, t("{0} 项待确认进度或待验收", [reviewCount])),
-      h("button", { className: "sk-btn", type: "button", onClick: onOrganizeReview }, t("批量整理"))) : null,
     listHeaderBar,
     batchActionBar,
     mode === "attention" ? h("div", { ref: attentionStart }, pager, rows) : pager,
@@ -539,13 +591,27 @@ function suggestedSourceScope(directory, tool, connections, projects, workspaces
   return alternatives.size ? [...alternatives][0] : "new";
 }
 
+// This preference controls suggestions only. Saved source permissions live in the board state.
+const PROJECT_DISCOVERY_KEY = "sk:project-discovery";
+const projectDiscoveryListeners = new Set();
+let sessionDiscoveryPreference;
+function readProjectDiscovery() {
+  try { return localStorage.getItem(PROJECT_DISCOVERY_KEY) !== "off"; } catch { return sessionDiscoveryPreference ?? false; }
+}
 function useProjectDiscovery() {
-  const [auto, setAuto] = React.useState(() => {
-    try { return localStorage.getItem("sk:project-discovery") !== "off"; } catch { return false; }
-  });
-  return [auto, (enabled) => {
-    try { localStorage.setItem("sk:project-discovery", enabled ? "on" : "off"); } catch { /* optional */ }
-    setAuto(enabled);
+  const [auto, setAuto] = React.useState(readProjectDiscovery);
+  React.useEffect(() => {
+    const sync = () => setAuto(readProjectDiscovery());
+    const onStorage = event => { if (!event.key || event.key === PROJECT_DISCOVERY_KEY) sync(); };
+    projectDiscoveryListeners.add(sync);
+    window.addEventListener("storage", onStorage);
+    sync();
+    return () => { projectDiscoveryListeners.delete(sync); window.removeEventListener("storage", onStorage); };
+  }, []);
+  return [auto, enabled => {
+    sessionDiscoveryPreference = enabled;
+    try { localStorage.setItem(PROJECT_DISCOVERY_KEY, enabled ? "on" : "off"); } catch { /* Private window: this session only. */ }
+    for (const listener of projectDiscoveryListeners) listener();
   }];
 }
 
@@ -559,12 +625,12 @@ function projectSnapshot(tasks, signals) {
     if (taskRunningLabel(task)) counts.running++;
     const ai = aiInfoOf(task);
     if (ai?.analyzedAt) {
-      counts[ai.engine]++;
+      if (ai.engine) counts[ai.engine]++;
       counts.analyzedAt = Math.max(counts.analyzedAt, ai.analyzedAt);
     }
     const signal = signals.get(task.id);
     if (signal) attention.push({ task, signal });
   }
-  attention.sort((a, b) => a.signal.rank - b.signal.rank || compareTasks(a.task, b.task));
+  attention.sort((a, b) => compareAttentionTasks(a.task, a.signal, b.task, b.signal));
   return { ...counts, attention };
 }

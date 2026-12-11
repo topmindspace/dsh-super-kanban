@@ -57,7 +57,7 @@ function NativeSessionReview({ receipt, task, host, guarded, returnFocus, onClos
     flight.current = null;
     onClose(dispatched);
   };
-  useDialogFocus(dialog, close, returnFocus); useBodyScrollLock();
+  useDialogFocus(dialog, close, returnFocus); useBodyScrollLock(dialog);
   const preview = async (signal, expectedUpdatedAt = receipt.expectedUpdatedAt, plan = withTask) => {
     const result = await command("task.nativeArchivePreview", { id: receipt.id, sessionId, expectedUpdatedAt, ...(plan ? { withTask: true } : {}) }, signal);
     const row = result?.data;

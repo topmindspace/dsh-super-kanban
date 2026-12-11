@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.4] - 2026-12-11
+
+### 修复
+
+- Windows DSH 全页模式的任务详情按宿主标题栏实际高度让位，恢复「返回」「更多操作」及后续操作的点击；矮窗口的快聊、设置与任务操作菜单也让开标题栏，全屏与右侧停靠不重复留白。见 [#28](https://github.com/topmindspace/dsh-super-kanban/issues/28)。
+- 自动进度区分原生待办快照缺失和完整清单；列表展示截断不再作为进度分母。保留手工锁定和人工验收，手动完成不会冒充验收。
+- 备份恢复不会隐式重连外部来源、放宽 AI 额度或撤销本机排除；不含该卡的历史备份不会让已删除的自动卡重新出现。跨窗口版本冲突、任务替换和合并/删除回执不会把操作写到另一张卡。
+- 重载后的看板不会使用旧模型目录；审批、续做草稿和右侧弹层按当前会话和实例处理。
+
+### 新增与改进
+
+- 列表的到期日视图可按 DSH 原生计划查看下一次安排、近期投递和原会话。与普通卡片到期日分开，不添加状态列、重复调度或用标题猜测归并。见 [#29](https://github.com/topmindspace/dsh-super-kanban/issues/29)。
+- 项目概览和详情优先展示状态、真实进展、阻碍和下一步；来源控制与 AI 研判提示更明确。其他工具仍按明确授权的工具和目录读元数据，自动建卡、刷新可分别控制。
+- 增加只读的 `./install.sh --check`，核对磁盘上的源码链接、启用状态和生成包；强化 CI、市场 pin 和实际 npm 打包清单的一致性检查。
+
+English: This patch restores drawer and global overlay controls around the Windows DSH title bar, exposes upcoming native DSH schedules and recent deliveries separately from task deadlines, and improves progress evidence, human acceptance, backup consent, and cross-window writes. Source installations now have a read-only consistency check.
+
 ## [0.12.3] - 2026-12-11
 
 - 修复 macOS DSH 桌面版的任务详情和悬浮看板按钮落入窗口拖拽区后无法点击的问题。浮层只在实际交互区域排除拖拽。见 [Issue #27](https://github.com/topmindspace/dsh-super-kanban/issues/27)。
@@ -646,7 +663,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.3...HEAD
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.4...HEAD
+[0.12.4]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.3...v0.12.4
 [0.12.3]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.2...v0.12.3
 [0.12.2]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.0...v0.12.1

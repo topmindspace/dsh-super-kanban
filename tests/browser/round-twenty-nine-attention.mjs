@@ -5,12 +5,19 @@ export async function verifyAttentionReading(page, fixture, language) {
   const en = language === "en", state = (await (await page.request.get(fixture.url + "/super-kanban/api/state")).json());
   const base = state.tasks.find(task => task.id === "t_delivery");
   const steps = Array.from({length: 10}, (_, i) => ({ id:"step-"+i, text:"Step "+i, done:i<8 }));
+  const plain = {...base, status:"backlog", attention:null, subtasks:[], artifacts:[], issues:[], relations:[], acceptanceCriteria:"", dueDate:null};
   const board = { ...state, tasks:[
     { ...base, id:"check", title:"Review missing steps", subtasks:steps },
     { ...base, id:"read", title:"Read before accepting", subtasks:[] },
     { ...base, id:"failed", title:"One failed session", status:"blocked", attention:null, priority:"P1", dueDate:"2032-04-03",
       primarySessionId:"unrelated", sessionContext:{ sessionId:"failed-source", lastTurnEnd:"error", isLive:false },
       issues:[{text:"Reopen the failed job", sessionId:"failed-source", severity:"high"}] },
+    { ...plain, id:"prerequisite", title:"Library preparation" },
+    { ...plain, id:"waiting", title:"Waiting on library", relations:[{type:"depends_on",taskId:"old-link"},{type:"depends_on",taskId:"prerequisite"}],
+      issues:[{text:"Missing headers",severity:"medium",source:"manual"}] },
+    { ...plain, id:"missing", title:"Missing prerequisite", relations:[{type:"depends_on",taskId:"not-in-state"}] },
+    { ...plain, id:"question", title:"Reply needed", attention:"waiting_user" },
+    { ...plain, id:"deadline", title:"Past its date", dueDate:"2000-01-01" },
     { ...base, id:"plain", title:"Plain task", status:"backlog", attention:null, priority:"P2",
       progress:null, subtasks:[], acceptanceCriteria:"", artifacts:[] },
     { ...base, id:"zero", title:"Real zero", status:"backlog", attention:null, priority:"P2",
@@ -34,6 +41,8 @@ export async function verifyAttentionReading(page, fixture, language) {
     ["Review missing steps",en?"Review checklist (2 remaining)":"查看剩余 2 项子任务"],
     ["Read before accepting",en?"View deliverables":"查看交付物"],
     ["One failed session",en?"Open failed session":"打开失败会话"],
+    ["Waiting on library",en?"View prerequisite":"查看前置任务"],
+    ["Missing prerequisite",en?"View task details":"查看任务详情"],
   ]){
     const button=lead(title);
     await button.waitFor();
@@ -41,6 +50,26 @@ export async function verifyAttentionReading(page, fixture, language) {
     assert.equal(await button.innerText(),label);
     await geometry(title);
   }
+  const groupLabels = en ? ["Waiting for your reply","Issues and blockers","Results to review","Other follow-ups"]
+    : ["等你回应","问题与阻碍","待核对的结果","其他跟进"];
+  const groups = page.locator(".sk-attention-section");
+  assert.deepEqual(await groups.evaluateAll(nodes=>nodes.map(el=>el.getAttribute("aria-label"))),groupLabels);
+  assert.deepEqual(await groups.locator("h2 > span").allTextContents(),["1","3","2","1"]);
+  assert.equal(await groups.nth(1).locator(".sk-task-row-title").count(),3);
+  assert.equal(await groups.nth(2).getByRole("button",{name:en?"Organize in bulk":"批量整理",exact:true}).count(),1);
+  const prereq=lead("Waiting on library");
+  await prereq.focus(); await prereq.press("Enter");
+  await page.locator(".sk-drawer").getByRole("heading",{name:"Library preparation",exact:true}).waitFor();
+  await page.keyboard.press("Escape"); assert.ok(await prereq.evaluate(el=>el===document.activeElement));
+  const issues=row("Waiting on library").getByRole("button",{name:en?"View issues":"查看问题",exact:true});
+  await issues.focus(); await issues.press("Enter");
+  await page.locator(".sk-work-issues[open] > summary:focus").waitFor();
+  await page.locator(".sk-work-issues").getByText("Missing headers",{exact:true}).waitFor();
+  await page.keyboard.press("Escape"); assert.ok(await issues.evaluate(el=>el===document.activeElement));
+  const captures=page.locator(".sk-header-actions .sk-capture");
+  assert.equal(await captures.count(),2,"both existing shortcuts remain single-click actions");
+  assert.ok(await captures.evaluateAll(nodes=>nodes.every(el=>getComputedStyle(el).backgroundColor==="rgba(0, 0, 0, 0)")),
+    "secondary shortcuts do not compete with New Task by filling their entire surface");
   const receipt=lead("Read before accepting");
   assert.equal(await row("Read before accepting").getByRole("button",{name:en?"Accept":"确认验收",exact:true}).count(),1);
   await receipt.focus(); await receipt.press("Enter");

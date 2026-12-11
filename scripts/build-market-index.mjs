@@ -288,27 +288,9 @@ function main() {
     return 1;
   }
   const hasPublishedIcon = path.basename(outputFile) === "index.json" && path.basename(path.dirname(outputFile)) === "docs";
-  if (options.check) {
-    if (!previous || history[0]?.version !== pkg.version) {
-      console.error(`market:index: committed index latest version is ${String(history[0]?.version)}, expected ${pkg.version}; run "npm run market:index"`);
-      return 1;
-    }
-    try {
-      confirmPublished(pkg, published, options.source, options.commit, options.timestamp);
-    } catch (error) {
-      console.error(`market:index: ${error.message}`);
-      return 1;
-    }
-    if (hasPublishedIcon) {
-      const sourceIcon = path.join(root, "icon.svg");
-      const publishedIcon = path.join(path.dirname(outputFile), "icon.svg");
-      if (!fs.existsSync(publishedIcon) || !fs.readFileSync(sourceIcon).equals(fs.readFileSync(publishedIcon))) {
-        console.error('market:index: docs/icon.svg is missing or differs from icon.svg; run "npm run market:index"');
-        return 1;
-      }
-    }
-    console.log(`✓ committed market index is valid for ${pkg.name}@${pkg.version} (${published.source.type} source)`);
-    return 0;
+  if (options.check && (!previous || history[0]?.version !== pkg.version)) {
+    console.error(`market:index: committed index latest version is ${String(history[0]?.version)}, expected ${pkg.version}; run "npm run market:index"`);
+    return 1;
   }
 
   const source = options.source ?? published?.source.type ?? "git";
@@ -332,6 +314,24 @@ function main() {
   } catch (error) {
     console.error(`market:index: ${error.message}`);
     return 1;
+  }
+  // Check what we would generate, including labels and localized listing
+  // metadata. Existing versions are inputs, not regenerated release records.
+  if (options.check) {
+    if (!isDeepStrictEqual(previous, index)) {
+      console.error('market:index: listing differs from generated metadata; run "npm run market:index" and review the change');
+      return 1;
+    }
+    if (hasPublishedIcon) {
+      const sourceIcon = path.join(root, "icon.svg");
+      const publishedIcon = path.join(path.dirname(outputFile), "icon.svg");
+      if (!fs.existsSync(publishedIcon) || !fs.readFileSync(sourceIcon).equals(fs.readFileSync(publishedIcon))) {
+        console.error('market:index: docs/icon.svg is missing or differs from icon.svg; run "npm run market:index"');
+        return 1;
+      }
+    }
+    console.log(`✓ committed market index is valid for ${pkg.name}@${pkg.version} (${published.source.type} source)`);
+    return 0;
   }
   const json = `${JSON.stringify(index, null, 2)}\n`;
   const version = index.plugins[0].versions.find((entry) => entry.version === pkg.version);
