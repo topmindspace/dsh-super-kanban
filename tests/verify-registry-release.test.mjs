@@ -61,11 +61,24 @@ test("post-publish waits through registry propagation and a delayed archive, the
   assert.equal(replies.length, 0);
 });
 
+test("post-publish tolerates consecutive five-minute cached 404s for metadata and the tarball", async () => {
+  let elapsed = 0, archiveAt;
+  const request = async url => {
+    const missing = () => new Response(null, { status: 404, headers: { "cache-control": "public, max-age=300" } });
+    if (url !== meta.dist.tarball) return elapsed < 300000 ? missing() : Response.json(meta);
+    archiveAt ??= elapsed;
+    return elapsed - archiveAt < 300000 ? missing() : new Response(bytes);
+  };
+  const result = await waitForPublicArtifact(pack, commit, request, delay => { elapsed += delay; });
+  assert.equal(result, "verified");
+  assert.ok(elapsed >= 600000 && elapsed < 660000);
+});
+
 test("post-publish waits are bounded and never retry identity or content mismatches", async () => {
   let elapsed = 0;
   await assert.rejects(waitForPublicArtifact(pack, commit, async () => new Response(null, { status: 404 }),
     ms => { elapsed += ms; }), /do not retag/);
-  assert.equal(elapsed, 181000);
+  assert.equal(elapsed, 601000);
   const unexpected = () => assert.fail("unexpected retry");
   for (const f of [fixture(Response.json({ ...meta, gitHead: "b".repeat(40) })),
     fixture(Response.json(meta), new Response(Buffer.alloc(bytes.length))), fixture(new Response(null, { status: 403 }))]) {

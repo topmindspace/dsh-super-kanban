@@ -147,7 +147,7 @@ git push --atomic origin HEAD:refs/heads/main "refs/tags/v$release_version"
 npm view "dsh-super-kanban@$release_version" version
 ```
 
-首次打 tag 前，在 npm 包的 Trusted Publisher 中选择 GitHub Actions，绑定 `topmindspace/dsh-super-kanban` 的 `release.yml`，Environment 留空，仅允许 `npm publish`。发布任务通过 OIDC 获取短期凭证并生成来源证明。新绑定必须在 [48 小时内](https://github.blog/changelog/2026-10-02-unvalidated-npm-trusted-publishing-configurations-now-expire/) 成功发布一次，过期时需重新建立绑定。重跑相同 tag 时，已存在的版本只做核验，不重复推送：公开 npm 的 gitHead 必须等于 tag 的代码提交，下载的 tarball 字节数和 SHA-512 必须与通过文件清单检查的本地打包结果一致。发布前仅元数据明确返回 404 时允许首次发布。发布后等待公开索引和压缩包同步，遇到 404、限流或部分临时 HTTP 错误时，最多重试 10 次，累计等待 181 秒。提交号、包地址或完整性不符时立即停止。重跑同一标签，不移动标签或覆盖已有版本。
+首次打 tag 前，在 npm 包的 Trusted Publisher 中选择 GitHub Actions，绑定 `topmindspace/dsh-super-kanban` 的 `release.yml`，Environment 留空，仅允许 `npm publish`。发布任务通过 OIDC 获取短期凭证并生成来源证明。新绑定必须在 [48 小时内](https://github.blog/changelog/2026-10-02-unvalidated-npm-trusted-publishing-configurations-now-expire/) 成功发布一次，过期时需重新建立绑定。重跑相同 tag 时，已存在的版本只做核验，不重复推送：公开 npm 的 gitHead 必须等于 tag 的代码提交，下载的 tarball 字节数和 SHA-512 必须与通过文件清单检查的本地打包结果一致。发布前仅元数据明确返回 404 时允许首次发布。发布后等待公开索引和压缩包同步，遇到 404、限流或部分临时 HTTP 错误时，最多重试 24 次，累计等待 601 秒，覆盖版本元数据与压缩包分别缓存 404 达 300 秒的情况。验证通过即结束等待。提交号、包地址或完整性不符时立即停止。重跑同一标签，不移动标签或覆盖已有版本。
 
 ### 索引提交与校验
 

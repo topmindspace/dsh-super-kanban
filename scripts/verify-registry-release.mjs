@@ -17,7 +17,10 @@ function httpFailure(resource, status) {
 // The metadata and archive can reach public registry caches at different times.
 // Only the post-publish step waits. Never reinterpret a failed check as absence.
 export async function waitForPublicArtifact(pack, commit, request = fetch, pause = sleep) {
-  const delays = [0, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000, 30000, 30000];
+  // npm can cache a 404 for 300 seconds, first on version metadata and
+  // independently on the archive. Keep early probes fast and cover both
+  // windows within the publish job's 15-minute budget.
+  const delays = [0, 1000, 2000, 4000, 8000, 16000, ...Array(19).fill(30000)];
   for (const delay of delays) {
     if (delay) await pause(delay);
     try {
