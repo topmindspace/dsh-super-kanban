@@ -520,10 +520,16 @@ export function mergeTaskInto(target, source, { state, touchTask }) {
   target.artifacts = mergeArtifacts(target.artifacts, source.artifacts);
   target.issues = mergedIssues.issues;
   target.resolvedIssues = mergedIssues.resolvedIssues;
-  target.tags = [...new Set([...(target.tags || []), ...(source.tags || [])])].slice(0, TAG_LIMIT);
+  // A protected category can also be deliberately empty. A supporting card
+  // must not silently move the survivor into a hidden category.
+  if (!target.lockedFields?.includes("tags")) {
+    target.tags = [...new Set([...(target.tags || []), ...(source.tags || [])])].slice(0, TAG_LIMIT);
+  }
+  const importedTags = source.tags?.some(tag => tag.trim() && target.tags?.includes(tag));
   // Status and numeric progress belong to the surviving card. Neither is
   // imported from the supporting card, so its locks must not freeze them.
-  const importedLocks = (source.lockedFields || []).filter(field => field !== "status" && field !== "progress");
+  const importedLocks = (source.lockedFields || []).filter(field =>
+    field !== "status" && field !== "progress" && (field !== "tags" || importedTags));
   target.lockedFields = [...new Set([...(target.lockedFields || []), ...importedLocks])];
   target.nextSteps = [...new Set([...(target.nextSteps || []), ...(source.nextSteps || [])])].slice(0, NEXTSTEP_LIMIT);
   target.milestones = dedupeByText([...(target.milestones || []), ...(source.milestones || [])], MILESTONE_LIMIT);

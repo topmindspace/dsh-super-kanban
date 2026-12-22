@@ -889,7 +889,7 @@ test("task.create normalizes payloads and persists the card", async (t) => {
   assert.equal(task.priority, "P1");
   assert.equal(task.progress, 100);
   assert.deepEqual(task.tags, ["dev", "dev", "ui"]);
-  assert.deepEqual(task.lockedFields, []);
+  assert.deepEqual(task.lockedFields, ["tags"]);
   assert.equal(task.goal.text, "ship it");
   assert.equal(task.goal.status, "done");
   assert.equal(task.sessions.length, 0);

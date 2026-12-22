@@ -3297,7 +3297,7 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
         milestones: [],
         evidence: [],
         ai: null,
-        lockedFields: [],
+        lockedFields: !sourceTrigger && draft.tags.some(tag => tag.trim()) ? ["tags"] : [],
         createdAt: nowIso,
         updatedAt: nowIso,
         lastActivityAt: sessionMeta?.lastActivityAt || Date.now(),

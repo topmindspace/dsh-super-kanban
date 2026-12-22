@@ -73,9 +73,10 @@ exact original strings to English strings. `server/text-projection.mjs` validate
 and caches this bounded, regular local file, and reloads it when it changes.
 Invalid files are ignored without logging their private contents. No translation
 service is called automatically. The projection can replace a card's title,
-goal, acceptance criteria, notes, tags, next steps, key facts, issues, subtask
+goal, acceptance criteria, notes, next steps, key facts, issues, subtask
 text, milestone text, history notes and the AI analysis reason when the stored
 string matches exactly.
+Editable tags are exact filter keys and retain their original spelling.
 Raw evidence, artifact paths, source-session titles, IDs, status, locks,
 provenance and review state stay untouched.
 State views, task-command responses and continuation drafts use the projection;

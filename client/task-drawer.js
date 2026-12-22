@@ -467,9 +467,8 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
     if (!pendingSave.current) setDraft((value) => ({ ...value, ...patch }));
   };
 
-  const editedTags = [...new Set(draft.tags.split(/\r?\n/).map(tag => tag.trim()).filter(Boolean))];
-  const invalidTags = Object.hasOwn(changes.patch, "tags") &&
-    (editedTags.length > TEXT_LIMITS.tags || editedTags.some(tag => tag.length > TEXT_LIMITS.tagText));
+  const { tags: editedTags, invalid } = parseTaskTags(draft.tags);
+  const invalidTags = Object.hasOwn(changes.patch, "tags") && invalid;
   const save = async () => {
     if (invalidTags) return;
     if (pendingSave.current || missingRef.current || changes.conflicts.length) return;
@@ -944,12 +943,7 @@ function TaskDrawer({ task, missingSource = false, onDraftStatus, onDiscardDraft
                 h("label", { className: "sk-field" }, t("验收条件"),
                   h("textarea", { className: "sk-textarea", value: draft.acceptanceCriteria, maxLength: TEXT_LIMITS.acceptanceCriteria,
                     rows: 3, placeholder: t("写下可检查的结果或验证步骤"), onChange: (event) => update({ acceptanceCriteria: event.target.value }) })),
-                h("label", { className: "sk-field" }, t("标签"),
-                  h("textarea", { className: "sk-textarea", "aria-label": t("标签"), rows: 2, value: draft.tags,
-                    "aria-invalid": invalidTags, placeholder: t("例如：挂起、长期任务（每行一个）"),
-                    onChange: event => update({ tags: event.target.value }) }),
-                  h("span", { className: "sk-note-tiny", role: invalidTags ? "alert" : undefined },
-                    t("每行一个标签，最多 {0} 个，每个不超过 {1} 个字符", [TEXT_LIMITS.tags, TEXT_LIMITS.tagText]))),
+                h(TaskTagField, { value: draft.tags, invalid: invalidTags, onChange: tags => update({ tags }) }),
                 h(TaskPlanningFields, { values: draft, update, projects }),
                 h(
                   "div",

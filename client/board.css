@@ -336,6 +336,9 @@
 .sk-filter-row{gap:4px}
 .sk-hidden-tags{display:flex;flex-wrap:wrap;gap:4px}
 .sk-task-tags{min-width:0;overflow-wrap:anywhere}
+.sk-card-tags{display:flex;gap:4px;min-width:0;flex-wrap:wrap}
+.sk-card-tags span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:11px;line-height:18px;padding:0 6px;border-radius:5px;color:var(--sk-ink-2);background:color-mix(in srgb,var(--sk-ink) 6%,transparent)}
 .sk-edit-fields .sk-textarea[aria-invalid="true"]{border-color:var(--sk-amber)}
 .sk-filter-label{font-size:11px;color:color-mix(in srgb,var(--sk-ink) 45%,transparent);letter-spacing:0}
 .sk-filter-chips{gap:2px}

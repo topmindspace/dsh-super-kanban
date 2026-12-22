@@ -77,4 +77,11 @@ test("hidden tags exclude matches even in archive recovery without hiding untagg
   const selected = matcher({ ...f, tag: "work" }, null, false, null, search);
   assert.equal(selected({ ...sample, tags: ["work", "later"] }), false);
   assert.equal(selected({ ...sample, tags: ["work"] }), true);
+  const peek = matcher({ ...f, onlyHidden: true }, null, false, null, search);
+  assert.equal(peek(sample), true);
+  assert.equal(peek({ ...sample, tags: ["later"] }), true);
+  assert.equal(peek({ ...sample, tags: undefined }), false);
+  assert.equal(archives([sample], peek, new Set(), f, 0, "board"), 1);
+  assert.equal(matcher({ ...f, onlyHidden: true, project: "other" }, null, false, null, search)(sample), false);
+  assert.equal(matcher({ ...defaults, onlyHidden: true }, null, false, null, search)(sample), true);
 });

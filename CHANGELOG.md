@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.10] - 2026-12-23
+
+- 新建任务和便签转任务时可以直接填写标签。卡片显示已保护的标签，合并任务会保留目标卡锁定的分类，包括手动清空的标签。
+- 切换项目保留隐藏设置。点「只看已隐藏」临时查看挂起或长期任务，随时切回。悬浮看板跟随全局隐藏设置，仍提示审批和提问。见 [#34](https://github.com/topmindspace/dsh-super-kanban/issues/34)。
+- 修复从页头进入日程后快速按回车改期时，焦点可能被抢走的问题。
+- 发布检查会拦截安装示例中的旧包版本，保留回滚示例。针对 [#33](https://github.com/topmindspace/dsh-super-kanban/issues/33)，DSH 0.3.0-rc.4 可直接安装 `dsh-super-kanban@0.12.10`。
+
+English. Add tags when creating tasks or converting ideas. Protected tags appear on cards and survive merges. Hidden tags stay in effect across projects and on the floating board. View hidden tasks temporarily without muting live requests. This patch also fixes keyboard focus when rescheduling and checks exact installation examples before release.
+
 ## [0.12.9] - 2026-12-22
 
 - 任务详情支持编辑标签，每行一个，最多四个。手改标签可防止重新研判覆盖。筛选时可以隐藏多个标签，随时恢复，不改变任务状态。见 [#34](https://github.com/topmindspace/dsh-super-kanban/issues/34)。
@@ -711,7 +720,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.9...HEAD
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.10...HEAD
+[0.12.10]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.9...v0.12.10
 [0.12.9]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.8...v0.12.9
 [0.12.8]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.7...v0.12.8
 [0.12.7]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.5...v0.12.7

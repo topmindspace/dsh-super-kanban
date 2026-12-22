@@ -49,6 +49,33 @@ test("merging a locked secondary card cannot freeze the surviving card's status 
   assert.equal(task.status, "in_progress");
 });
 
+test("a merge preserves a protected category, even when explicitly cleared", async t => {
+  const f = fixture(t);
+  for (const tags of [["active"], []]) {
+    await ok(f, "task.update", { patch: { tags }, lockFields: ["tags"] });
+    const source = await ok(f, "task.create", { title: "Later", tags: ["later"] });
+    const merged = await ok(f, "task.merge", { sourceId: source.id });
+    assert.deepEqual(merged.tags, tags);
+    assert.ok(merged.lockedFields.includes("tags"));
+  }
+  await ok(f, "task.unlock", { fields: ["tags"] });
+  const source = await ok(f, "task.create", { title: "Unlabelled" });
+  await ok(f, "task.update", { id: source.id, patch: { tags: ["later"] }, lockFields: ["tags"] });
+  const merged = await ok(f, "task.merge", { sourceId: source.id });
+  assert.deepEqual(merged.tags, ["later"]);
+  assert.ok(merged.lockedFields.includes("tags"));
+});
+
+test("a category that does not fit during a merge cannot lock the target's existing tags", async t => {
+  const f = fixture(t);
+  const tags = ["a", "b", "c", "d"];
+  await ok(f, "task.update", { patch: { tags } });
+  const source = await ok(f, "task.create", { title: "Supporting work", tags: ["later"] });
+  const merged = await ok(f, "task.merge", { sourceId: source.id });
+  assert.deepEqual(merged.tags, tags);
+  assert.ok(!merged.lockedFields.includes("tags"));
+});
+
 test("a bare manual status edit survives a scan, restart and explicit reanalysis until unlocked", async t => {
   const f = fixture(t);
   const edited = await ok(f, "task.update", { patch: { status: "blocked" } });

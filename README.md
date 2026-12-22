@@ -16,10 +16,10 @@ Super Kanban 把 DeepSeek Harness（DSH）会话整理成任务卡，集中查�
 
 ### 安装
 
-> 当前源码 `0.12.9` 支持 DSH 0.2 系列（从 `0.2.1-rc.5` 起）、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3` 和 `0.3.0-rc.4`。看板可读取压缩或明文 v4 日志，以及 SQLite v3 数据库中尚未冷归档的会话。冷归档需要先在 DSH 打开。
+> 当前源码 `0.12.10` 支持 DSH 0.2 系列（从 `0.2.1-rc.5` 起）、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3` 和 `0.3.0-rc.4`。看板可读取压缩或明文 v4 日志，以及 SQLite v3 数据库中尚未冷归档的会话。冷归档需要先在 DSH 打开。
 
 - **插件市场** · 在 DSH 的 **插件 → 发现** 添加索引源 `https://topmindspace.github.io/dsh-super-kanban/index.json`，打开 **Super Kanban**，选择版本并安装。找不到「发现」时，按[安装指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#方式-a插件市场索引推荐)开启实验性插件市场。
-- **npm** · 在 **插件 → 添加插件** 输入 `dsh-super-kanban@0.12.9`。升级后请核对插件页显示的版本。
+- **npm** · 在 **插件 → 添加插件** 输入 `dsh-super-kanban@0.12.10`。升级后请核对插件页显示的版本。
 - **Git 或本地目录** · 在插件页添加仓库地址或选择本地目录。需要固定版本时，先检出对应标签，再按[源码安装步骤](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#方式-d本地目录源码脚本)安装。
 
 安装后启用插件并刷新 DSH。[验证版本、升级、回滚与卸载](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
@@ -43,7 +43,7 @@ Super Kanban 把 DeepSeek Harness（DSH）会话整理成任务卡，集中查�
 ### 跟进多条会话
 
 - **自动整理任务** · 增量扫描提取任务目标、进展、阻塞和交付物，用来创建或更新任务卡。同一任务可关联多条会话。开启自动扫描后，会话轮次结束可提前触发更新。
-- **自定义标签** · 在任务详情点「编辑」，每行写一个标签，例如「挂起」「长期」「定时」。在「筛选」里只看某个标签，或同时隐藏多个标签。点击看板上方的「已隐藏」即可恢复，任务状态和截止日期保持不变。
+- **自定义标签** · 新建或编辑任务时，每行写一个标签，例如「挂起」「长期」「定时」。在「筛选」里隐藏多个标签后，切换项目仍保留设置。点「只看已隐藏」可临时查看，点「返回常规任务」切回。全局看板的隐藏设置也适用于悬浮看板，审批和提问仍会提醒。[管理标签](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md#用标签暂时隐藏任务)
 - **固定状态** · 已判对的任务可一键固定，手动改列也会自动固定。进度可以单独保护。会话说明验证未完成时，清单全勾也会提示待验证。[怎样修正判断](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md#判断不准时怎么修正)
 - **会话状态** · 看任务标题旁的图标，或悬停查看各会话的状态。待处理、运行中、上一轮已完成、出错、中断、空闲和已归档各有标识。信息不足时标为未知。图标独立于任务列，列表、侧栏、悬浮看板和详情也能看到。[如何读懂会话状态](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md#跟进并行会话)
 - **看板审批** · 在「待处理」集中查看审批、问题和方案，也可以从卡片、任务详情或悬浮入口处理。先核对完整命令、工作目录、执行主机或方案正文，再决定是否批准。电脑操作的应用授权默认不记住选择。有倒计时的请求在你查看时会向 DSH 申请取消本次自动拒绝，仍需你明确决定。
@@ -109,7 +109,7 @@ Super Kanban 把 DeepSeek Harness（DSH）会话整理成任务卡，集中查�
 
 ## 兼容性
 
-当前源码（0.12.9）声明的宿主范围是 DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4`，插件自身需要 Node.js `>= 22.19.0`。DSH 桌面版自带运行时，不必另装 Node；独立运行 `dsh web` 时，还要满足该版本 DSH CLI 的 Node 要求。[版本对照与安装说明](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)。macOS 已验证，其他桌面平台尚未逐一验证。插件无第三方运行时依赖。
+当前源码（0.12.10）声明的宿主范围是 DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4`，插件自身需要 Node.js `>= 22.19.0`。DSH 桌面版自带运行时，不必另装 Node；独立运行 `dsh web` 时，还要满足该版本 DSH CLI 的 Node 要求。[版本对照与安装说明](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)。macOS 已验证，其他桌面平台尚未逐一验证。插件无第三方运行时依赖。
 
 ## 文档与贡献
 

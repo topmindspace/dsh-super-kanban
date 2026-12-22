@@ -7,12 +7,39 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { checkPinnedPackage } from "../scripts/release.mjs";
 import { runCheckDocs } from "../scripts/check-docs.mjs";
+import { runCheckVersion } from "../scripts/check-version.mjs";
 
 function temporary(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sk-quality-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test("release checks catch stale npm commands after rollback instructions and impossible calendar dates", t => {
+  const root = temporary(t);
+  fs.mkdirSync(path.join(root, "docs"));
+  const save = (file, value) => fs.writeFileSync(path.join(root, file), typeof value === "string" ? value : JSON.stringify(value));
+  const pkg = { name: "dsh-super-kanban", version: "1.2.10", engines: { dsh: ">=0.2.1-rc.5 <0.3.0-0", node: ">=22.19.0" } };
+  save("package.json", pkg);
+  save("docs/index.json", { plugins: [{ name: pkg.name, versions: [pkg] }] });
+  save("SECURITY.md", "| 1.2.x | ✅ |");
+  const changelog = "## [Unreleased]\n## [1.2.10] - 2024-02-29\n[1.2.10]: /tag/v1.2.10\n[Unreleased]: /compare/v1.2.10...HEAD\n";
+  save("CHANGELOG.md", changelog);
+  for (const file of ["README.md", "README.en.md", "docs/INSTALL.md", "docs/MARKET.md", "docs/DEVELOPMENT.md"]) {
+    save(file, "dsh-super-kanban@1.2.10\n" + pkg.engines.dsh + "\n" + pkg.engines.node + "\n");
+  }
+  const check = () => runCheckVersion({ root }).failures;
+  assert.deepEqual(check(), []);
+  const guide = path.join(root, "docs/INSTALL.md");
+  fs.appendFileSync(guide, "\n## 4. 回滚到旧版本\n\ndsh-super-kanban@0.0.1\n");
+  assert.deepEqual(check(), []);
+  fs.appendFileSync(guide, "\n## 8. 安装\n\ndsh plugin --profile web add dsh-super-kanban@0.0.1\n");
+  fs.appendFileSync(path.join(root, "README.en.md"), "\n`dsh-super-kanban@0.0.2`\n");
+  save("CHANGELOG.md", changelog.replace("2024-02-29", "2026-02-29"));
+  const failures = check();
+  assert.ok(failures.some(msg => msg.includes("invalid date")));
+  assert.equal(failures.filter(msg => msg.includes("stale npm install example")).length, 2);
+});
 
 test("market page takes the package version and supported DSH builds from the same release", async () => {
   const html = fs.readFileSync(new URL("../docs/index.html", import.meta.url), "utf8");

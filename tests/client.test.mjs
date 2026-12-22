@@ -899,6 +899,23 @@ test("floating summaries share the acceptance rule and exclude historical and ar
   assert.deepEqual(Array.from(summary.running, (row) => row.task.id), ["active"]);
 });
 
+test("hidden tags silence floating summaries and review pins without masking requests or breaking dependencies", () => {
+  const { plugin } = loadClient({}, { inspect: true });
+  const now = Date.now(), hidden = new Set(["later"]);
+  const task = id => ({ id, title: id, status: "in_progress", primarySessionId: id, tags: ["later"],
+    attention: "acceptance", review: { sessionId: id, at: now }, lastActivityAt: now });
+  const tasks = [task("waiting"), task("running"), task("ready"),
+    { ...task("visible"), tags: ["later today"], relations: [{ type: "depends_on", taskId: "ready" }] }];
+  const statuses = new Map([["waiting", { pendingInteraction: { kind: "approval" } }], ["running", { running: true }]]);
+  const summary = plugin.floatingSummary(tasks, statuses, 30, now, hidden);
+  assert.deepEqual(Array.from(summary.recent, row => row.task.id), ["visible"]);
+  assert.equal(summary.acceptance.length + summary.running.length, 0);
+  assert.equal(summary.attention.find(row => row.task.id === "waiting").signal.rank, 0);
+  assert.equal(summary.attention.find(row => row.task.id === "visible").signal.taskId, "ready");
+  assert.deepEqual(Array.from(plugin.floatingReview(tasks, statuses, now, "", hidden), r => r.sessionId), ["visible"]);
+  assert.equal(plugin.floatingReview(tasks, statuses, now).length, 2);
+});
+
 test("a deliverable with verification pending remains a review and requires an explicit decision in details", () => {
   const {plugin} = loadClient({}, {inspect:true});
   const now=Date.now();

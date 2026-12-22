@@ -180,9 +180,18 @@ function cardCreationSource(task) {
   return event?.by === "ai" ? "auto" : null;
 }
 
+function taskHasHiddenTag(task, hiddenTags) {
+  return Boolean(hiddenTags?.size && task.tags?.some(tag => hiddenTags.has(tag)));
+}
+
+function tagVisibility(filters) {
+  const hiddenTags = new Set(filters.hiddenTags);
+  return task => !hiddenTags.size || taskHasHiddenTag(task, hiddenTags) === Boolean(filters.onlyHidden);
+}
+
 // Both actual rows and archive recovery must honor exactly the same non-archive filters.
 function boardTaskMatcher(filters, sessionId, currentOnly, scanIds, matchesSearch) {
-  const hiddenTags = new Set(filters.hiddenTags);
+  const visibleByTag = tagVisibility(filters);
   const terms = filters.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return (task) => {
     if (scanIds && !scanIds.has(task.id)) return false;
@@ -193,7 +202,7 @@ function boardTaskMatcher(filters, sessionId, currentOnly, scanIds, matchesSearc
     if (filters.tools.length && !taskTools(task).some((key) => filters.tools.includes(key))) return false;
     if (filters.priority && task.priority !== filters.priority) return false;
     if (filters.tag && !(task.tags || []).includes(filters.tag)) return false;
-    if (hiddenTags.size && task.tags?.some(tag => hiddenTags.has(tag))) return false;
+    if (!visibleByTag(task)) return false;
     if (filters.source) {
       const creation = cardCreationSource(task);
       const manualCreation = creation === "manual" || creation === "local-tool-manual";
@@ -349,6 +358,16 @@ function BoardPage(props) {
     if (mode === "schedule") return "schedule";
     return "flat";
   });
+  // Focus during the navigation commit. A delayed frame can steal an Enter
+  // key from a date action the user has already moved to.
+  const focusDueList = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (!focusDueList.current) return;
+    focusDueList.current = false;
+    if (mode === "list" && listPreset === "due") {
+      rootRef.current?.querySelector('.sk-list-controls .sk-pill[aria-pressed="true"]')?.focus({ preventScroll: true });
+    }
+  }, [mode, listPreset]);
   React.useEffect(() => {
     if (mode !== "list" && mode !== "maintenance" && listPreset) setListPreset("");
     if (mode !== "list" && mode !== "maintenance" && scanTaskIds) setScanTaskIds(null);
@@ -631,9 +650,9 @@ function BoardPage(props) {
   }, [tasks, filters.project, filters.workspace, filters.tools]);
   const hasTaskFilters = Boolean(filters.query.trim() || filters.running || filters.priority ||
     filters.source || filters.tools.length || filters.tag || filters.hiddenTags.length || filters.showArchived || (filters.project && filters.workspace));
-  const selectTag = (tag) => setFilters(value => ({ ...value, tag: value.tag === tag ? "" : tag,
+  const selectTag = (tag) => setFilters(value => ({ ...value, onlyHidden: false, tag: value.tag === tag ? "" : tag,
     hiddenTags: value.hiddenTags.filter(hidden => hidden !== tag) }));
-  const toggleHiddenTag = (tag) => setFilters(value => ({ ...value, tag: value.tag === tag ? "" : value.tag,
+  const toggleHiddenTag = (tag) => setFilters(value => ({ ...value, onlyHidden: false, tag: value.tag === tag ? "" : value.tag,
     hiddenTags: value.hiddenTags.includes(tag) ? value.hiddenTags.filter(hidden => hidden !== tag) : [...value.hiddenTags, tag] }));
   const clearFilters = () => setFilters(({ project, workspace, activity }) => ({ ...EMPTY_FILTERS, project, workspace: project ? "" : workspace, activity }));
   const tags = React.useMemo(() => {
@@ -662,11 +681,15 @@ function BoardPage(props) {
         ? current.hiddenTags.filter(tag => tags.includes(tag) || data.tasks.some(task => task.archived && task.tags?.includes(tag)))
         : current.hiddenTags;
       if (!workspaceGone && !tagGone && !projectGone && hiddenTags.length === current.hiddenTags.length) return current;
-      return { ...current, hiddenTags, workspace: workspaceGone ? "" : current.workspace, tag: tagGone ? "" : current.tag, project: projectGone ? "" : current.project };
+      return { ...current, hiddenTags, onlyHidden: Boolean(hiddenTags.length && current.onlyHidden),
+        workspace: workspaceGone ? "" : current.workspace, tag: tagGone ? "" : current.tag, project: projectGone ? "" : current.project };
     });
   }, [data, workspaceFilterIds, tags, projects]);
 
   const cutoff = activityCutoff(settings.initialDays, nowTick);
+  const projectInventory = React.useMemo(() => filters.hiddenTags.length && (mode === "projects" ||
+    (mode === "board" && (filters.project || filters.workspace))) ? tasks.filter(tagVisibility(filters)) : tasks,
+    [tasks, filters.hiddenTags, filters.onlyHidden, filters.project, filters.workspace, mode]);
   const matchesSearch = React.useMemo(createTaskSearch, [data?.tasks, projects]);
   const historicalIds = React.useMemo(() => new Set(tasks.filter((task) => isHistoricalTask(task, cutoff)).map((task) => task.id)), [tasks, cutoff]);
   const matchesBoardTask = React.useMemo(() => boardTaskMatcher(filters, sessionId, currentOnly, mode === "list" ? scanTaskIds : null, matchesSearch),
@@ -829,7 +852,7 @@ function BoardPage(props) {
     !tasks.some((task) => task.projectId === selectedProject.id);
   const openScope = (scope, nextMode, activity) => {
     setScanTaskIds(null);
-    setFilters({ ...EMPTY_FILTERS, ...scope, activity });
+    setFilters(current => ({ ...EMPTY_FILTERS, ...scope, activity, hiddenTags: current.hiddenTags, onlyHidden: current.onlyHidden }));
     setCurrentOnly(false);
     setColumnChoice(null);
     setMode(nextMode);
@@ -1272,8 +1295,8 @@ function BoardPage(props) {
       "aria-label": dueShortcut + " · " + t("按到期日查看任务"), "data-sk-tip": t("按到期日查看任务"),
       onClick: () => {
         // Keep the exact project, date range, tool filters and search query.
+        focusDueList.current = true;
         setListPreset("due"); setListGroup("schedule"); setMode("list");
-        requestAnimationFrame(() => rootRef.current?.querySelector('.sk-list-controls .sk-pill[aria-pressed="true"]')?.focus({ preventScroll: true }));
       } }, h(Icon, { name: "calendar", size: 13 }), h("span", null, dueShortcut), h(Icon, { name: "chevron", size: 11 })) : null,
     showAutomaticRefresh ? h("button", { type: "button", className: "sk-auto-scan-receipt", onClick: viewScanTasks,
       "data-tone":quietAiIssue ? "warn" : undefined,
@@ -1438,13 +1461,15 @@ function BoardPage(props) {
   if (filters.priority) activeFilterPills.push({ key: "priority", label: t("优先级：{0}", [filters.priority]), clear: () => setFilters((v) => ({ ...v, priority: "" })) });
   if (filters.source) activeFilterPills.push({ key: "source", label: filters.source === "ai" ? t("自动建卡") : t("手动建卡"), clear: () => setFilters((v) => ({ ...v, source: "" })) });
   if (filters.tag) activeFilterPills.push({ key: "tag", label: t("标签：{0}", [filters.tag]), clear: () => setFilters((v) => ({ ...v, tag: "" })) });
-  if (filters.hiddenTags.length) activeFilterPills.push({ key: "hiddenTags", label: t("已隐藏：{0}", [filters.hiddenTags.join(listSeparator())]),
-    clear: () => setFilters(value => ({ ...value, hiddenTags: [] })) });
+  if (filters.hiddenTags.length) activeFilterPills.push({ key: "hiddenTags",
+    label: filters.onlyHidden ? t("只看已隐藏：{0}", [filters.hiddenTags.join(listSeparator())]) : t("已隐藏：{0}", [filters.hiddenTags.join(listSeparator())]),
+    clear: () => setFilters(value => ({ ...value, hiddenTags: [], onlyHidden: false })) });
   if (filters.tools.length) activeFilterPills.push({ key: "tools", label: t("工具：{0}", [filters.tools.map((id) => toolNameOf(id)).join(" · ")]), clear: () => setFilters((v) => ({ ...v, tools: [] })) });
   if (filters.running) activeFilterPills.push({ key: "running", label: t("仅运行中"), clear: () => setFilters((v) => ({ ...v, running: false })) });
   if (filters.showArchived) activeFilterPills.push({ key: "archived", label: t("含归档"), clear: () => setFilters((v) => ({ ...v, showArchived: false })) });
   if (isNarrow && filters.query.trim()) activeFilterPills.push({ key: "query", label: t("搜索：{0}", [clip(filters.query.trim(), 16)]), clear: () => setFilters((v) => ({ ...v, query: "" })) });
   const activeFilterCount = activeFilterPills.length;
+  const shownPills = mode === "projects" ? activeFilterPills.filter(pill => pill.key === "hiddenTags") : activeFilterPills;
   // Count the current presentation, not the board total: list presets and the
   // selected output type can narrow it further. Timeline counts events, not cards.
   const filterResult = mode === "timeline" ? "" : mode === "artifacts" ? t("匹配产出：{0}", [artifactRows.length])
@@ -1473,7 +1498,7 @@ function BoardPage(props) {
     runScanCommand("scan.retry", { startedAt, id }, message => t("扫描失败：{0}", [message]),
       () => setScanDetailsAt(current => current === startedAt ? null : current));
   const widenTimeRange = () => setFilters((value) => ({ ...value, activity: "all" }));
-  const projectAllTasks = showProjectOverview ? tasks.filter((task) => !task.archived &&
+  const projectAllTasks = showProjectOverview ? projectInventory.filter((task) => !task.archived &&
     (selectedProject ? task.projectId === selectedProject.id : task.workspaceId === selectedWorkspace.id)) : [];
   const projectTasks = projectAllTasks.filter((task) => !historicalIds.has(task.id));
   const projectStripSummary = showProjectOverview ? projectSnapshot(projectTasks, signals) : null;
@@ -1684,6 +1709,7 @@ function BoardPage(props) {
                     onChange: event => { if (event.target.value) toggleHiddenTag(event.target.value); } },
                     h("option", { value: "" }, t("选择要隐藏的标签")),
                     tags.filter(tag => !filters.hiddenTags.includes(tag)).map(tag => h("option", { key: tag, value: tag }, tag)))),
+                surface === "page" ? h("span", { className: "sk-note-tiny" }, t("悬浮看板同步隐藏，审批和提问仍会提醒。")) : null,
                 filters.hiddenTags.length ? h("div", { className: "sk-hidden-tags" }, filters.hiddenTags.map(tag =>
                   h("button", { type: "button", className: "sk-filter-pill", key: tag, "aria-label": t("恢复显示：{0}", [tag]),
                     onClick: () => toggleHiddenTag(tag) }, h("span", null, tag), h(Icon, { name: "close", size: 11 })))) : null) : null),
@@ -1698,8 +1724,8 @@ function BoardPage(props) {
           : null,
       ),
     ),
-    activeFilterPills.length > 0 && !["projects", "maintenance"].includes(mode) ? h("div", { className: "sk-active-filters", role: "region", "aria-label": t("已启用筛选") },
-      activeFilterPills.map((pill) => {
+    shownPills.length > 0 && mode !== "maintenance" ? h("div", { className: "sk-active-filters", role: "region", "aria-label": t("已启用筛选") },
+      shownPills.map((pill) => {
         const label = t("移除筛选：{0}", [pill.label]);
         return h("button", { key: pill.key, type: "button", className: "sk-filter-pill",
           "data-sk-archive-filter": pill.key === "archived" ? "" : undefined, "aria-label": label, title: label,
@@ -1708,7 +1734,10 @@ function BoardPage(props) {
             pill.clear();
           } }, h("span", null, pill.label), h(Icon, { name: "close", size: 11 }));
       }),
-      h("button", { type: "button", className: "sk-clear", onClick: event => clearFromControl(event, false) }, t("清空筛选"))) : null,
+      filters.hiddenTags.length ? h("button", { type: "button", className: "sk-text",
+        onClick: () => setFilters(value => ({ ...value, onlyHidden: !value.onlyHidden })) },
+        filters.onlyHidden ? t("返回常规任务") : t("只看已隐藏")) : null,
+      mode !== "projects" ? h("button", { type: "button", className: "sk-clear", onClick: event => clearFromControl(event, false) }, t("清空筛选")) : null) : null,
     showProjectOverview ? h("section", { className: "sk-project-fold", "aria-label": t("项目概览") },
       h("div", { className: "sk-project-strip" },
         h("button", { type: "button", className: "sk-project-strip-meta", "aria-expanded": projectHomeOpen, "aria-controls": projectHomeId,
@@ -1761,7 +1790,7 @@ function BoardPage(props) {
           h("button", { type: "button", className: "sk-text", onClick: () => { pendingHandoff = null; setHandoffTick((value) => value + 1); } }, t("关闭")))
       : null,
     mode === "projects"
-      ? h(ProjectsView, { searchFieldRef: searchRef, pageHeading: surface === "page", onScan: !tasks.length ? () => startScan("incremental") : null, scanBusy:scanBusy || scanRunning, onSources: surface === "side" ? null : setLocalScope, connections: data?.localSources, projects, workspaces, tasks, historicalIds, signals, onOpen: openProject, onWorkspace: openWorkspaceProject, onNew: () => setProjectEditor("new"),
+      ? h(ProjectsView, { searchFieldRef: searchRef, pageHeading: surface === "page", onScan: !tasks.length ? () => startScan("incremental") : null, scanBusy:scanBusy || scanRunning, onSources: surface === "side" ? null : setLocalScope, connections: data?.localSources, projects, workspaces, tasks: projectInventory, historicalIds, signals, onOpen: openProject, onWorkspace: openWorkspaceProject, onNew: () => setProjectEditor("new"),
           onEdit: setProjectEditor, today: localDateKey(Date.now()) })
       : mode === "maintenance"
       ? h(MaintenanceView, { data, reload, pushToast, startScan, onScanDetails: setScanDetailsAt, onBack: () => setMode(previousView.current), backLabel: t("返回{0}", [VIEW_MODES[previousView.current]]) })

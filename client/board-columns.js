@@ -20,6 +20,7 @@ function TaskCard({ task, host, scopeContext, signal, onOpen, onApprove, onAccep
   const checklistText = t(previousChecklist ? "历史子任务：{0}/{1}" : "子任务 {0}/{1}", [subtaskDone, subtasks.length]);
   const lockedCount = Array.isArray(task.lockedFields) ? task.lockedFields.length : 0;
   const statusLocked = lockedCount > 0 && task.lockedFields.includes("status");
+  const labels = lockedCount && task.lockedFields.includes("tags") ? task.tags?.filter(Boolean) : null;
   const showFlags = Boolean(task.pinned || task.archived || lockedCount);
   const lockLabel = lockedCount ? [statusLocked && t("状态已固定"), t("已手动锁定 {0} 个字段", [lockedCount])].filter(Boolean).join(" · ") : "";
   const prioClass = priority === "P0" ? "is-p0" : priority === "P1" ? "is-p1" : "is-rest";
@@ -122,6 +123,8 @@ function TaskCard({ task, host, scopeContext, signal, onOpen, onApprove, onAccep
           : null,
       ),
     ) : null,
+    labels?.length ? h("div", { className: "sk-card-tags", title: labels.join(listSeparator()) },
+      [...new Set(labels)].map(tag => h("span", { key: tag }, tag))) : null,
     h("div", { className: "sk-card-focus" },
       firstApproval && onApprove
         ? h("div", { className: "sk-card-approval" },

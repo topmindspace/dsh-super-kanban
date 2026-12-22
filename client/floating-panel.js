@@ -65,8 +65,10 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
     const names = new Map((data?.projects || []).map((project) => [project.id, project.name]));
     return (data?.tasks || []).map((task) => names.has(task.projectId) ? { ...task, projectName: names.get(task.projectId) } : task);
   }, [data?.tasks, data?.projects]);
-  const summary = React.useMemo(() => floatingSummary(tasks, sessionStatuses, data?.settings?.initialDays, now),
-    [tasks, sessionStatuses, data?.settings?.initialDays, now]);
+  const hidden = useStore(floatingHiddenTags);
+  const hiddenTags = React.useMemo(() => new Set(hidden), [hidden]);
+  const summary = React.useMemo(() => floatingSummary(tasks, sessionStatuses, data?.settings?.initialDays, now, hiddenTags),
+    [tasks, sessionStatuses, data?.settings?.initialDays, now, hiddenTags]);
   const liveApprovals = React.useMemo(() => collectLiveApprovals(tasks, sessionStatuses, host), [tasks, sessionStatuses, host]);
   // 当前打开的会话：它自己的待审批卡先收起，切到别的会话再露出来。
   const [currentSessionId, setCurrentSessionId] = React.useState(() => host.currentSession?.() || "");
@@ -109,10 +111,10 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
   React.useEffect(() => {
     if (approvalKey !== null && !liveApprovals.actionable.length) setApprovalKey(null);
   }, [approvalKey, liveApprovals.actionable.length]);
-  const allReviews = React.useMemo(() => floatingReview(tasks, sessionStatuses, now)
-    .map((row) => ({ ...row, title: titleOf(row) })), [tasks, sessionStatuses, now, host]);
-  const reviews = React.useMemo(() => floatingReview(tasks, sessionStatuses, now, currentSessionId)
-    .map((row) => ({ ...row, title: titleOf(row) })), [tasks, sessionStatuses, now, currentSessionId, host]);
+  const allReviews = React.useMemo(() => floatingReview(tasks, sessionStatuses, now, "", hiddenTags)
+    .map((row) => ({ ...row, title: titleOf(row) })), [tasks, sessionStatuses, now, host, hiddenTags]);
+  const reviews = React.useMemo(() => currentSessionId
+    ? allReviews.filter(row => row.sessionId !== currentSessionId) : allReviews, [allReviews, currentSessionId]);
   // 当前会话的卡先收起，但它还需要一个「点完成」的入口：留一颗悬浮对号。
   const activeReview = currentSessionId
     ? allReviews.find((row) => row.sessionId === currentSessionId) || null

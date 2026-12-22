@@ -34,12 +34,18 @@ function floatingHost() {
 }
 
 export async function verifyFloatingLandingAndSearch(page, fixture) {
+  await page.addInitScript(() => {
+    localStorage.setItem("dsh-super-kanban:filters", JSON.stringify({ hiddenTags: ["later"], query: "unrelated" }));
+    localStorage.setItem("dsh-super-kanban:filters:side", JSON.stringify({ hiddenTags: ["QA"] }));
+  });
   await page.route("**/host.js", route => route.fulfill({contentType:"application/javascript",body:"("+floatingHost.toString()+")()"}));
   await page.route("**/super-kanban/api/state*", async route => {
     const response = await route.fetch();
     if (response.status() === 304) return route.fulfill({response});
     const state = await response.json();
     state.tasks = [
+      { id:"parked", title:"Photo parked", tags:["QA","later"], status:"in_progress", attention:"acceptance",
+        review:{sessionId:"parked", at:Date.now()}, lastActivityAt:Date.now() },
       { id:"qa-a", title:"Photo export", tags:["QA"], status:"backlog", lastActivityAt:Date.now() },
       { id:"qa-b", title:"Photo labels", tags:["QA"], status:"backlog", lastActivityAt:Date.now() },
       { id:"other", title:"Inbox", status:"backlog", lastActivityAt:Date.now() },
@@ -59,6 +65,8 @@ export async function verifyFloatingLandingAndSearch(page, fixture) {
   await page.mouse.up();
   await trigger.click();
   await dialog.getByRole("button",{name:"Photo export",exact:true}).waitFor();
+  assert.equal(await dialog.getByText("Photo parked", {exact:true}).count(), 0);
+  assert.equal(await page.locator(".sk-pin-card").count(), 0, "muted reviews stay off the floating strip");
   const tools = dialog.locator(".sk-float-tools"), more = tools.getByRole("button", { name: "More floating board actions" });
   const pinned = tools.getByRole("button", { name: "Pin panel (keep open when clicking outside)", exact: true });
   const toolBox = await tools.boundingBox();

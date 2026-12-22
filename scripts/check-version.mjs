@@ -16,7 +16,7 @@
  *   - `docs/index.json` (the plugin-market index) already lists this version;
  *   - `SECURITY.md` lists the current `MAJOR.MINOR.x` line as supported;
  *   - the DSH / Node compatibility ranges claimed in the user docs match
- *     `package.json` `engines`.
+ *     `package.json` `engines`, and exact install examples use this version.
  *
  * Usage:
  *   node scripts/check-version.mjs [--root=<repo>]
@@ -37,6 +37,7 @@ const RELEASE_HEADING = /^## \[(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\](?:\s*-\s*(\
 
 /** Docs that state the DSH / Node compatibility ranges to users. */
 const COMPATIBILITY_DOCS = ["README.md", "README.en.md", "docs/INSTALL.md"];
+const INSTALL_DOCS = [...COMPATIBILITY_DOCS, "docs/MARKET.md", "docs/DEVELOPMENT.md"];
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -104,6 +105,26 @@ function checkRangeClaim(file, absolute, range, label) {
   return null;
 }
 
+// Old versions belong in rollback instructions. Elsewhere, one correct
+// example must not mask a second stale command for the same package.
+function checkInstallExamples(root, pkg, failures) {
+  const pin = /\bdsh-super-kanban@(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)/gu;
+  for (const file of INSTALL_DOCS) {
+    const absolute = path.join(root, file);
+    if (!fs.existsSync(absolute)) { failures.push(file + ": missing install guide"); continue; }
+    let rollback = false, found = false;
+    for (const [index, line] of readText(absolute).split(/\r?\n/u).entries()) {
+      if (/^##\s/u.test(line)) rollback = file === "docs/INSTALL.md" && /^##\s+(?:\d+\.\s*)?回滚/u.test(line);
+      if (rollback) continue;
+      for (const [, version] of line.matchAll(pin)) {
+        found = true;
+        if (version !== pkg.version) failures.push(`${file}:${index + 1}: stale npm install example ${version}, expected ${pkg.version}`);
+      }
+    }
+    if (!found) failures.push(`${file}: missing exact npm install example for ${pkg.name}@${pkg.version}`);
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* CHANGELOG                                                           */
 /* ------------------------------------------------------------------ */
@@ -160,7 +181,8 @@ function checkChangelog(root, pkg, failures) {
     if (!SEMVER.test(release.version)) failures.push(`${file}:${String(release.line)}: "${release.version}" is not exact SemVer`);
     if (!release.date) {
       failures.push(`${file}:${String(release.line)}: release entry for ${release.version} needs an ISO date`);
-    } else if (!ISO_DATE.test(release.date)) {
+    } else if (!ISO_DATE.test(release.date) || !Number.isFinite(Date.parse(release.date)) ||
+        new Date(release.date).toISOString().slice(0, 10) !== release.date) {
       failures.push(`${file}:${String(release.line)}: invalid date "${release.date}" for ${release.version}`);
     }
     if (previous) {
@@ -272,6 +294,7 @@ export function runCheckVersion({ root = ROOT } = {}) {
   if (failures.length === 0) checks.push(`CHANGELOG.md matches package.json ${pkg.version}`);
   checkMarketIndexVersion(root, pkg, failures);
   checkSecurityPolicy(root, pkg, failures);
+  checkInstallExamples(root, pkg, failures);
   for (const [label, range] of [
     ["DSH", pkg.engines?.dsh],
     ["Node.js", pkg.engines?.node],

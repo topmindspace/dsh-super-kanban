@@ -1174,6 +1174,21 @@ window.__ModuleLoader__.load({
 
     /* include:approvals-ui.js */
 
+    function parseTaskTags(value) {
+      const tags = [...new Set(value.split(/\r?\n/).map(tag => tag.trim()).filter(Boolean))];
+      return { tags, invalid: tags.length > TEXT_LIMITS.tags || tags.some(tag => tag.length > TEXT_LIMITS.tagText) };
+    }
+
+    function TaskTagField({ value, onChange, invalid }) {
+      const hint = React.useId();
+      return h("label", { className: "sk-field" }, t("标签"),
+        h("textarea", { className: "sk-textarea", "aria-label": t("标签"), rows: 2, value,
+          "aria-invalid": invalid, "aria-describedby": hint, placeholder: t("例如：挂起、长期任务（每行一个）"),
+          onChange: event => onChange(event.target.value) }),
+        h("span", { id: hint, className: invalid ? "sk-error-detail" : "sk-note-tiny", role: invalid ? "alert" : undefined },
+          t("每行一个标签，最多 {0} 个，每个不超过 {1} 个字符", [TEXT_LIMITS.tags, TEXT_LIMITS.tagText])));
+    }
+
     function TaskPlanningFields({ values, update, projects }) {
       return h(React.Fragment, null,
         h("div", { className: "sk-planning-fields" },
@@ -1259,6 +1274,8 @@ window.__ModuleLoader__.load({
       const [title, setTitle] = React.useState(() => idea ? idea.text.split(/\r?\n/, 1)[0].slice(0, TEXT_LIMITS.title) : defaultTitle);
       const [goal, setGoal] = React.useState("");
       const [acceptanceCriteria, setAcceptanceCriteria] = React.useState("");
+      const [tagText, setTagText] = React.useState("");
+      const { tags, invalid: invalidTags } = parseTaskTags(tagText);
       const [status, setStatus] = React.useState(defaultStatus || "backlog");
       const [priority, setPriority] = React.useState("P2");
       const [workspaceId, setWorkspaceId] = React.useState(defaultWorkspaceId);
@@ -1276,7 +1293,7 @@ window.__ModuleLoader__.load({
       const [confirmDiscard, setConfirmDiscard] = React.useState(false);
       // Compare with what actually opened (column, quick-capture title, project, idea),
       // not empty defaults. Reverting every edit should restore normal one-step dismissal.
-      const draftFields = [title, goal, acceptanceCriteria, status, priority, workspaceId,
+      const draftFields = [title, goal, acceptanceCriteria, tagText, status, priority, workspaceId,
         planning.projectId, planning.dueDate, planning.notes, linkSource];
       const openingFields = React.useRef(draftFields);
       const dirty = draftFields.some((value, index) => value !== openingFields.current[index]);
@@ -1318,7 +1335,7 @@ window.__ModuleLoader__.load({
         catch (cause) { pushToast(cause.message, "error"); }
         finally { checking.current = false; setRefreshing(false); }
       };
-      const fullDraft = unavailable ? taskDraftText({ title, goal, acceptanceCriteria, status, priority, workspaceId,
+      const fullDraft = unavailable ? taskDraftText({ title, goal, acceptanceCriteria, tags: tagText, status, priority, workspaceId,
         ...planning, ...(draftSessionId ? { [t("来源会话")]: draftSessionId } : {}) }) : "";
       const copy = async () => {
         const ok = await copyToClipboard(fullDraft);
@@ -1370,13 +1387,13 @@ window.__ModuleLoader__.load({
       useBodyScrollLock(dialogRef);
 
       const manualDraft = { title: title.trim(), goal: goal.trim(), acceptanceCriteria: acceptanceCriteria.trim(), status, priority,
-        workspaceId: workspaceId || undefined, sessionId: draftSessionId || undefined, ...planning };
+        workspaceId: workspaceId || undefined, sessionId: draftSessionId || undefined, ...(tags.length ? { tags } : {}), ...planning };
       const receipt = !idea && createIntent.current?.key === manualCardKey(manualDraft) ? createIntent.current : null;
       // A task already written after a lost response must still be allowed to replay its exact receipt.
       const sourceTaken = linkSource && linkedCard && !receipt?.uncertain;
       const invalidDestination = !receipt?.uncertain && (missingWorkspace || missingProject);
       const create = async () => {
-        if (receipt?.blocked || sourceTaken || invalidDestination || !title.trim() || savingRef.current || confirmedWrite.current || confirming.current || cannotPromote ||
+        if (invalidTags || receipt?.blocked || sourceTaken || invalidDestination || !title.trim() || savingRef.current || confirmedWrite.current || confirming.current || cannotPromote ||
           (idea && liveRef.current !== latestIdea)) return;
         savingRef.current = true;
         setSaving(true);
@@ -1532,6 +1549,7 @@ window.__ModuleLoader__.load({
                   t("原工作区已不可用。请选择其他工作区，或选择“不指定”。")) : null,
               ),
             ),
+            h(TaskTagField, { value: tagText, invalid: invalidTags, onChange: setTagText }),
             h("details", { className: "sk-new-planning" },
               h("summary", null, t("目标与验收条件")),
               h(
@@ -1563,7 +1581,7 @@ window.__ModuleLoader__.load({
               unavailable ? h("button", { type: "button", className: "sk-btn ghost", onClick: askToDiscard }, t("放弃草稿并关闭"))
                 : h("button", { type: "button", className: "sk-btn ghost", onClick: close, disabled: saving }, t("取消")),
               h("button", { type: "button", className: "sk-btn primary", onClick: create,
-                disabled: !title.trim() || receipt?.blocked || sourceTaken || invalidDestination || saving || confirmedWrite.current || cannotPromote }, saving ? t("创建中…") : receipt?.uncertain && !receipt.blocked ? t("核对并重试创建") : t("创建任务"))),
+                disabled: !title.trim() || invalidTags || receipt?.blocked || sourceTaken || invalidDestination || saving || confirmedWrite.current || cannotPromote }, saving ? t("创建中…") : receipt?.uncertain && !receipt.blocked ? t("核对并重试创建") : t("创建任务"))),
           ),
         ),
       );
@@ -1600,7 +1618,10 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function writeFilters(filters, surface) {
+    // The side pane has its own filters. Peeking at hidden cards on the full
+    // board must not turn their reminders back on or persist across reloads.
+    function writeFilters({ onlyHidden, ...filters }, surface) {
+      if (surface !== "side") floatingHiddenTags.set(filters.hiddenTags);
       try {
         localStorage.setItem(surface === "side" ? FILTERS_KEY + ":side" : FILTERS_KEY, JSON.stringify(filters));
       } catch {
@@ -1761,6 +1782,9 @@ window.__ModuleLoader__.load({
     /* include:native-schedules.js */
     /* include:task-views.js */
 
+    // readFilters needs the tool catalog initialized by task-views.
+    const floatingHiddenTags = createStore(readFilters("page").hiddenTags);
+
     /* include:projects.js */
 
     /* include:timeline.js */
@@ -1770,20 +1794,24 @@ window.__ModuleLoader__.load({
       return deliveredAt || timeValue(task.lastActivityAt) || timeValue(task.sessionContext?.lastActivityAt);
     }
 
-    function floatingSummary(tasks, statuses, days, now = Date.now()) {
+    function floatingSummary(tasks, statuses, days, now = Date.now(), hiddenTags) {
       const projected = tasks.filter((task) => !task.archived).map((task) => withSessionStatus(task, statuses, now));
       const index = new Map(projected.map((task) => [task.id, task]));
       const cutoff = activityCutoff(days, now);
-      const rows = projected.filter((task) => !isHistoricalTask(task, cutoff)).map((task) => ({
+      // Dependencies need the complete index. Live requests stay in Attention
+      // even while ordinary updates and review pins are muted.
+      const rows = projected.filter(task => !isHistoricalTask(task, cutoff) &&
+        (task.pendingSessions?.length || !taskHasHiddenTag(task, hiddenTags))).map((task) => ({
         task, signal: taskSignal(task, index, now), artifact: primaryArtifactOf(artifactsOf(task)),
       }));
       rows.sort((a, b) => taskActivityAt(b.task) - taskActivityAt(a.task) || a.task.id.localeCompare(b.task.id));
+      const recent = hiddenTags?.size ? rows.filter(({ task }) => !taskHasHiddenTag(task, hiddenTags)) : rows;
       return {
-        acceptance: rows.filter(({ task, signal, artifact }) => awaitsAcceptance(task, signal, artifact))
+        acceptance: recent.filter(({ task, signal, artifact }) => awaitsAcceptance(task, signal, artifact))
           .sort((a, b) => acceptanceEvidenceAt(b) - acceptanceEvidenceAt(a)),
         attention: rows.filter(({ signal }) => signal),
-        running: rows.filter(({ task }) => taskRunningLabel(task)),
-        recent: rows,
+        running: recent.filter(({ task }) => taskRunningLabel(task)),
+        recent,
       };
     }
 
@@ -1792,10 +1820,10 @@ window.__ModuleLoader__.load({
      * 正在等你回答、或者就是你当前打开的那条，都先让位，切走或闲下来再回来。
      * 同一任务上其他关联会话的活动不会把它藏起来。
      */
-    function floatingReview(tasks, statuses, now = Date.now(), currentSessionId = "") {
+    function floatingReview(tasks, statuses, now = Date.now(), currentSessionId = "", hiddenTags) {
       const rows = [];
       for (const task of tasks || []) {
-        if (!task || task.archived) continue;
+        if (!task || task.archived || taskHasHiddenTag(task, hiddenTags)) continue;
         const review = task.review;
         if (!review?.sessionId) continue;
         if (currentSessionId && review.sessionId === currentSessionId) continue;
