@@ -719,14 +719,6 @@ window.__ModuleLoader__.load({
       return Number(b.lastActivityAt || 0) - Number(a.lastActivityAt || 0);
     }
 
-    function allTags(tasks) {
-      const tags = new Map();
-      for (const task of tasks) {
-        for (const tag of task.tags || []) tags.set(tag, (tags.get(tag) || 0) + 1);
-      }
-      return [...tags.entries()].sort((a, b) => b[1] - a[1]).map(([tag]) => tag);
-    }
-
     const WS_COLORS = ["#4176e6", "#22c55e", "#f59e0b", "#ec1313", "#8b5cf6", "#06b6d4", "#64748b"];
 
     /** 工作区识别色：同一 id 永远得到同一颜色。 */

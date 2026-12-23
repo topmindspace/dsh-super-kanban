@@ -4,6 +4,8 @@ After enabling the plugin, open **Task board** from the sidebar. Use the full-pa
 
 Hover over the icon by a task title to see which sessions are running, waiting for you or finished. A finished turn leaves task acceptance to you.
 
+Add tags when you create or edit a task. Hide tags across projects and choose **Show hidden only** to check those tasks later. The floating board follows the full board’s hidden tags and still shows approvals and questions.
+
 When a reply says verification is incomplete, the card flags the gap even if every item is checked. Choose **Lock status** in task details or move the card to another column. Scans and reassessments preserve your choice. You can lock the percentage separately in **Field protection**.
 
 Open Projects to see DSH working folders, progress, and issues that need attention. Enable optional sources to see their recent activity inline. Pause a source at any time, or turn an activity item into a to-do or link it to an existing task.

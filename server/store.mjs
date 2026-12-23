@@ -929,9 +929,13 @@ export function createStore({ dshHome, logger } = {}) {
     const diagnostics = [];
     const stateRead = readJson(stateFile, null);
     stateWriteBlocked = stateRead.blocked === true;
-    if (stateRead.error) diagnostics.push({ kind: "state", message: String(stateRead.error.message || stateRead.error) });
     const cacheRead = readJson(cacheFile, null);
-    if (cacheRead.error) diagnostics.push({ kind: "cache", message: String(cacheRead.error.message || cacheRead.error) });
+    // Filesystem errors can include local paths and JSON errors can quote
+    // user content. Report the recovery outcome without retaining either.
+    for (const [kind, result] of [["state", stateRead], ["cache", cacheRead]]) {
+      if (result.error) diagnostics.push({ kind, message: result.blocked
+        ? t("无法安全读取或备份文件，已暂停写入。") : t("损坏文件已备份，已载入默认值。") });
+    }
 
     let repairedState = Boolean(stateRead.error && !stateRead.blocked);
     let state = createEmptyState();
@@ -948,12 +952,13 @@ export function createStore({ dshHome, logger } = {}) {
           state = migrateStateV1V2(stateRead.data);
           diagnostics.push({ kind: "migrate", message: t("state v{0} → v{1}（任务 {2} 个）", [version, STORE_VERSION, state.tasks.length]) });
         }
-      } catch (error) {
-        // Migration must never brick the board: back up and rebuild.
+      } catch {
+        // Only a successful backup allows replacement of an older board.
         stateWriteBlocked = version > STORE_VERSION || !guardedBackup(stateFile, () => backupCorrupt(stateFile, "migrate-failed"));
         state = createEmptyState();
         repairedState ||= !stateWriteBlocked;
-        diagnostics.push({ kind: "migrate", message: t("迁移失败，已备份并重建：{0}", [String(error?.message || error)]) });
+        diagnostics.push({ kind: "migrate", message: stateWriteBlocked
+          ? t("无法安全迁移看板，已暂停写入。") : t("迁移失败，原文件已备份，已载入默认值。") });
       }
       // A scan that was "running" when the process died can never finish.
       repairedState ||= version < STORE_VERSION;

@@ -180,6 +180,27 @@ function cardCreationSource(task) {
   return event?.by === "ai" ? "auto" : null;
 }
 
+// Archive-only tags remain valid for saved filters and recovery. Count each
+// card once even if an older client saved duplicate labels.
+function boardTagInventory(tasks, showArchived) {
+  const known = new Set();
+  const counts = new Map();
+  for (const task of tasks) {
+    const tags = task.tags;
+    if (!Array.isArray(tags)) continue;
+    for (const tag of new Set(tags)) {
+      if (typeof tag !== "string" || !tag.trim()) continue;
+      known.add(tag);
+      if (showArchived || !task.archived) counts.set(tag, (counts.get(tag) || 0) + 1);
+    }
+  }
+  const options = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a));
+  return {
+    known, options,
+    choices: selected => known.has(selected) && !counts.has(selected) ? [...options, selected] : options,
+  };
+}
+
 function taskHasHiddenTag(task, hiddenTags) {
   return Boolean(hiddenTags?.size && task.tags?.some(tag => hiddenTags.has(tag)));
 }
@@ -655,13 +676,10 @@ function BoardPage(props) {
   const toggleHiddenTag = (tag) => setFilters(value => ({ ...value, onlyHidden: false, tag: value.tag === tag ? "" : value.tag,
     hiddenTags: value.hiddenTags.includes(tag) ? value.hiddenTags.filter(hidden => hidden !== tag) : [...value.hiddenTags, tag] }));
   const clearFilters = () => setFilters(({ project, workspace, activity }) => ({ ...EMPTY_FILTERS, project, workspace: project ? "" : workspace, activity }));
-  const tags = React.useMemo(() => {
-    const available = allTags(filters.showArchived ? tasks : tasks.filter((task) => !task.archived));
-    // Keep a selected tag when the last card carrying it was just archived. Its recovery action
-    // must not broaden the search; a tag actually removed from every card still expires below.
-    if (filters.tag && !available.includes(filters.tag) && tasks.some((task) => task.archived && task.tags?.includes(filters.tag))) available.push(filters.tag);
-    return available;
-  }, [tasks, filters.showArchived, filters.tag]);
+  const inventory = React.useMemo(() => boardTagInventory(data?.tasks || [], filters.showArchived),
+    [data?.tasks, filters.showArchived]);
+  const tags = inventory.choices(filters.tag);
+  const hiddenTagSet = React.useMemo(() => new Set(filters.hiddenTags), [filters.hiddenTags]);
   // I5：筛选下拉的「有效值」范围（与渲染的选项一致）：工作区按「未排除」、标签按当前任务集合。
   const workspaceFilterIds = React.useMemo(
     () => new Set(workspaces.filter((workspace) => workspace.included !== false).map((workspace) => workspace.id)),
@@ -675,16 +693,16 @@ function BoardPage(props) {
     const tagsKnown = Array.isArray(data.tasks);
     setFilters((current) => {
       const workspaceGone = Boolean(current.workspace) && workspaceKnown && !workspaceFilterIds.has(current.workspace);
-      const tagGone = Boolean(current.tag) && tagsKnown && !tags.includes(current.tag);
+      const tagGone = Boolean(current.tag) && tagsKnown && !inventory.known.has(current.tag);
       const projectGone = current.project && current.project !== "__none" && !projects.some((project) => project.id === current.project);
       const hiddenTags = tagsKnown && current.hiddenTags.length
-        ? current.hiddenTags.filter(tag => tags.includes(tag) || data.tasks.some(task => task.archived && task.tags?.includes(tag)))
+        ? current.hiddenTags.filter(tag => inventory.known.has(tag))
         : current.hiddenTags;
       if (!workspaceGone && !tagGone && !projectGone && hiddenTags.length === current.hiddenTags.length) return current;
       return { ...current, hiddenTags, onlyHidden: Boolean(hiddenTags.length && current.onlyHidden),
         workspace: workspaceGone ? "" : current.workspace, tag: tagGone ? "" : current.tag, project: projectGone ? "" : current.project };
     });
-  }, [data, workspaceFilterIds, tags, projects]);
+  }, [data, workspaceFilterIds, inventory, projects]);
 
   const cutoff = activityCutoff(settings.initialDays, nowTick);
   const projectInventory = React.useMemo(() => filters.hiddenTags.length && (mode === "projects" ||
@@ -1708,7 +1726,7 @@ function BoardPage(props) {
                   h("select", { className: "sk-select sk-select-full", "aria-label": t("选择要隐藏的标签"), value: "",
                     onChange: event => { if (event.target.value) toggleHiddenTag(event.target.value); } },
                     h("option", { value: "" }, t("选择要隐藏的标签")),
-                    tags.filter(tag => !filters.hiddenTags.includes(tag)).map(tag => h("option", { key: tag, value: tag }, tag)))),
+                    tags.filter(tag => !hiddenTagSet.has(tag)).map(tag => h("option", { key: tag, value: tag }, tag)))),
                 surface === "page" ? h("span", { className: "sk-note-tiny" }, t("悬浮看板同步隐藏，审批和提问仍会提醒。")) : null,
                 filters.hiddenTags.length ? h("div", { className: "sk-hidden-tags" }, filters.hiddenTags.map(tag =>
                   h("button", { type: "button", className: "sk-filter-pill", key: tag, "aria-label": t("恢复显示：{0}", [tag]),

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.11] - 2026-12-23
+
+- 批量修改、验收和删除会核对提交的每张卡片版本。传入的版本表有缺项、无效值或已过期时，整批取消。旧客户端仍可省略版本表。
+- 大看板按标签筛选时一次整理归档和常规任务，避免按隐藏标签反复扫描。批量操作复用已找到的卡片。轮询支持等价的强、弱 ETag，内容未变时可直接返回 304。
+- 存储诊断区分备份成功和暂停写入，省去原始文件片段和路径。补齐英文标签指南、插件介绍和存储恢复说明。
+- [#36](https://github.com/topmindspace/dsh-super-kanban/pull/36) 延长 npm 公开版本和压缩包的同步等待时间，计入请求耗时，为创建 GitHub Release 留出时间。
+
+English. Batch edits, acceptance and deletion reject incomplete or stale revision maps before changing any card. Older clients can omit the map. Large boards spend less time filtering tags and locating selected tasks. Conditional requests accept equivalent strong and weak tags. Storage diagnostics omit file contents and paths. The English guide covers hidden tags, and the release workflow allows more time for public npm caches to refresh.
+
 ## [0.12.10] - 2026-12-23
 
 - 新建任务和便签转任务时可以直接填写标签。卡片显示已保护的标签，合并任务会保留目标卡锁定的分类，包括手动清空的标签。
@@ -720,7 +729,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.10...HEAD
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.11...HEAD
+[0.12.11]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.10...v0.12.11
 [0.12.10]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.9...v0.12.10
 [0.12.9]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.8...v0.12.9
 [0.12.8]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.7...v0.12.8

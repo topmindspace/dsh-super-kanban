@@ -11,6 +11,19 @@ function fixture(t) {
   t.after(f.dispose); return f;
 }
 
+test("an empty legacy project revision permits the first edit only", async t => {
+  const id = "p_" + randomUUID();
+  const f = cardFixture({ createKanbanService, createStore, createEmptyState }, 0,
+    state => { state.projects = [{ id, name: "Imported" }]; });
+  t.after(f.dispose);
+  const expectedUpdatedAt = (await f.board()).data.projects[0].updatedAt;
+  assert.equal(expectedUpdatedAt, "");
+  const edit = notes => f.command("project.update", { id, expectedUpdatedAt, patch: { notes } });
+  assert.equal((await edit("first")).status, 200);
+  assert.equal((await edit("stale")).status, 409);
+  assert.equal(f.disk().projects[0].notes, "first");
+});
+
 test("retries use one durable manual project, including after a later edit and service restart; replay is read-only", async t => {
   const f = fixture(t), requestId = randomUUID();
   assert.equal((await f.board()).data.capabilities.projectCreateReceipts, true);

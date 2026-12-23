@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const src = readFileSync(new URL("../client/board-page.js", import.meta.url), "utf8");
-const { matcher, archives } = vm.runInNewContext(src + "\n;({ matcher:boardTaskMatcher, archives:recoverableArchives })", {
+const { matcher, archives, inventory } = vm.runInNewContext(src + "\n;({ matcher:boardTaskMatcher, archives:recoverableArchives, inventory:boardTagInventory })", {
   taskTools: t => t.tools || ["dsh"], taskRunningLabel: t => t.running || "",
 });
 const defaults = { project: "", workspace: "", activity: "recent", query: "", tools: [], priority: "", tag: "", source: "",
@@ -13,6 +13,25 @@ const sample = { id: "keep", title: "Handoff task", archived: true, priority: "P
   workspaceId: "w", tools: ["test-source"], tags: ["handoff"], sessions: [{ id: "current" }], running: "yes" };
 const search = (row, terms) => terms.every(s => row.title.toLowerCase().includes(s));
 const ranges = ["recent", "history", "all"];
+
+test("tag options count cards once, keep archived selections and index hidden tags in one pass", () => {
+  let reads = 0;
+  const tasks = Array.from({ length: 3000 }, (_, i) => ({
+    archived: true, get tags() { reads++; return ["old-" + i, "shared"]; },
+  }));
+  tasks.push({ tags: ["single", "single", "single", "shared"] }, { tags: ["shared", "", "   "] }, {});
+  const active = inventory(tasks, false);
+  assert.deepEqual([...active.options], ["shared", "single"]);
+  assert.deepEqual([...active.choices("old-2")], ["shared", "single", "old-2"]);
+  assert.deepEqual([...active.choices("gone")], ["shared", "single"]);
+  assert.deepEqual([...active.choices("shared")], ["shared", "single"]);
+  for (let i = 0; i < 3000; i++) assert.ok(active.known.has("old-" + i));
+  assert.equal(reads, 3000);
+  const all = inventory(tasks, true);
+  assert.equal(all.options.length, 3002);
+  assert.equal(all.options[0], "shared");
+  assert.equal(reads, 6000);
+});
 
 test("archive recovery shares every normal scope, source, search and session constraint", () => {
   const f = { ...defaults, query: "  haNdoFF   TASK ", priority: "P1", tag: "handoff", tools: ["test-source"],

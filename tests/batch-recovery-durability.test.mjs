@@ -110,6 +110,25 @@ test("oversized, stale or failed writes never partially delete a selection or ch
   assert.deepEqual(recoveryIds(board.disk()), ids(80));
 });
 
+test("an explicit batch snapshot must cover every selected card before any write", async t => {
+  const board = fixture(t, 3);
+  const bytes = fs.readFileSync(board.stateFile);
+  const selected = ["card-2", "card-0", "card-2"];
+  const stamp = board.disk().tasks[0].updatedAt;
+  for (const revisions of [{}, { "card-2": stamp }, ...[null, 42, "", "  ", "stale"].map(value =>
+    ({ "card-2": stamp, "card-0": value }))]) {
+    for (const [operation, patch] of [["task.batch", { delete: true }], ["task.batch", { priority: "P0" }], ["task.confirmCompleted", {}]]) {
+      const result = await board.command(operation, { ...patch, ids: selected, revisions });
+      assert.equal(result.status, 409);
+      assert.equal(result.data.error, "revision-conflict");
+      assert.deepEqual(fs.readFileSync(board.stateFile), bytes);
+    }
+  }
+  success(await board.trash(selected, { revisions: { "card-0": stamp, "card-2": stamp } }));
+  assert.deepEqual(recoveryIds(board.disk()), ["card-2", "card-0"]);
+  success(await board.trash(["card-1"])); // clients predating snapshots
+});
+
 test("legacy cards that would be lost or ambiguous on reload block the whole delete", async t => {
   const board = fixture(t, 5, state => {
     state.tasks[2].title = "";

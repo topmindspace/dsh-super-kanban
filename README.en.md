@@ -16,10 +16,10 @@ Super Kanban turns DeepSeek Harness (DSH) conversations into task cards. Use the
 
 ### Install
 
-> Source version `0.12.10` supports the DSH 0.2 line starting at `0.2.1-rc.5` and the builds `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.3` and `0.3.0-rc.4`. Scans read compressed and plain v4 logs and inline sessions in SQLite schema 3. Open cold archives in DSH first.
+> Source version `0.12.11` supports the DSH 0.2 line starting at `0.2.1-rc.5` and the builds `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.3` and `0.3.0-rc.4`. Scans read compressed and plain v4 logs and inline sessions in SQLite schema 3. Open cold archives in DSH first.
 
 - **Plugin market** · In DSH, open **Plugins → Discover** and add `https://topmindspace.github.io/dsh-super-kanban/index.json`. Open **Super Kanban**, choose a version, and install it. If Discover is missing, enable the experimental plugin market using the [installation guide](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#方式-a插件市场索引推荐).
-- **npm** · Open **Plugins → Add plugin** and enter `dsh-super-kanban@0.12.10`. After upgrading, check the installed version on the Plugins page.
+- **npm** · Open **Plugins → Add plugin** and enter `dsh-super-kanban@0.12.11`. After upgrading, check the installed version on the Plugins page.
 - **Git or local folder** · Add the repository URL or select a local folder in the plugin page. To pin a version, check out its tag and follow the [source installation steps](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#方式-d本地目录源码脚本).
 
 Enable the plugin and reload DSH. [Verify your version, upgrade, roll back, or uninstall](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
@@ -43,7 +43,7 @@ Enable the plugin and reload DSH. [Verify your version, upgrade, roll back, or u
 ### Follow multiple sessions
 
 - **Automatic task organization** · Incremental scans extract goals, progress, blockers, and deliverables to create or update task cards. Link multiple sessions to one task. When auto-scan is enabled, a completed turn can bring the next scan forward.
-- **Custom tags** · Enter one tag per line when creating or editing a task. Hide tags such as “On hold” or “Long term” across projects. Choose **Show hidden only** to check those tasks, then **Back to visible tasks** to return. The floating board follows the full board’s hidden tags and still shows approvals and questions. [Manage tags](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md#用标签暂时隐藏任务)
+- **Custom tags** · Enter one tag per line when creating or editing a task. Hide tags such as “On hold” or “Long term” across projects. Choose **Show hidden only** to check those tasks, then **Back to visible tasks** to return. The floating board follows the full board’s hidden tags and still shows approvals and questions. [Manage tags](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#hide-tasks-by-tag)
 - **Lock status** · Lock the current status with one click or change columns to lock it automatically. Progress has its own lock. Pending verification remains visible even with every item checked. [Correct an assessment](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#correct-an-assessment)
 - **Session status** · Hover over the icon beside a task title to check each linked session. Icons distinguish pending requests, activity, the last turn's outcome, idle, archived and unknown states. They leave your board columns unchanged and appear in lists, the sidebar, the floating board and task details. [Reading session status](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#follow-parallel-sessions-and-in-board-approvals)
 - **In-board approvals** · Review requests, questions and plans in **Needs attention**, on cards, in task details or from the floating launcher. Check the full command, working directory, execution host or plan before deciding. Remembering app permissions starts unchecked. Reviewing a timed computer-use request asks DSH to cancel its automatic rejection. You still decide whether to grant access.
@@ -111,7 +111,7 @@ Task and project notes stay in `~/.dsh/storages/super-kanban/` on your machine. 
 
 ## Compatibility
 
-The current source (0.12.10) declares DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4` and requires Node.js `>= 22.19.0`. DSH Desktop includes its own runtime. If you run the standalone `dsh web` CLI, its release may need a newer Node version; see the [installation guide](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md). Tested on macOS; other desktop platforms have not been individually verified. The plugin has no third-party runtime dependencies.
+The current source (0.12.11) declares DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4` and requires Node.js `>= 22.19.0`. DSH Desktop includes its own runtime. If you run the standalone `dsh web` CLI, its release may need a newer Node version; see the [installation guide](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md). Tested on macOS; other desktop platforms have not been individually verified. The plugin has no third-party runtime dependencies.
 
 ## Documentation and contributing
 

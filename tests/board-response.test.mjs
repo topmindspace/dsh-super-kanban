@@ -76,6 +76,10 @@ test("board response matches multi-tag If-None-Match headers and keeps per-langu
   const zhRes = poll();
   assert.equal(zhRes.status, 200);
   assert.equal(poll(`W/"other", ${zhRes.tag}`).status, 304);
+  const strong = zhRes.tag.slice(2);
+  assert.equal(poll(`"a,b", ${strong}`).status, 304);
+  assert.equal(calls, 1);
+  assert.equal(poll(`"other-${strong.slice(1)}`).status, 200);
   assert.equal(poll("*").status, 304);
   ctx.language = "en";
   const enRes = poll();

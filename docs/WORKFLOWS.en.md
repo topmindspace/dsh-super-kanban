@@ -42,6 +42,14 @@ Switch surfaces from **More board actions** in the board toolbar, the small chev
 
 On a multi-column board, click the plus button in a column header, enter a title, and press Enter. You can immediately type the next title. Choose **Full form** to add a goal, acceptance criteria, or a due date. The form opens with your title filled in. Reaching either end of a column with the keyboard moves focus to the remaining paging button. If the new-task form has unsaved edits, closing it lets you keep editing or discard the draft. If current filters hide the new card, open it directly without clearing those filters. If the connection drops before creation is confirmed, retry the same draft. If the task was already saved, this returns the existing card rather than creating a duplicate.
 
+## Hide tasks by tag
+
+1. When creating a task, converting an idea or editing a card, enter one tag per line. You can enter up to four tags of up to 12 characters each. The form removes duplicates. The board protects manually entered tags during reassessment and when you merge another card into this one.
+2. Open **Filter tasks**. Under **Hide tasks with any of these tags**, choose tags such as “On hold” and “Long term”. A single match hides the card. Project summaries, schedules and due reminders follow this filter. The task keeps its status, due date and acceptance history.
+3. Choose **Show hidden only** to check hidden tasks within your current project, date range and search. Choose **Back to visible tasks** or reload to return. To restore one tag, remove it in the filter panel. To restore all of them, remove the **Hidden** filter above the board.
+
+The full board and side pane remember separate settings. The floating board follows the full board. It still shows approvals and questions while muting ordinary updates and turn results for hidden tasks. A temporary look at hidden tasks leaves these reminders muted.
+
 ## Correct an assessment
 
 - **Previous subtasks** preserves the earlier checkboxes. A new request needs its own evidence before the board can show progress. A checklist you explicitly import into a manual card can still track that card.

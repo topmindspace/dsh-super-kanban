@@ -135,6 +135,8 @@ type Priority = "P0" | "P1" | "P2" | "P3";
 
 ### 2.1 文本与裁剪上限（Host 单一来源）
 
+全局和右侧看板分别在本地保存 `tag` 和 `hiddenTags`。归档后仍保留相应筛选，标签从全部任务消失后才清理。临时查看隐藏任务的 `onlyHidden` 不持久化。悬浮提醒采用全局隐藏设置，仍显示待处理的审批与提问。
+
 手动建卡和便签转任务时，填写的非空标签列表自动加入 `lockedFields` 的 `tags` 保护范围。编辑器保存标签时也会请求保护。合并保留目标卡已锁定的标签（包括主动清空的列表），目标未锁定时按目标优先合并去重，最多四个。来源卡的标签未合入时不转移该字段的锁。
 
 `server/store.mjs` 导出的 `TEXT_LIMITS` 是持久化的唯一上限来源；`task.create` / `task.update` /
@@ -162,7 +164,7 @@ type Priority = "P0" | "P1" | "P2" | "P3";
 
 ### GET `/ping`
 
-轻量存活探测（开发/脚本用，返回体不含任何敏感数据）：
+开发脚本可用此接口核对实例。返回的 `dshHome` 是本机目录，分享诊断信息前请隐去路径。
 
 ```jsonc
 { "ok": true, "plugin": "dsh-super-kanban", "dshHome": "/path/to/DSH_HOME", "version": 2, "time": "ISO" }
@@ -354,7 +356,7 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 | `task.merge` | `{id, sourceId, expectedUpdatedAt?, expectedSourceUpdatedAt?}` | 显式合并两张任务卡并保存可撤销快照 |
 | `task.restoreReviewed` | `{id, receipt}` | 维护页按展示的单条回收记录恢复或撤销合并；同一 ID 再次删除/合并、恢复整板或重启宿主后，旧记录返回 409。无关卡片更新不会失效。旧服务不能核对时不回退按 ID 恢复。 |
 | `task.restore` | `{id}` | 按原任务 ID 恢复已删除的卡片及仍适用的关系，或撤销合并；成功响应的 `data` 是任务，仅在有关系未能恢复时附 `skippedRelations` 数量 |
-| `task.batch` | `{ids, status?, accept?, archived?, priority?, projectId?}` | 批量操作（最多 200 项） |
+| `task.batch` | `{ids, revisions?, status?, accept?, archived?, priority?, projectId?, delete?}` | 批量操作（最多 200 项），删除需单独提交 |
 | `project.create` / `project.update` | `{name, ...}` / `{id, patch, expectedUpdatedAt?}` | 创建或更新自建项目 |
 | `project.retryCreate` | 原始创建字段、相同 `requestId`、`ifMissingAt` | 仅在支持保护性重试的 Host 上核对回执，旧 Host 不补建 |
 | `session.ignore` / `session.unignore` | `{sessionId}` | 跳过或恢复自动扫描，在会话关系与维护视图操作 |
@@ -550,10 +552,12 @@ Host 只构造用户文本和助手文本消息。
 - `task.linkSession` 接受 `{ id, sessionId, primary?, continuation?, remove? }`。续做会话被设为主会话，旧会话可继续补充产物与证据。 确认新关联时后台核对本次 DSH 会话目录：可读目录中找不到目标返回 404，目录无法完整读取返回 503（可重试），不会使用旧列表冒充成功。解绑不要求日志仍在。仅 Host 使用的 `task.relink` 可在完整目录中为离线 ID 保留不带过期元数据的占位引用；从未建立会话索引且尚无会话目录的空白配置也支持这种占位。目录无法核实时不改变原绑定。核对期间卡片版本或来源归属变化则返回冲突，不覆盖另一窗口的变更。
 - `task.relate` 接受 `{ id, taskId, type, remove?: boolean, expectedUpdatedAt? }`。类型为 `parent`、`depends_on`、`related`，父子与依赖关系分别检查循环。重放相同添加或移除操作会保留卡片修订和历史。实际变更若遇修订不符则返回 409。
 - `task.issue` 接受 `{ id, text, resolve? }`。手动记录的问题和已解决的同名问题在后台刷新后保留。
-- `task.batch` 接受 `{ ids, status?, accept?, archived?, priority?, projectId? }`，单次最多 200 项。批量状态沿用 `task.update` 的状态变更语义并锁定状态；`accept: true` 沿用 `task.accept` 的确认完成语义（不可与 `status` 同时传入，未同时传 `archived: false` 时拒绝已归档任务）。`task.pin` 接受 `{ id, pinned }`。
+- `task.batch` 单次最多传 200 个 ID，按请求顺序去重。`delete: true` 将选择移到回收站，不能与其他修改同时提交。
+- 批量操作和批量 `task.confirmCompleted` 可传 `revisions` 对象，键为任务 ID，值为所见版本的 `updatedAt`。一旦传入，每个选中任务都必须有非空字符串版本，缺项、无效值或版本不符时整批返回 409 `revision-conflict`，不会部分写入。旧客户端可省略整个对象。
+- 批量状态沿用 `task.update` 的状态变更语义并锁定状态。`accept: true` 沿用 `task.accept` 的确认完成语义（不可与 `status` 同时传入，未同时传 `archived: false` 时拒绝已归档任务）。`task.pin` 接受 `{ id, pinned }`。
 - `board.resetPreview` 返回将重建的任务数、标题预览和当前修订。随后 `board.reset` 接受 `{ days?, expectedSavedAt?, rescan? }`，保存恢复点，只重建尚未人工整理、没有持久关系或待查看轮次的自动卡。实时轮次即使尚无正式序号也保留。保留人工编辑与验收、删除抑制、忽略清单、关联凭据和当日用量。
 - `backup.points` 列出本机恢复点，`backup.preview` / `backup.restore` 支持 `restorePointId`。恢复继续核对修订和内容摘要。
-- `GET /state` 返回 ETag。由同一语言请求得到的 ETag 可随 `If-None-Match` 提交，内容相同时返回空的 304。服务会重新检查元数据、任务版本和展示翻译目录；扫描期间重新生成快照。
+- `GET /state` 返回 ETag。由同一语言请求得到的 ETag 可随 `If-None-Match` 提交，使用弱比较，标签值一致时允许省略 `W/` 前缀。内容相同时返回空的 304。服务会重新检查元数据、任务版本和展示翻译目录；扫描期间重新生成快照。
 - `task.merge` 接受 `{ id, sourceId, expectedUpdatedAt?, expectedSourceUpdatedAt? }`。主会话优先保留目标任务的主会话；无可核实的主会话信息时，不借用辅助会话的运行、失败或进度状态。合并后的会话按人工关联处理。删除和合并记录可用 `task.restore` 恢复。恢复删除卡时同时验证出边与入边：不会强行重挂已经调整的父任务，也不会恢复指向缺失任务、超限或成环的关系。当关系的另一端仍在同一删除批次的回收记录中，可等它恢复后重新核对，而不会生成悬空关系。`deferredRelations` 与 `skippedRelations` 是本次恢复的计数，不写入任务。合并后目标版本发生变化时，撤销仍返回冲突以保护新修改。
 - 网页文件预览使用 `POST /backup/preview`，正文为导出文件本身（`Content-Type: application/json`，不是命令信封）。返回当前和待恢复的任务、项目、便签数量，以及 `expectedSavedAt`、`backupHash`。
 - 文件恢复使用 `POST /backup/restore`：重新提交同一文件，带上 `X-Super-Kanban-Expected-Saved-At` 和 `X-Super-Kanban-Backup-Hash`。文件摘要为包含空白在内的原始字节 SHA-256。文件或看板版本变化时返回 HTTP 409 / `revision-conflict`，必须重新预览、再次确认；预览不修改看板。同时处理另一文件时返回 `409 busy`；待其结束后重试。恢复及重置均在核对当前磁盘版本的同一写锁内保存操作前的快照。另一个宿主已写入时不生成快照；写入失败保留既有快照，重复同一尝试不重复轮换历史。成功写入后才清理超额快照。恢复后的任务和项目获得新版本；版本仍匹配的合并记录可继续撤销。 恢复不会重新启用本地已关闭的自动扫描、提升 AI 或外部工具授权，也不会清除当前工作区排除或会话忽略。备份中存在而当前已断开的来源恢复为暂停，历史关联保留；需主动操作才会再次读取。

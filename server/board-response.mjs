@@ -3,7 +3,13 @@ import { createHash } from "node:crypto";
 function etagMatches(headerValue, etag) {
   if (typeof headerValue !== "string" || !headerValue.trim()) return false;
   if (headerValue.trim() === "*") return true;
-  return headerValue.split(",").some((part) => part.trim() === etag);
+  // If-None-Match uses weak comparison. The generated opaque tag is
+  // quoted base64url, so a comma can never occur inside a matching tag.
+  const strong = etag.slice(2);
+  return headerValue.split(",").some((part) => {
+    const candidate = part.trim();
+    return candidate === etag || candidate === strong;
+  });
 }
 
 // Only remember recent validators per language (bounded to 2 entries).

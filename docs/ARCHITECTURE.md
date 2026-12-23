@@ -183,11 +183,11 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 
 ### 持久化（`store.mjs`）
 
-- `state.json`：`version`、`projects`、`tasks`、`settings`、`usage`、`ignoredSessions`、`suppressedSessions`、`reviewSeen`、`reviewDeferred`、`deletedLog`、`recovery`、`workspaces`、`activity`、`scan`。旧 v2 数据加载时补齐项目和规划字段。
+- `state.json`：`version`、`savedAt`、`projects`、`tasks`、`ideas`、`localSources`、`externalImportExclusions`、`settings`、`usage`、`ignoredSessions`、`suppressedSessions`、`reviewSeen`、`reviewDeferred`、`deletedLog`、`recovery`、`workspaces`、`activity`、`scan`、`scanHistory`。旧 v2 数据加载时补齐项目和规划字段。
 - `sessions-cache.json`：`sessions[sessionId] = { sigKey, meta }`，用于跳过未变化会话与 AI 门控。 子代理只缓存交付次数和限长片段，供重启后增量刷新已有父卡的证据；只更新证据，不重跑父任务研判、不创建子卡。
 - 交互式搜索共享最近的完整会话索引。会话分页和未命中缓存的审批详情由后台线程读取。每条读取通道同时执行 1 个作业，最多排队 8 个，每项请求的 30 秒期限包含排队。取消或超时立即结束请求。正在解压的线程返回后才回收，结果会被丢弃。空闲线程在 15 秒后回收。
-- 写入是原子的（临时文件 + rename）；解析失败的文件会移动到 `backups/` 后以默认值重建。
-- `version` 变化时执行迁移（v1 → v2），迁移失败同样走备份 + 重建路径。
+- 写入先生成临时文件，再原子替换。读取前后、备份和写入前都核对文件是否变动。JSON 解析失败或顶层结构非法时，成功移到 `backups/` 后才允许写入重建的文件。读取失败、备份失败或检测到其他实例改写时，禁止覆盖对应文件。
+- 迁移 v1 看板前先备份原件。遇到高于当前版本的看板时禁止回写。会话缓存单独核对版本，遇到新版缓存时跳过读取和回写。
 - 文本与载荷上限统一由 `TEXT_LIMITS` 常量定义（title 80 / goal 280 / acceptanceCriteria 600 / notes 4000 / tags 4×12 / subtasks 生成 12·手动 100×60 /
   issues·nextSteps 5×160 / milestones 20×120 / keyFacts 6×60 / evidence 8（text 200、quote 160）/
   artifacts 24（name 80）/ history 20）；加载与保存走同一个 `truncateTask`，客户端表单镜像同一组上限。
@@ -211,7 +211,7 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 | `GET /session/:id/tool-call` | 按 `callId` 查询单次工具调用的命令、工作目录与参数摘要（内存事件缓存优先，日志回退，供看板知情审批） |
 | `GET /export` | 导出完整看板 JSON（不含宿主内部账本与凭证） |
 | `GET /events` | SSE 推送：扫描进度与状态变更通知（由 `server/sse.mjs` 管理，浏览器订阅触发刷新） |
-| `GET /ping` | 存活探测（开发脚本用，不含敏感数据） |
+| `GET /ping` | 开发脚本探测实例，返回本机 DSH 目录路径，分享前请脱敏 |
 
 ## 浏览器半边（`client.js`）
 
@@ -349,7 +349,7 @@ DSH 0.3 的[目标投影](https://github.com/deepseek-ai/deepseek-harness/blob/d
 | 所选模型已下线 / provider 被删 | 不自动换模型：规则降级并在扫描结论提示重选；模型只是不在目录时先按原 route 尝试 |
 | LLM 返回非法 JSON / 输出截断 | 带纠正消息重试（≤3 attempt）；仍失败则该会话本次用规则结果，记录日志 |
 | 会话日志损坏 / 格式升级 | 跳过该会话并计数，其余会话正常 |
-| 存储文件损坏 | 移到 `backups/`，以空状态重建，看板可继续使用 |
+| 存储文件损坏 | 备份成功后允许重建，读取或备份失败时阻止覆盖原文件 |
 | 扫描被中断 / 取消 | 已完成部分保留，扫描状态标记取消；取消是静默的，不写 `llmError`、不进入失败冷却 |
 | 浏览器服务缺失（如右侧栏不可用） | 相关按钮提示不支持，其余功能正常 |
 

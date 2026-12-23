@@ -3316,8 +3316,7 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
       return task;
     },
 
-    "task.update"(payload) {
-      const task = requireTask(payload);
+    "task.update"(payload, task = requireTask(payload)) {
       const patch = payload.patch && typeof payload.patch === "object" ? payload.patch : {};
       checkRevision(task, payload.expectedUpdatedAt);
       const nextStatus = Object.hasOwn(patch, "status") ? normalizedStatus(patch.status, task.status) : task.status;
@@ -3464,8 +3463,7 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
       return ops["task.accept"](payload);
     },
 
-    "task.accept"(payload) {
-      const task = requireTask(payload);
+    "task.accept"(payload, task = requireTask(payload)) {
       checkRevision(task, payload.expectedUpdatedAt);
       if (task.archived) throw conflict(t("请先恢复归档任务再确认验收"));
       // Older boards can contain an accepted receipt alongside open imported
@@ -3575,8 +3573,7 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
       return { eligible: reason === null, reason, sessionId };
     },
 
-    "task.archive"(payload) {
-      const task = requireTask(payload);
+    "task.archive"(payload, task = requireTask(payload)) {
       checkRevision(task, payload.expectedUpdatedAt);
       const archived = payload.archived !== false;
       if (task.archived !== archived) {
@@ -3601,8 +3598,7 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
       return task;
     },
 
-    "task.delete"(payload, batchId) {
-      const task = requireTask(payload);
+    "task.delete"(payload, batchId, task = requireTask(payload)) {
       // task.batch has already verified the entire selection in this transaction.
       if (!batchId && unsafeRecoveryIds().has(task.id)) throw conflict(t("所选任务存在无效或重复记录，无法安全删除"));
       checkRevision(task, payload.expectedUpdatedAt);
@@ -3740,7 +3736,17 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
 
     "task.batch"(payload) {
       if (!isStringArray(payload.ids) || payload.ids.length === 0 || payload.ids.length > TASK_BATCH_LIMIT) throw badRequest(t("请选择 1–200 项任务"));
-      const targets = [...new Set(payload.ids)].map((id) => requireTask({ id }));
+      // Resolve each distinct id once in request order, keeping requireTask's
+      // first-match semantics. Only retain the (at most 200) selected rows.
+      const selected = new Map(payload.ids.map(id => [id, null]));
+      let missing = selected.size;
+      for (const task of state.tasks) {
+        if (selected.get(task.id) !== null) continue;
+        selected.set(task.id, task);
+        if (--missing === 0) break;
+      }
+      if (missing) throw notFound("task-not-found");
+      const targets = [...selected.values()];
       const remove = payload.delete === true;
       const hasProject = Object.hasOwn(payload, "projectId");
       const projectId = hasProject ? projectAssignment(payload.projectId) : null;
@@ -3759,7 +3765,11 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
           throw badRequest(t("请选择批量操作"));
         }
         for (const task of targets) {
-          if (Object.hasOwn(payload.revisions, task.id)) checkRevision(task, payload.revisions[task.id]);
+          const revision = Object.hasOwn(payload.revisions, task.id) ? payload.revisions[task.id] : undefined;
+          if (typeof revision !== "string" || !revision.trim()) {
+            throw Object.assign(new Error(t("部分任务缺少可核对的版本。请刷新列表；若仍无法操作，请先打开并保存这些任务。")), { code: "revision-conflict" });
+          }
+          checkRevision(task, revision);
         }
       }
       if (remove) {
@@ -3768,7 +3778,7 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
           throw conflict(t("所选任务存在无效或重复记录，无法安全删除"));
         }
         const batchId = randomUUID();
-        for (const task of targets) ops["task.delete"]({ id: task.id }, batchId);
+        for (const task of targets) ops["task.delete"]({ id: task.id }, batchId, task);
         return { count: targets.length };
       }
       // Explicit restore+move is supported below. Otherwise reject the entire
@@ -3780,8 +3790,8 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
         throw conflict(t("请先恢复归档任务再确认验收"));
       }
       for (const task of targets) {
-        if (payload.archived === false) ops["task.archive"]({ id: task.id, archived: false });
-        if (accept) ops["task.accept"]({ id: task.id });
+        if (payload.archived === false) ops["task.archive"]({ id: task.id, archived: false }, task);
+        if (accept) ops["task.accept"]({ id: task.id }, task);
         const patch = {};
         const lockFields = [];
         // An archived card can only reach this branch with an unchanged status.
@@ -3795,8 +3805,8 @@ export function createKanbanService({ ctx, aiScanMaxMs, aiCatalogTimeoutMs, loca
           lockFields.push("priority");
         }
         if (hasProject && task.projectId !== projectId) patch.projectId = projectId;
-        if (Object.keys(patch).length) ops["task.update"]({ id: task.id, patch, ...(lockFields.length ? { lockFields } : {}) });
-        if (payload.archived === true) ops["task.archive"]({ id: task.id, archived: true });
+        if (Object.keys(patch).length) ops["task.update"]({ id: task.id, patch, ...(lockFields.length ? { lockFields } : {}) }, task);
+        if (payload.archived === true) ops["task.archive"]({ id: task.id, archived: true }, task);
       }
       return { count: targets.length };
     },

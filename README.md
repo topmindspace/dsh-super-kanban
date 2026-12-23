@@ -16,10 +16,10 @@ Super Kanban 把 DeepSeek Harness（DSH）会话整理成任务卡，集中查�
 
 ### 安装
 
-> 当前源码 `0.12.10` 支持 DSH 0.2 系列（从 `0.2.1-rc.5` 起）、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3` 和 `0.3.0-rc.4`。看板可读取压缩或明文 v4 日志，以及 SQLite v3 数据库中尚未冷归档的会话。冷归档需要先在 DSH 打开。
+> 当前源码 `0.12.11` 支持 DSH 0.2 系列（从 `0.2.1-rc.5` 起）、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3` 和 `0.3.0-rc.4`。看板可读取压缩或明文 v4 日志，以及 SQLite v3 数据库中尚未冷归档的会话。冷归档需要先在 DSH 打开。
 
 - **插件市场** · 在 DSH 的 **插件 → 发现** 添加索引源 `https://topmindspace.github.io/dsh-super-kanban/index.json`，打开 **Super Kanban**，选择版本并安装。找不到「发现」时，按[安装指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#方式-a插件市场索引推荐)开启实验性插件市场。
-- **npm** · 在 **插件 → 添加插件** 输入 `dsh-super-kanban@0.12.10`。升级后请核对插件页显示的版本。
+- **npm** · 在 **插件 → 添加插件** 输入 `dsh-super-kanban@0.12.11`。升级后请核对插件页显示的版本。
 - **Git 或本地目录** · 在插件页添加仓库地址或选择本地目录。需要固定版本时，先检出对应标签，再按[源码安装步骤](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#方式-d本地目录源码脚本)安装。
 
 安装后启用插件并刷新 DSH。[验证版本、升级、回滚与卸载](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
@@ -109,7 +109,7 @@ Super Kanban 把 DeepSeek Harness（DSH）会话整理成任务卡，集中查�
 
 ## 兼容性
 
-当前源码（0.12.10）声明的宿主范围是 DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4`，插件自身需要 Node.js `>= 22.19.0`。DSH 桌面版自带运行时，不必另装 Node；独立运行 `dsh web` 时，还要满足该版本 DSH CLI 的 Node 要求。[版本对照与安装说明](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)。macOS 已验证，其他桌面平台尚未逐一验证。插件无第三方运行时依赖。
+当前源码（0.12.11）声明的宿主范围是 DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4`，插件自身需要 Node.js `>= 22.19.0`。DSH 桌面版自带运行时，不必另装 Node；独立运行 `dsh web` 时，还要满足该版本 DSH CLI 的 Node 要求。[版本对照与安装说明](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)。macOS 已验证，其他桌面平台尚未逐一验证。插件无第三方运行时依赖。
 
 ## 文档与贡献
 

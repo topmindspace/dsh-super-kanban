@@ -61,6 +61,30 @@ test("load: corrupt sessions-cache.json is backed up and replaced with an empty 
   assert.ok(backupNames(home).some((name) => name.endsWith(".corrupt")));
 });
 
+test("corrupt file diagnostics omit content and a failed backup blocks replacement", t => {
+  const home = tempHome(t);
+  const store = createStore({ dshHome: home, logger: { warn() {} } });
+  const damaged = "private-fixture-heading {";
+  writeJsonFile(store.stateFile, damaged);
+  writeJsonFile(path.join(storeDir(home), "sessions-cache.json"), damaged);
+  const rename = fs.renameSync;
+  const blocked = t.mock.method(fs, "renameSync", (from, to) => {
+    if (from === store.stateFile) throw new Error("synthetic backup failure");
+    return rename(from, to);
+  });
+  const loaded = store.load();
+  blocked.mock.restore();
+  assert.equal(loaded.stateWriteBlocked, true);
+  assert.equal(loaded.cacheWriteBlocked, false);
+  assert.throws(() => store.saveState(loaded.state), { code: "storage-unavailable" });
+  assert.equal(fs.readFileSync(store.stateFile, "utf8"), damaged);
+  const messages = Object.fromEntries(loaded.diagnostics.map(({ kind, message }) => [kind, message]));
+  assert.ok(messages.state && messages.cache);
+  assert.notEqual(messages.state, messages.cache);
+  assert.doesNotMatch(JSON.stringify(messages), /private-fixture/);
+  assert.ok(!JSON.stringify(messages).includes(home));
+});
+
 test("load preserves unreadable state and refuses to overwrite it", (t) => {
   const home = tempHome(t);
   const store = createStore({ dshHome: home });
