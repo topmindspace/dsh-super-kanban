@@ -74,6 +74,16 @@ test("post-publish tolerates consecutive five-minute cached 404s for metadata an
   assert.ok(elapsed >= 600000 && elapsed < 660000);
 });
 
+test("slow metadata and archive responses count against the post-publish time budget", async () => {
+  let elapsed = 0;
+  const request = async url => {
+    elapsed += 29_000;
+    return url === meta.dist.tarball ? new Response(null, { status: 503 }) : Response.json(meta);
+  };
+  await assert.rejects(waitForPublicArtifact(pack, commit, request, ms => { elapsed += ms; }, () => elapsed), /do not retag/);
+  assert.ok(elapsed >= 600_000 && elapsed <= 720_000);
+});
+
 test("post-publish waits are bounded and never retry identity or content mismatches", async () => {
   let elapsed = 0;
   await assert.rejects(waitForPublicArtifact(pack, commit, async () => new Response(null, { status: 404 }),
