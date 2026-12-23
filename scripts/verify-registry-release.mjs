@@ -20,8 +20,9 @@ export async function waitForPublicArtifact(pack, commit, request = fetch, pause
   // npm can cache a 404 for 300 seconds, first on version metadata and
   // independently on the archive. Keep early probes fast and cover both
   // windows. Count slow responses too, reserving up to two 30s requests
-  // for the final attempt within a 12-minute verification budget.
-  const lastStart = now() + 11 * 60_000;
+  // for the final attempt within a 15-minute verification budget.
+  // The original 11 probes need at most 781s before their last start.
+  const lastStart = now() + 14 * 60_000;
   const delays = [0, 1000, 2000, 4000, 8000, 16000, ...Array(19).fill(30000)];
   for (const delay of delays) {
     if (now() + delay > lastStart) break;

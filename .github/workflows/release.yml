@@ -64,7 +64,7 @@ jobs:
     name: Publish to npm
     needs: quality
     runs-on: ubuntu-latest
-    # Public verification can use 12 minutes including both final requests.
+    # Public verification can use 15 minutes including both final requests.
     # Leave time for setup, npm publish and creation of the GitHub Release.
     timeout-minutes: 20
     permissions:
