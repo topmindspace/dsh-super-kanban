@@ -64,7 +64,9 @@ jobs:
     name: Publish to npm
     needs: quality
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Public verification can use 15 minutes including both final requests.
+    # Leave time for setup, npm publish and creation of the GitHub Release.
+    timeout-minutes: 20
     permissions:
       # `gh release create` writes the GitHub Release; npm publishing and provenance use OIDC.
       contents: write
