@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- 修复从本地会话建卡或关联任务后，另一窗口同时刷新看板可能让键盘焦点落回搜索框的问题。回执出现后会聚焦「查看任务」，已移到其他控件的焦点保持不变。
+
 ## [0.13.0] - 2026-12-26
 
 **Super Kanban 双端正式版。** DSH 插件 `0.13.0`，MiniMax Code 轻应用 `0.2.0`。新增对 DSH 0.3.0-rc.5、0.4.0-alpha.1 和 0.4.0-alpha.2 的支持。升级前建议导出完整备份。旧版看板和来源绑定留在原宿主。

@@ -8,7 +8,8 @@ export function sourceHandoffCase(language) {
   const t = (key, ...args) => (language === "en" ? en[key] : key).replace(/\{(\d+)\}/g, (_, i) => args[i] ?? "");
   const btn = (root, key, ...args) => root.getByRole("button", { name: t(key, ...args), exact: true });
   const at = Date.now();
-  const options = { extraTasks: 0, readSyntheticSource: async ({ tool, directory, page = {}, ids, matchOnly, matchDirectories }) => {
+  let readGate;
+  const options = { extraTasks: 0, beforeStateRead: () => readGate?.promise, readSyntheticSource: async ({ tool, directory, page = {}, ids, matchOnly, matchDirectories }) => {
     if (matchOnly) return { matched: false };
     if (matchDirectories) return { directories: [] };
     const folder = path.basename(path.dirname(directory || ""));
@@ -93,7 +94,21 @@ export function sourceHandoffCase(language) {
     assert.equal(fixture.readState().tasks.length, state.tasks.length + 1);
     await page.unroute(endpoint, failCreate); await retry.press("Enter"); await btn(last, "建为待办").waitFor();
     assert.equal(writes.length, before + 1, "re-reading never repeats a rejected create");
-    await btn(last, "建为待办").press("Enter");
+    // Supersede the write's first board read with another window's change.
+    // Let the filtered list settle before the replacement board arrives.
+    const create = btn(last, "建为待办");
+    if (language === "en") {
+      readGate = Promise.withResolvers();
+      try {
+        const firstRead = page.waitForRequest(r => writes.length === before + 2 &&
+          new URL(r.url()).pathname === "/super-kanban/api/state");
+        await create.press("Enter");
+        await firstRead;
+        await cmd("project.create", { name: "Concurrent window" });
+        await last.waitFor({ state: "detached" });
+        await dialog.locator('.sk-source-results[aria-busy="false"]').waitFor();
+      } finally { readGate.resolve(); }
+    } else await create.press("Enter");
     const created = btn(dialog, "查看任务：{0}", "Alpha note 102");
     await created.waitFor();
     await page.waitForFunction(() => document.activeElement?.closest(".sk-source-receipt"));

@@ -33,7 +33,7 @@ export function fetchFixtureState(route) {
 }
 
 // The board uses its normal DSH slot and HTTP API; only the host shell and external index are fixtures.
-export async function startFixture({ prepareState, readSyntheticSource, artifactTasks = 0, empty = false, extraTasks = 54, chatAnswer, externalScan = false, overdueTasks = false, directoryDiscovery = false, gatedPolish = false, linkedContinuation = false, alternateContinuation = false, nativeDraftSessions = false } = {}) {
+export async function startFixture({ prepareState, beforeStateRead, readSyntheticSource, artifactTasks = 0, empty = false, extraTasks = 54, chatAnswer, externalScan = false, overdueTasks = false, directoryDiscovery = false, gatedPolish = false, linkedContinuation = false, alternateContinuation = false, nativeDraftSessions = false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "kanban-browser-"));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
@@ -138,6 +138,10 @@ export async function startFixture({ prepareState, readSyntheticSource, artifact
     }
     const url = new URL(req.url, "http://" + host);
     if (url.pathname.startsWith("/super-kanban/api/")) {
+      if (beforeStateRead && url.pathname === "/super-kanban/api/state") {
+        await beforeStateRead();
+        if (res.destroyed) return;
+      }
       await service.handle(req, res, { route: url.pathname.slice("/super-kanban/api".length), url, method: req.method });
     } else if (url.pathname === "/") {
       const language = url.searchParams.get("lang") === "en" ? "en" : "zh";

@@ -608,6 +608,8 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
   const targetOptions = linkId && taskPickerOptions(eligible, null, targetQuery, selectedTask);
   const owners = new Map();
   for (const task of tasks) for (const ref of task.externalRefs || []) if (ref.tool === tool) owners.set(ref.nativeId, task);
+  const receipt = typeof notice === "object" && connection && !setupOpen && sameSource(notice, connection) ? notice : null;
+  const receiptOwner = receipt && owners.get(receipt.nativeId)?.id === receipt.id ? owners.get(receipt.nativeId) : null;
   const reset = () => { livePreview.current = null; setPreview(null); setReadRequest(null); setLinkId(""); setTarget(""); setFilter("all"); setQuery(""); setSubmittedQuery(""); setAllTime(false); setNotice(""); setError(""); };
   const run = async (fn, firstBrowse = false) => {
     if (pending.current) return;
@@ -736,9 +738,13 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
   }, [preview, highlight]);
   React.useLayoutEffect(() => {
     if (busy || !focusPending.current) return;
-    focusPending.current = false;
     const intent = resultFocus.current;
+    // A newer board read can supersede onChanged() while the filtered page
+    // already finishes. Keep the handoff only for this exact receipt.
+    if (intent?.kind === "receipt" && intent.receipt === receipt && !receiptOwner && !error) return;
+    focusPending.current = false;
     resultFocus.current = null;
+    if (intent?.kind === "receipt" && intent.receipt !== receipt) return;
     const doc = dialog.current?.ownerDocument;
     if (intent && doc?.activeElement && doc.activeElement !== doc.body && doc.activeElement !== intent.origin) return;
     if (intent?.kind === "page" && error && retryButton.current) {
@@ -751,7 +757,7 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
     const linkTarget = linkId ? linkInput.current : linkOrigin.current?.querySelector("[data-sk-link-trigger]");
     const target = linkTarget?.isConnected === false ? null : linkTarget;
     (result || target || retryButton.current || (highlight && selectedRow.current) || searchInput.current)?.focus();
-  }, [busy, linkId, error]);
+  }, [busy, linkId, error, receipt, receiptOwner]);
   const switchConnection = (selected) => {
     if (!selected || selected === connection || pending.current) return;
     reset(); setTool(selected.tool); setDirectory(selected.directory); void scan(selected);
@@ -793,9 +799,10 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
       setLinkId(""); setTarget("");
       const message = action === "ignore" ? t("已忽略") : action === "unignore" ? t("已恢复") :
         action === "link" ? t("已关联到任务") : t("已加入项目看板");
-      setNotice(confirmedTask ? { message, id: confirmedTask, nativeId: row.nativeId, scope, tool, directory } : message);
+      const confirmation = confirmedTask ? { message, id: confirmedTask, nativeId: row.nativeId, scope, tool, directory } : null;
+      setNotice(confirmation || message);
       if (confirmedTask && origin?.closest?.(".sk-source-row")) {
-        resultFocus.current = { kind: "receipt", origin }; focusPending.current = true;
+        resultFocus.current = { kind: "receipt", origin, receipt: confirmation }; focusPending.current = true;
       }
       await onChanged();
       if (action === "ignore" || action === "unignore" || filter === "new") {
@@ -837,8 +844,6 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
   const ignored = new Set(connection?.ignored || []);
   const statusOf = (row) => ignored.has(row.nativeId) ? "ignored" : owners.has(row.nativeId) ? "linked" : "new";
   const rows = (preview?.rows || []).filter((r) => filter === "all" ? statusOf(r) !== "ignored" : statusOf(r) === filter);
-  const receipt = typeof notice === "object" && connection && !setupOpen && sameSource(notice, connection) ? notice : null;
-  const receiptOwner = receipt && owners.get(receipt.nativeId)?.id === receipt.id ? owners.get(receipt.nativeId) : null;
   const noticeText = receipt ? (receiptOwner ? receipt.message : busy ? "" : t("看板上暂未找到这条关联，可刷新来源核对。")) :
     (typeof notice === "string" ? notice : "");
   const selectTool = (value) => {
