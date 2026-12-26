@@ -5,9 +5,9 @@ import path from "node:path";
 // board. The disposable index knows Claude in A and WorkBuddy in B.
 export async function verifySourceDirectoryChoice(page, fixture, language = "zh") {
   const en = language === "en";
-  const s = en ? { projects: "Projects", more: "More views", folder: "Project directory", single: "+ Connect Claude Code",
+  const s = en ? { projects: "Projects", more: "More views", folder: "Project directory", single: "Choose tools",
     choose: "+ Connect tools (2 folders)", connect: "Connect and preview", sync: "Auto-sync linked sessions (every 5 min)" }
-    : { projects: "项目", more: "更多视图", folder: "项目目录", single: "+ 接入 Claude Code", choose: "+ 接入工具（2 个目录）",
+    : { projects: "项目", more: "更多视图", folder: "项目目录", single: "自选工具", choose: "+ 接入工具（2 个目录）",
       connect: "连接并预览", sync: "自动同步已关联会话（每 5 分钟）" };
   const initial = fixture.readState(), project = initial.projects[0];
   const { scope, directory } = initial.localSources[0];
@@ -75,4 +75,21 @@ export async function verifySourceDirectoryChoice(page, fixture, language = "zh"
   assert.deepEqual(saved.localSources.filter(c => c.directory === other.directory).map(c => c.tool).sort(), ["antigravity", "workbuddy"]);
   assert.equal(saved.tasks.length, initial.tasks.length);
   await page.keyboard.press("Escape"); await setup.waitFor({ state: "hidden" }); await single.waitFor();
+  const quick = btn(card, en ? "Link this tool" : "关联此工具");
+  // Pending changes the button label before the second request is issued.
+  // Wait for the acknowledged write and the removal of the entire offer.
+  const committed = page.waitForResponse(response => response.request().method() === "POST" &&
+    response.url().endsWith("/super-kanban/api/command") && response.request().postDataJSON()?.op === "source.connectSuggested");
+  await quick.press("Enter");
+  const receipt = await committed;
+  assert.ok(receipt.ok(), await receipt.text());
+  await card.locator(".sk-quick-link").waitFor({ state: "hidden" });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].op, "source.connectSuggested");
+  assert.deepEqual(sent[1].payload.tools, ["claude"]);
+  assert.equal(sent[1].payload.autoRefresh, false);
+  assert.equal(sent[1].payload.autoImport, undefined);
+  const state = fixture.readState();
+  assert.deepEqual(state.localSources.filter(c => c.tool === "claude").map(c => c.directory), [directory]);
+  assert.equal(state.tasks.length, initial.tasks.length);
 }

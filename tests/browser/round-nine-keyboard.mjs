@@ -12,6 +12,16 @@ export async function verifyDrawerKeyboardScope(page, fixture) {
   await page.goto(fixture.url);
   const cards = page.locator(".sk-col .sk-card-open");
   const first = (await cards.nth(0).innerText()).trim();
+  const intercepted = await page.evaluate(() => {
+    const editor = document.createElement("div"), caret = document.createElement("span");
+    editor.setAttribute("role", "textbox");
+    editor.append(caret);
+    document.querySelector(".sk-page").append(editor);
+    const handled = ["i", "n", "/"].filter(key => !caret.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true, bubbles: true })));
+    editor.remove();
+    return handled;
+  });
+  assert.deepEqual(intercepted, [], "board shortcuts must not intercept input in a host ARIA editor");
   const second = (await cards.nth(1).innerText()).trim();
   await cards.nth(0).click();
   const drawer = page.locator(".sk-drawer");

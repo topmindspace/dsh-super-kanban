@@ -92,3 +92,15 @@ for (const kind of ["machine", "reminder", "child", "wrong-id", "broken", "missi
   const notice = kind === "legacy" ? await f.nextReview() : (await f.board()).data.tasks[0].review;
   assert.equal(notice?.seq ?? null, kind === "legacy" ? 11 : null);
 });
+
+test("a committed edit absorbs the outstanding review save without a later revision bump", async t => {
+  const f = setup(t);
+  f.emit(8);
+  assert.ok(await f.decoded);
+  f.release();
+  await f.nextReview();
+  assert.equal((await f.command("task.pin", { id: "card-0", pinned: true })).status, 200);
+  const saved = f.disk().savedAt;
+  await new Promise(resolve => setTimeout(resolve, 2100));
+  assert.equal(f.disk().savedAt, saved);
+});

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { buttonTab } from "./fixture.mjs";
 import { overlayHost } from "./r42-side-overlays.mjs";
 
 const btn = (root, name) => root.getByRole("button", { name, exact: true });
@@ -89,18 +90,19 @@ export async function verifyToolbarReach(page, fixture, lang = "zh") {
   await settings.waitFor();
   const nav=page.locator("[data-sk-board-views]");
   const setw=w=>page.locator("#root").evaluate((el,w)=>{el.style.width=w+"px";},w);
-  const moreViews=nav.getByRole("combobox"), timeline=nav.locator('[data-sk-view="timeline"]');
-  await setw(320); await moreViews.waitFor();
+  const moreViews=nav.getByRole("combobox");
+  await setw(320);
+  await page.locator(".sk-narrow-views").waitFor();
   const title=page.locator(".sk-header-v3 h1");
   assert.ok(await title.evaluate(el=>el.scrollWidth<=el.clientWidth+1),"even the English default title is readable");
   await moreViews.selectOption("timeline"); await moreViews.focus();
-  await setw(780); await timeline.waitFor();
-  await page.waitForFunction(()=>document.activeElement?.dataset.skView==="timeline");
-  assert.equal(await nav.getByRole("button").count(),6); assert.equal(await moreViews.count(),0);
-  assert.equal(await timeline.getAttribute("aria-pressed"),"true");
-  const art=nav.locator('[data-sk-view="artifacts"]'); await art.focus(); await setw(405);
-  await page.waitForFunction(()=>document.activeElement?.matches("[data-sk-board-views] select"));
-  assert.equal(await moreViews.inputValue(),"timeline","a resize must not activate the focused-but-unselected destination");
+  for (const [w, selector] of [[780,".sk-view-switch"],[405,".sk-narrow-views"]]) {
+    await setw(w); await page.locator(selector).waitFor();
+    assert.deepEqual(await nav.locator("button").evaluateAll(els=>els.map(el=>el.dataset.skView).slice(0,3)),["today","board","projects"]);
+    assert.ok(await moreViews.evaluate(el=>document.activeElement===el));
+    assert.equal(await moreViews.inputValue(),"timeline","a resize must not change the active layout");
+    assert.equal(await nav.locator('[data-sk-view="board"]').getAttribute("aria-pressed"),"true");
+  }
   await nav.locator('[data-sk-view="board"]').click(); await page.locator("#root").evaluate(el=>el.style.removeProperty("width"));
   await settings.waitFor();
   assert.equal(await header.locator("[data-sk-header-tool]").count(),4);
@@ -114,7 +116,7 @@ export async function verifyToolbarReach(page, fixture, lang = "zh") {
   const menu = page.getByRole("menu",{name:n.more,exact:true});
   assert.equal(await menu.getByRole("menuitem",{name:n.model,exact:true}).count(),0);
   await page.keyboard.press("Escape");
-  await more.press("Shift+Tab"); // the last surfaced destination, no pointer hover necessary
+  await more.press(buttonTab(page, true));
   await tip.waitFor();
   assert.equal(await tip.textContent(),await page.evaluate(()=>document.activeElement.getAttribute("aria-label")));
   await page.keyboard.press("Escape"); await tip.waitFor({state:"hidden"});

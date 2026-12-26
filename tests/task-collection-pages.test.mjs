@@ -47,7 +47,7 @@ function harness(globals = {}) {
     compareTasks: (a, b) => a.id.localeCompare(b.id), localDateKey: () => "2026-12-09",
     taskSchedule: (list) => ({ today: list.filter((item) => item.dueDate), undated: list.filter((item) => !item.dueDate) }),
     statusOf: (item) => item.status, progressOf: (item) => item.progress, isAccepted: task => Boolean(currentAcceptanceReceipt(task)),
-    STATUS_ORDER: ["backlog"], PRIORITY_ORDER: ["P2"], STATUS_META: { backlog: { label: "待办" }, done:{label:"完成"} },
+    STATUS_ORDER: ["backlog"], PRIORITY_ORDER: ["P2"], priorityOption: value => value, STATUS_META: { backlog: { label: "待办" }, done:{label:"完成"} },
     goalInfoOf: () => null, artifactsOf: () => [], primaryArtifactOf: () => null, sessionContextOf: () => ({}),
     taskRunningLabel: () => "", taskScopeLabel: () => "", taskProgressLabel: () => "",
     subtasksOf: (task) => task.subtasks || [], pct: v => v == null ? null : Number(v),
@@ -209,6 +209,49 @@ function batchView(items, fail, projects = []) {
   };
 }
 
+test("select page adds and removes that page only, never replacing a later selection or exceeding 200", () => {
+  const v = batchView(fixtures(260));
+  const page = count => {
+    for (let i = 0; i < Math.abs(count); i++)
+      get(v.tree(), count > 0 ? "列表下一页" : "列表上一页").props.onClick();
+  };
+  page(4);
+  v.check(202);
+  assert.ok(!v.button("选择前 200 项"));
+  page(-4);
+  assert.ok(!v.button("选择前 200 项"));
+  v.click("选择本页");
+  assert.match(text(v.tree()), /其中 1 项在其他页/);
+  v.click("取消本页选择");
+  assert.ok(v.button("取消选择 1 项"));
+  for (let n = 0; n < 3; n++) { v.click("选择本页"); page(1); }
+  v.click("再选本页 49 项");
+  assert.ok(v.button("取消选择 200 项"));
+  assert.equal(get(v.tree(), "选择 Task 199").props.checked, false);
+  page(1);
+  assert.equal(get(v.tree(), "选择 Task 202").props.checked, true);
+  assert.equal(v.calls.length, 0);
+});
+
+test("mixed archive selection only targets cards that change, never offering an unverified undo", async () => {
+  const tasks = fixtures(2).map((row, n) => ({ ...row, createdAt: "c" + n, archived: n === 1, updatedAt: "v" + n }));
+  for (const [action, index] of [["归档 1 项", 0], ["恢复 1 项", 1]]) {
+    const v = batchView(tasks);
+    v.check(0); v.check(1); v.click(action);
+    await new Promise(setImmediate);
+    assert.deepEqual(v.calls[0].payload.ids, [tasks[index].id]);
+    assert.equal(typeof v.notices.at(-1), "string");
+  }
+  const { batchArchiveUndoPayload } = harness().ctx;
+  const receipt = { id: tasks[0].id, createdAt: "c0", updatedAt: "after" };
+  const resolve = row => batchArchiveUndoPayload([tasks[0]], { count: 1, archivedTasks: [row] });
+  assert.equal(resolve({ ...receipt, id: tasks[1].id }), null);
+  assert.equal(resolve({ ...receipt, createdAt: "other" }), null);
+  assert.equal(resolve({ ...receipt, updatedAt: "v0" }), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(resolve(receipt))), { ids: ["t0000"], archived: false,
+    revisions: { t0000: "after" }, expectedCreatedAts: { t0000: "c0" } });
+});
+
 test("a live edit or a changed selection cancels the reviewed delete, but unrelated edits do not", async () => {
   const tasks = fixtures(3).map((t, i) => ({ ...t, updatedAt: "original-" + i }));
   const v = batchView(tasks);
@@ -227,7 +270,7 @@ test("a live edit or a changed selection cancels the reviewed delete, but unrela
   v.click("确认删除 2 项");
   await new Promise(setImmediate);
   assert.deepEqual(v.calls, [{ op: "task.batch", payload: {
-    delete: true, ids: ["t0000", "t0001"], revisions: { t0000: "original-0", t0001: "accepted" },
+    delete: true, includeDeleteReceipt: true, ids: ["t0000", "t0001"], expectedCreatedAts: { t0000: null, t0001: null }, revisions: { t0000: "original-0", t0001: "accepted" },
   } }]);
 });
 
@@ -264,7 +307,7 @@ test("every list batch action sends every displayed revision and refuses missing
     [v => v.choose("批量优先级", "P2"), { priority: "P2" }],
     [v => v.choose("批量归属项目", "p0"), { projectId: "p0" }, { projects: projects.slice(0, 1) }],
     [v => v.choose("批量归属项目", "__none"), { projectId: null }, { projects }],
-    [v => v.click("归档"), { archived: true }],
+    [v => v.click("归档"), { archived: true, includeArchiveReceipt: true }],
     [v => v.click("恢复"), { archived: false }, { archived: true }],
     [v => v.click("批量验收"), { accept: true }],
   ]) {
@@ -279,7 +322,7 @@ test("every list batch action sends every displayed revision and refuses missing
     trigger(v);
     await new Promise(setImmediate);
     assert.deepEqual(v.calls, [{ op: "task.batch", payload: {
-      ...patch, ids: ["t0000", "t0001"], revisions: { t0000: "rendered-0", t0001: "already-visible" },
+      ...patch, ids: ["t0000", "t0001"], expectedCreatedAts: { t0000: null, t0001: null }, revisions: { t0000: "rendered-0", t0001: "already-visible" },
     } }]);
     assert.equal(get(v.tree(), "选择 Task 0").props.checked, false);
     for (const invalid of [undefined, null, "", "  "]) {
@@ -290,6 +333,14 @@ test("every list batch action sends every displayed revision and refuses missing
       assert.equal(get(unsafe.tree(), "选择 Task 0").props.checked, true);
     }
   }
+});
+
+test("batch acceptance sends the creation stamp of each selected task alongside its revision", async () => {
+  const v = batchView(fixtures(3).map((row, index) => ({ ...row, acceptanceCriteria: "Check",
+    updatedAt: "revision", createdAt: "created-" + index })));
+  v.check(0); v.check(1); v.click("批量验收");
+  await new Promise(setImmediate);
+  assert.deepEqual(v.calls[0].payload.expectedCreatedAts, { t0000: "created-0", t0001: "created-1" });
 });
 
 test("ordinary list actions retain selection after a conflict or removal and never retry automatically", async () => {
@@ -340,7 +391,7 @@ test("batch acceptance includes manually completed work but never re-accepts an 
     const v = batchView(tasks, stale ? Object.assign(new Error("unknown op"), {code:"unknown-op",status:400}) : null);
     v.check(0); v.check(1); v.click("批量验收");
     await new Promise(setImmediate);
-    assert.deepEqual(v.calls, [{op:"task.confirmCompleted",payload:{accept:true,ids:["t0000"],revisions:{t0000:"r0"}}}]);
+    assert.deepEqual(v.calls, [{op:"task.confirmCompleted",payload:{accept:true,ids:["t0000"],expectedCreatedAts:{t0000:null},revisions:{t0000:"r0"}}}]);
     assert.equal(get(v.tree(),"选择 Task 0").props.checked, stale);
     if (stale) assert.match(v.notices.at(-1), /不能记录这次验收/);
   }

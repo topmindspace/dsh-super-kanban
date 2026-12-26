@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import vm from "node:vm";
+import { assembleClient } from "../scripts/build-client.mjs";
+
+// Keep the shipped agenda, signals, paging and action handlers. No directory
+// lookups, timers, stored settings or external services are needed.
+const board = new vm.Script(assembleClient({ web: true }) +
+  "\n;({ ProjectsView, ProjectOverview, projectSnapshot, taskSignal })");
+const today = "2026-03-16";
+const project = (id, props = {}) => ({ id, name: id, ...props });
+const card = (id, projectId, props = {}) => ({ id, projectId, title: id, status: "backlog", priority: "P2", ...props });
+const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) :
+  tree && typeof tree === "object" ? [tree, ...nodes(tree.children)] : [];
+const text = tree => Array.isArray(tree) ? tree.map(text).join("") :
+  tree && typeof tree === "object" ? text(tree.children) : String(tree ?? "");
+const find = (tree, cls) => nodes(tree).find(node => node.props.className?.split(" ").includes(cls));
+const headings = tree => nodes(tree).filter(node => node.type === "h4").map(text);
+const filter = (tree, label) => nodes(find(tree, "sk-project-filters")).find(node => node.props["aria-label"] === label);
+const click = node => node.props.onClick({ currentTarget: { closest() { return null; } } });
+
+function fixture() {
+  const cells = [], opened = [];
+  let hook;
+  const React = {
+    Component: class {},
+    createElement(type, props, ...children) { return { type, props: props || {}, children }; },
+    useState(initial) {
+      const key = hook++;
+      if (!(key in cells)) cells[key] = typeof initial === "function" ? initial() : initial;
+      return [cells[key], value => { cells[key] = typeof value === "function" ? value(cells[key]) : value; }];
+    },
+    useRef(value) { return cells[hook++] ??= { current: value }; },
+    useLayoutEffect(run) { run(); },
+    useEffect() {},
+  };
+  const api = board.runInNewContext({ React, document: { documentElement: { lang: "zh" } } });
+  const signals = tasks => {
+    const index = new Map(tasks.map(task => [task.id, task]));
+    return new Map(tasks.map(task => [task.id, api.taskSignal(task, index, new Date(today + "T12:00:00").getTime())]));
+  };
+  const render = (projects, tasks, extra = {}) => {
+    hook = 0;
+    return api.ProjectsView({
+      projects, tasks, today, workspaces: [], historicalIds: new Set(), signals: signals(tasks),
+      onInspect: (task, section) => opened.push(["task", task.id, section]),
+      onOpen: (id, mode) => opened.push(["project", id, mode]),
+      onWorkspace: (id, mode) => opened.push(["workspace", id, mode]), ...extra,
+    });
+  };
+  const overview = (task, extra = {}) => {
+    const tasks = task ? [task] : [];
+    return api.ProjectOverview({ tasks, today, total: 1, historicalOpen: 0, ...extra,
+      summary: api.projectSnapshot(tasks, signals(tasks)), onOpen: (id, section) => opened.push(["task", id, section]) });
+  };
+  return { render, overview, opened };
+}
+
+test("project-wide deadlines still apply when a filter hides the open tasks, without exposing those tasks", () => {
+  const { overview } = fixture();
+  const extra = { project: project("scope", { dueDate: "2026-03-15" }), total: 4, totalOpen: 1 };
+  const hidden = overview(null, extra);
+  assert.match(text(hidden), /已逾期.*当前范围没有任务/);
+  assert.equal(find(hidden, "sk-overview-next"), undefined);
+  const done = card("done", "scope", { status: "done" });
+  assert.match(text(overview(done, extra)), /已逾期.*当前范围没有待处理事项/);
+  assert.doesNotMatch(text(overview(done, { ...extra, totalOpen: 0 })), /已逾期/);
+  assert.match(text(overview(null, { project: extra.project, historicalOpen: 1 })), /已逾期.*暂无近期任务.*历史未完成/);
+});
+
+test("project filter counts span all pages, honor search and omit inactive scopes, old tasks and archives", () => {
+  const { render } = fixture();
+  const projects = Array.from({ length: 16 }, (_, i) => project("Group " + i));
+  projects.push(project("Retired", { archived: true, dueDate: "2025-01-01" }));
+  const tasks = projects.map((p, i) => card("t" + i, p.id, { status: "blocked", archived: i === 0 }));
+  tasks.push(card("recent", "Group 1", { dueDate: "2026-03-17" }));
+  const view = () => render(projects, tasks, { historicalIds: new Set(["t1"]),
+    workspaces: [{ id: "disabled", title: "Not included", included: false }] });
+  const initial = view();
+  assert.equal(text(filter(initial, "有风险")), "有风险14");
+  assert.equal(text(filter(initial, "待跟进")), "待跟进14");
+  assert.equal(text(filter(initial, "即将到期")), "即将到期1");
+  click(filter(initial, "有风险"));
+  const risks = view();
+  assert.equal(headings(risks).length, 12);
+  assert.equal(text(filter(risks, "即将到期")), "即将到期1");
+  nodes(risks).find(n => n.type === "input" && n.props.placeholder).props.onChange({ target: { value: "Group 1" } });
+  const searched = view();
+  assert.equal(text(filter(searched, "有风险")), "有风险6");
+  assert.deepEqual(headings(searched), projects.slice(10, 16).map(p => p.name));
+});
+
+test("risk order is calendar-based, followed by blockers; the highlighted task is the one inspected", () => {
+  const { render, opened } = fixture();
+  const projects = [project("blocked"), project("mixed"), project("milestone", { dueDate: "2026-03-01" }), project("reply")];
+  const tasks = [
+    card("blocker", "blocked", { status: "blocked" }),
+    card("issue", "mixed", { issues: [{ text: "Fix" }], priority: "P0" }),
+    card("later", "mixed", { dueDate: "2026-03-12", pinned: true }),
+    card("oldest", "mixed", { dueDate: "2026-03-09" }),
+    card("question", "reply", { attention: "waiting_user" }),
+  ];
+  const view = () => render(projects, tasks);
+  assert.deepEqual(headings(view()), projects.map(p => p.name));
+  click(filter(view(), "有风险"));
+  const risks = view();
+  assert.deepEqual(headings(risks), ["milestone", "mixed", "blocked"]);
+  const target = find(risks, "sk-project-attention");
+  assert.match(text(target), /2026-03-09.*oldest/);
+  click(target);
+  assert.deepEqual(opened, [["task", "oldest", null]]);
+  click(filter(risks, "待跟进"));
+  assert.equal(headings(view())[0], "reply");
+  click(filter(view(), "全部"));
+  assert.deepEqual(headings(view()), projects.map(p => p.name));
+  assert.deepEqual(opened, [["task", "oldest", null]]);
+});
+
+test("single-task previews and the project board open the same actionable section without granting approvals", () => {
+  for (const [fields, section] of [
+    [{ attention: "acceptance", reportedFiles: ["proof.txt"] }, "delivery"],
+    [{ attention: "acceptance", subtasks: [{ text: "Review", done: false }] }, "remaining"],
+    [{ reportedFiles: ["proof.txt"], deliverySeries: [{ key: JSON.stringify(["reported", "proof.txt"]),
+      versions: [{ id: "revision", decision: "revise", observed: "" }] }] }, "versions"],
+    [{ issues: [{ text: "Fix" }] }, "issues"],
+    [{ pendingSessions: [{ title: "Approval", label: "Waiting", canAct: true, canAnswer: () => true }] }, null],
+  ]) {
+    const { render, overview, opened } = fixture();
+    const task = card("selected", "scope", fields);
+    const preview = find(render([project("scope")], [task]), "sk-project-attention");
+    assert.equal(preview.props["aria-haspopup"], "dialog");
+    click(preview);
+    click(find(overview(task), "sk-overview-next"));
+    assert.deepEqual(opened, [["task", "selected", section], ["task", "selected", section]]);
+  }
+});
+
+test("a multi-task preview opens the scoped queue; due-date inspection returns to the same workspace filter", () => {
+  const { render, opened } = fixture();
+  const workspaces = [{ id: "w", title: "Workspace" }];
+  const tasks = [card("one", "", { workspaceId: "w", status: "blocked" }),
+    card("two", "", { workspaceId: "w", attention: "review", dueDate: "2026-03-18" })];
+  const view = () => render([project("project")], tasks, { workspaces });
+  click(find(view(), "sk-project-attention"));
+  click(filter(view(), "即将到期"));
+  const preview = find(view(), "sk-project-upcoming");
+  assert.match(text(preview), /2026-03-18.*two/);
+  click(preview);
+  assert.equal(filter(view(), "即将到期").props["aria-pressed"], true);
+  click(find(view(), "sk-project-open"));
+  assert.deepEqual(opened, [["workspace", "w", "attention"], ["task", "two", null], ["workspace", "w", "board"]]);
+});
+
+test("a queued preview never follows a replaced, hidden, archived or retargeted task", () => {
+  for (const patch of [{ createdAt: "replacement" }, { updatedAt: "changed" }, { archived: true },
+    { projectId: "other" }, { issues: [{ text: "New issue" }] }]) {
+    const { render, opened } = fixture();
+    const before = card("same", "scope", { status: "blocked" });
+    const view = task => render([project("scope")], [task]);
+    const previous = find(view(before), "sk-project-attention");
+    view({ ...before, ...patch });
+    click(previous);
+    assert.deepEqual(opened, []);
+  }
+});

@@ -48,7 +48,10 @@ export async function verifyTaskSelectionIdentity(page, fixture, language) {
   await button(bar,w("归档","Archive")).click(); await bar.waitFor({state:"hidden"});
   observations.sent = posted.filter(p=>p.op==="task.batch").map(p=>p.payload.ids);
   observations.archivedReplacement = fixture.readState().tasks.find(t=>t.id===a.id).archived === true;
+  const undo = button(page, w("撤销归档", "Undo archive"));
+  await undo.waitFor();
   await restore(original); await title(a.id,a.title);
+  assert.equal(await undo.count(), 0, "a restored board should drop the stale archive undo immediately");
   await row(a.id).locator(".sk-task-row-main").press("Enter"); await drawer.getByRole("heading",{name:a.title,exact:true}).waitFor();
   const rename = structuredClone(original); rename.tasks[0].title = "Renamed same card";
   await restore(rename); await drawer.getByRole("heading",{name:rename.tasks[0].title,exact:true}).waitFor();

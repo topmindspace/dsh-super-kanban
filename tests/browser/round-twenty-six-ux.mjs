@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 
 export async function verifyColumnDraftLifetime(page, fixture, language = "zh") {
-  const en = language === "en", board = en ? "Board" : "看板", list = en ? "List" : "列表";
+  const en = language === "en", board = en ? "Tasks" : "任务";
   const project = fixture.readState().projects[0];
-  const scope = page.getByRole("combobox", { name: en ? "Filter by workspace or custom project" : "按工作区或自建项目筛选" });
+  const scope = page.getByRole("combobox", { name: en ? "Filter by project or workspace" : "按项目或工作区筛选" });
   const col = page.locator(".sk-col").first(), field = col.locator(".sk-col-quickadd input"), add = col.locator(".sk-col-add");
   // The actual service commits once; only the first HTTP acknowledgement is lost.
   await page.addInitScript(() => {
@@ -37,7 +37,7 @@ export async function verifyColumnDraftLifetime(page, fixture, language = "zh") 
   await width(1320); await add.waitFor();
   assert.equal(await field.count(), 1, "resizing the pane must not discard an unfinished quick add");
   assert.equal(await field.inputValue(), title);
-  await button(page, list).click(); await button(page, board).click();
+  await page.locator("[data-sk-board-views] select").selectOption("list"); await button(page, board).click();
   assert.equal(await field.inputValue(), title, "same destination restores after changing views");
   await scope.selectOption(project.id); assert.equal(await field.count(), 0, "the editor cannot leak another scope's title");
   await add.click(); const scoped = "Project draft " + language; await field.fill(scoped);
@@ -45,7 +45,7 @@ export async function verifyColumnDraftLifetime(page, fixture, language = "zh") 
   await page.evaluate(() => { window.__columnQA.drop = true; });
   await field.press("Enter");
   await page.waitForFunction(() => window.__columnQA.writes.length === 1 && !window.__columnQA.drop && !document.querySelector(".sk-col-quickadd input")?.readOnly);
-  await button(page, list).click(); await button(page, board).click();
+  await page.locator("[data-sk-board-views] select").selectOption("list"); await button(page, board).click();
   assert.equal(await field.inputValue(), title);
   await field.press("Enter");
   await page.waitForFunction(() => window.__columnQA.writes.length === 2 && document.querySelector(".sk-col-quickadd input")?.value === "");
@@ -56,13 +56,13 @@ export async function verifyColumnDraftLifetime(page, fixture, language = "zh") 
   await scope.selectOption(project.id); assert.equal(await field.inputValue(), scoped);
   await page.evaluate(() => { window.__columnQA.hold = true; });
   await field.press("Enter"); await page.waitForFunction(() => Boolean(window.__columnQA.release));
-  await button(page, list).click(); await button(page, board).click();
+  await page.locator("[data-sk-board-views] select").selectOption("list"); await button(page, board).click();
   assert.ok(await field.evaluate(el => el.readOnly), "switching views can't start a second submit while the first is outstanding");
   await page.evaluate(() => window.__columnQA.release());
   await page.waitForFunction(() => window.__columnQA.writes.length === 3 && document.querySelector(".sk-col-quickadd input")?.value === "");
   assert.equal(fixture.readState().tasks.find(t => t.title === scoped)?.projectId, project.id);
   await field.fill("cancel this draft"); await button(col, en ? "Cancel" : "取消").click();
-  await button(page, list).click(); await button(page, board).click(); await add.click();
+  await page.locator("[data-sk-board-views] select").selectOption("list"); await button(page, board).click(); await add.click();
   assert.equal(await field.inputValue(), "", "an explicitly discarded draft stays discarded");
 }
 
@@ -72,7 +72,7 @@ export async function verifyExportResponse(page, fixture, language = "zh") {
   await page.goto(fixture.url + "/?lang=" + language);
   await button(page, en ? "More board actions" : "更多看板操作").click();
   await page.getByRole("menuitem", { name: en ? "Maintenance & backup" : "维护与备份" }).click();
-  const action = button(page, en ? "Export backup" : "导出备份");
+  const action = button(page, en ? "Records only · Unencrypted, no files" : "只导出记录 · 明文，不含文件");
   const pattern = "**/super-kanban/api/export";
   const rejected = /未收到有效的看板备份|No valid board backup was received/;
   // A host fallback page or unrelated successful JSON response is not a usable backup.
@@ -87,6 +87,8 @@ export async function verifyExportResponse(page, fixture, language = "zh") {
       return toast && toast !== window.__exportPrev;
     });
     assert.match(await page.locator(".sk-toasts .sk-toast").last().innerText(), rejected);
+    assert.equal(await page.locator(".sk-toasts .sk-toast").filter({ hasText: rejected }).count(), 1,
+      "repeat failures should refresh one notice instead of obscuring the controls");
     assert.equal(downloads.length, 0);
     await page.unroute(pattern);
   }

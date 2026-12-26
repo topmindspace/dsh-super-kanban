@@ -13,18 +13,38 @@ export async function verifyContinuationDestination(page, fixture) {
   const write = (workspaceIds) => fs.writeFileSync(registry, JSON.stringify({ global: { workspaceIds }, tables: {
     workspaces: Object.fromEntries(workspaceIds.map(id => [id, { title: id, path: path.join(home, id), sessionIds: [] }])),
   } }));
+  const state = fixture.readState();
+  state.tasks[0].sessions[0].title = state.tasks[0].sessions[1].title = "本周报告";
+  const backup = { state };
+  const command = async (op, payload) => {
+    const res = await page.request.post(fixture.url + "/super-kanban/api/command", {
+      headers: { Origin: fixture.url }, data: { op, payload },
+    });
+    assert.ok(res.ok(), op);
+    return (await res.json()).data;
+  };
+  await command("backup.restore", { backup, ...await command("backup.preview", { backup }) });
   write([keep, picked]);
   await page.goto(fixture.url);
   await page.locator('.sk-card[data-task-id="t_delivery"] .sk-card-open').click();
-  await page.locator(".sk-drawer").getByRole("button", { name: "生成核验草稿" }).click();
+  await page.locator(".sk-drawer").getByRole("button", { name: "起草检查清单" }).click();
   const dialog = page.getByRole("dialog", { name: "继续此任务" });
   const draft = dialog.getByRole("textbox", { name: "继续任务的提示词" });
   const place = dialog.getByRole("button", { name: "放入会话", exact: true });
   const waitEnabled = button => button.and(dialog.locator("button:enabled")).waitFor();
   await page.waitForFunction(() => document.querySelector(".sk-continue-textarea")?.value.includes("核对交付报告"));
-  await dialog.getByText("用途与位置", { exact: true }).click();
+  const edited = (await draft.inputValue()) + "\n保留我的修改";
+  assert.doesNotMatch(edited, /当前续做目标/);
+  await draft.fill(edited);
+  const destination = dialog.locator(".sk-draft-to");
+  await destination.click();
   const select = dialog.locator("select").filter({ has: page.locator('option[value="fixture-session"]') });
+  await page.waitForFunction(() => document.activeElement?.tagName === "SELECT");
+  const names = await select.locator("option").allInnerTexts();
+  assert.equal(new Set(names).size, 2, "same-name sessions must be distinguishable");
   await select.selectOption("fixture-alternate");
+  assert.ok((await destination.innerText()).includes(names[1]));
+  assert.equal(await draft.inputValue(), edited);
   const text = "仅限指定会话的合成续做内容";
   await draft.fill(text);
   await waitEnabled(place);

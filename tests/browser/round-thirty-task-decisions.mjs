@@ -22,7 +22,7 @@ export async function verifyBulkAcceptanceEligibility(page, fixture) {
     if (request.url() === endpoint && request.method() === "POST") writes.push(request.postDataJSON());
   });
   await page.goto(fixture.url);
-  await page.getByRole("button", { name: "列表", exact: true }).click();
+  await page.locator("[data-sk-board-views] select").selectOption("list");
   const check = title => page.getByRole("checkbox", { name: "选择 " + title, exact: true });
   const bar = page.getByRole("region", { name: "批量操作" });
   const accept = bar.getByRole("button", { name: "批量验收", exact: true });
@@ -83,7 +83,16 @@ export async function verifyDrawerReceiptOwnership(page, fixture) {
       assert.ok(await reading.isVisible(), op + " receipt closed a different task");
       await btn("关闭任务详情").click();
       const actual = fixture.readState().tasks.find(task => task.id === id);
-      if (op === "task.archive") assert.ok(actual?.archived); else assert.equal(actual, undefined);
+      if (op === "task.archive") {
+        assert.ok(actual?.archived);
+        const undo = page.waitForResponse(res => res.url() === endpoint && res.request().postDataJSON()?.op === "task.batch");
+        await page.getByRole("button", { name: "撤销归档", exact: true }).click();
+        const receipt = await undo;
+        assert.equal(receipt.status(), 200);
+        assert.equal(receipt.request().postDataJSON().payload.revisions[id], actual.updatedAt);
+        await card(id).waitFor();
+        assert.equal(fixture.readState().tasks.find(task => task.id === id).archived, false);
+      } else assert.equal(actual, undefined);
     } finally { gate.resolve(); await page.unroute(endpoint, hold); }
   }
 }

@@ -39,7 +39,7 @@ export function sourceHandoffCase(language) {
     await page.addInitScript(() => localStorage.setItem("sk:project-discovery", "off"));
     await page.setViewportSize({ width: language === "zh" ? 320 : 1100, height: 820 });
     await page.goto(url + "/?lang=" + language);
-    await page.getByRole("combobox", { name: t("按工作区或自建项目筛选"), exact: true }).selectOption(project.id);
+    await page.getByRole("combobox", { name: t("按项目或工作区筛选"), exact: true }).selectOption(project.id);
     const strip = page.locator(".sk-project-strip"), dialog = page.locator(".sk-source-modal"), feed = page.locator(".sk-project-activity");
     await strip.locator(".sk-project-strip-meta").press("Enter");
     const sameTitles = feed.locator("li").filter({ has: page.getByText("Shared handoff", { exact: true }) });

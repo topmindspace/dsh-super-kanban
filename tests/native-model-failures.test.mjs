@@ -101,16 +101,24 @@ test("quick chat gives localized recovery for real DSH account/credential/quota/
     ["CONTEXT_WINDOW_EXCEEDED", "context", /上下文过长/, /context is too long/i],
     ["UNKNOWN_MODEL", "model", /重新选择模型/, /another model/i],
     ["CLIENT_UPGRADE_REQUIRED", "upgrade", /升级/, /update DSH/i],
+    ["TIMEOUT", "timeout", /超时/, /timed out/i],
   ]) {
     code = reason;
     assert.equal(native.modelFailureKind(code), kind);
     for (const [language, pattern] of [["zh", zh], ["en", en]]) {
       const out = await runWithLanguage(language, () => chatExchange((req, res) => chat.handle(req, res), {}, language));
       assert.equal(out.status, 200); assert.match(out.frames.at(-1).message, pattern);
+      assert.deepEqual(out.frames.at(-1), { type: "error", message: out.frames.at(-1).message, failureKind: kind });
       assert.doesNotMatch(out.text, /private fixture|api[_-]?key:|Bearer /i);
     }
   }
   assert.equal(native.modelFailureKind("HTTP_401 somestring"), "other");
+  for (code of [privateDetail, "HTTP_401 somestring", "TRANSPORT"]) {
+    const out = await chatExchange((req, res) => chat.handle(req, res), {}, "zh");
+    assert.deepEqual(Object.keys(out.frames.at(-1)).sort(), ["message", "type"]);
+    assert.equal(out.frames.at(-1).type, "error");
+    assert.doesNotMatch(out.text, /private fixture|HTTP_401|TRANSPORT/);
+  }
   chat.stop();
 });
 
@@ -164,5 +172,28 @@ test("an unexpected tool block invalidates a text-only DSH answer even if the pr
     assert.equal(outcome.code, "tool-calls");
     assert.equal(outcome.usage.totalTokens, 10);
     assert.doesNotMatch(JSON.stringify(outcome), /private fixture/);
+  }
+});
+
+test("cancelled model streams get time for cooperative cleanup without waiting indefinitely", { timeout: 3000 }, async () => {
+  for (const hung of [false, true]) {
+    const outer = new AbortController(), started = Promise.withResolvers();
+    let released = false;
+    async function* stream({ signal }) {
+      try {
+        started.resolve();
+        await new Promise(resolve => {
+          if (!hung) signal.addEventListener("abort", resolve, { once: true });
+        });
+      } finally {
+        await new Promise(resolve => setImmediate(resolve));
+        released = true;
+      }
+    }
+    const response = native.streamOnce({ ...options, llm: { stream }, signal: outer.signal });
+    await started.promise;
+    outer.abort();
+    assert.equal((await response).code, "aborted");
+    assert.equal(released, !hung);
   }
 });

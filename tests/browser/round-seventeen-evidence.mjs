@@ -43,7 +43,7 @@ export async function verifyEvidenceAndArtifactTrail(page, fixture) {
   try {
     await page.setViewportSize({ width: 1320, height: 870 });
     await page.goto(fixture.url);
-    await button(page, "产出").click();
+    await page.locator("[data-sk-board-views] select").selectOption("artifacts");
     const types = page.getByRole("group", { name: "文件类型", exact: true });
     await button(types, ".md（216）").click();
     const rows = page.locator(".sk-artifact-row");
@@ -95,7 +95,7 @@ export async function verifyEvidenceAndArtifactTrail(page, fixture) {
     assert.equal(await drawer.locator(".sk-drawer-pager button:enabled").count(), 0);
     await button(drawer, "更多任务操作").click();
     const menu = page.getByRole("menu", { name: "更多任务操作", exact: true });
-    const analyze = menu.getByRole("menuitem", { name: "重新研判", exact: true });
+    const analyze = menu.getByRole("menuitem", { name: "重新分析", exact: true });
     await analyze.waitFor(); assert.ok(await analyze.isDisabled());
     assert.ok(await menu.getByRole("menuitem", { name: "恢复任务", exact: true }).isEnabled());
     await analyze.evaluate(node => node.click());
@@ -108,7 +108,7 @@ export async function verifyEvidenceAndArtifactTrail(page, fixture) {
     await page.keyboard.press("Escape");
     await button(drawer, "关闭任务详情").click();
     // The initial deliverables page and its file type survive the entire inspection.
-    await page.getByRole("navigation", { name: "产出分页" }).getByText("1–50 / 212", { exact: true }).waitFor();
+    await page.getByRole("navigation", { name: "交付文件分页" }).getByText("1–50 / 212", { exact: true }).waitFor();
     assert.equal(await button(types, ".md（212）").getAttribute("aria-pressed"), "true");
   } finally { page.off("request", collect); }
 }

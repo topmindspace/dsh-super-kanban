@@ -233,6 +233,25 @@ test("an empty task list requires an explicit ignore verdict", async () => {
   assert.equal(host.calls.length, 2);
 });
 
+test("split subjects must stay distinct when rendered, without fuzzy merging nearby goals", async () => {
+  for (const pair of [
+    ["Review login", "Review login"],
+    ["Review login", "review   login."],
+    ["检查导出", "检查\u200b导出。"],
+    ["Review café", "Review cafe\u0301"],
+    ["A".repeat(40) + " first", "A".repeat(40) + " second"],
+  ]) {
+    const host = fakeHost({ scripts: [okChunks({ tasks: pair.map(title => ({ title })) })] });
+    const result = await analyzerFor(host).analyze({ ...ROUTE, digest: "Review changes" });
+    assert.equal(result.error, "duplicate-analysis-subject");
+    assert.equal(host.calls.length, 1);
+  }
+  const titles = ["Verify login on desktop", "Verify login on mobile"];
+  const host = fakeHost({ scripts: [okChunks({ tasks: titles.map(title => ({ title })) })] });
+  const result = await analyzerFor(host).analyze({ ...ROUTE, digest: "Verify both" });
+  assert.deepEqual(result.tasks.map(task => task.title), titles);
+});
+
 test("analyze retries transient provider failures and then succeeds", async () => {
   const host = fakeHost({ scripts: [errorChunks("RATE_LIMIT", { providerRetryAfterMs: 1 }), okChunks()] });
   const analyzer = analyzerFor(host);
@@ -420,4 +439,20 @@ test("stream accounting combines partial finish usage with the last counters wit
   };
   const result = await streamOnce({llm:{stream}});
   assert.deepEqual(result.usage, {promptTokens:15,completionTokens:7,totalTokens:24});
+});
+test("do not merge a model's echoed schema, fabricated completion or spend another attempt on it", async () => {
+  for (const partial of [
+    { goal: "≤100字", tags: ["≤4个"], subtasks: [{ text: "确认图片尺寸", done: true }] },
+    { goal: "<=100 characters, goal/definition of done" },
+    { title: "brief title", goal: "short goal" },
+    { evidence: [{ kind: "user|assistant|todo|tool|artifact|error|deliverable", seq: 0 }] },
+  ]) {
+    const host = fakeHost({ scripts: [okChunks({ tasks: [{ title: "海报", ...partial }] }), okChunks()] });
+    const result = await analyzerFor(host).analyze({ ...ROUTE, digest: "尚未核对尺寸" });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "analysis-template-echo");
+    assert.equal(host.calls.length, 1);
+  }
+  const host = fakeHost({ scripts: [okChunks({ tasks: [{ title: "校对海报", goal: "介绍控制在≤100字" }] })] });
+  assert.equal((await analyzerFor(host).analyze({ ...ROUTE, digest: "校对海报" })).ok, true);
 });

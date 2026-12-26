@@ -97,6 +97,16 @@ function writeWorkspaceRegistry(home, { workspaces, order = null }) {
   );
 }
 
+test("native file discovery screens decoded ids before advertising a session", t => {
+  const home = tempDir(t);
+  const events = framesOf([evt("session", 1, T0)]);
+  for (const encoded of ["prototype", "cons~0074ructor", "bad~000Aid", "x".repeat(201), "good~002Did"])
+    writeSessionAt(home, "project", encoded, events);
+  const result = createSessionSource({ dshHome: home }).discover();
+  assert.deepEqual(result.sessions.map(row => row.id), ["good-id"]);
+  assert.equal(result.complete, false);
+});
+
 test("discovery isolates malformed metadata and resolves duplicate logs deterministically", (t) => {
   const home = tempDir(t);
   const events = framesOf([evt("session", 1, T0)]);
@@ -290,11 +300,8 @@ test("decompressSessionBuffer: truncated tail keeps the frames that are complete
   const frames = framesOf(events);
   const truncated = frames.subarray(0, frames.length - 6);
   const output = decompressSessionBuffer(truncated);
-  // The first frame always survives; a partially decoded last frame may add a
-  // broken line, which parseJsonlEvents counts instead of throwing.
-  assert.ok(output.startsWith(lineOf(events[0])), "first complete frame must decode");
-  const parsed = parseJsonlEvents(output);
-  assert.ok(parsed.events.length >= 1, "at least the complete frames must be parsed");
+  assert.equal(output, events.slice(0, -1).map(lineOf).join(""));
+  assert.throws(() => decompressSessionBuffer(truncated, { complete: true }));
 });
 
 test("decompressSessionBuffer: throws only when nothing can be decoded", () => {
@@ -1716,4 +1723,51 @@ test("synthetic workspace inheritance is traversal independent and does not gues
   assert.equal(byId.get("02-ambiguous").workspaceId, null);
   assert.equal(byId.get("03-cycle-a").workspaceId, null);
   assert.equal(byId.get("04-cycle-b").workspaceId, byId.get("99-parent").workspaceId, "own cwd survives a cycle");
+});
+
+test("DSH v3 workspace environments: ordered roots, explicit owner, shared roots and v2 coexistence", t => {
+  const home = tempDir(t);
+  const root = name => path.join(home, name);
+  const env = (...names) => ({ resources: names.map(name => ({ kind: "dir", path: root(name) })) });
+  const entries = {
+    first: { title: "Web", defaultEnvironmentId: "web", sessionIds: ["owned"] },
+    other: { title: "Design", defaultEnvironmentId: "design", sessionIds: [] },
+    old: { title: "V2", path: root("legacy"), sessionIds: ["older"] },
+    missing: { defaultEnvironmentId: "missing", path: root("stale") },
+    invalid: { defaultEnvironmentId: "broken" },
+    inherited: { defaultEnvironmentId: "constructor" },
+  };
+  const tables = { workspaces: entries, environments: {
+    web: env("homepage", "components", "shared"), design: env("art", "shared"),
+    broken: { resources: [{ kind: "other", path: root("wrong") }, ...env("secondary").resources] },
+  } };
+  const file = path.join(home, "storages", "workspace.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const encode = () => JSON.stringify({ version: 3, tables, global: { initialized: true, workspaceIds: Object.keys(entries) } });
+  fs.writeFileSync(file, encode());
+  for (const [id, name] of Object.entries({ owned: "art", component: "components", ambiguous: "shared", older: "legacy" })) {
+    writeSessionAt(home, "scope", id, framesOf([evt("session", 1, T0, { id })]));
+    writeProjcache(home, id, projcacheRecord({ cwd: root(name) }));
+  }
+  const source = createSessionSource({ dshHome: home });
+  const registry = source.readWorkspaceRegistry();
+  assert.deepEqual(registry.workspaces.map(item => item.id), ["first", "other", "old"]);
+  assert.equal(registry.workspaces[0].path, root("homepage"));
+  const owners = () => new Map(source.discover().sessions.map(item => [item.id, item.workspaceId]));
+  const before = owners();
+  assert.equal(before.get("owned"), "first");
+  assert.equal(before.get("component"), "first");
+  assert.equal(before.get("older"), "old");
+  assert.match(before.get("ambiguous"), /^ws_/);
+  assert.equal(fs.readFileSync(file, "utf8"), encode(), "reading never migrates DSH storage");
+  tables.environments.web = env("homepage");
+  fs.writeFileSync(file, encode());
+  assert.match(owners().get("component"), /^ws_/, "removing a root invalidates cached fallback ownership");
+});
+
+test("a raw zstd block may contain the frame magic without losing the bytes after it", () => {
+  const payload = Buffer.concat([Buffer.from("first"), ZSTD_MAGIC, Buffer.from("last")]);
+  const rawBlock = Buffer.concat([ZSTD_MAGIC, Buffer.from([32, payload.length, payload.length*8 + 1, 0, 0]), payload]);
+  const data = Buffer.concat([rawBlock, zlib.zstdCompressSync(Buffer.from("tail"))]);
+  assert.equal(decompressSessionBuffer(data), payload.toString() + "tail");
 });

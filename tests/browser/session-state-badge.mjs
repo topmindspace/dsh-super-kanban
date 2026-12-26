@@ -12,6 +12,7 @@ function liveShell() {
   const emitArchive = () => { for (const fn of archiveListeners) fn(); };
 
   window.__sessionProbe = {
+    reads: 0,
     setStatus(id, value) {
       if (value) statuses.set(id, value);
       else statuses.delete(id);
@@ -59,7 +60,12 @@ function liveShell() {
           statusListeners.add(fn);
           return () => statusListeners.delete(fn);
         }, []);
-        return select(new Map(statuses));
+        const snapshot = new Map(statuses);
+        snapshot.get = key => {
+          window.__sessionProbe.reads++;
+          return Map.prototype.get.call(snapshot, key);
+        };
+        return select(snapshot);
       };
       function App() {
         return h("div", { style: { width: "100%", height: "100vh" } }, slots.get("main")({ useSessionStatus }));
@@ -165,6 +171,19 @@ export async function verifySessionStateBadges(page, fixture) {
   await transition(null, "unknown", "会话状态未知");
   await transition({ running: false }, "idle", "会话空闲");
 
+  // The clock still refreshes relative times, but the native map is already
+  // current until its subscription fires. Do not re-project it on every tick.
+  const beforeTick = await page.evaluate(() => {
+    const { reads } = window.__sessionProbe;
+    window.__sessionProbe.reads = 0;
+    const tick = document.querySelector(".sk-page").dataset.tick;
+    requestAnimationFrame(() => window.dispatchEvent(new Event("focus")));
+    return { reads, tick };
+  });
+  assert.ok(beforeTick.reads > 0);
+  await page.waitForFunction(tick => document.querySelector(".sk-page").dataset.tick !== tick, beforeTick.tick);
+  assert.equal(await page.evaluate(() => window.__sessionProbe.reads), 0);
+
   // 3. Geometry: header badge sits cleanly between title and quick-trigger with zero overlap
   const rects = await card("t-overlap").evaluate((el) => {
     const pick = (sel) => el.querySelector(sel)?.getBoundingClientRect().toJSON();
@@ -213,7 +232,7 @@ export async function verifySessionStateBadges(page, fixture) {
   await page.keyboard.press("Escape");
 
   // 7. List view renders labeled session badges cleanly
-  await page.getByRole("button", { name: "列表", exact: true }).click();
+  await page.locator("[data-sk-board-views] select").selectOption("list");
   const listRunBadge = page.locator(".sk-task-row-meta .sk-session-badge.is-running").first();
   await listRunBadge.waitFor();
   assert.match(await listRunBadge.innerText(), /运行中/);
@@ -221,7 +240,7 @@ export async function verifySessionStateBadges(page, fixture) {
   // 8. Dark theme + narrow viewport keeps badge visible without overlapping controls
   await page.emulateMedia({ colorScheme: "dark" });
   await page.setViewportSize({ width: 420, height: 820 });
-  await page.getByRole("button", { name: "看板", exact: true }).click();
+  await page.getByRole("button", { name: "任务", exact: true }).click();
   await page.getByRole("tab", { name: /进行中/ }).click();
   await badge("t-overlap").waitFor();
   const narrowRects = await card("t-overlap").evaluate((el) => ({

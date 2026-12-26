@@ -13,6 +13,42 @@ function setup(t) {
   return f;
 }
 
+test("archive receipt contains only new archives, bound to their committed revisions", async t => {
+  const f = setup(t);
+  const ids = ["card-1", "card-0"];
+  const before = f.disk().tasks;
+  const result = await f.command("task.batch", { ids, archived: true, includeArchiveReceipt: true });
+  assert.equal(result.status, 200);
+  const [archived, old] = f.disk().tasks;
+  assert.deepEqual(result.data.data, { count: 2, archivedTasks: [
+    { id: archived.id, createdAt: archived.createdAt ?? null, updatedAt: archived.updatedAt },
+  ] });
+  assert.deepEqual(old, before[1]);
+  const repeated = await f.command("task.batch", { ids, archived: true, includeArchiveReceipt: true });
+  assert.deepEqual(repeated.data.data.archivedTasks, []);
+  const legacy = await f.command("task.batch", { ids, archived: true });
+  assert.deepEqual(legacy.data.data, { count: 2 });
+});
+
+test("an edit after archiving one member invalidates the entire batch undo", async t => {
+  const f = setup(t);
+  const ids = ["card-0", "card-1"];
+  assert.equal((await f.command("task.archive", { id: ids[1], archived: false })).status, 200);
+  const batch = await f.command("task.batch", { ids, archived: true, includeArchiveReceipt: true });
+  const receipt = batch.data.data.archivedTasks;
+  assert.deepEqual(receipt.map(row => row.id), ids);
+  const update = await f.command("task.update", { id: ids[1], expectedUpdatedAt: receipt[1].updatedAt,
+    patch: { notes: "Updated after archiving" } });
+  assert.equal(update.status, 200);
+  const beforeUndo = f.disk().tasks;
+  const undo = await f.command("task.batch", { ids, archived: false,
+    expectedCreatedAts: Object.fromEntries(receipt.map(row => [row.id, row.createdAt])),
+    revisions: Object.fromEntries(receipt.map(row => [row.id, row.updatedAt])) });
+  assert.equal(undo.status, 409);
+  assert.deepEqual(f.disk().tasks, beforeUndo);
+  assert.ok(beforeUndo.every(task => task.archived));
+});
+
 test("archived cards reject moves (including reorders), and mixed status edits leave no partial changes", async t => {
   const f = setup(t);
   const id = "card-1", before = f.disk(), bytes = fs.readFileSync(f.stateFile);

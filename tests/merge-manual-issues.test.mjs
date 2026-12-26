@@ -5,6 +5,7 @@ import path from "node:path";
 import { zstdCompressSync } from "node:zlib";
 
 import { createKanbanService } from "../server/service.mjs";
+import { mergeTaskIssues } from "../server/task-merge.mjs";
 import { createEmptyState, createStore, ISSUE_LIMIT } from "../server/store.mjs";
 import { SESSION_FILE_NAME } from "../server/sessions.mjs";
 import { cardFixture } from "./helpers/card-write-fixture.mjs";
@@ -25,6 +26,14 @@ async function ok(f, op, payload) {
 
 const merge = f => ok(f, "task.merge", { id: target, sourceId: source });
 const byId = (state, id) => state.tasks.find(card => card.id === id);
+
+test("rephrased punctuation cannot reopen resolved issues or duplicate an owner's issue", () => {
+  const owner = { text: "Check résumé", source: "manual" };
+  const closed = ["Missing attachments", "文件类型不符。"];
+  const candidates = ["missing   attachments!", "文件类型不符", "check re\u0301sume\u0301.", "Missing permissions", "Missing permissions."];
+  const updated = mergeTaskIssues([owner], candidates.map(text => ({ text })), closed);
+  assert.deepEqual(updated, { issues: [owner, { text: "Missing permissions" }], resolvedIssues: closed });
+});
 
 test("merge reserves room for source manual issues, even against a full target, and undo restores both originals", async t => {
   const f = fixture(t, ({ tasks: [a, b] }) => {

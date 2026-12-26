@@ -56,7 +56,7 @@ test("load: corrupt sessions-cache.json is backed up and replaced with an empty 
   writeJsonFile(path.join(storeDir(home), "sessions-cache.json"), "not json");
   const store = createStore({ dshHome: home, logger: { warn() {} } });
   const loaded = store.load();
-  assert.deepEqual(loaded.cache.sessions, {});
+  assert.deepEqual(loaded.cache.sessions, Object.create(null));
   assert.ok(loaded.diagnostics.some((entry) => entry.kind === "cache"));
   assert.ok(backupNames(home).some((name) => name.endsWith(".corrupt")));
 });

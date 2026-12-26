@@ -6,9 +6,16 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { createKanbanService } from "../../server/service.mjs";
+import { readExternalTurn } from "../../server/external-turn.mjs";
+import { readLocalIndex } from "../../server/local-sources.mjs";
 import { createEmptyState, createStore } from "../../server/store.mjs";
 
 const require = createRequire(import.meta.url);
+// With macOS keyboard navigation off, Option+Tab includes buttons in WebKit.
+export function buttonTab(page, reverse = false) {
+  const webkit = process.platform === "darwin" && page.context().browser()?.browserType().name() === "webkit";
+  return (webkit ? "Alt+" : "") + (reverse ? "Shift+" : "") + "Tab";
+}
 const assets = new Map([
   ["/client.js", new URL("../../client.js", import.meta.url)],
   ["/react.js", path.join(path.dirname(require.resolve("react/package.json")), "umd/react.production.min.js")],
@@ -16,8 +23,17 @@ const assets = new Map([
   ["/host.js", new URL("./host.js", import.meta.url)],
 ]);
 
+// A synthetic state projection needs a body to rewrite. WebKit also rejects
+// redirect-class statuses (including 304) passed to route.fulfill().
+export function fetchFixtureState(route) {
+  const headers = { ...route.request().headers() };
+  delete headers["if-none-match"];
+  delete headers["if-modified-since"];
+  return route.fetch({ headers });
+}
+
 // The board uses its normal DSH slot and HTTP API; only the host shell and external index are fixtures.
-export async function startFixture({ readSyntheticSource, artifactTasks = 0, empty = false, extraTasks = 54, chatAnswer, externalScan = false, overdueTasks = false, directoryDiscovery = false, gatedPolish = false, linkedContinuation = false, alternateContinuation = false, nativeDraftSessions = false } = {}) {
+export async function startFixture({ prepareState, readSyntheticSource, artifactTasks = 0, empty = false, extraTasks = 54, chatAnswer, externalScan = false, overdueTasks = false, directoryDiscovery = false, gatedPolish = false, linkedContinuation = false, alternateContinuation = false, nativeDraftSessions = false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "kanban-browser-"));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
@@ -73,6 +89,7 @@ export async function startFixture({ readSyntheticSource, artifactTasks = 0, emp
       tool, directory, nativeId: tool + "-demo", title: "Old " + tool, at: sourceTime,
     }));
   }
+  prepareState?.(state);
   const store = createStore({ dshHome: home });
   store.saveState(state);
   const session = { tool: "opencode", directory: home, nativeId: "demo-session", title: "回归会话", at: Date.now() };
@@ -100,7 +117,9 @@ export async function startFixture({ readSyntheticSource, artifactTasks = 0, emp
     agentDefaultModel: { currentSelection: () => ({ provider: "fixture", model: "offline" }) },
   })[name] } : undefined;
   const toolInFolder = (folder) => folder === home ? "claude" : "workbuddy";
-  const service = createKanbanService({ ctx, localPreview: readSyntheticSource || (async ({ tool, directory, matchOnly, matchDirectories }) => {
+  // Keep transcript rechecks on the same disposable profile as the title list.
+  const transcriptRead = ({ turnRequest }) => readExternalTurn(turnRequest, readLocalIndex, { home, env: {} });
+  const service = createKanbanService({ ctx, transcriptRead, localPreview: readSyntheticSource || (async ({ tool, directory, matchOnly, matchDirectories }) => {
     if (directoryDiscovery && matchOnly) return { matched: tool === toolInFolder(directory) };
     if (directoryDiscovery && matchDirectories) return { directories: matchDirectories.filter(dir => tool === toolInFolder(dir)) };
     if (!externalScan) return { rows: tool === "opencode" ? [session] : [], directories: [], more: false };
@@ -109,8 +128,11 @@ export async function startFixture({ readSyntheticSource, artifactTasks = 0, emp
   }) });
   const server = http.createServer(async (req, res) => {
     const host = "127.0.0.1:" + server.address().port;
+    const media = req.headers["content-type"]?.split(";")[0];
+    const packageUpload = ["/super-kanban/api/package/preview", "/super-kanban/api/package/restore"].includes(req.url) &&
+      ["application/octet-stream", "application/x-super-kanban-package"].includes(media);
     if (req.headers.host !== host || (req.method === "POST" &&
-        (req.headers.origin !== "http://" + host || !req.headers["content-type"]?.startsWith("application/json")))) {
+        (req.headers.origin !== "http://" + host || (media !== "application/json" && !packageUpload)))) {
       res.writeHead(403).end();
       return;
     }
@@ -120,7 +142,7 @@ export async function startFixture({ readSyntheticSource, artifactTasks = 0, emp
     } else if (url.pathname === "/") {
       const language = url.searchParams.get("lang") === "en" ? "en" : "zh";
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(`<!doctype html><html lang="${language}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}#root{height:100vh}</style><div id="root"></div><script src="/react.js"></script><script src="/react-dom.js"></script><script src="/host.js"></script><script src="/client.js"></script></html>`);
+      res.end(`<!doctype html><html lang="${language}"><title>Super Kanban</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}#root{height:100vh}</style><div id="root"></div><script src="/react.js"></script><script src="/react-dom.js"></script><script src="/host.js"></script><script src="/client.js"></script></html>`);
     } else if (assets.has(url.pathname)) {
       res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
       res.end(fs.readFileSync(assets.get(url.pathname)));
@@ -140,9 +162,73 @@ export async function startFixture({ readSyntheticSource, artifactTasks = 0, emp
   };
   try {
     await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
-    return { url: "http://127.0.0.1:" + server.address().port, close, polishRuns, unlockIndex: () => { indexLocked = false; }, readState: () => JSON.parse(fs.readFileSync(store.stateFile, "utf8")) };
+    return { url: "http://127.0.0.1:" + server.address().port, temporaryHome: home, close, polishRuns, unlockIndex: () => { indexLocked = false; }, readState: () => JSON.parse(fs.readFileSync(store.stateFile, "utf8")) };
   } catch (error) {
     await close();
     throw error;
   }
+}
+
+// Both the title picker and the transcript recheck read this one disposable
+// home. No desktop application, account or ambient tool configuration.
+export function multiToolCase() {
+  let home;
+  return {
+    extraTasks: 1,
+    prepareState(state) {
+      const initial = state.localSources[0];
+      home = initial.directory;
+      state.localSources = ["grok", "pi"].map(tool => ({ ...initial, tool, ignored: [] }));
+      const task = state.tasks[1];
+      task.createdAt = task.updatedAt;
+      task.title = "Event check-in";
+      const at = Date.now() - 1000, sessionId = crypto.randomUUID();
+      const grok = path.join(home, ".grok", "agent-host", "sessions", sessionId);
+      fs.mkdirSync(grok, { recursive: true });
+      fs.writeFileSync(path.join(grok, "meta.json"), JSON.stringify({
+        schemaVersion: 1, sessionId, origin: "host-native", createdAtMs: at - 30,
+        updatedAtMs: at, workspacePaths: [home], title: task.title, isArchived: false,
+      }));
+      const timestamp = new Date(at - 100).toISOString(), id = crypto.randomUUID();
+      const folder = path.join(home, ".pi", "agent", "sessions", "--" + home.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-") + "--");
+      fs.mkdirSync(folder, { recursive: true });
+      const packet = (id, parentId, message) => ({ id, parentId, timestamp: new Date(at).toISOString(), type: "message", message });
+      const ask = (id, prev, content) => packet(id, prev, { role: "user", timestamp: at, content });
+      const reply = (id, prev, text) => packet(id, prev, { role: "assistant", stopReason: "stop",
+        content: [{ type: "thinking", thinking: "private-never-show" }, { type: "text", text }] });
+      const rows = [{ type: "session", version: 3, id, timestamp, cwd: home },
+        ask("u", null, "Check registration"), reply("a", "u", "Progress: Confirmed attendance"),
+        ask("x", "a", "Continue the test"), reply("y", "x", "Title: Event check-in\nProgress: Tested scanner\nNext: Check manual entries"),
+        { type: "session_info", id: "s", parentId: "y", name: task.title }];
+      fs.writeFileSync(path.join(folder, timestamp.replace(/[:.]/g, "-") + "_" + id + ".jsonl"),
+        rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+    },
+    readSyntheticSource(input) {
+      if (!home) throw new Error("Fixture was not initialized");
+      return readLocalIndex(input, { home, env: {} });
+    },
+  };
+}
+
+// A second household project has the same title for a different event.
+// Only the club authorizes the two local tool directories.
+export function multiDayCase() {
+  const tools = multiToolCase();
+  return { ...tools, extraTasks: 5, linkedContinuation: true, prepareState(state) {
+    tools.prepareState(state);
+    state.projects[0].name = "Reading club";
+    const office = { id: "p_" + crypto.randomUUID(), name: "Training", archived: false };
+    state.projects.push(office);
+    const [, target, sameTitle, waiting, future, closed] = state.tasks;
+    for (const task of state.tasks) {
+      task.createdAt = task.updatedAt;
+      task.tags = [];
+    }
+    Object.assign(sameTitle, { title: target.title, projectId: office.id, status: "in_progress",
+      dueDate: "2027-01-04", followUpDate: "2027-01-04" });
+    Object.assign(waiting, { title: "Send invitation", projectId: office.id, status: "blocked",
+      dueDate: "2027-01-05", followUpDate: "2027-01-03" });
+    Object.assign(future, { title: "Confirm attendance", projectId: office.id, dueDate: "2027-01-06", followUpDate: "2027-01-02" });
+    Object.assign(closed, { title: "Archive old venue", status: "done", followUpDate: "2027-01-01" });
+  } };
 }

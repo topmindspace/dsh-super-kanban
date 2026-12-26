@@ -13,7 +13,8 @@ function fixture(extra = {}) {
   }, layout: {}, sessions: {}, conversation: {}, uiWorkspace: {}, ...extra };
   const React = {Component:class {}, createElement:(type,props,...children)=>({type,props,children})};
   const window = { __ModuleLoader__: { load({factory}) { plugin=factory(() => React); } } };
-  vm.runInNewContext(source, {window, URL, AbortSignal, setTimeout, clearTimeout});
+  // Match older web views with AbortController but no static AbortSignal helpers.
+  vm.runInNewContext(source, {window, URL, AbortController, setTimeout, clearTimeout});
   const refresh = () => {
     for (const w of waiters) {
       const ready=w.keys.every(key=>services[key]!==undefined);

@@ -52,7 +52,7 @@ export async function verifyTaskBrief(page, url, language) {
     await tech.getByText(ref.directory,{exact:true}).waitFor(); await tech.getByText(ref.nativeId,{exact:true}).waitFor();
     await trace.locator(":scope > summary").press("Enter");
     await trace.getByText(t("从本地工具手动建卡"),{exact:true}).waitFor();
-    assert.equal(await btn(trace,"重新研判").count(),0);
+    assert.equal(await btn(trace,"重新分析").count(),0);
     await drawer.locator(".sk-checklist-start").press("Enter"); assert.ok(await input.evaluate(el=>el===document.activeElement));
     const overflow=await drawer.evaluate(el=>el.scrollWidth-el.clientWidth);assert.ok(overflow<=1);
     await btn(foot,"更多继续操作").click();
@@ -61,9 +61,15 @@ export async function verifyTaskBrief(page, url, language) {
     await open(); await lead.locator(".sk-task-purpose").getByText(card.goal.text,{exact:true}).waitFor();
     assert.equal(await lead.getByText(t("这里只带入了会话标题和活动时间，没有导入对话正文。"),{exact:true}).isVisible(),false);
     await drawer.locator(".sk-drawer-files").getByText(hasFile.name,{exact:true}).waitFor();
-    await btn(foot,"查看来源记录").press("Enter"); assert.ok(await source.evaluate(el=>el.open));
+    assert.equal(await foot.locator(".primary").innerText(),t("继续此任务"));
+    await btn(foot,"更多继续操作").click();
+    await drawer.getByRole("menuitem",{name:t("查看来源记录"),exact:true}).press("Enter");
+    assert.ok(await source.evaluate(el=>el.open));
     assert.ok(await source.locator(":scope > summary").evaluate(el=>el===document.activeElement));
     await trace.locator(":scope > summary").press("Enter"); await trace.getByText(t("手动建卡"),{exact:true}).waitFor();
+    card={...bare, goal:{text:"Decide the first three scenes"}};
+    await open();
+    assert.equal(await foot.locator(".primary").innerText(),t("继续此任务"));
     assert.deepEqual(commands,[],"opening, inspecting, and drafting a goal must not read a transcript, write a card, or call a model");
   } finally {page.off("request",watch); await page.unroute(endpoint,data);}
 }

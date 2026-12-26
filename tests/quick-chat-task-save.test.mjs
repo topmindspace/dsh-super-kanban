@@ -6,7 +6,8 @@ import vm from "node:vm";
 import { NOTES_LIMIT, notesText } from "../server/projects.mjs";
 
 const intentSource = fs.readFileSync(new URL("../client/task-create.js", import.meta.url), "utf8");
-const source = fs.readFileSync(new URL("../client/quick-chat.js", import.meta.url), "utf8");
+const source = ["markdown", "quick-chat"].map(name =>
+  fs.readFileSync(new URL("../client/" + name + ".js", import.meta.url), "utf8")).join("\n");
 const noop = () => {};
 const trigger = { focus() {} };
 const el = (type, props, ...children) => ({ type, props, children });
@@ -15,6 +16,7 @@ const flat = function*(value) {
   else if (value && typeof value === "object") { yield value; yield* flat(value.children); }
 };
 const button = (tree, name) => [...flat(tree)].find(node => node.type === "button" && node.children[0] === name);
+const destination = tree => [...flat(tree)].find(node => node.props?.className === "sk-chat-destination")?.children[0];
 const click = (node) => { assert.ok(node && !node.props.disabled); return node.props.onClick({ currentTarget: trigger }); };
 const translate = (key, args) => key.replace(/\{(\d+)\}/g, (_, i) => args?.[+i] ?? "");
 
@@ -59,8 +61,30 @@ function setup(answer, { command = async () => {}, clipboard = async () => true,
     };
     return { render, preview };
   }
-  return { view, store, commands, copied, toasts, plan, limit };
+  return { view, store, commands, copied, toasts, plan, limit, props };
 }
+
+test("a lost save receipt keeps the original project across panels, read-only changes and project removal", async () => {
+  let attempts = 0;
+  const h = setup("Short answer", { command: async () => { if (!attempts++) throw new Error("lost receipt"); } });
+  h.props.board.projects = [{ id: "p_a", name: "Start" }];
+  h.store.get().turns[0].replayScope = { destination: { projectId: "p_a", projectName: "Start" } };
+  await click(button(h.view().render(), "存为任务"));
+  assert.equal(h.commands[0].payload.projectId, "p_a");
+  assert.equal(h.commands[0].payload.workspaceId, undefined);
+  h.props.workspaceId = "later";
+  h.props.board.projects = [];
+  h.props.board.storage.writable = false;
+  assert.ok(button(h.view().render(), "存为任务").props.disabled);
+  h.props.board.storage.writable = true;
+  await click(button(h.view().render(), "存为任务"));
+  assert.equal(h.commands.length, 2);
+  assert.equal(h.commands[1].payload.requestId, h.commands[0].payload.requestId);
+  assert.equal(h.commands[1].payload.ifMissingAt, "original");
+  assert.equal(h.commands[1].payload.projectId, "p_a");
+  assert.equal(h.commands[1].payload.workspaceId, undefined);
+  assert.equal(destination(h.view().render()), "已添加到「Start」");
+});
 
 test("chat task preview uses the real persistence limit and retains the whole answer when it fits", async () => {
   const answer = "开".repeat(NOTES_LIMIT - 2) + "🐈";
@@ -89,20 +113,34 @@ test("4,001 code units prompt without writing; cancellation keeps the complete a
   const dialog = preview();
   assert.equal(dialog.props.role, "group");
   assert.equal(dialog.props["aria-label"], "任务备注预览");
+  assert.equal(button(render(), "重新生成").props.disabled, true);
   assert.equal(h.commands.length, 0);
   const textbox = [...flat(dialog)].find(node => node.type === "textarea");
   assert.equal(textbox.props.readOnly, true);
   assert.equal(textbox.props.value, answer.slice(0, -1));
   click(button(dialog, "取消"));
   assert.equal(preview(), null);
+  assert.equal(button(render(), "重新生成").props.disabled, false);
   assert.equal(h.commands.length, 0);
   assert.equal(h.store.get().turns[0].answer, answer);
+});
+
+test("read-only mode blocks confirmation but leaves an open excerpt preview cancellable", () => {
+  const h = setup("x".repeat(NOTES_LIMIT + 1));
+  const { render, preview } = h.view();
+  click(button(render(), "存为任务"));
+  h.props.board.storage.writable = false;
+  assert.ok(button(preview(), "仅保存这段摘录").props.disabled);
+  click(button(preview(), "取消"));
+  assert.equal(preview(), null);
+  assert.equal(h.commands.length, 0);
 });
 
 test("confirmation writes precisely the preview once, including across mounted surfaces or reopening", async () => {
   let settle;
   const answer = "x".repeat(NOTES_LIMIT - 1) + "🐓🐈\n结尾";
   const h = setup(answer, { command: () => new Promise(resolve => { settle = resolve; }) });
+  h.props.board.workspaces = [{ id: "workspace", title: "Excerpt destination" }];
   const a = h.view(), b = h.view();
   click(button(a.render(), "存为任务"));
   click(button(b.render(), "存为任务"));
@@ -121,6 +159,7 @@ test("confirmation writes precisely the preview once, including across mounted s
   assert.equal(a.preview(), null);
   assert.equal(b.preview(), null);
   assert.equal(button(h.view().render(), "已保存").props.disabled, true);
+  assert.equal(destination(h.view().render()), "已添加到「Excerpt destination」");
   assert.match(h.toasts.at(-1).message, /摘录已存为/);
   assert.equal(h.store.get().turns[0].answer, answer);
 });

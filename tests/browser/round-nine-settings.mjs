@@ -5,12 +5,12 @@ import assert from "node:assert/strict";
 export async function verifySettingsExitReview(page, fixture, language = "zh") {
   const en = language === "en";
   const s = en ? { open: "Settings", more: "More board actions", title: "Board settings", review: "Unsaved settings",
-    maintenance: "Open Maintenance", saveGo: "Save and open Maintenance", discardGo: "Discard and open Maintenance",
-    close: "Cancel", save: "Save settings", keep: "Keep editing", period: "Recent task range", display: "Display and entry points",
+    maintenance: "Backup and transfer", saveGo: "Save and open Maintenance", discardGo: "Discard and open Maintenance",
+    close: "Cancel", save: "Save settings", keep: "Keep editing", period: "Recent task range", display: "Notifications and appearance",
     launcher: "Persistent floating launcher", model: "Change model", picker: "Select model", discard: "Discard and close" }
-    : { open: "设置", more: "更多看板操作", title: "看板设置", review: "有未保存的设置", maintenance: "查看维护",
+    : { open: "设置", more: "更多看板操作", title: "看板设置", review: "有未保存的设置", maintenance: "备份与迁移",
       saveGo: "保存并前往维护", discardGo: "放弃修改并前往维护", close: "取消", save: "保存设置", keep: "继续编辑",
-      period: "近期任务范围", display: "显示与入口", launcher: "常驻悬浮入口", model: "切换模型", picker: "选择模型", discard: "放弃修改并关闭" };
+      period: "近期任务范围", display: "提醒与外观", launcher: "常驻悬浮入口", model: "切换模型", picker: "选择模型", discard: "放弃修改并关闭" };
   const form = page.getByRole("dialog", { name: s.title, exact: true });
   const review = page.getByRole("dialog", { name: s.review, exact: true });
   const button = (where, name) => where.getByRole("button", { name, exact: true });

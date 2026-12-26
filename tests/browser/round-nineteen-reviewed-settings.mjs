@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { buttonTab } from "./fixture.mjs";
 
 // User-initiated commands operate only on startFixture's temporary local board.
 export async function verifyReviewedSettingsAndIdeaClear(page, fixture) {
@@ -27,7 +28,7 @@ export async function verifyReviewedSettingsAndIdeaClear(page, fixture) {
     await arm.focus(); await page.keyboard.down("Enter"); await confirm(2).waitFor();
     try { await page.keyboard.down("Enter"); } finally { await page.keyboard.up("Enter"); }
     assert.ok(has(done.id) && has(later.id)); assert.equal(sent.length, 0);
-    await page.keyboard.press("Tab"); assert.ok(await b(pad, "取消").evaluate(el => el === document.activeElement));
+    await page.keyboard.press(buttonTab(page)); assert.ok(await b(pad, "取消").evaluate(el => el === document.activeElement));
     await page.keyboard.press("Enter"); await arm.waitFor();
     assert.ok(await arm.evaluate(el => el === document.activeElement));
     await arm.click(); await external("idea.update", { id: done.id, text: "Changed in another window", expectedUpdatedAt: done.updatedAt });

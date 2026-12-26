@@ -4,13 +4,25 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { assembleClient } from "../scripts/build-client.mjs";
+
+test("interface IDs are stable and distinguish adapter changes in same-version previews", () => {
+  const stamp = adapter => {
+    const bundle = assembleClient({ web: true, version: "1.0-test", adapter });
+    const marker = bundle.match(/const CLIENT_BUILD = "1\.0-test · ([a-f0-9]{10})";/);
+    assert.ok(marker);
+    return marker[1];
+  };
+  assert.equal(stamp("one\r\ntwo"), stamp("one\ntwo"));
+  assert.notEqual(stamp("one"), stamp("two"));
+});
 
 test("source-linked builds preserve the file on no-op and never truncate an open reader", (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "board-bundle-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const file = path.join(directory, "client.js"), source = path.join(directory, "client/main.js");
   fs.mkdirSync(path.dirname(source));
-  for (const relative of ["scripts/build-client.mjs", "server/i18n.mjs", "server/acceptance.mjs", "server/todo-progress.mjs", "locales/en.mjs"]) {
+  for (const relative of ["package.json", "scripts/build-client.mjs", "server/i18n.mjs", "server/acceptance.mjs", "server/delivery-versions.mjs", "server/todo-progress.mjs", "server/session-plan.mjs", "server/portable-handoff.mjs", "server/analysis-text.mjs", "server/project-plan.mjs", "server/session-insights.mjs", "server/antigravity-transcript.mjs", "server/manual-transcript.mjs", "server/brief-events.mjs", "server/portfolio-actions.mjs", "server/http.mjs", "locales/en.mjs"]) {
     const target = path.join(directory, relative);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(new URL("../" + relative, import.meta.url), target);

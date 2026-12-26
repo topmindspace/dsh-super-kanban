@@ -31,7 +31,7 @@ export function browseSourceCase(language) {
     await page.clock.install();
     await page.setViewportSize({ width: language === "en" ? 1150 : 320, height: 820 });
     await page.goto(url + "/?lang=" + language);
-    await page.getByRole("combobox", { name: t("按工作区或自建项目筛选"), exact: true }).selectOption(project.id);
+    await page.getByRole("combobox", { name: t("按项目或工作区筛选"), exact: true }).selectOption(project.id);
     const strip = page.locator(".sk-project-strip"), fold = strip.locator(".sk-project-strip-meta");
     const dialog = page.locator(".sk-source-modal"), feed = page.locator(".sk-project-activity");
     await fold.waitFor(); assert.equal(await fold.getAttribute("aria-expanded"), "false");
@@ -56,7 +56,14 @@ export function browseSourceCase(language) {
     assert.equal(await conn.getByRole("checkbox", { name: t("启用连接"), exact: true }).isChecked(), false);
     // The user may explicitly browse a paused source without restarting its automatic behavior.
     await btn(conn, "近期会话").press("Enter"); await row.getByText("Notebook opencode", { exact: true }).waitFor();
-    await btn(row, "忽略").press("Enter");
+    // The results can render before the async read releases its busy state.
+    // Keyboard.press has no enabled-state auto-wait. Wait for the actual control.
+    const pressRowAction = async name => {
+      const action = btn(row, name);
+      await action.and(row.locator("button:enabled")).waitFor();
+      await action.press("Enter");
+    };
+    await pressRowAction("忽略");
     const ignored = dialog.getByRole("button", { name: t("已忽略") + " 1", exact: true });
     await ignored.waitFor(); locked = true; await ignored.click();
     const warning = dialog.getByText(t("暂时读不到标题，仍可按会话 ID 搜索或恢复。"), { exact: true });
@@ -75,7 +82,7 @@ export function browseSourceCase(language) {
     // A successful read with no data is distinct from a failed read; both keep the saved ID restorable.
     absent = true; await search.fill("id-opencode"); await search.press("Enter");
     await row.getByText(t("本次索引中未查到会话标题"), { exact: true }).waitFor();
-    locked = true; await search.press("Enter"); await warning.waitFor(); await btn(row, "恢复").press("Enter");
+    locked = true; await search.press("Enter"); await warning.waitFor(); await pressRowAction("恢复");
     await dialog.getByRole("button", { name: t("已忽略") + " 0", exact: true }).waitFor();
     assert.ok(fixture.readState().localSources.every(c => c.paused));
     await page.keyboard.press("Escape"); await dialog.waitFor({ state: "hidden" });

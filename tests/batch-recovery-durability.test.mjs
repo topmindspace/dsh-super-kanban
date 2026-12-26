@@ -162,3 +162,31 @@ test("unrepresentable split provenance rolls back the earlier manual member too"
   assert.deepEqual(fs.readFileSync(board.stateFile), bytes);
   assert.deepEqual((await board.board()).data.maintenance.recovery, []);
 });
+
+test("one undo restores only a full reviewed batch, in a single transaction", async t => {
+  const board = fixture(t, 5);
+  const first = (await board.trash(ids(3), { includeDeleteReceipt: true })).data.data.deletedTasks;
+  const second = (await board.trash(ids(2, 3), { includeDeleteReceipt: true })).data.data.deletedTasks;
+  assert.deepEqual(first.map(row => row.id), ids(3));
+  const undo = deletedTasks => board.command("task.restoreBatchReviewed", { deletedTasks });
+  for (const bad of [first.slice(1), [first[0], first[0], first[2]], [first[0], first[1], second[0]],
+    [{...first[0], receipt: "stale"}, ...first.slice(1)]]) {
+    assert.equal((await undo(bad)).status, 409);
+    assert.equal(board.disk().tasks.length, 0);
+  }
+  const result = await undo(first.toReversed());
+  success(result);
+  assert.deepEqual(result.data.data, {count:3});
+  assert.deepEqual(board.disk().tasks.map(task => task.id).sort(), ids(3));
+  assert.equal((await undo(first)).status, 409);
+  success(await board.restore(second[0].id));
+  assert.equal((await undo(second)).status, 409);
+});
+
+test("drag indexes count visible cards and completing a card without steps sets progress", async t => {
+  const board = fixture(t, 4, state => { state.tasks[0].archived = true; });
+  success(await board.command("task.move", {id:"card-3",status:"in_progress",index:1}));
+  assert.deepEqual(board.disk().tasks.filter(card => !card.archived).map(card => card.id), ["card-1","card-3","card-2"]);
+  success(await board.command("task.move", {id:"card-3",status:"done"}));
+  assert.equal(board.disk().tasks.find(card => card.id === "card-3").progress,100);
+});

@@ -51,7 +51,7 @@ export async function verifyAssessmentTrace(page, url, language) {
   const expand = async () => { await trace.locator(":scope > summary").focus(); await page.keyboard.press("Enter"); await trace.locator("dl").waitFor(); };
   const done = page.waitForResponse.bind(page);
   const waitReview = () => done(r => r.url().endsWith("/api/command") && r.request().postDataJSON()?.op === "task.analyze");
-  const run = button(trace,"重新研判");
+  const run = button(trace,"重新分析");
   const assertText = async (loc, expected) => { await loc.getByText(expected,{exact:true}).waitFor(); };
   try {
     await page.emulateMedia({reducedMotion:"reduce"});
@@ -60,8 +60,8 @@ export async function verifyAssessmentTrace(page, url, language) {
     await open(card.id); assert.equal(await trace.evaluate(el=>el.open),false);
     await expand();
     assert.equal(await value("建卡方式").innerText(), t("手动建卡"));
-    assert.ok((await value("最近保存的研判").innerText()).includes("Offline sample"));
-    assert.doesNotMatch(await value("最近保存的研判").innerText(),/0%/,"a missing confidence is not zero");
+    assert.ok((await value("最近保存的分析").innerText()).includes("Offline sample"));
+    assert.doesNotMatch(await value("最近保存的分析").innerText(),/0%/,"a missing confidence is not zero");
     assert.equal(await value("人工验收").innerText(), t("无人工验收记录"));
     assert.equal(await trace.locator(".sk-trace-log li").count(),3);
     await assertText(trace.locator("li").filter({hasText:"Local check updated progress"}), "Local check updated progress");
@@ -70,15 +70,15 @@ export async function verifyAssessmentTrace(page, url, language) {
     await button(trace,"显示更多记录").press("Enter");
     assert.ok((await trace.locator("li").filter({hasText:"Created from the board"}).innerText()).includes(t("手动")));
     assert.deepEqual(sent,[],"opening a history or seeing AI provenance never runs a model");
-    const first = waitReview(); await run.press("Enter"); await assertText(receipt,t("重新研判中…"));
+    const first = waitReview(); await run.press("Enter"); await assertText(receipt,t("重新分析中…"));
     assert.equal(await receipt.locator(".sk-scan-spinner").evaluate(node=>getComputedStyle(node).animationName),"none");
     await run.evaluate(node=>{node.click();node.click();});
     assert.equal(await run.getAttribute("aria-disabled"),"true");
-    gate.resolve(); await first; await assertText(receipt,t("本次研判完成"));
+    gate.resolve(); await first; await assertText(receipt,t("本次分析完成"));
     assert.ok((await receipt.innerText()).includes(note)); assert.doesNotMatch(await receipt.innerText(),/tokens|Offline sample/);
     assert.deepEqual(sent,[{id:card.id,expectedUpdatedAt:card.updatedAt,expectedRoute:null}],
       "a rules-only review cannot silently switch to a newly configured model");
-    await run.press("Enter"); await assertText(receipt,t("本次研判：卡片未变"));
+    await run.press("Enter"); await assertText(receipt,t("本次分析：卡片未变"));
     assert.ok((await receipt.innerText()).includes(skipped)); assert.ok((await receipt.innerText()).includes("17 tokens"));
     await run.press("Enter"); await receipt.getByText(ignore,{exact:true}).waitFor();
     assert.ok(!(await receipt.innerText()).includes(t("本地规则")),"an AI ignore must not be labeled a rules decision");
@@ -86,10 +86,10 @@ export async function verifyAssessmentTrace(page, url, language) {
     assert.ok((await receipt.innerText()).includes(failed));
     assert.ok(!(await receipt.innerText()).includes("Offline sample"));
     assert.ok(await trace.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-    const fifth = waitReview(); await run.press("Enter"); await assertText(receipt,t("重新研判中…"));
+    const fifth = waitReview(); await run.press("Enter"); await assertText(receipt,t("重新分析中…"));
     await close(); await open(older.id); await expand(); late.resolve(); await fifth;
     assert.equal(await value("建卡方式").innerText(),t("未记录"));
-    assert.equal(await value("最近保存的研判").count(),0,"an external-only card with no saved assessment must not invent one");
+    assert.equal(await value("最近保存的分析").count(),0,"an external-only card with no saved assessment must not invent one");
     assert.equal(await receipt.innerText(),"","a receipt must never follow the reader to another card");
     assert.equal(await run.count(),0,"external references alone do not allow DSH reanalysis");
     await button(trace,"关联 DSH 会话").press("Enter");
@@ -98,7 +98,7 @@ export async function verifyAssessmentTrace(page, url, language) {
     assert.equal(await value("建卡方式").innerText(),t("本地工具自动建卡")); await close();
     await open(legacy.id); await expand();
     assert.equal(await value("建卡方式").innerText(),t("DSH 会话自动建卡"));
-    assert.equal(await value("最近保存的研判").innerText(),t("AI 模型")); await close();
+    assert.equal(await value("最近保存的分析").innerText(),t("AI 模型")); await close();
     const direct = root.locator('[data-sk-view="timeline"]');
     if (await direct.isVisible()) await direct.press("Enter"); else await root.getByRole("combobox",{name:t("更多视图")}).selectOption("timeline");
     const row = root.locator(".sk-timeline li").filter({hasText:"Local check updated progress"});

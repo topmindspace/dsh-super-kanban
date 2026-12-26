@@ -3,58 +3,24 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { DatabaseSync } from "node:sqlite";
+import { directory, stamp, privateText, ids, syntheticIndexes } from "./helpers/source-indexes.mjs";
 import { randomUUID } from "node:crypto";
 import { readLocalIndex } from "../server/local-sources.mjs";
 import { createKanbanService } from "../server/service.mjs";
 import { createStore, createEmptyState } from "../server/store.mjs";
 import { cardFixture } from "./helpers/card-write-fixture.mjs";
+import { createMiniMaxIndex } from "./helpers/minimax-index.mjs";
 
-const directory = path.resolve("/example/r43-synthetic");
 const projectId = "p_" + randomUUID();
 const scope = "project:"+projectId, key = {scope, directory, tool:"antigravity"};
-const stamp = Date.UTC(2026, 10, 3);
-const ids = [randomUUID(), randomUUID()].sort();
-const privateText = "synthetic body: not part of the source index projection";
-
-test("all five index adapters distinguish an absent title from a real ID-shaped title and expose no body", async t => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(),"kanban-title-fixture-"));
-  t.after(() => fs.rmSync(home,{recursive:true,force:true}));
-  const uri = JSON.stringify([pathToFileURL(directory).href]);
-  const specs = [
-    ["codex",".codex/state_5.sqlite","threads(id,title,cwd,archived,agent_role,updated_at,body)",
-      (id, title)=>[id,title,directory,0,null,stamp/1000,privateText]],
-    ["opencode",".local/share/opencode/opencode.db","session(id,title,directory,parent_id,time_archived,time_updated,body)",
-      (id, title)=>[id,title,directory,null,null,stamp,privateText]],
-    ["workbuddy",".workbuddy/workbuddy.db","sessions(id,title,custom_title,cwd,user_id,updated_at,deleted_at,is_background_automation,visibility,body)",
-      (id, title)=>[id,title,null,directory,"fixture",stamp,null,0,null,privateText]],
-    ["antigravity",".gemini/antigravity/conversation_summaries.db","conversation_summaries(conversation_id,title,workspace_uris,last_modified_time,nesting_depth,parent_conversation_id,body)",
-      (id, title)=>[id,title,uri,new Date(stamp).toISOString(),0,null,privateText]],
-  ];
-  for (const [tool,file,table,values] of specs) {
-    const target = path.join(home,file); fs.mkdirSync(path.dirname(target),{recursive:true});
-    const db = new DatabaseSync(target);
-    try {
-      db.exec("CREATE TABLE "+table);
-      for (const [i,id] of ids.entries()) {
-        const row=values(id, i ? id : " ");
-        db.prepare("INSERT INTO "+table.split("(")[0]+" VALUES ("+row.map(()=>"?").join(",")+")").run(...row);
-      }
-    } finally { db.close(); }
-    const {rows} = await readLocalIndex({tool,directory},{home,env:{},now:stamp});
+test("all six index adapters distinguish an absent title from a real ID-shaped title and expose no body", async t => {
+  const { tools, read } = syntheticIndexes(t);
+  for (const tool of tools.filter(tool => tool !== "claude")) {
+    const {rows} = await read({tool,directory});
     assert.deepEqual(rows.map(r=>[r.title,r.titleFallback]), [[ids[0],true],[ids[1],false]],tool);
     assert.ok(!JSON.stringify(rows).includes(privateText));
   }
-  const folder = path.join(home,".claude/projects",directory.replace(/[^a-zA-Z0-9]/g,"-"));
-  fs.mkdirSync(folder,{recursive:true});
-  for (const [i,id] of ids.entries()) {
-    const file = path.join(folder,id+".jsonl"), title = "Claude Code · " + id.slice(0,8);
-    fs.writeFileSync(file,[{sessionId:id,cwd:directory,message:{content:privateText}},
-      ...(i ? [{sessionId:id,type:"custom-title",customTitle:title}] : [])].map(x=>JSON.stringify(x)).join("\n"));
-    fs.utimesSync(file,stamp/1000,stamp/1000);
-  }
-  const {rows} = await readLocalIndex({tool:"claude",directory},{home,env:{},now:stamp});
+  const {rows} = await read({tool:"claude",directory});
   assert.deepEqual(rows.map(r=>r.titleFallback),[true,false]);
   assert.ok(!JSON.stringify(rows).includes(privateText));
 });
@@ -73,6 +39,41 @@ function board(t, reader, connections = [key]) {
   return {...f,run,preview:()=>run("source.preview",{...key,existingOnly:true})};
 }
 const row = (nativeId,title = nativeId,extra={}) => ({tool:key.tool,directory,nativeId,title,at:stamp,...extra});
+
+test("identical IDs in six external tools stay separate through discovery, capture, restart and DSH handoff", async t => {
+  const { tools, read } = syntheticIndexes(t);
+  const f = board(t, read, []);
+  const discovery = await f.run("source.directories", { tools });
+  assert.deepEqual(discovery.directories.map(row => [row.directory, row.tools]), [[directory, tools]]);
+  const preview = await f.run("source.preview", { scope, directory, tools });
+  assert.deepEqual(preview.tools, tools);
+  const saved = new Map();
+  for (const tool of tools) {
+    const page = await f.run("source.list", { scope, directory, tool, filter:"new", query: ids[1] });
+    assert.deepEqual(page.rows.map(row => [row.tool, row.nativeId]), [[tool, ids[1]]]);
+    const create = () => f.run("source.apply", { token: page.token, nativeId: ids[1], action: "create" });
+    const task = await create();
+    assert.equal(task.projectId, projectId);
+    assert.equal((await create()).id, task.id);
+    saved.set(tool, task.id);
+  }
+  f.restart();
+  const tasks = (await f.board()).data.tasks;
+  assert.equal(tasks.length, tools.length);
+  assert.ok(!JSON.stringify(f.disk()).includes(privateText));
+  for (const task of tasks) {
+    const [ref] = task.externalRefs;
+    assert.equal(task.externalRefs.length, 1);
+    assert.equal(task.id, saved.get(ref.tool));
+    assert.equal(ref.nativeId, ids[1]);
+    assert.equal(task.sessions?.length || 0, 0);
+    const draft = await f.run("task.continuePrompt", {id:task.id, target:"newSession"});
+    assert.equal(draft.sessionId, null);
+    assert.equal(draft.target, "newSession");
+    assert.ok(!draft.prompt.includes(privateText) && !draft.prompt.includes(directory));
+    assert.equal((await f.command("task.continuePrompt", {id:task.id, sessionId:ref.nativeId})).status, 400);
+  }
+});
 
 test("creating from one external index row records user-initiated import; linking or replay cannot rewrite a card's creation", async t => {
   const f=board(t,async()=>({rows:[row("import","Research plan",{summary:privateText}), row("linked","Associated title"),
@@ -138,4 +139,34 @@ test("unlinking the originating placeholder never transfers title ownership to a
   assert.equal(saved.externalRefs[0].title,"Another tool's title");
   assert.equal(saved.title,"same-id");
   assert.equal(saved.sourceTitleKey,undefined,"unlinked IDs cannot linger in the title owner");
+});
+
+test("MiniMax rechecks visibility, exact folder and title before create or link", async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(),"sk-minimax-grant-"));
+  let mini;
+  t.after(() => {
+    mini?.close();
+    fs.rmSync(home,{recursive:true,force:true});
+  });
+  mini = createMiniMaxIndex(home);
+  const id = mini.add(directory, {title:"Before", at:stamp});
+  const f = board(t, input => readLocalIndex(input,{home,env:{},now:stamp}), []);
+  const params = {scope, directory, tool:"minimax"};
+  const page = await f.run("source.preview", params);
+  const action = {token:page.token, nativeId:id, action:"create"};
+  mini.db.exec("UPDATE local_runtime_sessions SET archived=1");
+  assert.equal((await f.command("source.apply",action)).status,409);
+  assert.equal((await f.board()).data.tasks.length,0);
+  mini.db.exec("UPDATE local_runtime_sessions SET archived=0,title='After'");
+  const manual = await f.run("task.create",{title:"Keep this card", projectId});
+  const link = {...action, action:"link",id:manual.id,expectedUpdatedAt:manual.updatedAt};
+  assert.equal((await f.command("source.apply",link)).status,409);
+  const fresh = await f.run("source.list", params);
+  const linked = await f.run("source.apply",{...link, token:fresh.token});
+  assert.equal(linked.title, manual.title);
+  assert.equal(linked.externalRefs[0].title, "After");
+  assert.equal(linked.externalRefs[0].tool, "minimax");
+  assert.equal(linked.sessions.length,0);
+  await f.run("source.disconnect",params);
+  assert.equal((await f.command("source.apply",{...action,token:fresh.token})).status,409);
 });

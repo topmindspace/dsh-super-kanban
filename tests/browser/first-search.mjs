@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import en from "../../locales/en.mjs";
+
+export async function verifyFirstSearch(page, url, fixture, lang) {
+  const narrow = lang === "zh";
+  await page.setViewportSize({ width: narrow ? 320 : 1280, height: narrow ? 640 : 800 });
+  const t = key => narrow ? key : en[key];
+  const btn = (key, root = page) => root.getByRole("button", { name: t(key), exact: true });
+  const dialog = page.getByRole("dialog", { name: t("新建任务"), exact: true });
+  const save = async title => {
+    const field = dialog.getByLabel(t("标题"), { exact: true });
+    await field.fill(title);
+    await field.press("Enter");
+    await dialog.waitFor({ state: "hidden" });
+  };
+  const search = async term => {
+    const panel = page.locator(".sk-filter-popover");
+    if (narrow) await btn("搜索与筛选任务").click();
+    const q = page.getByLabel(t("搜索任务、会话或标签"), { exact: true });
+    await q.fill(term);
+    await q.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+    assert.ok(await q.isVisible());
+    await q.press("Enter");
+    if (narrow) await panel.waitFor({ state: "hidden" });
+  };
+  const empty = page.locator(".sk-task-empty");
+  const notice = page.locator(".sk-create-receipt");
+  const seen = title => page.locator(".sk-card-open").filter({ hasText: title });
+  const filters = () => page.evaluate(() => JSON.parse(localStorage.getItem("dsh-super-kanban:filters")));
+  const setFilters = async fs => {
+    await page.evaluate(value => localStorage.setItem("dsh-super-kanban:filters", JSON.stringify(value)), fs);
+    await page.reload();
+    await seen("Proof").waitFor();
+  };
+  await page.goto(url + "/?lang=" + lang);
+  const first = btn("写下第一件事");
+  await first.waitFor();
+  assert.equal(await btn("从项目连接本地工具").count(), 0);
+  await first.click();
+  await save("Proof");
+  await seen("Proof").waitFor();
+  await page.locator(".sk-card-open:focus").waitFor();
+  await btn("打开任务", page.locator(".sk-toast")).waitFor();
+  await search("Proof");
+  await btn("新建任务").first().click();
+  await save("Budget");
+  await notice.waitFor();
+  const open = btn("打开任务", notice);
+  await page.locator(".sk-create-receipt .sk-btn:focus").waitFor();
+  assert.equal(await btn("打开任务", page.locator(".sk-toast")).count(), 0);
+  await open.press("Enter");
+  const drawer = page.locator(".sk-drawer");
+  await drawer.getByRole("heading", { name: "Budget", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await drawer.waitFor({ state: "hidden" });
+  await btn("关闭创建提示").click();
+  await page.reload();
+  await seen("Proof").waitFor();
+  assert.equal(await seen("Budget").count(), 0);
+  assert.equal((await filters()).query, "Proof");
+  assert.equal(fixture.readState().tasks.length, 2);
+
+  const [proof] = fixture.readState().tasks.filter(task => task.title === "Proof");
+  const command = async (op, payload) => {
+    const result = await page.request.post(url + "/super-kanban/api/command", { headers: { Origin: url }, data: { op, payload } });
+    assert.equal(result.status(), 200);
+  };
+  await command("task.update", { id: proof.id, expectedUpdatedAt: proof.updatedAt, patch: { priority: "P0" } });
+  await command("task.create", { title: "Late invoice", tags: ["later"] });
+  const prefs = { priority: "P0", hiddenTags: ["later"], activity: "all" };
+  await setFilters(prefs);
+  await search("Budget");
+  await btn("保留关键词，放宽筛选", empty).press("Enter");
+  await seen("Budget").waitFor();
+  assert.equal(await seen("Proof").count(), 0);
+  assert.equal((await filters()).query, "Budget");
+  assert.equal((await filters()).priority, "");
+  assert.deepEqual((await filters()).hiddenTags, ["later"]);
+  await search("invoice");
+  await btn("查看隐藏的匹配任务", empty).waitFor();
+  assert.ok(!(await page.locator("body").innerText()).includes("Late invoice"));
+  await btn("查看隐藏的匹配任务", empty).press("Enter");
+  await seen("Late invoice").waitFor();
+  assert.equal((await filters()).query, "invoice");
+  await page.reload();
+  await btn("查看隐藏的匹配任务", empty).waitFor();
+  assert.equal(await seen("Late invoice").count(), 0, "peeking must not unhide a tag permanently");
+  await search("no such task");
+  await btn("清除关键词", empty).click();
+  await seen("Budget").waitFor();
+  assert.deepEqual((await filters()).hiddenTags, ["later"]);
+  assert.equal((await filters()).activity, "all");
+  assert.equal(fixture.readState().tasks.length, 3);
+}

@@ -35,7 +35,7 @@ export async function verifyCardDecisionFlow(page, fixture) {
   await card("blocked").getByText("Need the signed receipt",{exact:true}).waitFor();
   assert.match(await card("blocked").innerText(),/2031/);
   assert.equal(await card("plain").locator(".sk-card-time,.sk-prio-text,.sk-card-ws-sep").count(),0);
-  const collapsed = page.getByRole("button",{name:/^展开已完成列/});
+  const collapsed = page.getByRole("button",{name:/^展开已完成 \d+ 项$/});
   if(await collapsed.count()) await collapsed.click();
   await card("auto-done").getByText("会话已完成，未经人工验收",{exact:true}).waitFor();
   await card("human-done").locator(".sk-card-receipt.is-accepted").filter({hasText:"已人工验收"}).waitFor();

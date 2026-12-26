@@ -64,6 +64,23 @@ test("automatic context masks common credentials before excerpting, including th
   assert.doesNotMatch(JSON.stringify(requests), /synthetic/);
 });
 
+test("automatic summaries protect compound credential names without dropping the task", () => {
+  for (const key of ["appSecret", "privateKey", "private_key", "dbPassword", "userPassword", "WebhookSecret",
+    "botToken", "secretKey", "私钥", "凭证", "client-private-key", "workspace.secret_key"]) {
+    const source = JSON.stringify({ [key]: "synthetic-credential" });
+    for (const item of [source, JSON.stringify({ payload: source }), key + ": synthetic-credential"]) {
+      const text = "Verify the size. " + item;
+      const digest = buildDigest({ users: [{ seq: 1, text }], session: {} });
+      const request = buildUserText(digest, { title: item, status: "blocked" });
+      assert.doesNotMatch(request, /synthetic-credential/, key);
+      assert.match(request, /Verify the size/);
+    }
+  }
+  assert.equal(analysisText('run --app-secret "hidden value" --private-key demo'), "run --app-secret […] --private-key […]");
+  const context = "tokenCount=3 privateKeyFile=docs/demo.md secretRotation: pending";
+  assert.equal(analysisText(context), context);
+});
+
 test("automatic excerpts mask multi-part headers, embedded credentials and signed URLs before clipping", () => {
   const marker = "synthetic-value-only";
   for (const input of [

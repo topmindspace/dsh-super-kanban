@@ -25,7 +25,7 @@ function fixture(t, used = 0) {
   let service;
   let onDispatch = () => {};
   let sends = 0;
-  const ctx = host(() => { sends++; onDispatch(); return reply(); });
+  const ctx = host(options => { sends++; onDispatch(options); return reply(); });
   const board = cardFixture({ createStore, createEmptyState, createKanbanService: () => (service = createKanbanService({ ctx })) }, 1, state => {
     Object.assign(state.settings, { autoScan: false, aiEnabled: true, aiProvider: "local-fake", aiModel: "test-only", dailyAiCallLimit: 10 });
     state.usage.budgetUsed = used;
@@ -110,7 +110,7 @@ test("unreadable, corrupt and unwritable ledgers fail closed; retry never erases
   fs.writeFileSync(board.store.budgetFile, JSON.stringify(expected));
   const open = fs.openSync;
   const readFailure = t.mock.method(fs, "openSync", function (file, flags, ...rest) {
-    if (file === board.store.budgetFile && flags === "r") throw Object.assign(new Error("synthetic read denial"), { code: "EACCES" });
+    if (file === board.store.budgetFile && (flags === "r" || flags === (fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0)))) throw Object.assign(new Error("synthetic read denial"), { code: "EACCES" });
     return open.call(this, file, flags, ...rest);
   });
   await verifyBlock();
@@ -251,4 +251,14 @@ test("migration stays conservative for unversioned or malformed counters, not fo
   }
   const modern = rolloverUsage({ date, calls: 7, budgetUsed: 1, budgetBasis: "dispatch" }, now);
   assert.equal(modern.budgetUsed, 1); assert.equal(rolloverUsage(modern, now).budgetUsed, 1);
+});
+
+test("prompt polish masks credentials before dispatching to the provider", async t => {
+  const board = fixture(t);
+  let dispatched;
+  board.watch(options => { dispatched = options.messages[0].content[0].text; });
+  const prompt = "Please revise https://example.org/?key=synthetic";
+  assert.equal((await board.command("task.polishPrompt", { prompt })).data.data.polished, true);
+  assert.match(dispatched, /Please revise/);
+  assert.doesNotMatch(dispatched, /synthetic/);
 });

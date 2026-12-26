@@ -75,7 +75,7 @@ export function sourceConsentCase(language, area) {
     const second={...src,directory:src.directory+"/beta/work"};
     if(area==="directory") await cmd("source.preview",second);
     await page.goto(url+"/?lang="+language);
-    await by(page,"combobox","按工作区或自建项目筛选").selectOption(project.id);
+    await by(page,"combobox","按项目或工作区筛选").selectOption(project.id);
     const strip=page.locator(".sk-project-strip-meta"); if(await strip.getAttribute("aria-expanded")==="false") await strip.press("Enter");
     await open(discovery);
     if (area === "directory") {

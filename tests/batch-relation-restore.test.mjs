@@ -134,3 +134,14 @@ test("portable backup after the first restore keeps the pending link and revalid
   assert.deepEqual(edges(b.task("A")), []);
   assert.deepEqual(validateRelationGraph(b.disk().tasks), { ok: true });
 });
+
+test("reviewed batch undo rolls back if a surviving child has been reparented", async t => {
+  const b = board(t, ["parent", "child", "other", "unrelated"]);
+  await b.link("child", "parent", "parent");
+  const { deletedTasks } = await b.command("task.batch", { ids: ["parent", "unrelated"], delete: true, includeDeleteReceipt: true });
+  await b.link("child", "parent", "other");
+  const before = b.disk();
+  await b.command("task.restoreBatchReviewed", { deletedTasks }, 409);
+  assert.deepEqual(b.disk(), before);
+  assert.deepEqual((await b.board()).data.tasks.map(row => row.id).sort(), ["child", "other"]);
+});

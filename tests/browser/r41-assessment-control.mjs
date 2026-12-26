@@ -31,14 +31,14 @@ export async function verifyFieldProtection(page, url, language) {
   const trace = drawer.locator(".sk-task-trace"), controls = trace.locator(".sk-field-protection");
   const shortcut = drawer.locator(".sk-status-protection");
   const card = root.locator('.sk-card[data-task-id="' + id + '"]');
-  const lock = button(shortcut,"固定状态"), unlock = button(shortcut,"允许重判更新");
+  const lock = button(shortcut,"保持我选的状态"), unlock = button(shortcut,"允许重新分析时改状态");
   const box = key => controls.getByRole("checkbox",{name:t(key),exact:true});
   const receipt = controls.locator(".sk-field-lock-receipt");
   try {
     await page.setViewportSize({width:language === "en" ? 320 : 1320,height:740});
     await page.goto(url + "/?lang=" + language);
     await card.locator(".sk-card-open").press("Enter");
-    await shortcut.getByText(t("重判可更新"),{exact:true}).waitFor();
+    await shortcut.getByText(t("重新分析时允许改状态"),{exact:true}).waitFor();
     assert.equal(await card.locator(".sk-card-lock[data-status-locked]").count(),0);
     await drawer.locator(".sk-props-fold > summary").press("Enter");
     await drawer.locator(".sk-lock-badge").press("Enter");
@@ -74,7 +74,7 @@ export async function verifyFieldProtection(page, url, language) {
     const before = await read();
     await page.setViewportSize({width:320,height:740});
     await lock.press("Enter");
-    await shortcut.getByText(t("状态已固定"),{exact:true}).waitFor();
+    await shortcut.getByText(t("重新分析不会改动状态"),{exact:true}).waitFor();
     await card.locator(".sk-card-lock[data-status-locked]").filter({hasText:t("状态已固定")}).waitFor();
     assert.ok(await box("状态").isChecked());
     const pinned = await read();
@@ -84,7 +84,7 @@ export async function verifyFieldProtection(page, url, language) {
     assert.ok(await shortcut.evaluate(node=>node.scrollWidth<=node.clientWidth+1 &&
       node.parentElement.scrollWidth<=node.parentElement.clientWidth+1),"the full shortcut fits a 320px drawer");
     await unlock.press("Enter");
-    await shortcut.getByText(t("重判可更新"),{exact:true}).waitFor();
+    await shortcut.getByText(t("重新分析时允许改状态"),{exact:true}).waitFor();
     await card.locator(".sk-card-lock[data-status-locked]").waitFor({state:"detached"});
     assert.equal(await box("状态").isChecked(),false);
     const restored = await read();
@@ -126,8 +126,8 @@ export async function verifyQuietAiOutcome(page, url, language) {
   });
   await page.setViewportSize({width:language === "en" ? 320 : 1320,height:760});
   await page.goto(url + "/?lang=" + language);
-  const chip = button(root,"查看自动扫描的研判问题"), dialog = page.getByRole("dialog",{name:t("扫描明细"),exact:true});
-  await chip.waitFor(); assert.equal(await chip.innerText(),t("研判未完成"));
+  const chip = button(root,"查看自动扫描的分析问题"), dialog = page.getByRole("dialog",{name:t("扫描明细"),exact:true});
+  await chip.waitFor(); assert.equal(await chip.innerText(),t("分析未完成"));
   assert.equal(await root.locator(".sk-scan-result").count(),0,"no repetitive full-width automatic banner or stale manual result");
   assert.equal(await page.locator(".sk-toasts").getByText(message).count(),0);
   await chip.press("Enter"); await dialog.getByText(message,{exact:true}).waitFor();
@@ -135,7 +135,7 @@ export async function verifyQuietAiOutcome(page, url, language) {
   await dialog.getByText(t("研判结果无法对应到具体卡片，原卡未改。可从任务详情单独重判。"),{exact:false}).waitFor();
   assert.ok((await dialog.locator(".sk-scan-detail-scope").innerText()).includes(t("未调用模型")));
   assert.deepEqual(details,[current.startedAt]);
-  await button(dialog,"查看研判设置").press("Enter");
+  await button(dialog,"查看分析设置").press("Enter");
   const form = page.getByRole("dialog",{name:t("看板设置"),exact:true});
   const header = form.locator("[data-sk-ai-settings]:focus");
   await header.waitFor(); const bounds = await header.boundingBox(); assert.ok(bounds && bounds.y >= 0 && bounds.y < 740);
@@ -159,11 +159,11 @@ export async function verifyQuietAiOutcome(page, url, language) {
   await root.locator(".sk-maint-bar button").press("Enter");
   for (preflight of ["quota","offline"]) {
     await page.goto(url + "/?lang=" + language);
-    await button(root,"扫描（仅规则）").waitFor(); assert.equal(await chip.count(),0);
+    await button(root,"从近期会话整理任务").waitFor(); assert.equal(await chip.count(),0);
     await root.locator('.sk-card[data-task-id="t_delivery"] .sk-card-open').press("Enter");
     const drawer = page.locator(".sk-drawer"), trace = drawer.locator(".sk-task-trace");
     await trace.locator(":scope > summary").press("Enter");
-    await trace.getByText(t(preflight === "quota" ? "今日研判额度已用完。当前仅可用本地规则；不会代为验收。" :
+    await trace.getByText(t(preflight === "quota" ? "今日分析额度已用完。当前仅可用本地规则；不会代为验收。" :
       "当前模型不可用。仅可用本地规则；不会代为验收。"),{exact:true}).waitFor();
     await button(drawer,"关闭任务详情").press("Enter");
   }

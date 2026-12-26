@@ -22,7 +22,7 @@ export async function verifyNewTaskDraftExit(page, fixture) {
     const notes = form.locator('[data-planning-field="notes"]');
     const keep = button(form, "继续编辑"), discard = button(form, "确认放弃草稿");
     await trigger.click();
-    await form.getByText("目标与验收条件", { exact: true }).click();
+    await form.getByText("备注、目标与验收条件", { exact: true }).click();
     const criteriaText = "尚无标题，也不能丢验收条件。";
     await criteria.fill(criteriaText);
     await page.keyboard.press("Escape");
@@ -38,7 +38,6 @@ export async function verifyNewTaskDraftExit(page, fixture) {
     assert.ok(await focused(criteria));
     assert.equal(await criteria.inputValue(), criteriaText);
     await title.fill("仅用于合成验收的任务");
-    await form.getByText("项目、到期日与备注", { exact: true }).click();
     await notes.fill("本地未提交备注\n下一行  ");
     await backdrop(); await keep.waitFor();
     await backdrop(); assert.ok(await focused(keep));

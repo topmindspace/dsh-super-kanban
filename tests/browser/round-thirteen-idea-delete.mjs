@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { buttonTab } from "./fixture.mjs";
 
 // One permanent idea deletion. The two windows communicate only through the disposable host.
 export async function verifyIdeaDeleteReview(page, fixture) {
@@ -54,7 +55,7 @@ export async function verifyIdeaDeleteReview(page, fixture) {
 
     // Cancel using the keyboard without losing the row or the draft.
     await page.keyboard.press("Enter"); await confirm.waitFor();
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(buttonTab(page));
     assert.ok(await ideaRow("R13 已在另一窗口更新").getByRole("button", { name: "取消", exact: true }).evaluate(el => el === document.activeElement));
     await page.keyboard.press("Escape");
     assert.equal(await confirm.count(), 0);

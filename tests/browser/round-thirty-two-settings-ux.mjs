@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 
 const names = {
-  zh: { settings: "设置", more: "更多看板操作", title: "看板设置", updates: "更新看板", ai: "AI 与模型",
-    auto: "自动扫描", interval: "扫描间隔", period: "近期任务范围", save: "保存设置", display: "显示与入口", privacy: "数据与隐私", detail: /关闭 AI 研判时/,
+  zh: { settings: "设置", more: "更多看板操作", title: "看板设置", updates: "任务更新方式", ai: "AI 与数据",
+    model: "使用 AI 分析会话", aiOff: /快聊和润色仍会使用模型/, global: /自动扫描和 AI 分析对整个看板生效/,
+    auto: "自动扫描", interval: "扫描间隔", period: "近期任务范围", save: "保存设置", display: "提醒与外观", privacy: "数据与隐私", detail: /关闭 AI 分析时/,
     consent: /所选模型会收到会话摘要，以及当前关联卡片的标题和状态（如有）/, unavailable: /请检查 DSH 的版本和模型设置/,
-    budget: "今日研判额度已用完", reset: "本机午夜重置", daily: "每日研判额度", scope: "扫描范围",
+    budget: "今日分析额度已用完", reset: "本机午夜重置", daily: "每日分析额度", scope: "扫描范围",
     usage: "用量明细", counters: /模型尝试/, cancelled: "取消", discard: "放弃修改并关闭", leave: "有未保存的设置" },
-  en: { settings: "Settings", more: "More board actions", title: "Board settings", updates: "Board updates", ai: "AI and model",
-    auto: "Automatic scans", interval: "Scan interval", period: "Recent task range", save: "Save settings", display: "Display and entry points", privacy: "Data and privacy", detail: /With AI analysis off/,
+  en: { settings: "Settings", more: "More board actions", title: "Board settings", updates: "How tasks update", ai: "AI and data",
+    model: "Use AI to analyze chats", aiOff: /Quick chat and polishing still use the model/, global: /apply to the entire board after you save/,
+    auto: "Automatic scans", interval: "Scan interval", period: "Recent task range", save: "Save settings", display: "Notifications and appearance", privacy: "Data and privacy", detail: /With AI analysis off/,
     consent: /model receives the session summary and, if there is a linked card, its title and status/, unavailable: /Check your DSH version and model settings/,
     budget: "Daily analysis budget reached", reset: "Resets at local midnight", daily: "Daily analysis budget", scope: "Scan scope",
     usage: "Usage details", counters: /model attempts/, cancelled: "Cancel", discard: "Discard and close", leave: "Unsaved settings" },
@@ -26,6 +28,7 @@ export async function verifySettingsDecisions(page, fixture) {
     try {
       const surface = context ? await context.newPage() : page, n = names[language];
       await surface.setViewportSize({ width, height: 780 });
+      await surface.emulateMedia({ colorScheme: touch ? "dark" : "light" });
       const writes = [];
       surface.on("request", r => { if (r.method() === "POST" && r.url().endsWith("/api/command")) writes.push(r.postDataJSON()?.op); });
       await surface.route(/\/super-kanban\/api\/state(?:\?.*)?$/, r => r.fulfill({ json: { ...state,
@@ -44,6 +47,13 @@ export async function verifySettingsDecisions(page, fixture) {
       };
       await open();
       assert.deepEqual(await form.locator("section > h4").allTextContents(), [n.updates, n.ai]);
+      assert.ok(await form.getByText(n.global).isVisible());
+      const ai = form.getByRole("switch", { name: n.model, exact: true });
+      await ai.click();
+      await form.getByText(n.aiOff).waitFor();
+      assert.equal(await form.getByText(n.budget, { exact: true }).count(), 0);
+      await ai.click();
+      assert.deepEqual(writes, []);
       assert.equal(await form.getByRole("combobox", { name: n.period }).inputValue(), "21");
       assert.equal(await form.getByRole("combobox", { name: n.interval }).inputValue(), "75");
       assert.equal(await form.locator(".sk-btn.primary:visible").count(), 1);

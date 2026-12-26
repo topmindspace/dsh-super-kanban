@@ -64,6 +64,14 @@ function fixture(t) {
   return { f, source, dir, file, db, create, append, scan, example, legacy };
 }
 
+test("SQLite discovery screens reserved and invalid ids without hiding a healthy session", t => {
+  const { source, example } = fixture(t);
+  for (const id of ["prototype", "constructor", "bad\nid", "x".repeat(201), "good-id"]) example(id);
+  const result = source.discover();
+  assert.deepEqual(result.sessions.map(row => row.id), ["good-id"]);
+  assert.equal(result.complete, false);
+});
+
 test("SQLite scan uses the committed v4 head, never the old copy, and invalidates only the changed WAL session", async t => {
   const { source, file, dir, db, example, append, scan, legacy } = fixture(t);
   legacy("main");
@@ -169,6 +177,9 @@ test("one SQLite event must decode as one complete frame with valid UTF-8, and i
   const update = db.prepare("UPDATE session_events SET data=? WHERE session_id='compressed'");
   for (const invalid of [
     Buffer.concat([frame, frame]), Buffer.concat([frame, Buffer.of(0)]), frame.subarray(0, -1),
+    // Two frames can form valid JSON when decoded together on newer Node.
+    // The SQLite event contract still requires exactly one frame.
+    Buffer.concat([zstdCompressSync(bytes.subarray(0, 7)), zstdCompressSync(bytes.subarray(7))]),
     zstdCompressSync(Buffer.concat([Buffer.from('{"content":"'), Buffer.of(0xff), Buffer.from('"}')])),
   ]) {
     update.run(invalid);

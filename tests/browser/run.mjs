@@ -1,18 +1,32 @@
+import { verifyDraftTransfer, verifyProjectPlanning, verifyCrossToolUpdates, verifyMultiDay, verifyReschedule } from "./workbench-roundtrip.mjs";
+import { verifyPersonalTasks } from "./personal-tasks.mjs";
+import { verifyManualLog } from "./manual-log.mjs";
+import { verifyProgressUpdate } from "./progress-update.mjs";
+import { verifyDeliveryDecisions } from "./delivery-decisions.mjs";
+import { verifyFilteredSources } from "./filtered-sources.mjs";
 import { createRequire } from "node:module";
+import { verifyPortfolioMock } from "./portfolio-review.mjs";
+import { verifyToday, verifyTodayAdvisor, verifyUrgentToday, verifyScheduleConflict } from "./today.mjs";
+import { seedLongBoard, verifyLongBoard } from "./long-board.mjs";
+import { verifyDailyWork, verifyProjectTaskDestination } from "./daily-work.mjs";
+import { verifySessionInbox } from "./session-inbox.mjs";
+import { verifyBoardWriteAccess } from "./board-write-access.mjs";
 import { verifyTaskTags } from "./task-tags.mjs";
+import { verifyProjectWorkspace } from "./project-workspace.mjs";
 import { verifyDeadlineShortcut } from "./deadlines.mjs";
-import { startFixture } from "./fixture.mjs";
+import { startFixture, multiToolCase, multiDayCase } from "./fixture.mjs";
 import { verifyHostFirstBoardUnmount } from "./board-refresh-unload.mjs";
+import { verifyFirstSearch } from "./first-search.mjs";
 import { verifyBoard, verifyFirstUse } from "./workflows.mjs";
 import { longChatReply, verifyBoundedTaskViews, verifyLongChatSave } from "./round-two.mjs";
 import { verifyBulkDeleteRecovery, verifyPartialExternalScan, verifyTaskDraftRetention } from "./round-three.mjs";
-import { verifyBoundedAttention, verifyIdeaPromotionRebases, verifyQuickChatKeepsReference } from "./round-five.mjs";
+import { verifyBoundedAttention, verifyIdeaPromotionRebases, verifyQuickChatKeepsReference, verifyScopedChat } from "./round-five.mjs";
 
 import { verifyArchivedTaskStatus } from "./round-six-archive.mjs";
 import { verifyBulkDeleteConfirmation } from "./round-six-bulk.mjs";
 import { verifyArchiveEmptyRecovery } from "./round-six-empty.mjs";
 import { verifyContinuationDraftExit } from "./round-six-continuation.mjs";
-import { verifyHiddenSideSync } from "./round-six-side.mjs";
+import { verifyHiddenSideSync, verifyHiddenMaintenance, verifySideInboxDraft } from "./round-six-side.mjs";
 
 import { verifyCreatedTaskReceipt } from "./round-seven-created.mjs";
 import { verifyTaskSavePending } from "./round-seven-save.mjs";
@@ -63,9 +77,12 @@ import { verifyFloatingArchivedSource, verifyFloatingChecklistHandoff, verifyNat
 import { verifyTaskDraftSource, verifyBatchFilterSelection } from "./round-twenty-four-task-flow.mjs";
 import { verifyOverlayAiRecovery, verifyManualAiScanAndQuota } from "./round-twenty-five-ai-decisions.mjs";
 import { verifyColumnDraftLifetime, verifyExportResponse } from "./round-twenty-six-ux.mjs";
+import { verifyBackupGoals } from "./board-package.mjs";
 import { verifyFloatingLandingAndSearch, verifyFloatingForegroundEvents } from "./round-twenty-seven-floating.mjs";
 import { verifyCardDecisionFlow } from "./round-twenty-seven-cards.mjs";
 import { verifyBoardChrome } from "./round-twenty-seven-navigation.mjs";
+import { seedLargeWorkbench, verifyLargeWorkbench } from "./workbench-scale.mjs";
+import { seedWorkbenchNavigation, verifyWorkbenchNavigation } from "./workbench-navigation.mjs";
 import { verifyReadingHierarchy } from "./round-twenty-eight-hierarchy.mjs";
 import { verifyDeliveryReview } from "./round-twenty-nine-delivery.mjs";
 import { verifyAttentionReading } from "./round-twenty-nine-attention.mjs";
@@ -81,12 +98,13 @@ import { verifyFieldProtection, verifyQuietAiOutcome } from "./r41-assessment-co
 import { verifyTaskBrief } from "./r43-task-brief.mjs";
 import { verifyIssueDraft } from "./r44-issue-draft.mjs";
 import { verifyAssessmentTrace } from "./r40-assessment-trace.mjs";
-import { verifyScopedScanReceipt, verifyExternalCreationFilter } from "./r43-scan-receipt.mjs";
+import { verifyScopedScanReceipt, verifyQuietStartupScan, verifyExternalCreationFilter } from "./r43-scan-receipt.mjs";
 import { sourceConsentCase } from "./r39-source-consent.mjs";
 import { verifyOrientation } from "./r38-orientation.mjs";
 import { partialClaudeCase } from "./r39-partial-scan.mjs";
 import { sourceHandoffCase } from "./r37-source-handoff.mjs";
 import { browseSourceCase } from "./r36-source-browse.mjs";
+import { miniMaxSourceCase } from "./minimax-source.mjs";
 import { verifySourceControls, verifyEmptySourceEntry } from "./r35-source-controls.mjs";
 import { projectOverviewCase } from "./r43-project-overview.mjs";
 import { verifyPaneOverlays } from "./r42-side-overlays.mjs";
@@ -95,229 +113,324 @@ import { verifyAnchoredMenu, verifyToolFilterIntent } from "./r46-board-intent.m
 import { verifyDraftDestinations } from "./r45-draft-destinations.mjs";
 import { verifyToolbarReach, verifyToolbarSizing, verifySessionHeaderHint } from "./r33-toolbar.mjs";
 import { verifySessionStateBadges } from "./session-state-badge.mjs";
+import { verifyThemeContrast } from "./theme-contrast.mjs";
+import { verifyAccessibility } from "./accessibility.mjs";
+import { verifyDrawerLifetime } from "./drawer-lifetime.mjs";
 
 const { chromium, webkit } = createRequire(import.meta.url)("playwright");
 const engine = process.env.KANBAN_BROWSER_ENGINE === "webkit" ? webkit : chromium;
-const browser = await engine.launch(process.env.KANBAN_CHROMIUM_CHANNEL && engine === chromium
+const args = process.argv.slice(2);
+if (args.some(arg => !/^(?:--list|--collect|--filter=.+|--shard=[1-9]\d*\/[1-9]\d*)$/.test(arg))) {
+  throw new Error("Usage: node run.mjs [--list] [--collect] [--filter=case-name] [--shard=1/3]");
+}
+const collect = args.includes("--collect"), failures = [];
+const list = args.includes("--list");
+const filter = args.find(arg => arg.startsWith("--filter="))?.slice(9).toLowerCase();
+const [shard, total] = (args.find(arg => arg.startsWith("--shard="))?.slice(8) || "1/1").split("/").map(Number);
+if (shard > total || !Number.isSafeInteger(total)) throw new Error("Invalid shard");
+const report = args.length ? () => {} : console.log;
+let matches = 0, selected = 0;
+const browser = list ? null : await engine.launch(process.env.KANBAN_CHROMIUM_CHANNEL && engine === chromium
   ? { channel: process.env.KANBAN_CHROMIUM_CHANNEL } : {});
 try {
-  const run = async (options, verify) => {
+  const run = async (name, options, verify, contextOptions = {}) => {
+    if (filter && !name.toLowerCase().includes(filter)) return;
+    if ((matches++ % total) + 1 !== shard) return;
+    selected++;
+    if (list) return console.log(name);
+    if (args.length) console.log("Running", name);
     const fixture = await startFixture(options);
     try {
-      const context = await browser.newContext({ viewport: { width: 1320, height: 900 } });
+      const context = await browser.newContext({ viewport: { width: 1320, height: 900 }, ...contextOptions });
       try {
         const page = await context.newPage();
         page.setDefaultTimeout(10000);
-        await verify(page, fixture.url, fixture);
+        try { await verify(page, fixture.url, fixture); }
+        catch (error) {
+          if (!collect) throw new Error("Browser case failed: " + name, { cause: error });
+          console.error("Browser case failed:", name, error);
+          failures.push(name);
+        }
       } finally { await context.close(); }
     } finally { await fixture.close(); }
   };
-  if (engine === chromium) await run({ linkedContinuation: true }, async (page, url) => {
+  await run("Board", { linkedContinuation: true }, async (page, url) => {
     await page.goto(url);
     await verifyBoard(page);
-    console.log("Passed navigation, idea promotion, continuation review, delivery acceptance, session linking and backup recovery.");
+    report("Passed navigation, idea promotion, continuation review, delivery acceptance, session linking and backup recovery.");
   });
-  if (engine === chromium) {
+  {
+    await run("Today", { extraTasks: 2, overdueTasks: true }, verifyToday);
+    report("Passed daily planning, draft protection and scoped navigation.");
+    await run("TodayAdvisor", { extraTasks: 2, overdueTasks: true, chatAnswer: "T2 先核实进度\nT1 随后确认时间" }, verifyTodayAdvisor);
+    report("Passed anonymous AI prioritization, ordered focus and draft, and stale ranking protection.");
     for (const language of ["zh", "en"]) {
-      await run({ extraTasks: 2 }, (page, url, fixture) => verifyTaskTags(page, url, fixture, language));
-      await run({ extraTasks: 2, overdueTasks: true }, (page, _url, fixture) => verifyDeadlineShortcut(page, fixture, language));
-      const overview = projectOverviewCase(language); await run(overview.options, overview.verify);
-      await run({extraTasks:1}, (page,url) => verifyPaneOverlays(page,url,language));
+      await run("DeliveryDecisions", { empty: true }, (page, _url, fixture) => verifyDeliveryDecisions(page, fixture, language));
+      await run("FilteredSources", { empty: true }, (page, _url, fixture) => verifyFilteredSources(page, fixture, language));
+      await run("SessionInbox", { extraTasks: 0, linkedContinuation: true }, (page, url, fixture) => verifySessionInbox(page, url, fixture, language));
+      await run("TaskTags", { extraTasks: 2 }, (page, url, fixture) => verifyTaskTags(page, url, fixture, language));
+      await run("DeadlineShortcut", { extraTasks: 2, overdueTasks: true }, (page, _url, fixture) => verifyDeadlineShortcut(page, fixture, language));
+      await run("ProjectWorkspace", { extraTasks: 3, chatAnswer: "Offline project findings" }, (page, url, fixture) => verifyProjectWorkspace(page, url, fixture, language));
+      await run("PortfolioMock", { extraTasks: 2, chatAnswer: "T1: Confirm release timing\nT1: Duplicate\nT99: Unknown\n[Click](https://invalid.example)" },
+        async (page, url, fixture) => {
+          const command = async (op, payload) => {
+            const response = await page.request.post(url + "/super-kanban/api/command", {
+              headers: { Origin: url }, data: { op, payload },
+            });
+            if (!response.ok()) throw new Error("portfolio-fixture-unavailable");
+            return (await response.json()).data;
+          };
+          const project = await command("project.create", { name: "private-only-long-project-name-ABCDEFGHIJKLMNOPQRSTUVWXYZ" });
+          await command("task.create", { title: "private-only-long-title-ABCDEFGHIJKLMNOPQRSTUVWXYZ", status: "blocked", projectId: project.id });
+          await page.setViewportSize({ width: language === "zh" ? 320 : 390, height: 805 });
+          await page.goto(url + "/?lang=" + language);
+          await verifyPortfolioMock(page, fixture, language);
+        });
+      const overview = projectOverviewCase(language); await run("projectOverview", overview.options, overview.verify);
+      await run("PaneOverlays", {extraTasks:1}, (page,url) => verifyPaneOverlays(page,url,language));
     }
-    console.log("Passed bilingual project decisions, untracked intake and side-pane scoping.");
-    for (const language of ["zh", "en"]) await run({extraTasks:0}, (page, _url, fixture) => verifyDraftDestinations(page, fixture, language));
-    console.log("Passed bilingual missing task destinations, project draft recovery and quoted evidence search.");
+    report("Passed bilingual portfolio previews, anonymous model requests, action navigation and invalidation.");
+    report("Passed bilingual project decisions, untracked intake and side-pane scoping.");
+    for (const language of ["zh", "en"]) await run("DraftDestinations", {extraTasks:0}, (page, _url, fixture) => verifyDraftDestinations(page, fixture, language));
+    report("Passed bilingual missing task destinations, project draft recovery and quoted evidence search.");
     for (const language of ["zh", "en"]) {
-      await run({extraTasks:36}, (page, _url, fixture) => verifyAnchoredMenu(page, fixture, language));
-      await run({extraTasks:1}, (page, _url, fixture) => verifyToolFilterIntent(page, fixture, language));
+      await run("AnchoredMenu", {extraTasks:36}, (page, _url, fixture) => verifyAnchoredMenu(page, fixture, language));
+      await run("ToolFilterIntent", {extraTasks:1}, (page, _url, fixture) => verifyToolFilterIntent(page, fixture, language));
     }
-    console.log("Passed bilingual keyboard menu anchoring and explicit tool-filter retention.");
-    for (const language of ["zh", "en"]) await run({extraTasks:1}, (page, _url, fixture) => verifyTaskSelectionIdentity(page, fixture, language));
-    console.log("Passed bilingual restored-card identity for selections, menus, open details and guarded writes.");
-    await run({}, (page, _url, fixture) => verifyScheduledWork(page, fixture));
-    await run({extraTasks:1}, (page, _url, fixture) => verifyScheduleReadFocus(page, fixture));
-    for (const language of ["zh", "en"]) await run({ extraTasks: 0 }, (page, _url, fixture) => verifySourceControls(page, fixture, language));
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifySourceControls(page, fixture, "en", true));
-    await run({ empty: true }, (page, _url, fixture) => verifyEmptySourceEntry(page, fixture));
+    report("Passed bilingual keyboard menu anchoring and explicit tool-filter retention.");
+    for (const language of ["zh", "en"]) await run("TaskSelectionIdentity", {extraTasks:1}, (page, _url, fixture) => verifyTaskSelectionIdentity(page, fixture, language));
+    report("Passed bilingual restored-card identity for selections, menus, open details and guarded writes.");
+    await run("ScheduledWork", {}, (page, _url, fixture) => verifyScheduledWork(page, fixture));
+    await run("ScheduleReadFocus", {extraTasks:1}, (page, _url, fixture) => verifyScheduleReadFocus(page, fixture));
+    for (const language of ["zh", "en"]) await run("SourceControls", { extraTasks: 0 }, (page, _url, fixture) => verifySourceControls(page, fixture, language));
+    await run("SourceControls", { extraTasks: 0 }, (page, _url, fixture) => verifySourceControls(page, fixture, "en", true));
+    await run("EmptySourceEntry", { empty: true }, (page, _url, fixture) => verifyEmptySourceEntry(page, fixture));
+    for (const language of ["zh", "en"]) {
+      const scenario = miniMaxSourceCase(language);
+      await run("miniMaxSource", scenario.options, scenario.verify);
+    }
+    report("Passed bilingual MiniMax Code SQLite discovery, visibility checks and DSH task creation.");
     for (const language of ["zh", "en"]) {
       const scenario = browseSourceCase(language);
-      await run(scenario.options, scenario.verify);
+      await run("browseSource", scenario.options, scenario.verify);
     }
     for (const language of ["zh", "en"]) {
       const scenario = sourceHandoffCase(language);
-      await run(scenario.options, scenario.verify);
+      await run("sourceHandoff", scenario.options, scenario.verify);
     }
     for (const language of ["zh", "en"]) {
-      await run({ extraTasks: 7 }, (page,url,fixture) => verifyOrientation(page,url,fixture,language));
+      await run("Orientation", { extraTasks: 7 }, (page,url,fixture) => verifyOrientation(page,url,fixture,language));
     }
-    for (const language of ["zh", "en"]) await run({ extraTasks:1 }, (page,url) => verifyAssessmentTrace(page,url,language));
+    for (const language of ["zh", "en"]) await run("AssessmentTrace", { extraTasks:1 }, (page,url) => verifyAssessmentTrace(page,url,language));
     for (const language of ["zh", "en"]) for (const verify of [verifyFieldProtection,verifyQuietAiOutcome]) {
-      await run({extraTasks:1,linkedContinuation:verify === verifyFieldProtection},(page,url)=>verify(page,url,language));
+      await run("FieldProtection", {extraTasks:1,linkedContinuation:verify === verifyFieldProtection},(page,url)=>verify(page,url,language));
     }
-    console.log("Passed bilingual field protection, conflict-safe selective unlock and quiet automatic assessment recovery.");
-    for (const language of ["zh", "en"]) await run({extraTasks:0}, (page,url) => verifyTaskBrief(page,url,language));
-    console.log("Passed bilingual task briefs, source-only imports, personal goals and keyboard source navigation.");
-    console.log("Passed bilingual card provenance, manual acceptance boundaries and owned review receipts.");
+    report("Passed bilingual field protection, conflict-safe selective unlock and quiet automatic assessment recovery.");
+    for (const language of ["zh", "en"]) await run("TaskBrief", {extraTasks:0}, (page,url) => verifyTaskBrief(page,url,language));
+    for (const language of ["zh", "en"]) await run("ProgressUpdate", {extraTasks:0}, (page,url) => verifyProgressUpdate(page,url,language));
+    for (const language of ["zh", "en"]) await run("ManualLog", {extraTasks:0}, (page,url) => verifyManualLog(page,url,language));
+    for (const language of ["zh", "en"]) {
+      await run("DraftTransfer", { empty: true }, (page, url) => verifyDraftTransfer(page, url, language));
+      await run("Reschedule", { empty: true }, (page, url) => verifyReschedule(page, url, language));
+      await run("CrossToolUpdates", multiToolCase(), (page, url) => verifyCrossToolUpdates(page, url, language));
+      await run("MultiDay", multiDayCase(), (page, url) => verifyMultiDay(page, url, language));
+      await run("ProjectPlanning", { extraTasks: 0, chatAnswer: JSON.stringify([{ title: "Reserve seats", steps: ["Confirm headcount", "Check booking"] },
+        { title: "Notify attendees", steps: ["Check names"] }]) }, (page, url) => verifyProjectPlanning(page, url, language));
+    }
+    for (const language of ["zh", "en"]) await run("PersonalTasks", { empty: true, chatAnswer: "1. Reserve a room\n2. Notify readers" },
+      (page, url) => verifyPersonalTasks(page, url, language));
+    report("Passed bilingual task briefs, source-only imports, personal goals and keyboard source navigation.");
+    report("Passed bilingual card provenance, manual acceptance boundaries and owned review receipts.");
     for (const language of ["zh", "en"]) for (const area of ["directory","grant","health"]) {
       const scenario = sourceConsentCase(language, area);
-      await run(scenario.options, scenario.verify);
+      await run("sourceConsent", scenario.options, scenario.verify);
     }
-    console.log("Passed exact-folder setup, cross-window intake consent and source sync failure recovery.");
-    console.log("Passed scoped card hierarchy, project wayfinding, short-pane filter feedback and late-preview navigation.");
+    report("Passed exact-folder setup, cross-window intake consent and source sync failure recovery.");
+    report("Passed scoped card hierarchy, project wayfinding, short-pane filter feedback and late-preview navigation.");
     for (const language of ["zh", "en"]) {
       const scenario = partialClaudeCase(language);
-      await run(scenario.options, scenario.verify);
+      await run("partialClaude", scenario.options, scenario.verify);
     }
-    console.log("Passed bilingual partial-source scan feedback without widening intake consent.");
-    console.log("Passed disambiguated source folders and owners, confirmed task handoff and keyboard paging.");
-    console.log("Passed visible-only activity, deliberate paused-source browsing and recoverable index failures.");
-    console.log("Passed global/project source settings, explicit and remembered scope permissions, conflicts, pause and legacy fallback.");
-    console.log("Passed lazy native schedules, delivery receipts, paging/retry focus and unavailable host.");
-    await run({ extraTasks: 1 }, (page, _url, fixture) => verifyWindowCaption(page, fixture));
-    console.log("Passed Windows caption geometry, drawer actions and floating controls.");
-    for (const lang of ["zh", "en"]) await run({ extraTasks: 1 }, (page, _url, fixture) => verifyResponsiveTaskChoices(page, fixture, lang));
-    console.log("Passed keyboard-safe responsive task choices and contextual quick chat.");
+    report("Passed bilingual partial-source scan feedback without widening intake consent.");
+    report("Passed disambiguated source folders and owners, confirmed task handoff and keyboard paging.");
+    report("Passed visible-only activity, deliberate paused-source browsing and recoverable index failures.");
+    report("Passed global/project source settings, explicit and remembered scope permissions, conflicts, pause and legacy fallback.");
+    report("Passed lazy native schedules, delivery receipts, paging/retry focus and unavailable host.");
+    await run("WindowCaption", { extraTasks: 1 }, (page, _url, fixture) => verifyWindowCaption(page, fixture));
+    report("Passed Windows caption geometry, drawer actions and floating controls.");
+    for (const lang of ["zh", "en"]) await run("ResponsiveTaskChoices", { extraTasks: 1 }, (page, _url, fixture) => verifyResponsiveTaskChoices(page, fixture, lang));
+    report("Passed keyboard-safe responsive task choices and contextual quick chat.");
     for (const lang of ["zh", "en"]) {
-      await run({}, (page, _url, fixture) => verifyToolbarReach(page, fixture, lang));
-      await run({ extraTasks: 2, linkedContinuation: true }, (page, url) => verifyToolbarSizing(page, url, lang));
+      await run("ToolbarReach", {}, (page, _url, fixture) => verifyToolbarReach(page, fixture, lang));
+      await run("ToolbarSizing", { extraTasks: 2, linkedContinuation: true }, (page, url) => verifyToolbarSizing(page, url, lang));
     }
-    await run({}, (page, _url, fixture) => verifySessionHeaderHint(page, fixture));
-    console.log("Passed responsive toolbar utilities and unclipped desktop action hints.");
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifyHostFirstBoardUnmount(page, fixture));
-    console.log("Passed host-dispose-before-React-unmount and a fresh board after reapply.");
-    await run({ chatAnswer: longChatReply }, (page, _url, fixture) => verifyLongChatSave(page, fixture));
-    await run({ extraTasks: 1000 }, (page, _url, fixture) => verifyBoundedTaskViews(page, fixture));
-    console.log("Passed explicit long-answer save, full copy, and bounded large task views.");
-    await run({ extraTasks: 79 }, (page, _url, fixture) => verifyBulkDeleteRecovery(page, fixture));
-    await run({}, (page, _url, fixture) => verifyTaskDraftRetention(page, fixture));
-    await run({ externalScan: true }, (page, _url, fixture) => verifyPartialExternalScan(page, fixture));
-    console.log("Passed bulk delete recovery, edited draft preservation, and external scan partial status/retry.");
-    await run({ chatAnswer: "合成回答，仅用于离线回归" }, (page, _url, fixture) => verifyQuickChatKeepsReference(page, fixture));
-    await run({}, (page, _url, fixture) => verifyIdeaPromotionRebases(page, fixture));
-    await run({ extraTasks: 300, overdueTasks: true }, (page, _url, fixture) => verifyBoundedAttention(page, fixture));
-    console.log("Passed reference-safe chat replay, conflict-safe idea promotion and paginated attention.");
-    await run({}, (page, _url, fixture) => verifyArchivedTaskStatus(page, fixture));
-    await run({ extraTasks: 2 }, (page, _url, fixture) => verifyBulkDeleteConfirmation(page, fixture));
-    console.log("Passed archived-card status guards and cross-window bulk delete confirmation.");
-    await run({ empty: true }, (page, _url, fixture) => verifyArchiveEmptyRecovery(page, fixture));
-    await run({}, (page, _url, fixture) => verifyContinuationDraftExit(page, fixture));
-    await run({ extraTasks: 0 }, (page, url) => verifyHiddenSideSync(page, url));
-    console.log("Passed narrow bilingual archive recovery, continuation draft protection and hidden side-panel lifecycle.");
-    await run({}, (page, _url, fixture) => verifyCreatedTaskReceipt(page, fixture));
-    await run({}, (page, _url, fixture) => verifyTaskSavePending(page, fixture));
-    await run({}, (page, _url, fixture) => verifyModelRouteConflict(page, fixture));
-    console.log("Passed filtered task creation, pending task saves and cross-window model selection.");
-    await run({}, (page, _url, fixture) => verifySingleDeleteRevision(page, fixture));
-    await run({}, (page, _url, fixture) => verifyNewTaskDraftExit(page, fixture));
-    await run({}, (page, _url, fixture) => verifyDisconnectReviewed(page, fixture));
-    console.log("Passed revision-bound single delete, unsaved task draft exit and reviewed source disconnect.");
-    await run({}, (page, _url, fixture) => verifyDrawerKeyboardScope(page, fixture));
-    await run({}, (page, _url, fixture) => verifySettingsExitReview(page, fixture));
-    console.log("Passed scoped drawer keyboard navigation and unsaved settings exit.");
-    await run({}, (page, _url, fixture) => verifyColumnPagerFocus(page, fixture));
-    await run({}, (page, _url, fixture) => verifyProjectCreateRetry(page, fixture));
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifyMergeReviewVersions(page, fixture));
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifyIgnoredSessionPages(page, fixture));
-    console.log("Passed column pager focus, project retry, merge review and paginated ignored sessions.");
-    await run({}, (page, _url, fixture) => verifyChangedAcceptance(page, fixture));
-    await run({ directoryDiscovery: true }, (page, _url, fixture) => verifyProjectDirectoryChanges(page, fixture));
-    await run({ empty: true }, (page, _url, fixture) => verifyTimelineDrawerOrder(page, fixture));
-    console.log("Passed current acceptance criteria, project directory ownership and timeline drawer order.");
-    await run({ extraTasks: 1 }, (page, _url, fixture) => verifyBatchEditRevision(page, fixture));
-    await run({ directoryDiscovery: true }, (page, _url, fixture) => verifySourceDirectoryChoice(page, fixture));
-    await run({ artifactTasks: 80 }, (page, _url, fixture) => verifyArtifactPages(page, fixture));
-    console.log("Passed guarded bulk updates, source folder choice and paginated artifacts.");
-    await run({ empty: true }, (page, _url, fixture) => verifyRecoveryRelationshipOrder(page, fixture));
-    await run({ gatedPolish: true, extraTasks: 0 }, (page, _url, fixture) => verifyDiscardCancelsPolish(page, fixture));
-    await run({ empty: true }, (page, _url, fixture) => verifyIdeaDeleteReview(page, fixture));
-    await run({}, (page, _url, fixture) => verifyImportTargetOwnership(page, fixture));
-    await run({}, async (page, _url, fixture) => {
+    await run("SessionHeaderHint", {}, (page, _url, fixture) => verifySessionHeaderHint(page, fixture));
+    report("Passed responsive toolbar utilities and unclipped desktop action hints.");
+    await run("HostFirstBoardUnmount", { extraTasks: 0 }, (page, _url, fixture) => verifyHostFirstBoardUnmount(page, fixture));
+    report("Passed host-dispose-before-React-unmount and a fresh board after reapply.");
+    await run("LongChatSave", { chatAnswer: longChatReply }, (page, _url, fixture) => verifyLongChatSave(page, fixture));
+    await run("BoundedTaskViews", { extraTasks: 1000 }, (page, _url, fixture) => verifyBoundedTaskViews(page, fixture));
+    report("Passed explicit long-answer save, full copy, and bounded large task views.");
+    await run("BulkDeleteRecovery", { extraTasks: 79 }, (page, _url, fixture) => verifyBulkDeleteRecovery(page, fixture));
+    await run("TaskDraftRetention", {}, (page, _url, fixture) => verifyTaskDraftRetention(page, fixture));
+    await run("PartialExternalScan", { externalScan: true }, (page, _url, fixture) => verifyPartialExternalScan(page, fixture));
+    report("Passed bulk delete recovery, edited draft preservation, and external scan partial status/retry.");
+    await run("QuickChatKeepsReference", { chatAnswer: "合成回答，仅用于离线回归" }, (page, _url, fixture) => verifyQuickChatKeepsReference(page, fixture));
+    await run("ScopedChat", { extraTasks: 0, chatAnswer: "离线回答" }, (page, _url, fixture) => verifyScopedChat(page, fixture));
+    await run("IdeaPromotionRebases", {}, (page, _url, fixture) => verifyIdeaPromotionRebases(page, fixture));
+    await run("BoundedAttention", { extraTasks: 300, overdueTasks: true }, (page, _url, fixture) => verifyBoundedAttention(page, fixture));
+    report("Passed reference-safe chat replay, conflict-safe idea promotion and paginated attention.");
+    await run("ArchivedTaskStatus", {}, (page, _url, fixture) => verifyArchivedTaskStatus(page, fixture));
+    await run("BulkDeleteConfirmation", { extraTasks: 2 }, (page, _url, fixture) => verifyBulkDeleteConfirmation(page, fixture));
+    report("Passed archived-card status guards and cross-window bulk delete confirmation.");
+    await run("ArchiveEmptyRecovery", { empty: true }, (page, _url, fixture) => verifyArchiveEmptyRecovery(page, fixture));
+    await run("ContinuationDraftExit", {}, (page, _url, fixture) => verifyContinuationDraftExit(page, fixture));
+    await run("HiddenSideSync", { extraTasks: 0 }, (page, url) => verifyHiddenSideSync(page, url));
+    await run("HiddenMaintenance", { extraTasks: 1 }, verifyHiddenMaintenance);
+    await run("SideInboxDraft", { extraTasks: 1, linkedContinuation: true }, verifySideInboxDraft);
+    await run("BoardWriteAccess", { extraTasks: 1, chatAnswer: "模拟只读" }, verifyBoardWriteAccess);
+    report("Passed narrow bilingual archive recovery, continuation draft protection and hidden side-panel lifecycle.");
+    await run("CreatedTaskReceipt", {}, (page, _url, fixture) => verifyCreatedTaskReceipt(page, fixture));
+    await run("TaskSavePending", {}, (page, _url, fixture) => verifyTaskSavePending(page, fixture));
+    await run("ModelRouteConflict", {}, (page, _url, fixture) => verifyModelRouteConflict(page, fixture));
+    report("Passed filtered task creation, pending task saves and cross-window model selection.");
+    await run("SingleDeleteRevision", {}, (page, _url, fixture) => verifySingleDeleteRevision(page, fixture));
+    await run("NewTaskDraftExit", {}, (page, _url, fixture) => verifyNewTaskDraftExit(page, fixture));
+    await run("DisconnectReviewed", {}, (page, _url, fixture) => verifyDisconnectReviewed(page, fixture));
+    report("Passed revision-bound single delete, unsaved task draft exit and reviewed source disconnect.");
+    await run("DrawerKeyboardScope", {}, (page, _url, fixture) => verifyDrawerKeyboardScope(page, fixture));
+    await run("SettingsExitReview", {}, (page, _url, fixture) => verifySettingsExitReview(page, fixture));
+    report("Passed scoped drawer keyboard navigation and unsaved settings exit.");
+    await run("ColumnPagerFocus", {}, (page, _url, fixture) => verifyColumnPagerFocus(page, fixture));
+    await run("ProjectCreateRetry", {}, (page, _url, fixture) => verifyProjectCreateRetry(page, fixture));
+    await run("MergeReviewVersions", { extraTasks: 0 }, (page, _url, fixture) => verifyMergeReviewVersions(page, fixture));
+    await run("IgnoredSessionPages", { extraTasks: 0 }, (page, _url, fixture) => verifyIgnoredSessionPages(page, fixture));
+    report("Passed column pager focus, project retry, merge review and paginated ignored sessions.");
+    await run("ChangedAcceptance", {}, (page, _url, fixture) => verifyChangedAcceptance(page, fixture));
+    await run("ProjectDirectoryChanges", { directoryDiscovery: true }, (page, _url, fixture) => verifyProjectDirectoryChanges(page, fixture));
+    await run("TimelineDrawerOrder", { empty: true }, (page, _url, fixture) => verifyTimelineDrawerOrder(page, fixture));
+    report("Passed current acceptance criteria, project directory ownership and timeline drawer order.");
+    await run("BatchEditRevision", { extraTasks: 1 }, (page, _url, fixture) => verifyBatchEditRevision(page, fixture));
+    await run("SourceDirectoryChoice", { directoryDiscovery: true }, (page, _url, fixture) => verifySourceDirectoryChoice(page, fixture));
+    await run("ArtifactPages", { artifactTasks: 80 }, (page, _url, fixture) => verifyArtifactPages(page, fixture));
+    report("Passed guarded bulk updates, source folder choice and paginated artifacts.");
+    await run("RecoveryRelationshipOrder", { empty: true }, (page, _url, fixture) => verifyRecoveryRelationshipOrder(page, fixture));
+    await run("DiscardCancelsPolish", { gatedPolish: true, extraTasks: 0 }, (page, _url, fixture) => verifyDiscardCancelsPolish(page, fixture));
+    await run("IdeaDeleteReview", { empty: true }, (page, _url, fixture) => verifyIdeaDeleteReview(page, fixture));
+    await run("ImportTargetOwnership", {}, (page, _url, fixture) => verifyImportTargetOwnership(page, fixture));
+    await run("ImportTargetOwnership", {}, async (page, _url, fixture) => {
       await page.setViewportSize({ width: 360, height: 800 });
       await verifyImportTargetOwnership(page, fixture, "en");
     });
-    console.log("Passed relationship recovery, cancelled polish, protected idea deletion and explicit import destinations.");
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifyPendingTurnProgress(page, fixture));
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifyCachedFailureRetry(page, fixture));
-    await run({ extraTasks: 0, chatAnswer: "offline" }, (page, _url, fixture) => verifyInterruptedQuickChat(page, fixture));
-    await run({ extraTasks: 2 }, (page, _url, fixture) => verifyDragRevision(page, fixture));
-    console.log("Passed fresh-turn progress, actionable cached failures, interrupted chat and revision-bound drag.");
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifyMaintenanceHistoryRefresh(page, fixture));
-    await run({ extraTasks: 0, linkedContinuation: true, gatedPolish: true }, (page, _url, fixture) => verifyContinuationSourceLoss(page, fixture));
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifyManualTaskCreateRetry(page, fixture));
-    console.log("Passed live maintenance scan history, recoverable continuation drafts and duplicate-safe task creation.");
-    await run({ extraTasks: 0, linkedContinuation: true, alternateContinuation: true }, (page, _url, fixture) => verifyContinuationDestination(page, fixture));
-    await run({ extraTasks: 0, linkedContinuation: true }, (page, _url, fixture) => verifySubtaskWriteOwnership(page, fixture));
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifyProjectDraftExit(page, fixture));
-    console.log("Passed continuation destination re-selection, subtask write ownership and project draft exit.");
-    await run({ artifactTasks: 56 }, (page, _url, fixture) => verifyEvidenceAndArtifactTrail(page, fixture));
-    console.log("Passed filtered artifact drawer navigation, full evidence and archived reanalysis guards.");
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifySidebarHandoff(page, fixture));
-    console.log("Passed DSH conversation sidebar handoff, failure preservation and fallback.");
-    await run({}, (page, _url, fixture) => verifyReviewedSettingsAndIdeaClear(page, fixture));
-    console.log("Passed reviewed cross-window settings and deliberate idea clearing.");
-    await run({ extraTasks: 2 }, (page, _url, fixture) => verifyInlineSubtaskDraft(page, fixture));
-    await run({ extraTasks: 2 }, (page, _url, fixture) => verifyDeliberateBatchDelete(page, fixture));
-    console.log("Passed recoverable inline checklist drafts and separately confirmed task batch deletion.");
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifyIssueDraftIncarnation(page, fixture));
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifyModalGenerationOverlap(page, fixture));
-    console.log("Passed task issue draft recovery and generation-owned modal focus and scroll.");
-    await run({ extraTasks: 0, linkedContinuation: true, alternateContinuation: true }, (page, _url, fixture) => verifyNativeSessionReview(page, fixture));
-    console.log("Passed reviewed native DSH archive, explicit restore and independent card archive.");
-    await run({ extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyFloatingArchivedSource(page, fixture));
-    await run({ extraTasks: 0, linkedContinuation: true }, (page, _url, fixture) => verifyFloatingChecklistHandoff(page, fixture));
-    await run({ extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyNativeWaitingExit(page, fixture));
-    console.log("Passed floating archive entry, unchecked checklist handoff and cancellable waiting without late navigation.");
-    await run({ extraTasks: 0, nativeDraftSessions: true }, (page, _url, fixture) => verifyTaskDraftSource(page, fixture));
-    await run({ extraTasks: 55 }, (page, _url, fixture) => verifyBatchFilterSelection(page, fixture));
-    console.log("Passed explicit draft session ownership and batch selection bounded by current filters.");
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifyOverlayAiRecovery(page, fixture));
-    console.log("Passed unavailable overlay recovery, explicit model recipient and concurrent picker refresh.");
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifyManualAiScanAndQuota(page, fixture));
-    console.log("Passed actionable AI scan fallback and saved vs draft quota.");
-    await run({ extraTasks:0 }, (page, _url, fixture) => verifyScopedScanReceipt(page, fixture));
-    await run({ extraTasks:0 }, (page, _url, fixture) => verifyExternalCreationFilter(page, fixture));
-    console.log("Passed scoped scan retries with an owned receipt and one pending request, and manual vs automatic source filtering.");
+    report("Passed relationship recovery, cancelled polish, protected idea deletion and explicit import destinations.");
+    await run("PendingTurnProgress", { extraTasks: 0 }, (page, _url, fixture) => verifyPendingTurnProgress(page, fixture));
+    await run("CachedFailureRetry", { extraTasks: 0 }, (page, _url, fixture) => verifyCachedFailureRetry(page, fixture));
+    await run("InterruptedQuickChat", { extraTasks: 0, chatAnswer: "offline" }, (page, _url, fixture) => verifyInterruptedQuickChat(page, fixture));
+    await run("DragRevision", { extraTasks: 2 }, (page, _url, fixture) => verifyDragRevision(page, fixture));
+    report("Passed fresh-turn progress, actionable cached failures, interrupted chat and revision-bound drag.");
+    await run("MaintenanceHistoryRefresh", { extraTasks: 0 }, (page, _url, fixture) => verifyMaintenanceHistoryRefresh(page, fixture));
+    await run("ContinuationSourceLoss", { extraTasks: 0, linkedContinuation: true, gatedPolish: true }, (page, _url, fixture) => verifyContinuationSourceLoss(page, fixture));
+    await run("ManualTaskCreateRetry", { extraTasks: 0 }, (page, _url, fixture) => verifyManualTaskCreateRetry(page, fixture));
+    report("Passed live maintenance scan history, recoverable continuation drafts and duplicate-safe task creation.");
+    await run("ContinuationDestination", { extraTasks: 0, linkedContinuation: true, alternateContinuation: true }, (page, _url, fixture) => verifyContinuationDestination(page, fixture));
+    await run("SubtaskWriteOwnership", { extraTasks: 0, linkedContinuation: true }, (page, _url, fixture) => verifySubtaskWriteOwnership(page, fixture));
+    await run("ProjectDraftExit", { extraTasks: 0 }, (page, _url, fixture) => verifyProjectDraftExit(page, fixture));
+    report("Passed continuation destination re-selection, subtask write ownership and project draft exit.");
+    await run("EvidenceAndArtifactTrail", { artifactTasks: 56 }, (page, _url, fixture) => verifyEvidenceAndArtifactTrail(page, fixture));
+    report("Passed filtered artifact drawer navigation, full evidence and archived reanalysis guards.");
+    await run("SidebarHandoff", { extraTasks: 0 }, (page, _url, fixture) => verifySidebarHandoff(page, fixture));
+    report("Passed DSH conversation sidebar handoff, failure preservation and fallback.");
+    await run("ReviewedSettingsAndIdeaClear", {}, (page, _url, fixture) => verifyReviewedSettingsAndIdeaClear(page, fixture));
+    report("Passed reviewed cross-window settings and deliberate idea clearing.");
+    await run("InlineSubtaskDraft", { extraTasks: 2 }, (page, _url, fixture) => verifyInlineSubtaskDraft(page, fixture));
+    await run("DeliberateBatchDelete", { extraTasks: 2 }, (page, _url, fixture) => verifyDeliberateBatchDelete(page, fixture));
+    report("Passed recoverable inline checklist drafts and separately confirmed task batch deletion.");
+    await run("IssueDraftIncarnation", { extraTasks: 0 }, (page, _url, fixture) => verifyIssueDraftIncarnation(page, fixture));
+    await run("ModalGenerationOverlap", { extraTasks: 0 }, (page, _url, fixture) => verifyModalGenerationOverlap(page, fixture));
+    report("Passed task issue draft recovery and generation-owned modal focus and scroll.");
+    await run("NativeSessionReview", { extraTasks: 0, linkedContinuation: true, alternateContinuation: true }, (page, _url, fixture) => verifyNativeSessionReview(page, fixture));
+    report("Passed reviewed native DSH archive, explicit restore and independent card archive.");
+    await run("FloatingArchivedSource", { extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyFloatingArchivedSource(page, fixture));
+    await run("FloatingChecklistHandoff", { extraTasks: 0, linkedContinuation: true }, (page, _url, fixture) => verifyFloatingChecklistHandoff(page, fixture));
+    await run("NativeWaitingExit", { extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyNativeWaitingExit(page, fixture));
+    report("Passed floating archive entry, unchecked checklist handoff and cancellable waiting without late navigation.");
+    await run("TaskDraftSource", { extraTasks: 0, nativeDraftSessions: true }, (page, _url, fixture) => verifyTaskDraftSource(page, fixture));
+    await run("BatchFilterSelection", { extraTasks: 55 }, (page, _url, fixture) => verifyBatchFilterSelection(page, fixture));
+    report("Passed explicit draft session ownership and batch selection bounded by current filters.");
+    await run("OverlayAiRecovery", { extraTasks: 0 }, (page, _url, fixture) => verifyOverlayAiRecovery(page, fixture));
+    report("Passed unavailable overlay recovery, explicit model recipient and concurrent picker refresh.");
+    await run("ManualAiScanAndQuota", { extraTasks: 0 }, (page, _url, fixture) => verifyManualAiScanAndQuota(page, fixture));
+    report("Passed actionable AI scan fallback and saved vs draft quota.");
+    await run("QuietStartupScan", { extraTasks: 0 }, verifyQuietStartupScan);
+    report("Passed quiet unchanged startup scan, accessible details and visible changes.");
+    await run("ScopedScanReceipt", { extraTasks:0 }, (page, _url, fixture) => verifyScopedScanReceipt(page, fixture));
+    await run("ExternalCreationFilter", { extraTasks:0 }, (page, _url, fixture) => verifyExternalCreationFilter(page, fixture));
+    report("Passed scoped scan retries with an owned receipt and one pending request, and manual vs automatic source filtering.");
     for (const language of ["zh", "en"]) {
-      await run({ extraTasks: 1 }, (page, _url, fixture) => verifyColumnDraftLifetime(page, fixture, language));
-      await run({ extraTasks: 1 }, (page, _url, fixture) => verifyExportResponse(page, fixture, language));
+      await run("ColumnDraftLifetime", { extraTasks: 1 }, (page, _url, fixture) => verifyColumnDraftLifetime(page, fixture, language));
+      await run("ExportResponse", { extraTasks: 1 }, (page, _url, fixture) => verifyExportResponse(page, fixture, language));
+      await run("BackupGoals", { empty: true }, (page, url) => verifyBackupGoals(page, url, language), language === "en"
+        ? { locale: "zh-CN", timezoneId: "America/Los_Angeles" }
+        : { locale: "en-US", timezoneId: "Asia/Tokyo" });
     }
-    console.log("Passed bilingual scoped column drafts, safe retry and verified backup downloads.");
-    for (const language of ["zh", "en"]) await run({ extraTasks: 0, nativeDraftSessions: true },
+    report("Passed bilingual scoped column drafts, safe retry and verified backup downloads.");
+    for (const language of ["zh", "en"]) await run("IssueDraft", { extraTasks: 0, nativeDraftSessions: true },
       (page, _url, fixture) => verifyIssueDraft(page, fixture, language));
-    console.log("Passed bilingual single-issue review, exact draft placement, legacy and stale-issue copy-only recovery.");
-    await run({ empty: true }, (page, _url, fixture) => verifyFloatingLandingAndSearch(page, fixture));
-    console.log("Passed actionable floating landing and search fallback with preserved focus.");
-    await run({ empty: true }, (page, _url, fixture) => verifyFloatingForegroundEvents(page, fixture));
-    console.log("Passed event-driven floating review and no foreground polling on modern hosts.");
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifyCardDecisionFlow(page, fixture));
-    console.log("Passed card issue priority and the keyboard route to the first unchecked item.");
+    report("Passed bilingual single-issue review, exact draft placement, legacy and stale-issue copy-only recovery.");
+    await run("FloatingLandingAndSearch", { empty: true }, (page, _url, fixture) => verifyFloatingLandingAndSearch(page, fixture));
+    report("Passed actionable floating landing and search fallback with preserved focus.");
+    await run("FloatingForegroundEvents", { empty: true }, (page, _url, fixture) => verifyFloatingForegroundEvents(page, fixture));
+    report("Passed event-driven floating review and no foreground polling on modern hosts.");
+    await run("CardDecisionFlow", { extraTasks: 0 }, (page, _url, fixture) => verifyCardDecisionFlow(page, fixture));
+    report("Passed card issue priority and the keyboard route to the first unchecked item.");
     for (const language of ["zh", "en"]) {
-      await run({ extraTasks: 2, linkedContinuation: true }, (page, _url, fixture) => verifyBoardChrome(page, fixture, language));
+      await run("BoardChrome", { extraTasks: 2, linkedContinuation: true }, (page, _url, fixture) => verifyBoardChrome(page, fixture, language));
     }
-    console.log("Passed bilingual approval hierarchy and narrow board/sidebar navigation.");
+    report("Passed bilingual approval hierarchy and narrow board/sidebar navigation.");
   }
   for (const language of ["zh", "en"]) {
-    await run({ extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyReadingHierarchy(page, fixture, language));
+    await run("ReadingHierarchy", { extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyReadingHierarchy(page, fixture, language));
   }
-  console.log("Passed bilingual reading hierarchy, a single review action and empty search recovery.");
+  report("Passed bilingual reading hierarchy, a single review action and empty search recovery.");
   for (const language of ["zh", "en"]) {
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifyDeliveryReview(page, fixture, language));
-    await run({ extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyAttentionReading(page, fixture, language));
+    await run("WorkbenchNavigation", { prepareState: seedWorkbenchNavigation }, (page, _url, fixture) => verifyWorkbenchNavigation(page, fixture, language));
   }
-  console.log("Passed bilingual deliverable review and actionable attention rows.");
-  await run({ extraTasks: 1 }, (page, _url, fixture) => verifyBulkAcceptanceEligibility(page, fixture));
-  await run({ extraTasks: 2 }, (page, _url, fixture) => verifyDrawerReceiptOwnership(page, fixture));
-  console.log("Passed consistent batch acceptance and instance-owned task receipts.");
-  await run({ extraTasks: 1 }, (page, _url, fixture) => verifySettingsDecisions(page, fixture));
+  await run("LargeWorkbench", { extraTasks: 0, prepareState: seedLargeWorkbench }, (page, _url, fixture) => verifyLargeWorkbench(page, fixture));
+  report("Passed bilingual scope changes, project drill-downs, full search recovery and timeline totals.");
   for (const language of ["zh", "en"]) {
-    await run({ extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyOverviewChoices(page, fixture, language));
-    await run({ extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyDetailWorkFirst(page, fixture, language));
+    await run("DeliveryReview", { extraTasks: 0 }, (page, _url, fixture) => verifyDeliveryReview(page, fixture, language));
+    await run("AttentionReading", { extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyAttentionReading(page, fixture, language));
   }
-  console.log("Passed bilingual settings clarity, board decisions and actionable details.");
-  await run({ empty: true }, verifyFirstUse);
-  console.log("Passed bilingual onboarding, failed-load recovery and first task creation.");
-  if (engine === chromium) {
-    await run({ extraTasks: 0 }, (page, _url, fixture) => verifySessionStateBadges(page, fixture));
-    console.log("Passed card/list/drawer session state badges, live archive updates, reduced motion and narrow layout.");
+  report("Passed bilingual deliverable review and actionable attention rows.");
+  await run("BulkAcceptanceEligibility", { extraTasks: 1 }, (page, _url, fixture) => verifyBulkAcceptanceEligibility(page, fixture));
+  await run("DrawerReceiptOwnership", { extraTasks: 2 }, (page, _url, fixture) => verifyDrawerReceiptOwnership(page, fixture));
+  report("Passed consistent batch acceptance and instance-owned task receipts.");
+  await run("SettingsDecisions", { extraTasks: 1 }, (page, _url, fixture) => verifySettingsDecisions(page, fixture));
+  for (const language of ["zh", "en"]) {
+    await run("OverviewChoices", { extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyOverviewChoices(page, fixture, language));
+    await run("DetailWorkFirst", { extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyDetailWorkFirst(page, fixture, language));
   }
-} finally { await browser.close(); }
+  report("Passed bilingual settings clarity, board decisions and actionable details.");
+  await run("FirstUse", { empty: true }, verifyFirstUse);
+  for (const lang of ["zh", "en"]) await run("FirstSearch", { empty: true }, (page, url, fixture) => verifyFirstSearch(page, url, fixture, lang));
+  report("Passed bilingual consecutive capture, narrow search submission and scoped hidden-task recovery.");
+  for (const lang of ["zh", "en"])
+    await run("DailyWork", { extraTasks: 1, linkedContinuation: true }, (page, _url, fixture) => verifyDailyWork(page, fixture, lang));
+  await run("ProjectTaskDestination", { empty: true }, (page, _url, fixture) => verifyProjectTaskDestination(page, fixture));
+  report("Passed project capture, scoped daily picks, continuation and manual acceptance in both languages.");
+  for (const lang of ["zh", "en"])
+    await run("LongBoard", { empty: true, prepareState: seedLongBoard }, (page, _url, fixture) => verifyLongBoard(page, fixture, lang));
+  report("Passed paged projects, scoped historical archive search and task recovery in both languages.");
+  await run("UrgentToday", { extraTasks: 0 }, verifyUrgentToday);
+  await run("ScheduleConflict", { extraTasks: 0 }, verifyScheduleConflict);
+  report("Passed scheduled brief edit recovery across a conflict and a failed read.");
+  report("Passed bilingual onboarding, failed-load recovery and first task creation.");
+  await run("SessionStateBadges", { extraTasks: 0 }, (page, _url, fixture) => verifySessionStateBadges(page, fixture));
+  report("Passed card/list/drawer session state badges, live archive updates, reduced motion and narrow layout.");
+  await run("ThemeContrast", { extraTasks: 2 }, verifyThemeContrast);
+  await run("Accessibility", { extraTasks: 2 }, verifyAccessibility, { reducedMotion: "reduce" });
+  await run("DrawerLifetime", { extraTasks: 2 }, verifyDrawerLifetime, { reducedMotion: "reduce" });
+  if (!selected) throw new Error("No browser cases matched");
+  if (failures.length) throw new Error(failures.length + "/" + selected + " cases failed: " + failures.join(", "));
+  if (!list) console.log("Browser cases passed:", selected);
+} finally { await browser?.close(); }

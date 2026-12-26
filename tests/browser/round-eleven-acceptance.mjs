@@ -7,12 +7,16 @@ export async function verifyChangedAcceptance(page, fixture) {
   } });
   assert.ok(response.ok(), await response.text());
   const { data: created } = await response.json();
+  const withNextStep = await page.request.post(endpoint, { headers: { Origin: fixture.url }, data: {
+    op: "task.update", payload: { id: created.id, expectedUpdatedAt: created.updatedAt, patch: { nextSteps: ["核对移动端结果"] } },
+  } });
+  assert.ok(withNextStep.ok());
   const db = () => fixture.readState().tasks.find(item => item.id === created.id);
   const receipts = () => db().history.filter(entry => entry.action === "accept");
   const card = page.locator('article[data-task-id="' + created.id + '"]');
   const drawer = page.locator(".sk-drawer");
   const drawerButton = label => drawer.getByRole("button", { name: label, exact: true });
-  const board = page.getByRole("button", { name: "看板", exact: true });
+  const board = page.getByRole("button", { name: "任务", exact: true });
   const opResponse = op => page.waitForResponse(r => r.url() === endpoint && r.request().method() === "POST" &&
     r.request().postDataJSON()?.op === op && r.request().postDataJSON()?.payload?.id === created.id);
   const updateTerms = async value => {
@@ -22,14 +26,20 @@ export async function verifyChangedAcceptance(page, fixture) {
     assert.ok(res.ok()); await drawerButton("编辑").waitFor();
   };
   const revealDone = async () => {
-    const collapsed = page.getByRole("button", { name: /^展开已完成列/ });
+    const collapsed = page.getByRole("button", { name: /^展开已完成 \d+ 项$/ });
     if (await collapsed.count()) await collapsed.click();
   };
   await page.goto(fixture.url);
   await card.locator(".sk-card-open").click();
   await drawerButton("确认验收").click();
   await drawerButton("已人工验收").waitFor();
+  assert.equal(await drawer.locator(".sk-drawer-next").count(),0);
+  const history = drawer.getByText("验收前的建议（1 项）", { exact: true });
+  await history.click();
+  await drawer.getByText("核对移动端结果", { exact: true }).waitFor();
+  await history.click();
   const original = db();
+  assert.deepEqual(original.nextSteps, ["核对移动端结果"]);
   assert.equal(original.status, "done"); assert.equal(receipts().length, 1);
   await updateTerms("在原有交付之外检查移动版");
   assert.notEqual(db().completionBasis, "user", "previous human acceptance still certifies different criteria");
@@ -37,12 +47,14 @@ export async function verifyChangedAcceptance(page, fixture) {
   assert.equal(db().progress, original.progress);
   assert.deepEqual(db().lockedFields, original.lockedFields);
   assert.equal(receipts().length, 1);
-  assert.equal(await drawerButton("已人工验收").count(), 0);
+  // The editor closes when the write succeeds, before the board's follow-up
+  // read publishes the updated receipt to the drawer.
   await drawerButton("重新验收").waitFor();
+  assert.equal(await drawerButton("已人工验收").count(), 0);
   await drawerButton("关闭任务详情").click();
   await revealDone();
   await card.getByRole("button", { name: "重新验收：" + created.title, exact: true }).waitFor();
-  await page.getByRole("button", { name: /^待处理(?:\s*\d+)?$/ }).click();
+  await page.getByRole("button", { name: /^等我处理(?:\s*\d+)?$/ }).click();
   const pending = page.locator('li.sk-task-row[data-task-id="' + created.id + '"]');
   await pending.waitFor();
   assert.equal(await pending.count(), 1, "one revised Done card produces one actionable row");

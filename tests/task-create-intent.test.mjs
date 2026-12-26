@@ -96,6 +96,36 @@ function browserCreate(command) {
   return vm.runInNewContext(source + "\ncreateManualCard", { command, newCreationIntentId: randomUUID, t: key => key });
 }
 
+test("read-only checks cover board writes without blocking reads, export or repair", () => {
+  const source = readFileSync(new URL("../client/task-create.js", import.meta.url), "utf8");
+  const writes = vm.runInNewContext(source + "\nwritesBoardRecords");
+  for (const op of ["task.create", "idea.promote", "idea.add", "task.captureSession", "task.update",
+    "task.batch", "source.apply", "project.retryCreate", "scan.start", "scan.retry", "settings.update"]) {
+    assert.equal(writes(op), true, op);
+  }
+  for (const op of ["task.nativeArchivePreview", "task.continuePrompt", "scan.cancel", "scan.history", "source.list",
+    "source.preview", "backup.preview", "backup.points", "storage.retry", "board.resetPreview"]) {
+    assert.equal(writes(op), false, op);
+  }
+});
+
+test("a read-only board preserves the draft and its intent until explicit retry", async () => {
+  let writes = 0;
+  const save = browserCreate(async (_op, payload) => {
+    writes++;
+    return { data: { id: "t_" + payload.requestId } };
+  });
+  const slot = { current: null };
+  const draft = { title: "Keep me", projectId: "original" };
+  const board = { capabilities: { taskCreateReceipts: true }, storage: { writable: false } };
+  assert.throws(() => save(slot, draft, board), { code: "storage-unavailable" });
+  assert.equal(slot.current, null);
+  board.storage.writable = true;
+  assert.equal(writes, 0);
+  await save(slot, draft, board);
+  assert.equal(writes, 1);
+});
+
 test("a definite session-read refusal keeps the native-linked draft retryable, even without receipts", async () => {
   for (const supported of [true, false]) {
     const slot = { current: null }, draft = { title: "Same draft", sessionId: "native-session" };

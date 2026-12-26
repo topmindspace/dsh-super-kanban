@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fetchFixtureState } from "./fixture.mjs";
 
 function floatingHost() {
   const React = window.React, slots = new Map();
@@ -6,7 +7,7 @@ function floatingHost() {
   let statuses = new Map(); const listeners = new Set();
   let selected = null, mountedReads = 0;
   const subscribers = new Set();
-  const layout = { panelInfo:{getSnapshot:()=>({activePanelId:null}),subscribe:()=>()=>{}} };
+  const layout = { selectPanel:id=>{window.selectedFloatPanel=id;}, panelInfo:{getSnapshot:()=>({activePanelId:null}),subscribe:()=>()=>{}} };
   const sidebar = {mounted:{getSnapshot:()=>{mountedReads++;return selected;},
     subscribe:fn=>{subscribers.add(fn);return ()=>subscribers.delete(fn);}}};
   window.setFloatForeground = id => { selected=id; subscribers.forEach(fn=>fn()); };
@@ -40,8 +41,7 @@ export async function verifyFloatingLandingAndSearch(page, fixture) {
   });
   await page.route("**/host.js", route => route.fulfill({contentType:"application/javascript",body:"("+floatingHost.toString()+")()"}));
   await page.route("**/super-kanban/api/state*", async route => {
-    const response = await route.fetch();
-    if (response.status() === 304) return route.fulfill({response});
+    const response = await fetchFixtureState(route);
     const state = await response.json();
     state.tasks = [
       { id:"parked", title:"Photo parked", tags:["QA","later"], status:"in_progress", attention:"acceptance",
@@ -142,6 +142,33 @@ export async function verifyFloatingLandingAndSearch(page, fixture) {
   }), "quick chat and the close button fit the smallest floating header");
   await search.focus(); await search.press("Escape"); await trigger.click();
   assert.match(await pressed(), /Running/, "the user's explicit selection survives reopening even with a pending approval");
+  // Successful create followed by a failed state read must still offer the acknowledged card.
+  let writes = 0;
+  await page.route("**/super-kanban/api/command", route => {
+    const { op, payload } = route.request().postDataJSON();
+    if (op !== "task.create") return route.fallback();
+    writes++;
+    return route.fulfill({ json: { ok: true, data: { ...payload, id: "t_" + payload.requestId, createdAt: "2030-01-01" } } });
+  });
+  await page.route("**/super-kanban/api/state*", route => writes
+    ? route.fulfill({ json: { ok: false, message: "Fixture read unavailable" } }) : route.fallback());
+  const quick = dialog.locator(".sk-float-add input");
+  await quick.fill("Synthetic floating card");
+  await quick.dispatchEvent("compositionstart");
+  await quick.press("Enter");
+  assert.equal(await quick.inputValue(), "Synthetic floating card");
+  assert.equal(writes, 0);
+  await quick.dispatchEvent("compositionend");
+  await quick.press("Enter");
+  const receipt = dialog.locator(".sk-float-notice");
+  await receipt.getByText("Added to “To do”", {exact:true}).waitFor();
+  await dialog.locator('[role="alert"]').first().waitFor();
+  assert.equal(await quick.inputValue(), "");
+  assert.doesNotMatch(await dialog.innerText(), /Save failed|Could not save/);
+  await receipt.getByRole("button", {name:"Open task",exact:true}).click();
+  await dialog.waitFor({state:"hidden"});
+  assert.ok(await page.evaluate(()=>window.selectedFloatPanel));
+  assert.equal(writes, 1);
 }
 
 

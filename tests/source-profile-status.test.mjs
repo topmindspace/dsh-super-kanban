@@ -15,7 +15,7 @@ function setup(t) {
   const checkout = path.join(dir, "checkout"), home = path.join(dir, "isolated home");
   const profile = path.join(home, "profiles", "fixture"), manifest = path.join(profile, "package.json");
   const module = path.join(profile, "node_modules", "dsh-super-kanban");
-  for (const name of ["install.sh", "uninstall.sh", "scripts/manage-source-profile.py", "scripts/build-client.mjs", "locales/en.mjs", "server/acceptance.mjs", "server/todo-progress.mjs", "server/i18n.mjs"]) {
+  for (const name of ["install.sh", "uninstall.sh", "scripts/manage-source-profile.py", "scripts/build-client.mjs", "locales/en.mjs", "server/acceptance.mjs", "server/delivery-versions.mjs", "server/todo-progress.mjs", "server/session-plan.mjs", "server/portable-handoff.mjs", "server/analysis-text.mjs", "server/project-plan.mjs", "server/session-insights.mjs", "server/antigravity-transcript.mjs", "server/manual-transcript.mjs", "server/brief-events.mjs", "server/portfolio-actions.mjs", "server/http.mjs", "server/i18n.mjs"]) {
     fs.mkdirSync(path.dirname(path.join(checkout, name)), { recursive: true });
     fs.copyFileSync(path.join(repo, name), path.join(checkout, name));
   }

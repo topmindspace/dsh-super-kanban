@@ -43,7 +43,7 @@ export async function verifyLongChatSave(page, fixture) {
 export async function verifyBoundedTaskViews(page, fixture) {
   await page.goto(fixture.url);
   const button = (name) => page.getByRole("button", { name, exact: true });
-  await button("列表").click();
+  await page.locator("[data-sk-board-views] select").selectOption("list");
   for (const [mode, group] of [["列表", "平铺"], ["日程", "按到期日"], ["层级", "按工作区"]]) {
     await button(group).click();
     const rows = page.locator(".sk-task-row-main");
@@ -67,4 +67,32 @@ export async function verifyBoundedTaskViews(page, fixture) {
       assert.equal(await rows.count(), 50);
     }
   }
+  await button("平铺").click();
+  await page.setViewportSize({ width: 320, height: 720 });
+  const rows = page.locator(".sk-task-row");
+  for (let n = 0; n < 4; n++) await button("列表下一页").click();
+  const pick = i => rows.nth(i).getByRole("checkbox");
+  await pick(1).check();
+  assert.equal(await button("选择前 200 项").count(), 0);
+  await button("选择本页").click();
+  assert.equal(await rows.locator("input:checked").count(), 50);
+  await button("取消本页选择").click();
+  await pick(48).check(); await pick(49).check();
+  const ids = await rows.filter({ has: page.locator("input:checked") }).evaluateAll(items => items.map(item => item.dataset.taskId));
+  await button("批量操作（2）").click();
+  const bar = page.getByRole("region", { name: "批量操作" });
+  assert.ok(await bar.evaluate(el => el === document.activeElement && el.scrollWidth <= el.clientWidth + 1));
+  const batch = async name => {
+    const [response] = await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/command") &&
+      r.request().postDataJSON()?.op === "task.batch"), button(name).click()]);
+    assert.deepEqual(response.request().postDataJSON().payload.ids, ids);
+    return response;
+  };
+  const archive = await batch("归档");
+  const receipt = (await archive.json()).data.archivedTasks;
+  const undo = await batch("撤销归档");
+  assert.equal(undo.status(), 200);
+  assert.deepEqual(undo.request().postDataJSON().payload.revisions,
+    Object.fromEntries(receipt.map(row => [row.id, row.updatedAt])));
+  assert.ok(fixture.readState().tasks.every(task => !task.archived));
 }

@@ -15,7 +15,7 @@ export async function verifyScheduledWork(page,fixture) {
       {id:"series-b",title:"周一巡检",status:"paused",repeat:true,nextAt:null,lastAt:null}]}});
   });
   await page.goto(fixture.url);
-  await page.getByRole("button",{name:"列表",exact:true}).click();
+  await page.locator("[data-sk-board-views] select").selectOption("list");
   await page.getByRole("button",{name:"按到期日",exact:true}).click();
   const view=page.locator("details.sk-native-schedules"), toggle=view.locator(":scope > summary");
   await toggle.waitFor(); assert.equal(reads,0); assert.equal(histories,0);
@@ -46,7 +46,7 @@ export async function verifyScheduleReadFocus(page,fixture) {
       {ok:true,availability:"ready",records:[{messageId:"m",sessionId:"s",deliveredAt:"2030-01-01T00:00:00.000Z"}]})});
   });
   const hold=()=>{let release;const promise=new Promise(r=>{release=r;});gate={promise,release};return ()=>{const g=gate;gate=null;g.release();};};
-  await page.goto(fixture.url+"/?lang=en"); await page.locator('[data-sk-view="list"]').click();
+  await page.goto(fixture.url+"/?lang=en"); await page.locator("[data-sk-board-views] select").selectOption("list");
   await page.getByRole("button",{name:"By due date",exact:true}).click();
   const list=page.locator(".sk-native-schedules"), outer=list.locator("summary"), next=list.getByRole("button",{name:"Next page"}),
     refresh=list.locator(".sk-native-refresh"), retry=list.locator(".sk-native-retry");

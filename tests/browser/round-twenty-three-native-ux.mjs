@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fetchFixtureState } from "./fixture.mjs";
 
 // Only the native shell is substituted. Both slot trees and the task drawer run the shipped bundle.
 // Archive promises are controlled independently of the mounted session, as on an interrupted host.
@@ -78,8 +79,7 @@ export async function verifyFloatingArchivedSource(page,fixture) {
   // Present two real board rows with fresh review signals. Only the first actually links the archived session.
   const signalAt = Date.now();
   await page.route("**/super-kanban/api/state*", async route => {
-    const response = await route.fetch();
-    if (response.status() === 304) return route.fulfill({response});
+    const response = await fetchFixtureState(route);
     const state = await response.json();
     for (const task of state.tasks) {
       const sessionId = task.id === "t_delivery" ? "fixture-session" : "unbound-archived";

@@ -40,8 +40,8 @@ export async function verifyReadingHierarchy(page, fixture, lang) {
     await page.waitForFunction(() => [...document.querySelectorAll(".sk-drawer-prop-row select")].some((el) => el.value === "P1" && !el.disabled));
   } else {
     const field = drawer.getByRole("group", { name: "优先级", exact: true });
-    await field.getByRole("button", { name: "P1", exact: true }).click();
-    await field.locator('button[aria-pressed="true"]:not(:disabled)').filter({ hasText: /^P1$/ }).waitFor();
+    await field.getByRole("button", { name: "高 P1", exact: true }).click();
+    await field.locator('button[aria-pressed="true"]:not(:disabled)').filter({ hasText: /^高 P1$/ }).waitFor();
   }
   assert.equal(fixture.readState().tasks.find(task=>task.id===initial.id).priority,"P1");
   assert.ok(await selector.evaluate((el) => {
@@ -62,7 +62,7 @@ export async function verifyReadingHierarchy(page, fixture, lang) {
     await page.goto(fixture.url+"/?lang="+lang);
     const empty=page.locator(".sk-task-empty");
     await empty.getByRole("heading",{ name:en ? "No matching tasks" : "没有匹配的任务", exact:true }).waitFor();
-    const clear=empty.getByRole("button",{ name:en ? "Clear filters" : "清空筛选", exact:true });
+    const clear=empty.getByRole("button",{ name:en ? "Clear search term" : "清除关键词", exact:true });
     assert.equal(await empty.getByRole("button").count(),1);
     assert.match(await empty.innerText(),en ? /Try a different search/ : /换个关键词/);
     await clear.focus(); await page.keyboard.press("Enter");

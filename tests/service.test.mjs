@@ -214,7 +214,7 @@ function beginCommand(service, op, payload = {}) {
   return beginRequest(service, { method: "POST", route: "/command", headers: { "content-type": "application/json" }, body: { op, payload } });
 }
 
-async function setup(t, { withSessions = false, logger = null, prepare = null, sessionOptions = null, ctx = {}, localPreview } = {}) {
+async function setup(t, { withSessions = false, logger = null, prepare = null, sessionOptions = null, ctx = {}, localPreview, makeScanReadLane } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "sk-service-"));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
@@ -232,7 +232,7 @@ async function setup(t, { withSessions = false, logger = null, prepare = null, s
         messages.warns.push(String(message));
       },
     };
-  const service = createKanbanService({ ctx: { ...ctx, logger: usedLogger }, localPreview });
+  const service = createKanbanService({ ctx: { ...ctx, logger: usedLogger }, localPreview, makeScanReadLane });
   // Background auto-scans would make the assertions time-dependent; each test
   // triggers the scans it wants explicitly.
   await command(service, "settings.update", { patch: { autoScan: false } });
@@ -707,6 +707,8 @@ test("quick chat offers one-shot writing modes and treats an attached task refer
     body: { mode: "polish", input: "请润色这段中文" } });
   await english.pending;
   assert.match(calls[5].system, /in its original language/);
+  await chat({ mode: "ask", input: "x", reference: { title: "token=synthetic", text: "https://example.org/?key=synthetic" } });
+  assert.doesNotMatch(calls[6].messages.at(-1).content[0].text, /synthetic/);
   assert.deepEqual(readStateFile(home), before);
 });
 
@@ -1056,7 +1058,7 @@ test("task.move preserves the current card on stale revisions or fractional posi
 });
 
 test("task.relink validates and bounds session ids", async (t) => {
-  const { service } = await setup(t, { withSessions: true });
+  const { home, service } = await setup(t, { withSessions: true });
   const task = (await command(service, "task.create", { title: "Ref" })).json.data;
   const invalid = await command(service, "task.relink", { id: task.id, sessionIds: ["../etc/passwd"] });
   assert.equal(invalid.status, 400);
@@ -1070,6 +1072,17 @@ test("task.relink validates and bounds session ids", async (t) => {
     ["sess-alpha"],
   );
   assert.equal(linked.json.data.primarySessionId, "sess-alpha");
+  const before = readStateFile(home);
+  const maximum = Array.from({ length: 12 }, (_, i) => "offline-" + i);
+  for (const sessionIds of [["offline", "prototype"], ["offline", " constructor "], ["offline", " "],
+    ["offline", "id\n"], ["offline", "x".repeat(201)], [...maximum, "overflow"]]) {
+    const rejected = await command(service, "task.relink", { id: task.id, sessionIds });
+    assert.equal(rejected.status, 400);
+    assert.deepEqual(readStateFile(home), before, "an invalid replacement must not detach existing sessions");
+  }
+  const accepted = await command(service, "task.relink", { id: task.id, sessionIds: [...maximum, " offline-0 "] });
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(accepted.json.data.sessions.map(row => row.id), maximum);
 });
 
 /* ------------------------------------------------------------------ */
@@ -1366,9 +1379,22 @@ test("task.analyze falls back to the rules engine without an AI credential", asy
   assert.equal(analyzed.json.data.engine, "rules");
   assert.equal(analyzed.json.data.aiCalls, 0);
   assert.equal(analyzed.json.data.sessions, 1);
-  assert.match(analyzed.json.data.message, /规则引擎/);
+  assert.equal(analyzed.json.data.message, "已用本地规则重新分析。");
   assert.ok(analyzed.json.data.task.ai);
   assert.equal(analyzed.json.data.task.ai.engine, "rules");
+});
+
+test("manual reassessment keeps the missing model explanation and labels local updates", async (t) => {
+  const { service } = await setup(t, { withSessions: true });
+  await command(service, "settings.update", { patch: { aiEnabled: true } });
+  const task = (await command(service, "task.create", { title: "Update login", sessionId: "sess-alpha" })).json.data;
+  const { json: { data } } = await command(service, "task.analyze", { id: task.id });
+  assert.equal(data.engine, "rules");
+  assert.equal(data.aiCalls, 0);
+  assert.match(data.message, /^已用本地规则重新分析。.*DSH/);
+  const changes = data.task.history.filter(entry => entry.engine === "rules");
+  assert.ok(changes.some(entry => entry.kind === "ai" && entry.note === "更新任务信息 · 本地规则"));
+  for (const entry of changes) assert.doesNotMatch(entry.note, /\b(?:rules|llm)\b|引擎/);
 });
 
 test("task.analyze on a task without a session is a 400", async (t) => {
@@ -1752,6 +1778,9 @@ test("unchanged rules rescans keep task revisions and update counts stable", asy
   await command(service, "scan.start", { mode: "full" });
   await waitForScan(service);
   const [task] = (await request(service, {})).json.tasks;
+  const creation = task.history.find(entry => entry.kind === "create");
+  assert.equal(creation.engine, "rules");
+  assert.equal(creation.note, "从会话「Fix login flow」自动建卡 · 本地规则");
   await command(service, "scan.start", { mode: "full" });
   const scan = await waitForScan(service);
   const [again] = (await request(service, {})).json.tasks;
@@ -3197,6 +3226,9 @@ test("first scan defaults to 7 days and backfilled stale sessions never flood re
   assert.equal(initial.scan.aiDailyUsed, 1);
   assert.equal(initial.tasks.length, 1);
   assert.equal(initial.tasks[0].primarySessionId, "sess-recent");
+  const creation = initial.tasks[0].history.find(entry => entry.kind === "create");
+  assert.equal(creation.engine, "llm");
+  assert.match(creation.note, /自动建卡 · AI 模型$/);
   assert.equal(initial.tasks[0].status, "in_progress", "recent session without completion basis stays awaiting review");
   assert.equal(initial.tasks[0].attention, "review");
 
@@ -3231,7 +3263,16 @@ test("first scan defaults to 7 days and backfilled stale sessions never flood re
 test("upgrade scan settles legacy stale review/interrupted auto cards while protecting user-owned cards", async (t) => {
   const oldAt = Date.now() - 15 * 86_400_000;
   const recentAt = Date.now() - 3_600_000;
+  const { createSessionReadLane } = await import("../server/session-reads.mjs");
+  const liveness = [];
   const { service } = await setup(t, {
+    makeScanReadLane(home, options) {
+      const lane = createSessionReadLane(home, options);
+      return { ...lane, read(job, signal) {
+        if (job.kind === "live") liveness.push(...job.rows);
+        return lane.read(job, signal);
+      } };
+    },
     prepare(dir) {
       const state = createEmptyState();
       const card = (id, overrides = {}) => ({
@@ -3260,6 +3301,8 @@ test("upgrade scan settles legacy stale review/interrupted auto cards while prot
         card("t_criteria", { acceptanceCriteria: "检查测试输出" }),
         card("t_locked", { lockedFields: ["status"] }),
         card("t_recent", { lastActivityAt: recentAt }),
+        card("t_cached_lock", { primarySessionId: "cached-writer", sessions: [{ id: "cached-writer" }] }),
+        card("t_quiet_session", { primarySessionId: "cached-quiet", sessions: [{ id: "cached-quiet" }] }),
         card("t_live_supporting", {
           primarySessionId: "sess-old-primary",
           sessions: [
@@ -3269,6 +3312,15 @@ test("upgrade scan settles legacy stale review/interrupted auto cards while prot
         }),
       ];
       createStore({ dshHome: dir }).saveState(state);
+      // An older cached card may have no in-memory live context. Its lock is
+      // the only evidence of an active writer during the maintenance pass.
+      const cache = { sessions: {} };
+      for (const id of ["cached-writer", "cached-quiet"]) {
+        const file = path.join(dir, "sessions", "cached", id, SESSION_FILE_NAME);
+        if (id === "cached-writer") writeFileDeep(path.join(path.dirname(file), "session.lock"), "");
+        cache.sessions[id] = { meta: { id, file, lastActivityAt: oldAt, hasOpenTurn: false } };
+      }
+      createStore({ dshHome: dir }).saveCache(cache);
       // Seed an actively running supporting session (open turn) so the linked card is not settled.
       const workspaceDir = path.join(dir, "workspace-demo");
       fs.mkdirSync(workspaceDir, { recursive: true });
@@ -3303,6 +3355,9 @@ test("upgrade scan settles legacy stale review/interrupted auto cards while prot
   await waitForScan(service);
   const byId = new Map((await request(service, { route: "/state" })).json.tasks.map((task) => [task.id, task]));
 
+  assert.ok(liveness.some(row => row.file?.includes("cached-writer")), "probe live locks in the scan worker");
+  assert.equal(byId.get("t_cached_lock").attention, "review");
+  assert.equal(byId.get("t_quiet_session").attention, null);
   assert.equal(byId.get("t_llm_done").status, "backlog", "age cannot prove completion");
   assert.ok(!byId.get("t_llm_done").completionBasis);
   assert.equal(byId.get("t_llm_done").attention, null);
@@ -3668,6 +3723,66 @@ test("preview and the next page cover every visible session after an ignore", as
   assert.deepEqual(await activity(), ["s50", "s51"]);
   await command(service, "source.restoreIgnored", { ...key, nativeId: "s0" });
   assert.deepEqual(await activity(), ["s0", "s50", "s51"]);
+});
+
+test("cached workspace labels cannot authorize local reads, grants or stale results during a registry outage", async t => {
+  let fault, calls = 0;
+  const localPreview = async ({ tool, directory }) => {
+    calls++;
+    fault?.();
+    return { rows: [{ tool, directory, nativeId: "s1", title: "Synthetic " + calls, at: T0 }], more: false };
+  };
+  const { service, home, fixture } = await setup(t, { withSessions: true, localPreview });
+  await command(service, "scan.start");
+  assert.equal((await waitForScan(service)).state, "done");
+  const file = path.join(home, "storages", "workspace.json");
+  const registry = fs.readFileSync(file);
+  const key = { scope: "ws:ws-demo", directory: fixture.workspaceDir, tool: "opencode" };
+  const run = (op, more) => command(service, "source." + op, { ...key, ...more });
+  const preview = (await run("preview", { autoRefresh: true })).json.data;
+  const recover = () => { fault = null; fs.writeFileSync(file, registry); };
+  fault = () => fs.writeFileSync(file, "{");
+  const page = await run("list");
+  assert.equal(page.status, 400);
+  assert.ok(!page.body.includes("Synthetic"));
+  assert.ok((await request(service)).json.workspaces.some(w => w.id === "ws-demo"));
+  assert.equal((await run("apply", { token: preview.token, nativeId: "s1", action: "ignore" })).status, 400);
+  assert.equal((await run("preview", { tool: "claude", autoImport: true })).status, 400);
+  assert.equal((await run("autoImport", { enabled: true })).status, 400);
+  assert.equal((await run("autoRefresh", { enabled: false })).status, 200);
+  assert.equal((await run("pause", { paused: true })).status, 200);
+  assert.equal((await run("pause", { paused: false })).status, 400);
+  fs.unlinkSync(file);
+  assert.equal((await run("list")).status, 400);
+  assert.equal(calls, 2);
+  const [saved] = readStateFile(home).localSources;
+  assert.deepEqual(saved.ignored, []);
+  assert.ok(!saved.autoImport && !saved.autoRefresh && saved.paused);
+  recover();
+  assert.equal((await run("pause", { paused: false })).status, 200);
+  fault = () => fs.unlinkSync(file);
+  assert.deepEqual((await run("activity")).json.data.rows, []);
+  recover();
+  assert.equal((await run("activity")).json.data.rows[0].title, "Synthetic 4");
+  const fresh = (await run("list")).json.data;
+  assert.equal(fresh.rows[0].title, "Synthetic 5");
+  assert.equal((await run("apply", { token: fresh.token, nativeId: "s1", action: "ignore" })).status, 200);
+});
+
+test("a cwd-only DSH profile can still read sources without a registry", async t => {
+  const { service, fixture } = await setup(t, { withSessions: true,
+    prepare: home => fs.unlinkSync(path.join(home, "storages", "workspace.json")),
+    localPreview: async ({ tool, directory }) => ({
+      rows: [{ tool, directory, nativeId: "s1", title: "From cwd", at: T0 }], more: false,
+    }),
+  });
+  await command(service, "scan.start");
+  assert.equal((await waitForScan(service)).state, "done");
+  const workspace = (await request(service)).json.workspaces.find(w => w.path === fixture.workspaceDir);
+  assert.equal(workspace.source, "discovered");
+  const key = { scope: "ws:" + workspace.id, directory: fixture.workspaceDir, tool: "opencode" };
+  assert.equal((await command(service, "source.preview", key)).status, 200);
+  assert.equal((await command(service, "source.list", key)).json.data.rows[0].title, "From cwd");
 });
 
 test("an in-flight source page cannot publish a token for stale membership", async (t) => {
@@ -4236,15 +4351,32 @@ test("command and backup endpoints reject non-JSON Content-Type and task.delete/
   const linked = await command(service, "task.relate", { id: b.id, type: "parent", taskId: a.id });
   assert.equal(linked.status, 200);
 
-  const del = await command(service, "task.delete", { id: a.id, expectedUpdatedAt: a.updatedAt });
+  // A restore can reuse IDs and update times while changing card identity.
+  const mismatch = { id: a.id, expectedUpdatedAt: a.updatedAt, expectedCreatedAt: "earlier-instance" };
+  assert.equal((await command(service, "task.delete", mismatch)).status, 409);
+  const batch = { ids: [b.id, a.id], revisions: { [a.id]: a.updatedAt, [b.id]: linked.json.data.updatedAt },
+    expectedCreatedAts: { [a.id]: mismatch.expectedCreatedAt, [b.id]: b.createdAt } };
+  for (const patch of [{ delete: true }, { archived: true }, { priority: "P0" }]) {
+    assert.equal((await command(service, "task.batch", { ...batch, ...patch })).status, 409);
+  }
+  const untouched = (await request(service, {})).json.tasks.find(item => item.id === b.id);
+  assert.ok(untouched && !untouched.archived && untouched.priority !== "P0" && untouched.relations.length);
+  const del = await command(service, "task.delete", { ...mismatch, expectedCreatedAt: a.createdAt });
   assert.equal(del.status, 200);
   const afterDel = (await request(service, {})).json.tasks.find((item) => item.id === b.id);
   assert.deepEqual(afterDel.relations, [], "deleting parent must clear dangling reverse relation on child");
 
-  const restored = await command(service, "task.restore", { id: a.id });
+  const undo = { id: a.id, receipt: del.json.data.receipt };
+  assert.ok(undo.receipt);
+  const restored = await command(service, "task.restoreReviewed", undo);
   assert.equal(restored.status, 200);
-  const afterRestore = (await request(service, {})).json.tasks.find((item) => item.id === b.id);
-  assert.deepEqual(afterRestore.relations, [{ type: "parent", taskId: a.id }]);
+  const tasks = (await request(service, {})).json.tasks;
+  assert.deepEqual(tasks.find(item => item.id === b.id).relations, [{ type: "parent", taskId: a.id }]);
+  const second = await command(service, "task.delete", { id: a.id, expectedUpdatedAt: tasks.find(item => item.id === a.id).updatedAt });
+  assert.equal(second.status, 200);
+  assert.notEqual(undo.receipt, second.json.data.receipt);
+  assert.equal((await command(service, "task.restoreReviewed", undo)).status, 409);
+  assert.equal((await command(service, "task.restore", { id: a.id })).status, 200);
 });
 
 test("Wave 1 & 2 hardening: scan syncs external tools & upgrades placeholder title, archived create returns 409, activity tokens isolated, empty progress stays null", async (t) => {

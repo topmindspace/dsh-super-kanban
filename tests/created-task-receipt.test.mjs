@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const src = readFileSync(new URL("../client/board-page.js", import.meta.url), "utf8");
+const src = ["task-views.js", "board-page.js"].map(name =>
+  readFileSync(new URL("../client/" + name, import.meta.url), "utf8")).join("\n");
 // Exercise production receipt rules without a live DSH host, a browser profile or storage.
 const { same, read, rendered, store, owner } = vm.runInNewContext(src +
   "\n;({ same:sameCreatedCard, read:reconcileCreatedRead, rendered:renderedCreatedCard, store:createdReceiptStoreFor, owner:createdReceiptForOwner })",
@@ -17,6 +18,9 @@ test("creation receipts match identities, not titles, and never retarget a repla
   assert.ok(!same(receipt, { ...target, id:"b" }));
   assert.ok(!same(receipt, { ...target, createdAt:"different" }));
   assert.ok(!same(receipt, undefined));
+  assert.ok(!same(receipt, { ...target, createdAt: undefined }));
+  assert.ok(!same({ ...receipt, createdAt: undefined }, target));
+  assert.ok(same({ ...receipt, createdAt: undefined }, { ...target, createdAt: undefined }));
 });
 
 test("only the latest receipt may be reconciled; a successful write can retry reading without creating again", () => {

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import { createKanbanService } from "../server/service.mjs";
 import { createEmptyState, createStore } from "../server/store.mjs";
 import { cardFixture, request } from "./helpers/card-write-fixture.mjs";
@@ -11,6 +12,42 @@ const fixture = t => {
   return f;
 };
 const ctx = { logger: { warn() {}, info() {} } };
+test("DSH checks restore point bytes at preview and at commit and identifies older snapshots without a digest", async t => {
+  const f = fixture(t);
+  assert.equal((await f.command("board.reset", { rescan: false })).status, 200);
+  const [point] = (await f.command("backup.points")).data.data;
+  const dir = path.join(path.dirname(f.stateFile), "backups");
+  const file = path.join(dir, point.id);
+  const original = fs.readFileSync(file, "utf8");
+  const current = fs.readFileSync(f.stateFile);
+  const read = id => f.command("backup.preview", { restorePointId: id });
+  const preview = await read(point.id);
+  assert.equal(preview.status, 200);
+  assert.equal(preview.data.data.legacyPoint, undefined);
+  const damaged = JSON.parse(original);
+  damaged.state.tasks = [];
+  fs.writeFileSync(file, JSON.stringify(damaged));
+  assert.equal((await read(point.id)).status, 400);
+  assert.equal((await f.command("backup.restore", { restorePointId: point.id, ...preview.data.data })).status, 400);
+  assert.deepEqual(fs.readFileSync(f.stateFile), current);
+  assert.deepEqual(fs.readdirSync(dir), [point.id]);
+  // A digest can also happen to look like a UUID. Don't let a current
+  // snapshot with a bad digest bypass verification via that fallback.
+  const uuidName = "point-1700000000000-restore-00000000-0000-4000-8000-000000000000.json";
+  fs.writeFileSync(path.join(dir, uuidName), original);
+  assert.equal((await read(uuidName)).status, 400);
+  const legacy = JSON.parse(original);
+  delete legacy.state.externalImportExclusions;
+  for (const name of [uuidName, "before-restore.json"]) {
+    fs.writeFileSync(path.join(dir, name), JSON.stringify(legacy));
+    const older = await read(name);
+    assert.equal(older.status, 200);
+    assert.equal(older.data.data.legacyPoint, true);
+    assert.equal(older.data.data.incoming, 2);
+  }
+  assert.deepEqual(fs.readFileSync(f.stateFile), current);
+});
+
 test("outdated host cannot create or evict a restore point when its reset or file restore cannot commit", async t => {
   for (const op of ["board.reset", "backup.restore"]) await t.test(op, async sub => {
     const f = fixture(sub);

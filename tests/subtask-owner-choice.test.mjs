@@ -137,3 +137,12 @@ test("reused AI position IDs do not transfer ownership to a different checklist 
   assert.equal(added.done, false); assert.equal(added.doneByUser, undefined);
   assert.deepEqual(mergeSubtasks([candidate], result), result, "both entries keep distinct stable command targets on replay");
 });
+
+test("generated suggestions cannot duplicate owner checkmarks by changing punctuation, spacing or Unicode", () => {
+  const owner = { id: "owner", text: "Review café", source: "manual", done: true, seq: null };
+  const suggest = text => ({ text, source: "ai", done: false });
+  const merged = mergeSubtasks([suggest("review   cafe\u0301!"), suggest("Check list"), suggest("Check list。"),
+    suggest("Update src/File.js"), suggest("Update src/file.js")], [owner]);
+  assert.deepEqual(merged[0], owner);
+  assert.deepEqual(merged.map(item => item.text), ["Review café", "Check list", "Update src/File.js", "Update src/file.js"]);
+});

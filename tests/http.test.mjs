@@ -122,6 +122,10 @@ test("classifyError maps the plugin error taxonomy to HTTP statuses", () => {
 test("clipText / isStringArray", () => {
   assert.equal(clipText("abcdef", 4), "abc…");
   assert.equal(clipText("abc", 4), "abc");
+  assert.equal(clipText("测".repeat(78) + "🎯继续", 80), "测".repeat(78) + "…");
+  assert.equal(clipText("测".repeat(77) + "🎯继续", 80), "测".repeat(77) + "🎯…");
+  assert.equal(clipText("🎯", 1), "…");
+  assert.equal(clipText("🎯", 2), "🎯");
   assert.equal(clipText(null, 4), "");
   assert.equal(clipText(42, 4), "");
   assert.equal(isStringArray([]), true);
@@ -137,6 +141,7 @@ test("decodeId rejects malformed encodings, separators and over-long ids", () =>
   assert.equal(decodeId("..%2F..%2Fstate"), null, "path separators");
   assert.equal(decodeId("..%5C..%5Cstate"), null, "windows separators");
   assert.equal(decodeId("a%00b"), null, "NUL byte");
+  for (const value of ["a%0Ab", "a%7Fb", "a%C2%85b", "prototype"]) assert.equal(decodeId(value), null);
   assert.equal(decodeId(""), null);
   assert.equal(decodeId("x".repeat(201)), null);
   assert.equal(decodeId("x".repeat(200)), "x".repeat(200));

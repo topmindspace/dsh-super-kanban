@@ -18,7 +18,7 @@ export async function verifySingleDeleteRevision(page, fixture) {
     tasks.push({ ...task, surface });
   }
   await page.goto(fixture.url);
-  for (const { id, surface } of tasks) {
+  for (const { id, createdAt, surface } of tasks) {
     if (surface === "卡片") await card(id).getByRole("button", { name: /^任务操作：/ }).click();
     else {
       await card(id).locator(".sk-card-open").click();
@@ -33,8 +33,25 @@ export async function verifySingleDeleteRevision(page, fixture) {
     const capture = req => { if (isDelete(req)) sent.push(req.postDataJSON().payload); };
     page.on("request", capture);
     try {
+      const cancel = menu.getByRole("menuitem", { name: "取消删除", exact: true });
+      await review.dblclick();
+      assert.deepEqual(sent, []);
+      if (await cancel.isVisible()) await cancel.click();
+      for (const key of ["Enter", "Space"]) {
+        await review.focus();
+        await page.keyboard.down(key);
+        await page.keyboard.down(key);
+        await page.keyboard.up(key);
+        assert.deepEqual(sent, [], key + " auto-repeat cannot confirm the deletion");
+        if (await cancel.isVisible()) await cancel.click();
+      }
       await review.click();
       await confirm.waitFor();
+      for (const action of [cancel, confirm]) {
+        assert.match(await action.evaluate(node => document.getElementById(node.getAttribute("aria-describedby"))?.textContent),
+          /将「.+」移入回收站/);
+      }
+      assert.ok(await cancel.evaluate(node => node === document.activeElement));
       const unrelated = "其他卡片修改 " + surface;
       await edit("t_delivery", unrelated);
       await shown("t_delivery", unrelated);
@@ -61,7 +78,7 @@ export async function verifySingleDeleteRevision(page, fixture) {
       } finally { await page.unroute(endpoint, race); }
       await review.waitFor();
       assert.equal(await confirm.count(), 0);
-      assert.deepEqual(sent, [{ id, expectedUpdatedAt: reviewedRevision }]);
+      assert.deepEqual(sent, [{ id, expectedCreatedAt: createdAt, expectedUpdatedAt: reviewedRevision }]);
       assert.ok(db(id));
       assert.ok(!fixture.readState().recovery.some(entry => entry.task.id === id));
       const fresh = db(id).updatedAt;
@@ -69,10 +86,18 @@ export async function verifySingleDeleteRevision(page, fixture) {
       await review.click();
       const [success] = await Promise.all([page.waitForResponse(res => isDelete(res.request())), confirm.click()]);
       assert.ok(success.ok());
-      assert.deepEqual(sent[1], { id, expectedUpdatedAt: fresh });
+      assert.deepEqual(sent[1], { id, expectedCreatedAt: createdAt, expectedUpdatedAt: fresh });
       assert.equal(db(id), undefined);
       assert.ok(fixture.readState().recovery.some(entry => entry.task.id === id));
       await menu.waitFor({ state: "hidden" });
+      const undo = page.locator(".sk-toast-undo").last();
+      await undo.focus();
+      assert.ok((await undo.evaluate(el => el.closest(".sk-toast").innerText)).includes("请求到达前的修改 " + surface));
+      await undo.press("Enter");
+      await undo.waitFor({ state: "hidden" });
+      await shown(id, "请求到达前的修改 " + surface);
+      assert.ok(db(id));
+      assert.ok(!fixture.readState().recovery.some(entry => entry.task.id === id));
     } finally { page.off("request", capture); }
   }
 }

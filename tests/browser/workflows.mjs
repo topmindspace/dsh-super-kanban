@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+
 export async function verifyFirstUse(page, url) {
   const boardState = /\/super-kanban\/api\/state(?:\?.*)?$/;
   const firstResponse = Promise.withResolvers();
@@ -29,7 +31,12 @@ export async function verifyFirstUse(page, url) {
   if (!await heading.evaluate(el => el === document.activeElement)) throw new Error("Focus did not land on the recovered board");
   if (await page.getByRole("dialog").count()) throw new Error("A shortcut from the loading screen opened a dialog after recovery");
   const scan = start.getByRole("button", { name: "Scan recent sessions" });
-  await scan.waitFor();
+  assert.equal(await scan.count(), 0, "batch scanning is disclosed separately from the first task");
+  assert.equal(await page.locator(".sk-header-v3 .sk-btn-primary-v3, .sk-start-card .primary").count(), 1);
+  assert.equal(await page.locator(".sk-search-v3, .sk-slimbar .sk-view-picker").count(), 0);
+  await start.getByRole("button", { name: "Add your first task" }).waitFor();
+  await page.keyboard.press("/");
+  assert.equal(await page.locator(".sk-filter-popover,.sk-search-v3").count(), 0, "no hidden filter shortcuts on a new board");
   for (const width of [320, 390, 1320]) {
     await page.setViewportSize({ width, height: 630 });
     if (!await start.evaluate((el) => {
@@ -37,16 +44,36 @@ export async function verifyFirstUse(page, url) {
       return el.scrollWidth <= el.clientWidth + 1 && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
     })) throw new Error("First-use actions overflow at " + width);
   }
+  await start.locator(".sk-start-scan summary").click();
+  await start.getByText(/may automatically create or update tasks/).waitFor();
   await scan.click();
   await start.getByText("This scan found no sessions to turn into tasks.").waitFor();
   await page.goto(url);
   await start.getByRole("heading", { name: "看板还没有任务" }).waitFor();
-  await start.getByRole("button", { name: "新建任务", exact: true }).click();
+  await page.setViewportSize({ width: 360, height: 680 });
+  await start.getByRole("button", { name: "写下第一件事", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "新建任务" });
-  await dialog.getByLabel("标题", { exact: true }).fill("开始使用看板");
+  const field = dialog.getByLabel("标题", { exact: true });
+  await field.waitFor();
+  await page.waitForFunction(() => document.activeElement?.matches("[data-sk-initial-focus]"));
+  assert.equal(await dialog.locator(".sk-new-extras[open]").count(), 0);
+  assert.equal(await dialog.getByLabel("项目", { exact: true }).count(), 0, "no one-option project picker on an empty board");
+  assert.ok(await dialog.getByRole("button", { name: "明天" }).evaluate(el => {
+    const bounds = el.getBoundingClientRect(), body = el.closest(".sk-modal-body").getBoundingClientRect();
+    return bounds.bottom <= body.bottom + 1 && bounds.left >= 0 && bounds.right <= innerWidth;
+  }));
+  await field.fill("开始使用看板");
+  await field.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+  assert.equal(await dialog.isVisible(), true);
+  const tomorrow = dialog.getByRole("button", { name: "明天", exact: true });
+  await tomorrow.click();
+  assert.equal(await tomorrow.getAttribute("aria-pressed"), "true");
   await dialog.getByRole("button", { name: "创建任务", exact: true }).click();
   await page.locator(".sk-card").getByText("开始使用看板", { exact: true }).waitFor();
   await start.waitFor({ state: "hidden" });
+  await page.locator(".sk-card-open:focus").waitFor();
+  await page.locator(".sk-toast").getByRole("button", { name: "打开任务" }).click();
+  await page.locator(".sk-drawer").getByRole("heading", { name: "开始使用看板", exact: true }).waitFor();
 }
 
 async function verifyContinuation(page, drawer) {
@@ -68,7 +95,7 @@ async function verifyContinuation(page, drawer) {
         !await confirm.evaluate((el) => el.matches(".sk-drawer-foot .primary") && el.getBoundingClientRect().bottom <= innerHeight)) {
       throw new Error("Delivery, acceptance criteria and the primary action must be visible on a narrow screen");
     }
-    const trigger = drawer.getByRole("button", { name: "生成核验草稿" });
+    const trigger = drawer.getByRole("button", { name: "起草检查清单" });
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: "继续此任务" });
     const draft = dialog.getByRole("textbox", { name: "继续任务的提示词" });
@@ -129,7 +156,7 @@ async function verifyNavigation(page) {
   await deliveryCard.waitFor();
   await search.fill("示例待办");
   await deliveryCard.waitFor({ state: "hidden" });
-  const scope = page.getByRole("combobox", { name: "按工作区或自建项目筛选" });
+  const scope = page.getByRole("combobox", { name: "按项目或工作区筛选" });
   await scope.selectOption({ label: "测试项目" });
   if (await search.inputValue() !== "示例待办") throw new Error("Switching scope lost the search");
   await scope.selectOption("");
@@ -139,8 +166,8 @@ async function verifyNavigation(page) {
     for (const width of [320, 390, 700, 900]) {
       await page.setViewportSize({ width, height: 630 });
       await button("项目").waitFor();
-      if (width < 520) await page.getByRole("combobox", { name: "更多视图" }).waitFor();
-      else await button("时间线").waitFor();
+      await page.getByRole("combobox", { name: "更多视图" }).waitFor();
+      await button("今日").waitFor();
       const filter = button(width < 700 ? "搜索与筛选任务" : "筛选任务");
       await filter.click();
       const panel = page.getByRole("group", { name: "筛选条件" });
@@ -187,7 +214,7 @@ async function verifyNavigation(page) {
   if (await title.inputValue() !== "Next task") throw new Error("Could not type the next title without clicking");
   await page.locator(".sk-col-quickadd").getByRole("button", { name: "取消" }).click();
 
-  await button("列表").click();
+  await page.locator("[data-sk-board-views] select").selectOption("list");
   const review = page.getByRole("checkbox", { name: /仅显示待确认/ });
   await review.check();
   const rows = page.locator(".sk-task-row-main");
@@ -206,7 +233,7 @@ async function verifyNavigation(page) {
   await button("返回列表").click();
   if (!await review.isChecked() || await button("按到期日").getAttribute("aria-pressed") !== "true" || await rows.count() !== 1)
     throw new Error("Returning from maintenance lost the list filter or grouping");
-  await button("看板").click();
+  await button("任务").click();
 }
 
 // This function runs against a disposable fixture. Keep selectors on the user-facing controls.
@@ -314,7 +341,7 @@ export async function verifyBoard(page) {
     await page.getByText(/移动失败.*任务已更新/).waitFor();
     await page.locator('.sk-card.is-in_progress[data-task-id="t_delivery"]').waitFor();
   } finally { await page.unroute(commandRoute, updateBeforeMove); }
-  await page.getByRole("combobox", { name: "按工作区或自建项目筛选" }).selectOption({ label: "测试项目" });
+  await page.getByRole("combobox", { name: "按项目或工作区筛选" }).selectOption({ label: "测试项目" });
   await page.setViewportSize({ width: 405, height: 780 });
   await button("更多看板操作").click();
   await page.getByRole("menuitem", { name: "选择模型" }).waitFor();
@@ -391,10 +418,10 @@ export async function verifyBoard(page) {
   await page.keyboard.press("Escape");
   await button("更多看板操作").click();
   await page.getByRole("menuitem", { name: "维护与备份" }).click();
-  const input = page.getByLabel("选择备份以预览");
+  const input = page.getByLabel("选择文件并预览");
   // Exercise the same export users keep, rather than recreating the file from an API response.
   const downloadReady = page.waitForEvent("download");
-  await button("导出备份").click();
+  await button("只导出记录 · 明文，不含文件").click();
   const download = await downloadReady;
   if (!download.suggestedFilename().endsWith(".json")) throw new Error("Board backup is missing its JSON filename");
   const chunks = [];
@@ -402,6 +429,7 @@ export async function verifyBoard(page) {
   const snapshot = Buffer.concat(chunks).toString("utf8");
   const upload = (name, contents) => input.setInputFiles(
     { name, mimeType: "application/json", buffer: Buffer.from(contents) }, { timeout: 45000 });
+  await button("从备份恢复").click();
   await upload("board-test.json", snapshot);
   const confirm = button("确认恢复");
   await confirm.waitFor();

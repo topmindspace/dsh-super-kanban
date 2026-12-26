@@ -6,7 +6,7 @@ export async function verifyBulkDeleteConfirmation(page, fixture) {
   const endpoint = fixture.url + "/super-kanban/api/command";
   const [a, b, keep] = fixture.readState().tasks;
   await page.goto(fixture.url);
-  await page.getByRole("button", { name: "列表", exact: true }).click();
+  await page.locator("[data-sk-board-views] select").selectOption("list");
   const checkbox = (title) => page.getByRole("checkbox", { name: "选择 " + title, exact: true });
   const bar = page.getByRole("region", { name: "批量操作" });
   const button = name => bar.getByRole("button", { name, exact: true });
@@ -48,6 +48,7 @@ export async function verifyBulkDeleteConfirmation(page, fixture) {
   await confirm.click();
   assert.equal((await denied).status(), 409);
   assert.deepEqual(sent[0].revisions, reviewed);
+  assert.deepEqual(sent[0].expectedCreatedAts, { [a.id]: a.createdAt ?? null, [b.id]: b.createdAt ?? null });
   assert.deepEqual(new Set(sent[0].ids), new Set([a.id, b.id]));
   await checkbox(titleB).waitFor();
   await button("删除").waitFor();
@@ -65,4 +66,10 @@ export async function verifyBulkDeleteConfirmation(page, fixture) {
   const after = fixture.readState();
   assert.deepEqual(after.tasks.map(task => task.id), [keep.id]);
   assert.deepEqual(new Set(after.recovery.map(entry => entry.task.id)), new Set([a.id, b.id]));
+  const undo = page.waitForResponse(res => res.url() === endpoint && res.request().postDataJSON()?.op === "task.restoreBatchReviewed");
+  await page.getByRole("button", { name: "撤销删除", exact: true }).click();
+  assert.equal((await undo).status(), 200);
+  await checkbox(titleA).waitFor(); await checkbox(titleB).waitFor();
+  assert.deepEqual(new Set(fixture.readState().tasks.map(row => row.id)), new Set([a.id, b.id, keep.id]));
+  assert.equal(fixture.readState().recovery.length, 0);
 }

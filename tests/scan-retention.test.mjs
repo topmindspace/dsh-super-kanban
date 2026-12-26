@@ -90,6 +90,45 @@ function seed(t, { count = 1, onAsk, answer, settings = {}, filler = 0, workspac
   } };
 }
 
+test("reanalyzing an older card retires only the superseded goal from the same session, including continuation", async t => {
+  const f = seed(t, { settings: { aiEnabled: false } });
+  const [task] = (await f.scan()).tasks;
+  const facts = [
+    { id: "old", sessionId: f.ids[0], kind: "goal", seq: 3, text: "Old vertical draft" },
+    { id: "peer", sessionId: "another", kind: "goal", seq: 3, text: "Separate source" },
+  ];
+  f.restart(() => {
+    const file = path.join(f.home, "storages", "super-kanban", "state.json");
+    const old = JSON.parse(fs.readFileSync(file, "utf8"));
+    old.tasks[0].keyFacts = facts;
+    fs.writeFileSync(file, JSON.stringify(old));
+  });
+  assert.equal((await f.board()).tasks[0].keyFacts[0].text, facts[0].text);
+  const result = await f.command("task.analyze", { id: task.id });
+  assert.equal(result.status, 200);
+  const board = await f.board();
+  assert.deepEqual(board.tasks.map(row => row.id), [task.id]);
+  const goals = board.tasks[0].keyFacts.filter(f => f.kind === "goal").map(f => f.text);
+  assert.deepEqual(goals, ["Prepare detailed migration deliverables and validation tests", facts[1].text]);
+  const draft = await f.command("task.continuePrompt", { id: task.id, target: "newSession" });
+  assert.equal(draft.status, 200);
+  assert.doesNotMatch(draft.data.data.prompt, /Old vertical draft/);
+  assert.equal(f.calls(), 0);
+});
+
+test("a repeated subject on the first paid scan falls back to one native card without retrying an ambiguous split", async t => {
+  const f = seed(t, { answer(_n, tasks) {
+    return { tasks: [{ ...tasks[0], title: "Verify  sign-in" }, { ...tasks[1], title: " Verify sign-in ", status: "done" }] };
+  } });
+  const board = await f.scan();
+  assert.equal(board.tasks.length, 1);
+  assert.equal(board.tasks[0].ai.engine, "rules");
+  assert.equal(board.scan.aiFailures, 1);
+  assert.equal(f.calls(), 1);
+  assert.equal((await f.scan("incremental")).tasks.length, 1);
+  assert.equal(f.calls(), 1);
+});
+
 test("actual AI split keeps a deleted sibling in the bin across a rescan and restores exact citations after restart", async t => {
   const f = seed(t);
   const [sid] = f.ids, first = stableTaskId(sid, 0), second = stableTaskId(sid, 1);
@@ -163,6 +202,57 @@ test("background review matches existing split subjects independent of order, an
   assert.deepEqual([byId(byTitle("Verification")).title,byId(byTitle("Verification")).goal.text,byId(byTitle("Verification")).priority],
     ["Verification","New verification plan","P3"]);
   assert.ok(result.tasks.find(c=>c.title==="Docs" && c.goal.text==="New reference"));
+});
+
+test("the one-card creation limit does not select an unrelated first result on later scans", async t => {
+  const f = seed(t, { settings: { maxTasksPerSession: 1 }, answer(n, tasks) {
+    return { tasks: n === 1 ? tasks : [
+      { ...tasks[1], goal: "Wrong subject" },
+      { ...tasks[0], title: "migration.", goal: "Updated plan" },
+    ] };
+  } });
+  const original = (await f.scan()).tasks;
+  assert.equal(original.length, 1);
+  assert.equal(original[0].title, "Migration");
+  allowNewAnalysis(f);
+  const update = await f.scan("incremental");
+  assert.equal(update.scan.resultKind, "complete");
+  assert.deepEqual(update.tasks.map(item => [item.id, item.title, item.goal.text]),
+    [[original[0].id, "Migration", "Updated plan"]]);
+  assert.equal(f.calls(), 2);
+});
+
+test("an explicitly bound card keeps the owner's progress and only the matching subject's next steps", async t => {
+  const f = seed(t, { settings: { maxTasksPerSession: 1 }, answer(_n, tasks) {
+    return { tasks: [
+      { ...tasks[0], nextSteps: ["Wrong action"] },
+      { ...tasks[1], nextSteps: ["Check final file"] },
+    ] };
+  } });
+  const created = await f.command("task.create", { title: "Verification", sessionId: f.ids[0], progress: 41 });
+  assert.equal(created.status, 200);
+  const scan = await f.scan();
+  assert.equal(scan.scan.resultKind, "complete");
+  assert.equal(f.calls(), 1);
+  assert.deepEqual(scan.tasks.map(item => [item.id, item.title, item.progress, item.nextSteps]),
+    [[created.data.data.id, "Verification", 41, ["Check final file"]]]);
+  assert.deepEqual(scan.tasks[0].subtasks, []);
+  await f.command("settings.update", { patch: { aiEnabled: false } });
+  const file = f.file(f.ids[0]);
+  const snapshot = (seq, todos) => {
+    const rows = [{ seq, type: "todo/write", data: { todos } }, { seq: seq + 1, type: "turn/end", data: { reason: { kind: "completed" } } }];
+    fs.appendFileSync(file, zlib.zstdCompressSync(Buffer.from(rows.map(row => JSON.stringify({ ...row, time: f.now + row.seq })).join("\n") + "\n")));
+  };
+  const initial = [{ content: "Read", status: "completed" }, { content: "Verify", status: "pending" }];
+  snapshot(11, initial);
+  const refreshed = (await f.scan()).tasks[0];
+  assert.deepEqual([refreshed.progress, refreshed.subtasks], [41, []]);
+  const imported = await f.command("task.importTodos", { id: refreshed.id });
+  assert.equal(imported.data.data.progress, 50);
+  snapshot(13, initial.map(todo => ({ ...todo, status: "completed" })));
+  const synced = (await f.scan()).tasks[0];
+  assert.equal(synced.progress, 100);
+  assert.deepEqual(synced.subtasks.map(row => row.done), [true, true]);
 });
 
 test("ambiguous split review keeps cards and their successful checkpoint; only explicit retry pays again on unchanged input",async t=>{

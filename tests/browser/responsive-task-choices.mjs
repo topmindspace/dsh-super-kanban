@@ -20,7 +20,12 @@ export async function verifyResponsiveTaskChoices(page, fixture, lang = "zh") {
     const status=role(drawer,"group",n.status);
     await status.waitFor(); assert.equal(await status.getByRole("button").count(),4);
     const statusLock=drawer.locator(".sk-status-protection");
+    // Independent tasks still expose protection, but dates take the first row.
+    const properties = drawer.locator(".sk-props-fold > summary");
+    assert.equal(await statusLock.isVisible(),false);
+    await properties.click();
     await statusLock.getByText(en?"Unlocked":"未固定",{exact:true}).waitFor();
+    await properties.click();
     assert.equal(await role(status,"button",n.backlog).getAttribute("aria-pressed"),"true");
     assert.equal(await role(drawer,"combobox",n.status).count(),0);
     const direct=role(footer,"button",n.ask), more=role(footer,"button",n.more);

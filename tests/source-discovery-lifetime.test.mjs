@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { createLocalSourceController } from "../server/local-source-commands.mjs";
-import { LOCAL_TOOLS } from "../server/source-records.mjs";
+import { SUGGESTED_TOOLS } from "../server/source-records.mjs";
 
 const directory = path.resolve("synthetic-source-workspace");
 const target = { scope: "ws:sample", directory };
@@ -13,13 +13,13 @@ const busy = { code: "busy" };
 
 // Every adapter read is manually settled. Some deliberately finish *after*
 // cancellation, as already queued worker messages can do; no index is opened.
-function fixture(localSources = []) {
+function fixture(localSources = [], currentWorkspace = workspace) {
   const calls = [];
   let stopped = false;
   const state = { localSources, projects: [{ id: "sample" }, { id: "other" }], settings: {}, tasks: [] };
   const c = createLocalSourceController({ getState: () => state, isStopped: () => stopped,
-    workspaceFromPayload: ({ workspaceId }) => workspaceId === workspace.id && workspace,
-    boardWorkspaces: () => [workspace], projectAssignment: (id) => assert.ok(state.projects.some(p => p.id === id)),
+    workspaceFromPayload: ({ workspaceId }) => workspaceId === currentWorkspace.id && currentWorkspace,
+    boardWorkspaces: () => [currentWorkspace], projectAssignment: (id) => assert.ok(state.projects.some(p => p.id === id)),
     localPreview(input, { signal } = {}) {
       const gate = Promise.withResolvers();
       calls.push({ input, signal, resolve: gate.resolve, reject: gate.reject });
@@ -38,8 +38,60 @@ function activity(set, prefix) {
   }
 }
 
+test("a workspace changing its main directory or exclusion mid-read cannot expose a stale external page", async () => {
+  for (const filter of ["all", "ignored"]) {
+    const current = { ...workspace };
+    const binding = { ...target, tool: "opencode", ignored: filter === "ignored" ? ["old0"] : [] };
+    const f = fixture([binding], current);
+    const list = () => f.c.commands["source.list"]({ ...binding, filter });
+    for (const change of [{ path: path.join(directory, "next") }, { included: false }]) {
+      const pending = list();
+      Object.assign(current, change);
+      activity(f.calls.slice(-1), "old");
+      await assert.rejects(pending, { code: "invalid-input" });
+      Object.assign(current, { ...workspace, included: true });
+    }
+    const fresh = list();
+    activity(f.calls.slice(-1), filter === "ignored" ? "old" : "current");
+    const page = await fresh;
+    assert.deepEqual(page.rows.map(row => row.nativeId), [filter === "ignored" ? "old0" : "current0"]);
+    assert.equal(Boolean(page.token), filter !== "ignored");
+    assert.equal(f.calls.length, 3);
+    assert.deepEqual(f.state.tasks, []);
+  }
+});
+
+test("MiniMax is only read when explicitly requested, never by project badges or suggestions", async () => {
+  const f = fixture();
+  const check = f.match();
+  matches(f.calls, "minimax");
+  assert.deepEqual((await check).matches, []);
+  const start = f.calls.length;
+  const suggest = f.suggest();
+  suggestions(f.calls.slice(start), "minimax");
+  assert.deepEqual((await suggest).tools, []);
+  assert.ok(f.calls.length > 0 && f.calls.every(call => call.input.tool !== "minimax"));
+  const explicit = f.c.commands["source.directories"]({ tools: ["minimax"] });
+  assert.equal(f.calls.at(-1).input.tool, "minimax");
+  f.calls.at(-1).resolve({ directories: [{directory,at:123}] });
+  assert.equal((await explicit).directories[0].directory, directory);
+});
+
+test("unknown aliases and the current DSH host cannot impersonate a local metadata adapter", async () => {
+  const f = fixture();
+  for (const tool of ["MiniMax Code", "minimax-code", "dsh"]) {
+    const params = { ...target, tool };
+    for (const op of ["source.directories", "source.preview", "source.list"]) {
+      await assert.rejects(f.c.commands[op](params), { code: "invalid-input" });
+    }
+    await assert.rejects(f.c.commands["source.preview"]({ ...target, tools: ["codex", tool] }), { code: "invalid-input" });
+  }
+  assert.equal(f.calls.length, 0);
+  assert.deepEqual(f.state.localSources, []);
+});
+
 test("both callers joining directory detection reject a replaced board, even if it still contains the same workspace", async () => {
-  const f = fixture(), n = LOCAL_TOOLS.length;
+  const f = fixture(), n = SUGGESTED_TOOLS.length;
   const first = f.match(), joined = f.match();
   const old = Promise.allSettled([first, joined]);
   assert.equal(f.calls.length, n);
@@ -69,7 +121,7 @@ test("a cache-hit directory read cannot publish pre-reset matches after a same-t
 });
 
 test("a cancelled suggestion finalizer cannot remove the replacement or duplicate its permission-neutral lookup", async () => {
-  const f = fixture(), n = LOCAL_TOOLS.length;
+  const f = fixture(), n = SUGGESTED_TOOLS.length;
   const old = f.suggest();
   f.c.clearCaches();
   const fresh = f.suggest();

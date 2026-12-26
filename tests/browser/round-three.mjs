@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 export async function verifyBulkDeleteRecovery(page, fixture) {
   await page.goto(fixture.url);
   const button = (name) => page.getByRole("button", { name, exact: true });
-  await button("列表").click();
+  await page.locator("[data-sk-board-views] select").selectOption("list");
   const before = fixture.readState();
   assert.equal(before.tasks.length, 80);
   await button("全选").click();

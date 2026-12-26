@@ -15,7 +15,7 @@ test("English catalog is complete, readable and preserves every interpolation", 
     assert.doesNotMatch(english, /\p{Script=Han}/u, source);
     assert.deepEqual(placeholders(english), placeholders(source), source);
   }
-  for (const file of ["client.js", ...fs.readdirSync(new URL("../server/", import.meta.url)).filter((n) => n.endsWith(".mjs")).map((n) => `server/${n}`)]) {
+  for (const file of ["client.js", "platform/web/minimax.js", ...fs.readdirSync(new URL("../server/", import.meta.url)).filter((n) => n.endsWith(".mjs")).map((n) => `server/${n}`)]) {
     const text = fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
     for (const match of text.matchAll(/\b(?:t|translate)\(("(?:[^"\\]|\\.)*")/g)) {
       assert.ok(Object.hasOwn(messages, JSON.parse(match[1])), `${file}: ${match[1]}`);

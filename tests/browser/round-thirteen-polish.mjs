@@ -22,7 +22,7 @@ export async function verifyDiscardCancelsPolish(page, fixture) {
   const dialog = page.getByRole("dialog", { name: "继续此任务" });
   const draft = dialog.getByRole("textbox", { name: "继续任务的提示词" });
   const button = name => dialog.getByRole("button", { name, exact: true });
-  await drawer.getByRole("button", { name: "生成核验草稿" }).click();
+  await drawer.getByRole("button", { name: "起草检查清单" }).click();
   await page.waitForFunction(() => document.querySelector(".sk-continue-textarea")?.value.includes("核对交付报告"));
   const note = "离线测试：在真机再次对照验收。";
   await draft.fill(note);

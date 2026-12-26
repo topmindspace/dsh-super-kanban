@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { zstdCompressSync } from "node:zlib";
+import { constants, zstdCompressSync } from "node:zlib";
 import { decompressSessionBuffer } from "../server/sessions.mjs";
 
 for (const complete of [false, true]) test(`${complete ? "strict native preflight" : "ordinary scan"} keeps tiny real frames in proportion to their decoded bytes`, t => {
@@ -32,4 +32,21 @@ test("mixed empty/large/small frames and multibyte text spanning frames retain e
   const input = Buffer.concat(pieces.map(part=>zstdCompressSync(part)));
   const expected = Buffer.concat([first,tail]).toString("utf8");
   for (const complete of [false,true]) assert.equal(decompressSessionBuffer(input,{complete}),expected);
+});
+
+test("RLE, multiple blocks, checksums and truncated tails have exact frame boundaries", () => {
+  const magic = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
+  const rle = Buffer.concat([magic, Buffer.from([32, 9, (9 << 3) | 3, 0, 0, 65])]);
+  const text = "a sample line\n".repeat(28_000);
+  const frame = zstdCompressSync(text, { params: {
+    [constants.ZSTD_c_checksumFlag]: 1, [constants.ZSTD_c_contentSizeFlag]: 0,
+  } });
+  const all = Buffer.concat([rle, frame]);
+  const expected = "A".repeat(9) + text;
+  for (const complete of [false, true]) assert.equal(decompressSessionBuffer(all, { complete }), expected);
+  for (const tail of [frame.subarray(0, 4), frame.subarray(0, -1), Buffer.from([0])]) {
+    const damaged = Buffer.concat([all, tail]);
+    assert.equal(decompressSessionBuffer(damaged), expected);
+    assert.throws(() => decompressSessionBuffer(damaged, { complete: true }));
+  }
 });

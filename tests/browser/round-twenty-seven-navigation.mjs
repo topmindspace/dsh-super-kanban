@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fetchFixtureState } from "./fixture.mjs";
 
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 const root = (page) => page.locator(".sk-page").first();
@@ -104,11 +105,11 @@ function reviewedHost() {
 
 export async function verifyBoardChrome(page, fixture, language = "zh") {
   const en = language === "en";
-  const scopeName = en ? "Filter by workspace or custom project" : "按工作区或自建项目筛选";
+  const scopeName = en ? "Filter by project or workspace" : "按项目或工作区筛选";
   const longName = (en ? "Very long project name " : "跨工作区的项目名").repeat(14);
   await page.route("**/host.js", r => r.fulfill({contentType:"text/javascript",body:"("+reviewedHost.toString()+")()"}));
   await page.route("**/super-kanban/api/state*", async r => {
-    const response = await r.fetch();
+    const response = await fetchFixtureState(r);
     if (response.status() !== 200) return r.fulfill({response});
     const data = await response.json();
     data.projects = data.projects.map((p,i) => i ? p : { ...p,name:longName });
@@ -300,7 +301,7 @@ export async function verifyBoardChrome(page, fixture, language = "zh") {
       assert.deepEqual(await containedControls(),[],surface+" "+pane+" must fit a longer selected view label");
     }
     await more.focus(); assert.ok(await more.evaluate(el => el === document.activeElement));
-    await button(root(page),en?"Board":"看板").click();
+    await button(root(page),en?"Tasks":"任务").click();
     assert.deepEqual(await page.evaluate(()=>window.__boardChrome.decisions),[]);
   }
 }

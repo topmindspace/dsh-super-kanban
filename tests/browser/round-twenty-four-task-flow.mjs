@@ -34,7 +34,7 @@ export async function verifyTaskDraftSource(page,fixture) {
   const link=form.getByRole("checkbox",{name:"关联会话：合成会话 A",exact:true});
   await button(side,"新建任务").first().click();
   await title.fill("在原会话写好的草稿");
-  await form.getByText("项目、到期日与备注",{exact:true}).click(); await notes.fill("要给 A，不要给 B");
+  await form.getByText("备注、目标与验收条件",{exact:true}).click(); await notes.fill("要给 A，不要给 B");
   await page.evaluate(()=>window.draftSession("draft-b"));
   const displayedOriginal = await link.count()===1 && await link.isChecked();
   // A typed session-reader refusal is not a lost write. Keep the draft editable,
@@ -63,7 +63,7 @@ export async function verifyTaskDraftSource(page,fixture) {
 
   await page.evaluate(()=>window.draftSession("draft-a"));
   await button(side,"新建任务").first().click(); await title.fill("同一份草稿改为独立任务");
-  await form.getByText("项目、到期日与备注",{exact:true}).click(); await notes.fill("不需要返回外层重填");
+  await form.getByText("备注、目标与验收条件",{exact:true}).click(); await notes.fill("不需要返回外层重填");
   await link.uncheck();
   assert.equal(await title.inputValue(),"同一份草稿改为独立任务"); assert.equal(await notes.inputValue(),"不需要返回外层重填");
   await button(form,"创建任务").click(); await form.waitFor({state:"detached"});
@@ -98,7 +98,7 @@ export async function verifyTaskDraftSource(page,fixture) {
 }
 
 export async function verifyBatchFilterSelection(page,fixture) {
-  await page.goto(fixture.url); await button(page,"列表").click();
+  await page.goto(fixture.url); await page.locator("[data-sk-board-views] select").selectOption("list");
   const rows=page.locator(".sk-task-row"), search=page.getByRole("textbox",{name:"搜索任务、会话或标签"});
   const bar=page.getByRole("region",{name:"批量操作"}), pager=page.getByRole("navigation",{name:"列表分页"});
   await rows.first().waitFor();

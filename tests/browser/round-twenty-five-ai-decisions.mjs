@@ -102,9 +102,9 @@ export async function verifyManualAiScanAndQuota(page,fixture) {
   });
   await page.goto(fixture.url);
   const scanButton=page.locator(".sk-scan-button");
-  await scanButton.waitFor();assert.match(await scanButton.getAttribute("aria-label"),/仅规则/);
+  await scanButton.waitFor();assert.equal(await scanButton.getAttribute("aria-label"),"从近期会话整理任务");
   await scanButton.hover();
-  await page.getByRole("tooltip").filter({ hasText: /Synthetic provider unavailable/ }).waitFor();
+  await page.getByRole("tooltip").filter({ hasText: /只用本地规则，不调用模型。.*Synthetic provider unavailable/ }).waitFor();
   assert.equal(await page.locator(".sk-scan-result").count(),0);
   await scanButton.click();
   const receipt=page.locator(".sk-scan-result");await receipt.getByText(receiptText,{exact:true}).waitFor();
@@ -115,8 +115,8 @@ export async function verifyManualAiScanAndQuota(page,fixture) {
   const direct=button(page,"设置");
   if(await direct.isVisible()) await direct.click();
   else {await button(page,"更多看板操作").click();await page.getByRole("menuitem",{name:"设置",exact:true}).click();}
-  const form=page.getByRole("dialog",{name:"看板设置",exact:true});await form.getByText("今日研判额度已用完",{exact:true}).click();
-  const usage=form.locator(".sk-usage"), limit=form.getByRole("combobox",{name:"每日研判额度",exact:true});
+  const form=page.getByRole("dialog",{name:"看板设置",exact:true});await form.getByText("今日分析额度已用完",{exact:true}).click();
+  const usage=form.locator(".sk-usage"), limit=form.getByRole("combobox",{name:"每日分析额度",exact:true});
   const counts=()=>usage.locator(".sk-usage-row").first().innerText();
   assert.match(await counts(),/10\s*\/\s*10/);assert.match(await counts(),/剩余\s*0/);
   await limit.selectOption("50");

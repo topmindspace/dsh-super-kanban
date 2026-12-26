@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 // Delay only this page's next write; another synthetic client really advances
 // the card revision. No real host, private board, or model is used.
@@ -62,7 +63,30 @@ export async function verifyTaskSavePending(page, fixture) {
     assert.ok(await notes.isEditable());
     assert.ok(await notes.evaluate(node => node === document.activeElement), "failed save should return focus to the edited field");
     assert.ok(await drawer.getByRole("button", { name: "保存", exact: true }).isDisabled());
+    const act = name => drawer.getByRole("button", { name, exact:true });
+    await page.setViewportSize({width:360,height:690});
+    await act("核对修改").click();
+    const comparison = drawer.locator('.sk-edit-conflict [data-field="title"]');
+    assert.ok(await comparison.evaluate(node => node === document.activeElement &&
+      node.getBoundingClientRect().bottom <= node.closest(".sk-drawer").querySelector("footer").getBoundingClientRect().top));
+    assert.match(await comparison.innerText(), /另一个测试窗口修改/);
+    await act("取消").click();
+    assert.ok(await act("继续编辑").evaluate(node => node === document.activeElement));
+    const downloading = page.waitForEvent("download");
+    await act("另存为文本").click();
+    const download = await downloading;
+    try {
+      assert.match(download.suggestedFilename(), /^task-draft-.*\.txt$/);
+      const body = await readFile(await download.path(), "utf8");
+      assert.match(body, /本地提交标题/);
+      assert.match(body, /本地两行备注\n都须保留/);
+      assert.doesNotMatch(body, /另一个测试窗口修改/);
+    } finally { await download.delete(); }
+    await page.keyboard.press("Escape");
+    assert.equal(await notes.inputValue(), "本地两行备注\n都须保留");
+    assert.equal(submissions.length, 1);
     await keep.click();
+    assert.ok(await act("保存").evaluate(el => document.activeElement === el));
     const [accepted] = await Promise.all([page.waitForResponse(res => isSave(res.request())),
       drawer.getByRole("button", { name: "保存", exact: true }).click()]);
     assert.ok(accepted.ok());

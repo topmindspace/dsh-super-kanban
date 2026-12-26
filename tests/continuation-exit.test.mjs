@@ -2,8 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { createSessionInsights } from "../server/session-insights.mjs";
+import { continuationCaution, portableHandoff } from "../server/portable-handoff.mjs";
 
-const source = fs.readFileSync(new URL("../client/continuation.js", import.meta.url), "utf8");
+const source = ["session-feed", "continuation"].map(name =>
+  fs.readFileSync(new URL(`../client/${name}.js`, import.meta.url), "utf8")).join("\n");
 const tick = () => new Promise(setImmediate);
 const noop = () => {};
 function* walk(value) {
@@ -34,8 +37,8 @@ async function mount({ target = "session", placeDraft, prepareSession, onCommand
     useRef(value) { return this.useState(() => ({ current: value }))[0]; }, useId() { return this.useState("title")[0]; },
     useEffect(fn, deps) { effect(effects, fn, deps); }, useLayoutEffect(fn, deps) { effect(layout, fn, deps); },
   };
-  const env = vm.createContext({ React, h: (type, props, ...children) => ({ type, props: props || {}, children }),
-    AbortController, AbortSignal, Icon: noop, OptionPills: noop, PROMPT_POLISH_LIMIT: 3000,
+  const env = vm.createContext({ continuationCaution, React, h: (type, props, ...children) => ({ type, props: props || {}, children }),
+    AbortController, setTimeout, clearTimeout, Icon: noop, OptionPills: noop, PROMPT_POLISH_LIMIT: 3000,
     t: (text, values = []) => text.replace(/\{(\d+)\}/g, (_, i) => values[i] ?? _), cx: (...parts) => parts.filter(Boolean).join(" "), inertProp: x => x ? "" : undefined,
     isComposingKey: () => false, sessionContextOf: () => ({ sessionId: "old" }), useBodyScrollLock: noop,
     useDialogFocus: (_dialog, callback) => { escape = callback; }, pendingHandoff: null,
@@ -79,6 +82,71 @@ test("template restore keeps the only undo copy safe until explicit discard; rev
   f.pressEscape(); assert.equal(f.state.closed, 1);
 });
 
+test("a portable handoff has independent edits and never places, polishes, or copies without a click", async () => {
+  const f = await mount({ placeDraft: () => assert.fail("must not place a handoff"), clipboard: async () => true });
+  const { insightSource, stepKey } = createSessionInsights(f.env.t);
+  Object.assign(f.env, { portableHandoff, insightSource, stepKey });
+  f.edit("Private host draft");
+  const oldPlace = f.button("放入会话").props.onClick;
+  const oldPolish = f.button("AI 润色").props.onClick;
+  const handoff = () => f.find(n => n.type === "textarea" && n.props["aria-label"] === "交接草稿");
+  f.click("换工具续做");
+  await oldPlace(); await oldPolish();
+  f.paint();
+  assert.equal(f.button("放入会话"), undefined);
+  assert.equal(f.button("AI 润色"), undefined);
+  assert.match(handoff().props.value, /任务：Fixture/);
+  assert.doesNotMatch(handoff().props.value, /Private host draft|Fixture session/);
+  assert.equal(handoff().props.onKeyDown, undefined);
+  handoff().props.onChange({ target: { value: "Reviewed transfer" } }); f.paint();
+  f.click("返回原草稿"); f.paint();
+  assert.equal(f.draft().props.value, "Private host draft");
+  f.edit("template");
+  f.click("换工具续做"); f.paint();
+  assert.equal(handoff().props.value, "Reviewed transfer");
+  assert.deepEqual(f.state.clipboard, []);
+  await f.click("复制交接稿");
+  assert.deepEqual(f.state.clipboard, ["Reviewed transfer"]);
+  assert.deepEqual(f.state.calls.map(c => c.op), ["task.continuePrompt"]);
+  f.pressEscape(); assert.equal(f.state.closed, 0);
+  f.click("继续编辑"); f.paint();
+  assert.equal(handoff().props.value, "Reviewed transfer");
+  f.archive(); f.paint();
+  assert.match(f.find(node => node.props.role === "status").children[0], /任务已变化/);
+  assert.equal(handoff().props.value, "Reviewed transfer");
+});
+
+test("returning to the host draft cannot lose a handoff edit on placement, even through a queued action", async () => {
+  const placed = [], pending = Promise.withResolvers();
+  const f = await mount({ placeDraft: (_id, draft) => { placed.push(draft); return pending.promise; } });
+  const { insightSource, stepKey } = createSessionInsights(f.env.t);
+  Object.assign(f.env, { portableHandoff, insightSource, stepKey });
+  f.edit("Keep this original");
+  const queued = f.button("放入会话").props.onClick;
+  f.click("换工具续做"); f.paint();
+  const handoff = () => f.find(n => n.type === "textarea" && n.props["aria-label"] === "交接草稿");
+  handoff().props.onChange({ target: { value: "Keep this transfer" } }); f.paint();
+  f.click("返回原草稿"); f.paint();
+  assert.ok(f.button("放入会话").props.disabled);
+  await queued();
+  f.draft().props.onKeyDown({ ctrlKey: true, key: "Enter" });
+  assert.deepEqual(placed, []);
+  assert.equal(f.state.closed, 0);
+  f.click("换工具续做"); f.paint();
+  assert.equal(handoff().props.value, "Keep this transfer");
+  f.click("返回原草稿"); f.paint();
+  f.click("确认放弃交接稿"); f.paint();
+  assert.equal(f.button("确认放弃交接稿"), undefined);
+  assert.deepEqual(placed, []);
+  const place = f.button("放入会话").props.onClick;
+  const write = place(); await place();
+  pending.resolve({ ok: true, result: "applied" });
+  await write;
+  assert.deepEqual(placed, ["Keep this original"]);
+  assert.equal(f.state.closed, 1);
+  assert.equal(f.state.done, 1);
+});
+
 test("placement is single-flight even before repaint and closes directly only after the exact edited draft is placed", async () => {
   const result = Promise.withResolvers(), placed = [];
   const f = await mount({ placeDraft: (session, text) => { placed.push([session, text]); return result.promise; } });
@@ -101,6 +169,20 @@ test("a preserved destination is never treated as successful placement, even if 
   f.pressEscape(); assert.equal(f.state.closed, 0);
   f.click("继续编辑"); f.paint();
   assert.equal(f.draft().props.value, "pending handoff");
+});
+
+test("a reused blank conversation keeps both drafts without changing links or the clipboard", async () => {
+  const f = await mount({ target: "newSession", prepareSession: async () => ({ result: "preserved", sessionId: "occupied" }) });
+  f.edit("second handoff");
+  await f.click("新建并放入"); f.paint();
+  assert.equal(f.state.closed, 0);
+  assert.equal(f.state.done, 0);
+  assert.deepEqual(f.state.clipboard, []);
+  assert.ok(!f.state.calls.some(call => call.op === "task.linkSession"));
+  assert.equal(f.draft().props.value, "second handoff");
+  assert.ok(f.find(node => node.props.role === "status" && String(node.children[0]).includes("已有未发送的草稿")));
+  await f.click("复制草稿");
+  assert.deepEqual(f.state.clipboard, ["second handoff"]);
 });
 
 test("superseding native navigation leaves the editable continuation alone and never writes the clipboard", async () => {

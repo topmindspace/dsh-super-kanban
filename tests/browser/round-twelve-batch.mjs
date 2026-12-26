@@ -15,7 +15,7 @@ export async function verifyBatchEditRevision(page, fixture) {
   const revisions = () => Object.fromEntries([a.id, b.id].map(id => [id, db(id).updatedAt]));
   const checkbox = title => page.getByRole("checkbox", { name: "选择 " + title, exact: true });
   const bar = page.getByRole("region", { name: "批量操作" });
-  const priority = bar.getByRole("group", { name: "批量优先级" }).getByRole("button", { name: "P3", exact: true });
+  const priority = bar.getByRole("group", { name: "批量优先级" }).getByRole("button", { name: "低 P3", exact: true });
   const archive = bar.getByRole("button", { name: "归档", exact: true });
   const isBatch = req => req.method() === "POST" && req.url() === endpoint && req.postDataJSON()?.op === "task.batch";
   const sent = [];
@@ -39,7 +39,7 @@ export async function verifyBatchEditRevision(page, fixture) {
     } finally { if (beforeForward) await page.unroute(endpoint, hold); }
   };
   await page.goto(fixture.url);
-  await page.getByRole("button", { name: "列表", exact: true }).click();
+  await page.locator("[data-sk-board-views] select").selectOption("list");
   await checkbox(a.title).check(); await checkbox(b.title).check();
   page.on("request", capture);
   try {
@@ -50,6 +50,7 @@ export async function verifyBatchEditRevision(page, fixture) {
     }));
     assert.equal(status, 409, "a stale priority edit silently overwrote another window instead of rejecting the entire selection");
     assert.deepEqual(sent[0].revisions, reviewed);
+    assert.deepEqual(sent[0].expectedCreatedAts, { [a.id]: a.createdAt, [b.id]: b.createdAt });
     assert.deepEqual(new Set(sent[0].ids), new Set([a.id, b.id]));
     assert.equal(db(a.id).priority, "P1", "uncontended member of a stale batch changed");
     assert.equal(db(a.id).updatedAt, reviewed[a.id]);

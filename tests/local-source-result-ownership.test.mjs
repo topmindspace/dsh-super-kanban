@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const source = readFileSync(new URL("../client/projects.js", import.meta.url), "utf8");
+const source = ["transcript-review.js", "projects.js"]
+  .map(name => readFileSync(new URL("../client/" + name, import.meta.url), "utf8")).join("\n");
 const tick = () => new Promise(setImmediate);
 const noop = () => {};
 const translate = (s, args) => s.replace(/\{(\d+)\}/g, (_, i) => args?.[i] ?? "");

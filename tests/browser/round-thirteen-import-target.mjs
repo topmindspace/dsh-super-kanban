@@ -42,7 +42,7 @@ export async function verifyImportTargetOwnership(page, fixture, language = "zh"
   const close = async () => { await btn(modal, s.close).click(); await modal.waitFor({ state: "hidden" }); };
   const expectSelect = value => page.waitForFunction(v => document.querySelector(".sk-source-fields select")?.value === v, value);
   const previews = (scope, folder) => fixture.readState().localSources.filter(r => r.scope === scope && r.directory === folder).map(r => r.tool).sort();
-  const open = async (tool, folder) => { await start.click(); await pick(tool); await dir.fill(folder); };
+  const open = async (tool, folder) => { await start.click(); await btn(modal, en ? "Choose tools or enter a path" : "自选工具或输入路径").click(); await pick(tool); await dir.fill(folder); };
 
   // A already owns this folder for OpenCode, so before the user's choice its suggestion is A.
   await open("claude", home);

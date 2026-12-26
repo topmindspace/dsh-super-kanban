@@ -28,7 +28,7 @@ export function projectOverviewCase(language) {
     await page.route("**/host.js",r=>r.fulfill({contentType:"text/javascript",body:"("+overlayHost.toString()+")()"}));
     const commands=[]; page.on("request",r=>{ if(r.method()==="POST" && r.url().endsWith("/super-kanban/api/command")) commands.push(r.postDataJSON()); });
     await page.goto(url+"/?surface=page&lang="+language);
-    const scope=page.getByRole("combobox",{name:t("按工作区或自建项目筛选"),exact:true});
+    const scope=page.getByRole("combobox",{name:t("按项目或工作区筛选"),exact:true});
     await scope.selectOption(project.id);
     const root=page.locator(".sk-page"), fold=root.locator(".sk-project-strip-meta"), overview=root.locator(".sk-project-overview"), feed=root.locator(".sk-project-activity");
     assert.equal(await fold.getAttribute("aria-expanded"),"false");
@@ -39,6 +39,11 @@ export function projectOverviewCase(language) {
     await fold.getByText(t("筛选内 {0} 项未归档任务",1),{exact:true}).waitFor();
     await fold.press("Enter"); await feed.getByText("Session 6",{exact:true}).waitFor();
     assert.equal(await feed.locator("li").count(),2);
+    // Keep the project total above, but only recommend an action in scope.
+    assert.doesNotMatch(await overview.innerText(), /验证交付/);
+    assert.equal(await overview.getByRole("button").count(),0);
+    await search.fill("验证交付");
+    await overview.locator(".sk-overview-next").waitFor();
     assert.equal(await overview.getByRole("button").count(),1);
     assert.match(await overview.innerText(),/验证交付/);
     assert.doesNotMatch(await overview.innerText(),/示例待办|Session [0-5]|暂无研判结果|No assessment yet/);
@@ -46,13 +51,15 @@ export function projectOverviewCase(language) {
     await overview.getByRole("button").press("Enter");
     await page.locator(".sk-drawer").getByRole("heading",{name:"验证交付",exact:true}).waitFor();
     await page.keyboard.press("Escape");
+    await search.fill("示例待办");
+    await overview.locator(".sk-overview-next").waitFor({state:"detached"});
     const item=feed.locator("li").filter({has:page.getByText("Session 6",{exact:true})});
     await btn(item,"建为待办").press("Enter"); await item.waitFor({state:"detached"});
-    await btn(root,"查看刚创建的任务").waitFor();
+    await btn(root.locator(".sk-create-receipt"),"打开任务").waitFor();
     assert.equal(await search.inputValue(),"示例待办","adding from a session preserves the current search and scope");
     assert.equal(await scope.inputValue(),project.id);
     assert.equal(fixture.readState().tasks.filter(task=>task.externalRefs?.some(r=>r.nativeId==="note-6")).length,1);
-    await btn(root,"查看刚创建的任务").press("Enter"); await page.locator(".sk-drawer").getByRole("heading",{name:"Session 6",exact:true}).waitFor();
+    await btn(root.locator(".sk-create-receipt"),"打开任务").press("Enter"); await page.locator(".sk-drawer").getByRole("heading",{name:"Session 6",exact:true}).waitFor();
     await page.keyboard.press("Escape");
     // A project overview belongs to the whole board, not the active native chat.
     await page.setViewportSize({width:1350,height:840}); await page.goto(url+"/?surface=side&lang="+language);

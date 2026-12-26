@@ -5,7 +5,8 @@ import vm from "node:vm";
 import { EventEmitter } from "node:events";
 import { createQuickChat } from "../server/quick-chat.mjs";
 
-const source = fs.readFileSync(new URL("../client/quick-chat.js", import.meta.url), "utf8");
+const source = ["task-create", "markdown", "quick-chat"].map(name =>
+  fs.readFileSync(new URL("../client/" + name + ".js", import.meta.url), "utf8")).join("\n");
 const route = { ok: true, provider: "synthetic", model: "one" };
 const cardA = { taskId: "a", title: "Same title", text: "Synthetic A details" };
 const cardB = { taskId: "b", title: "Same title", text: "Synthetic B details" };
@@ -65,6 +66,7 @@ function harness() {
   const nodes = () => { cursor = 0; return [...flatten(Chat(props))]; };
   const button = name => nodes().find(node => node.type === "button" && node.children.includes(name));
   return {
+    visible: () => nodes().filter(n => n.props?.className === "sk-chat-turn").length,
     store, props, requests, copied, patch: patch => store.set(s => ({ ...s, ...patch })),
     fail() { nextResponse = async () => { throw Error("Synthetic offline"); }; },
     partialFailure(answer) {
@@ -218,6 +220,15 @@ test("per-turn snapshots are bounded by the window history and never serialized 
   }
   assert.equal(h.store.get().turns.length, 30);
   assert.equal(h.store.get().turns[0].input, "Question 2");
+  assert.equal(h.visible(), 6);
+  await h.click("查看更早的 6 轮（还有 24 轮）");
+  assert.equal(h.visible(), 12);
+  const beforeRetry = h.requests.at(-1);
+  await h.click("重新生成");
+  assert.deepEqual(h.requests.at(-1), beforeRetry);
+  assert.equal(h.store.get().turns.length, 30);
+  assert.equal(h.store.get().turns.at(-1).answer, "Synthetic answer 33");
+  assert.equal(h.store.get().turns[11].input, "Question 13");
   for (const body of h.requests) {
     assert.ok(!body.context || body.context.turns.length <= 4);
     assert.ok(!JSON.stringify(body.context || {}).includes(cardA.text));

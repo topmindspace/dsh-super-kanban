@@ -53,6 +53,7 @@ export async function verifyTaskTags(page, url, fixture, language) {
   await card.waitFor();
   await button(page, "新建任务").first().click();
   const form = page.getByRole("dialog", { name: t("新建任务"), exact: true });
+  await form.locator(".sk-new-extras summary").click();
   const draftTags = form.getByRole("textbox", { name: t("标签"), exact: true });
   await draftTags.fill("a\nb\nc\nd\ne");
   await page.keyboard.press("Escape");

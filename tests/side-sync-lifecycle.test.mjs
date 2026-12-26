@@ -22,7 +22,8 @@ function fixture() {
   const React = {
     useEffect: effect, useLayoutEffect: effect,
     useRef(value) { return current.slot().ref ||= { current: value }; },
-    useState(value) { const cell = current.slot(); if (!("value" in cell)) cell.value = value;
+    useState(value) { const cell = current.slot();
+      if (!("value" in cell)) cell.value = typeof value === "function" ? value() : value;
       return [cell.value, (next) => { cell.value = typeof next === "function" ? next(cell.value) : next; }]; },
     useCallback(fn, deps) { const cell = current.slot();
       if (!cell.deps || deps.some((item, i) => !Object.is(item, cell.deps[i]))) { cell.deps = deps; cell.fn = fn; }
@@ -36,7 +37,10 @@ function fixture() {
     apiRequest(_route, { signal }, cached) {
       let release;
       const promise = new Promise((resolve) => { release = resolve; });
-      pending.push({ signal, finish(title, scanning = false) {
+      pending.push({ signal, unchanged() {
+        cached.notModified = true;
+        release(cached.payload);
+      }, finish(title, scanning = false) {
         cached.etag = "tag:" + title; cached.notModified = false;
         release(cached.payload = { tasks: [{ id: title }], scan: { state: scanning ? "running" : "done" } });
       } });
@@ -65,9 +69,39 @@ function fixture() {
     } };
 }
 
+test("visible surfaces share local edits and an authoritative 304 reconciles every copy", async () => {
+  const f = fixture(), main = f.surface(), side = f.surface();
+  main.render(true); side.render(true);
+  f.pending[0].finish("server"); await settle();
+  main.render(true).setData(data => ({ ...data, tasks: [{ id: "optimistic" }] }));
+  assert.equal(side.render(true).data.tasks[0].id, "optimistic");
+  const read = side.render(true).reload(true);
+  f.pending[1].unchanged(); await read;
+  for (const view of [main, side]) assert.equal(view.render(true).data.tasks[0].id, "server");
+  main.unmount(); side.unmount();
+});
+
+test("a poll during a pending write keeps its patch only until settlement", async () => {
+  const f = fixture(), main = f.surface(), side = f.surface();
+  main.render(true); side.render(true);
+  f.pending[0].finish("server"); await settle();
+  const release = main.render(true).setData(data => ({ ...data, tasks: [{ id: "pending" }] }), true);
+  const read = side.render(true).reload(true);
+  f.pending[1].unchanged(); await read;
+  assert.equal(main.render(true).data.tasks[0].id, "pending");
+  release();
+  const synced = main.render(true).reload(true);
+  f.pending[2].unchanged(); await synced;
+  assert.equal(side.render(true).data.tasks[0].id, "server");
+  main.unmount(); side.unmount();
+});
+
 test("collapsed side stops HTTP/SSE, ignores its abandoned reply, and catches up once on reopen", async () => {
   const f = fixture(), side = f.surface();
-  side.render(false); f.tick(20_000);
+  const initial = side.render(false);
+  assert.equal(initial.connectionExpired, false);
+  assert.equal(initial.error, null);
+  f.tick(20_000);
   assert.equal(f.pending.length, 0); assert.deepEqual(f.streams(), [0, 0]);
   side.render(true); f.pending[0].finish("previous", true); await settle();
   assert.equal(side.render(true).data.tasks[0].id, "previous");

@@ -145,12 +145,12 @@ test("archive, delete, unlink and backup cannot recreate source refs without a m
   assert.equal((await f.manual()).scan.newTasks,0);
 });
 
-function controller(connections, read) {
+function controller(connections, read, registry = workspace => [workspace]) {
   const state={settings:{excludeWorkspaces:[]},projects:[{id:p1},{id:p2}],tasks:[],recovery:[],localSources:connections};
   let n=0;
   const workspace={id:"fixture",path:directory,included:true};
   const c=createLocalSourceController({getState:()=>state,isStopped:()=>false,isStateWriteBlocked:()=>false,
-    boardWorkspaces:()=>[workspace],workspaceFromPayload:({workspaceId})=>workspaceId===workspace.id?workspace:null,
+    boardWorkspaces:()=>registry(workspace),workspaceFromPayload:({workspaceId})=>registry(workspace)?.find(w=>w.id===workspaceId),
     projectAssignment(id){assert.ok(state.projects.some(p=>p.id===id&&!p.archived));},defaultProjectForWorkspace:()=>state.projects[0],
     touchTask(){},commitState:fn=>fn(),localPreview:read,
     createTask: (props,{fromSource})=>{ assert.equal(fromSource,true); const task={id:"task-"+ ++n,...props};state.tasks.push(task);return task; },
@@ -159,6 +159,27 @@ function controller(connections, read) {
   return {c,state,setting,auto:()=>c.refreshConnectedForScan(null,undefined,{automatic:true}),
     manual:()=>c.refreshConnectedForScan(),workspace};
 }
+
+test("an unavailable registry cannot give a contested automatic import to the project", async t => {
+  t.mock.method(Date, "now", () => now + 100);
+  const project = src("opencode", grant()), workspace = { ...project, scope: "ws:fixture" };
+  const calls = [];
+  let unavailable = true;
+  const f = controller([workspace, project], key => {
+    calls.push(key.tool);
+    return { rows: [row(key, "first")] };
+  }, w => unavailable ? null : [w]);
+  await f.auto();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(f.state.tasks, []);
+  assert.equal(f.c.metadataSources()[1].importConflict, true);
+  unavailable = false;
+  assert.ok(f.c.metadataSources().every(c => c.importConflict));
+  f.setting("source.pause", project, { paused: true });
+  await f.manual();
+  assert.deepEqual(calls, ["opencode"]);
+  assert.equal(f.state.tasks[0].workspaceId, "fixture");
+});
 
 test("conflicting scopes have no automatic winner; workspace grants cannot silently assign a later bound project",async t=>{
   t.mock.method(Date,"now",()=>now+100);

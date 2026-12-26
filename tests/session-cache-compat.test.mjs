@@ -42,7 +42,7 @@ for (const transient of [false, true]) {
     if (read) read.mock.restore();
     assert.equal(loaded.stateWriteBlocked, false);
     assert.equal(loaded.cacheWriteBlocked, true);
-    assert.deepEqual(loaded.cache.sessions, {});
+    assert.deepEqual(loaded.cache.sessions, Object.create(null));
     assert.ok(loaded.diagnostics.some(d => d.kind === "cache"));
     assert.throws(() => store.saveCache(loaded.cache), { code: "cache-unavailable" });
     // Covers both the initial auto-scan and the idle interval, before any API call.

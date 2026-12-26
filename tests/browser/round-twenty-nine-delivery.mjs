@@ -12,6 +12,7 @@ export async function verifyDeliveryReview(page, fixture, lang = "zh") {
   const board = { ...state, tasks:[
     { ...ready, id:"r29-linked", title:"Review linked report" },
     { ...ready, id:"r29-no-session", title:"Report without session", primarySessionId:null, sessions:[], sessionContext:null },
+    { ...ready, id:"r29-reported", title:"Unverified output", artifacts:[], reportedFiles:["output/pending.md"] },
     { ...ready, id:"r29-missing", title:"Unreachable report", artifacts:[{ ...artifact, missing:true }] },
     { ...ready, id:"r29-changed", title:"Changed conditions", needsAcceptanceReview:true },
     { ...ready, id:"r29-unfinished", title:"Unfinished checklist", subtasks:[{id:"s1",text:"Read signoff",done:false,source:"manual"}] },
@@ -24,7 +25,7 @@ export async function verifyDeliveryReview(page, fixture, lang = "zh") {
   await page.setViewportSize({ width:en ? 320 : 1260, height:820 });
   await page.goto(fixture.url+"/?lang="+lang);
   const card = id => page.locator('.sk-card[data-task-id="r29-'+id+'"]');
-  const review = c => c.getByRole("button",{ name:(en?"View deliverables":"查看交付物")+" · "+name, exact:true });
+  const review = c => c.getByRole("button",{ name:(en?"View deliverables · Ready to accept":"查看交付物 · 待验收")+" · "+name, exact:true });
   const drawer=page.locator(".sk-drawer");
   const linked=review(card("linked"));
   await linked.waitFor();
@@ -53,5 +54,22 @@ export async function verifyDeliveryReview(page, fixture, lang = "zh") {
   await drawer.locator(".sk-subtask-toggle:focus").waitFor();
   assert.equal(await drawer.locator(".sk-subtask-toggle:focus").getAttribute("aria-pressed"),"false");
   await page.keyboard.press("Escape");
+  const refs=card("reported").locator(".sk-card-delivery-link");
+  assert.doesNotMatch(await card("reported").innerText(), /pending[.]md/);
+  await refs.press("Enter");
+  await drawer.locator("h4:focus").waitFor();
+  await drawer.locator(".sk-reported").getByText("output/pending.md",{exact:true}).waitFor();
+  await drawer.locator(".sk-references-jump").click();
+  await drawer.locator("h4:focus").waitFor();
+  const register=drawer.locator(".sk-reported").getByRole("button",{name:en?"Record version":"登记版本",exact:true});
+  await register.click();
+  const reviewDialog=page.locator(".sk-delivery-review");
+  await reviewDialog.getByRole("textbox").waitFor();
+  await page.keyboard.press("Escape");
+  await reviewDialog.waitFor({state:"hidden"});
+  assert.ok(await register.evaluate(el=>el===document.activeElement));
+  await page.keyboard.press("Escape");
+  await drawer.waitFor({state:"detached"});
+  assert.ok(await refs.evaluate(el=>el===document.activeElement));
   assert.deepEqual(writes,[],"reviewing a record never accepts or changes the card");
 }

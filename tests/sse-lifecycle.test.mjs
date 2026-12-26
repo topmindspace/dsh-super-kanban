@@ -80,3 +80,51 @@ test("backpressure closes the stalled transport rather than queuing an EOF behin
     assert.equal(replacement.res.status, 200);
   } finally { sse.closeAll(); }
 });
+
+test("a Node stream that reaches highWaterMark waits for drain and keeps ordered frames", () => {
+  const sse = hub();
+  const slow = stream(res => {
+    if (res.chunks.length !== 1) return true;
+    res.writableLength = 16384;
+    res.writableNeedDrain = true;
+    return false;
+  });
+  try {
+    sse.handleSse(slow.req, slow.res);
+    sse.emitChanged("task");
+    assert.equal(slow.res.chunks.length, 1);
+    assert.equal(slow.res.ends, 0);
+    slow.res.writableNeedDrain = false;
+    slow.res.writableLength = 0;
+    slow.res.emit("drain");
+    assert.equal(slow.res.chunks.length, 3);
+    assert.match(slow.res.chunks[1], /"reason":"init"/);
+    assert.match(slow.res.chunks[2], /"reason":"task"/);
+    assert.equal(slow.res.listenerCount("drain"), 0);
+  } finally { sse.closeAll(); }
+});
+test("pending SSE frames count toward the byte cap when a client cannot drain", () => {
+  const sse = hub({maxBufferBytes:1024});
+  const slow = stream(res => { res.writableNeedDrain = true; return false; });
+  try {
+    sse.handleSse(slow.req,slow.res);
+    assert.equal(slow.res.ends,0);
+    sse.emitChanged("x".repeat(1100));
+    assert.equal(slow.res.ends,1);
+    assert.equal(slow.res.listenerCount("drain"),0);
+  } finally { sse.closeAll(); }
+});
+
+test("a blocked subscriber cannot hold the last slot indefinitely below the byte cap", async () => {
+  const sse = hub({ drainTimeoutMs: 10 });
+  const slow = stream(res => { res.writableNeedDrain = true; return false; });
+  try {
+    sse.handleSse(slow.req, slow.res);
+    await new Promise(resolve => setTimeout(resolve, 35));
+    assert.equal(slow.res.ends, 1);
+    assert.equal(slow.res.listenerCount("drain"), 0);
+    const replacement = stream();
+    sse.handleSse(replacement.req, replacement.res);
+    assert.equal(replacement.res.status, 200);
+  } finally { sse.closeAll(); }
+});

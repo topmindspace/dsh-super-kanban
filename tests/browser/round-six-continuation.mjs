@@ -5,7 +5,7 @@ export async function verifyContinuationDraftExit(page, fixture) {
   await page.goto(fixture.url);
   await page.locator('.sk-card[data-task-id="t_delivery"] .sk-card-open').click();
   const drawer = page.locator(".sk-drawer");
-  const trigger = drawer.getByRole("button", { name: "生成核验草稿" });
+  const trigger = drawer.getByRole("button", { name: "起草检查清单" });
   const dialog = page.getByRole("dialog", { name: "继续此任务" });
   const draft = dialog.getByRole("textbox", { name: "继续任务的提示词" });
   const button = (name) => dialog.getByRole("button", { name, exact: true });

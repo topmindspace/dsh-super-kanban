@@ -312,6 +312,58 @@ test("the current DSH todo wins when the model disagrees on completion", async (
   assertTodoProgress(analysis.json.data.task);
 });
 
+test("reanalysis keeps a current ratio and the owner's decisions despite guessed steps and colliding progress facts", async t => {
+  const plan = TASK_PAYLOAD();
+  Object.assign(plan.tasks[0], {
+    progress: 93,
+    keyFacts: [{ kind: "decision", text: "Review the scope" }, { kind: "progress", text: "Invented progress 93%", seq: 6 }],
+    subtasks: [{ text: "Optional screen-reader check", done: false, seq: 5 }],
+    milestones: [{ text: "Invented progress 93%", done: true, seq: 6 }],
+  });
+  const rejected = TASK_PAYLOAD();
+  rejected.tasks[0].subtasks = [{ text: "Invented automatic sign-off", done: true, seq: 5 }];
+  const host = makeHost({ scripts: [okScript(plan), okScript(rejected), okScript(rejected), okScript(plan)] });
+  const { service } = await setup(t, { sessionIds: ["progress-case"], host });
+  const [task] = (await runScan(service)).tasks;
+  const review = async () => (await command(service, "task.analyze", { id: task.id })).json.data.task;
+  const suggestion = task.subtasks.find(s => s.source === "ai");
+  assert.equal(suggestion.done, false);
+  for (const current of [task, await review()]) {
+    assert.equal(current.progress, 50);
+    assert.ok(current.keyFacts.some(item => item.kind === "progress" && item.text.includes("1/2")));
+    assert.equal(new Set(current.keyFacts.map(item => item.id)).size, current.keyFacts.length);
+    assert.doesNotMatch(JSON.stringify([current.keyFacts, current.milestones, current.subtasks]), /Invented/);
+    assert.deepEqual(current.subtasks.find(s => s.id === suggestion.id), suggestion);
+  }
+  await command(service, "task.toggleSubtask", { id: task.id, subtaskId: suggestion.id, done: true });
+  await command(service, "task.update", { id: task.id, patch: { progress: 41 }, lockFields: ["progress"] });
+  for (const current of [await review(), await review()]) {
+    assert.equal(current.progress, 41);
+    assert.equal(current.subtasks.find(s => s.id === suggestion.id).doneByUser, true);
+    assert.equal(current.subtasks.filter(s => s.text === suggestion.text).length, 1);
+  }
+});
+
+test("a native completion never fabricates checkmarks for extra steps invented by a model", async t => {
+  const answer = TASK_PAYLOAD();
+  Object.assign(answer.tasks[0], { status: "done", subtasks: [
+    { text: "Proposed later publication", done: false }, { text: "Fictional acceptance", done: true },
+  ] });
+  const id = "real-checks";
+  const { service, home } = await setup(t, { sessionIds: [id], host: makeHost({ scripts: [okScript(answer), okScript(answer)] }) });
+  const file = path.join(home, "sessions", "escaped-demo", id, SESSION_FILE_NAME);
+  const append = (type, seq, data) => fs.appendFileSync(file, zlib.zstdCompressSync(Buffer.from(JSON.stringify(event(type, seq, T0 + seq * 1000, data)) + "\n")));
+  append("todo/write", 11, { todos: [{ content: "Review requested edits", status: "completed" }] });
+  append("turn/end", 12, { reason: { kind: "completed" } });
+  const [task] = (await runScan(service)).tasks;
+  for (const current of [task, (await command(service, "task.analyze", { id: task.id })).json.data.task]) {
+    assert.equal(current.ai.engine, "llm");
+    assert.equal(current.completionBasis, "session_todos");
+    assert.equal(current.progress, 100);
+    assert.deepEqual(current.subtasks.map(item => [item.text, item.done]), [["Review requested edits", true]]);
+  }
+});
+
 test("a cancelled scan resumes unapplied updates even when the log is unchanged and AI is disabled", async (t) => {
   const held = deferredScript(okScript());
   const host = makeHost({ scripts: [okScript(), held.script] });
@@ -1710,6 +1762,34 @@ test("model requests do not disclose neighbouring cards; an explicit split revie
   const local = (await action()).json.data;
   assert.equal(local.unchanged,true); assert.equal(local.engine,"rules"); assert.equal(local.aiCalls,0);
   assert.deepEqual(local.task,stable,"an unfocused single-session rule cannot stand in for the split subject");
+});
+
+test("reviewing an owner-named card finds the matching subject before the creation limit and refuses ambiguous proposals", async t => {
+  const id = "owner-review";
+  const proposal = (title, next) => ({ title, status: "in_progress", nextSteps: [next] });
+  const unrelated = proposal("Proofread handbook", "Wrong next step");
+  const match = proposal("review   cafe\u0301.", "Check address");
+  const host = makeHost({ scripts: [
+    okScript({ tasks: [unrelated, match] }),
+    okScript({ tasks: [unrelated, proposal("New summary", "Wrong destination")] }),
+    okScript({ tasks: [match, proposal("Review café", "Repeated subject")] }),
+  ] });
+  const { service } = await setup(t, { sessionIds: [id], host, state: { settings: { maxTasksPerSession: 1 } } });
+  const created = (await command(service, "task.create", { title: "Old title", sessionId: id })).json.data;
+  const title = "Review café";
+  await command(service, "task.update", { id: created.id, patch: { title }, lockFields: ["title"] });
+  const review = async () => (await command(service, "task.analyze", { id: created.id })).json.data;
+  const first = await review();
+  assert.equal(first.task.title, title);
+  assert.deepEqual(first.task.nextSteps, ["Check address"]);
+  const saved = (await getState(service)).tasks;
+  assert.equal(saved.length, 1);
+  for (const reason of ["no matching subject", "duplicate subject"]) {
+    const result = await review();
+    assert.equal(result.unchanged, true, reason);
+    assert.deepEqual((await getState(service)).tasks, saved);
+  }
+  assert.equal(host.streams.length, 3);
 });
 
 test("creation provenance survives history rollover and export without attributed guesses on old cards", async t => {

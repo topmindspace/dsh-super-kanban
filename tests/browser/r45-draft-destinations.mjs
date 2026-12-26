@@ -37,8 +37,7 @@ export async function verifyDraftDestinations(page, fixture, language = "zh") {
   await btn(page, label).first().click();
   const newCard = page.getByRole("dialog", {name: label, exact: true});
   const title = newCard.getByLabel(w("标题","Title"), {exact:true});
-  await title.fill("Retain this task draft"); await btn(newCard, "Destination").click();
-  await newCard.getByText(w("项目、到期日与备注","Project, due date and notes"),{exact:true}).click();
+  await title.fill("Retain this task draft"); await newCard.locator(".sk-new-extras summary").click(); await btn(newCard, "Destination").click();
   const projectSelect = newCard.getByLabel(w("项目","Project"),{exact:true});
   await projectSelect.selectOption(p.id);
   const gone = structuredClone(original); gone.projects = []; gone.workspaces = []; gone.localSources = [];

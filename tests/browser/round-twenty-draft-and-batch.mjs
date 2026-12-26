@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { buttonTab } from "./fixture.mjs";
 
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 const focused = locator => locator.evaluate(node => node === node.ownerDocument.activeElement);
@@ -75,7 +76,7 @@ export async function verifyDeliberateBatchDelete(page, fixture) {
   };
   page.on("request", record);
   try {
-    await page.goto(fixture.url); await button(page, "列表").click();
+    await page.goto(fixture.url); await page.locator("[data-sk-board-views] select").selectOption("list");
     const checkbox = title => page.getByRole("checkbox", { name: "选择 " + title, exact: true });
     await checkbox(a.title).check(); await checkbox(b.title).check();
     const bar = page.getByRole("region", { name: "批量操作" });
@@ -90,9 +91,9 @@ export async function verifyDeliberateBatchDelete(page, fixture) {
     await confirm.waitFor(); assert.ok(await focused(cancel));
     assert.deepEqual(deletions, [], "held Enter must not submit a queued batch");
     await cancel.click(); await arm.waitFor(); assert.ok(await checkbox(b.title).isChecked());
-    await arm.press("Enter"); await page.keyboard.press("Tab"); assert.ok(await focused(confirm));
+    await arm.press("Enter"); await page.keyboard.press(buttonTab(page)); assert.ok(await focused(confirm));
     await page.keyboard.press("Escape"); assert.ok(await focused(arm));
-    await arm.press("Enter"); await page.keyboard.press("Tab"); await page.keyboard.press("Enter");
+    await arm.press("Enter"); await page.keyboard.press(buttonTab(page)); await page.keyboard.press("Enter");
     await bar.waitFor({ state: "hidden" }); assert.equal(deletions.length, 1);
     assert.deepEqual(new Set(deletions[0]), new Set([a.id, b.id]));
     assert.deepEqual(new Set(fixture.readState().recovery.map(it => it.task.id)), new Set([a.id, b.id]));

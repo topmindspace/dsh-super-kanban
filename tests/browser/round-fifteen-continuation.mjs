@@ -33,16 +33,16 @@ export async function verifyContinuationSourceLoss(page, fixture) {
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true,
       value: { writeText: async value => { window.fixtureCopiedText = value; } } }));
     if (entry === "drawer") {
-      await page.getByRole("button", { name: "看板", exact: true }).click();
+      await page.getByRole("button", { name: "任务", exact: true }).click();
       await page.locator('.sk-card[data-task-id="t_delivery"] .sk-card-open').click();
-      await page.locator(".sk-drawer").getByRole("button", { name: "生成核验草稿" }).click();
+      await page.locator(".sk-drawer").getByRole("button", { name: "起草检查清单" }).click();
     } else if (entry === "floating") {
       await page.locator(".sk-float-trigger").click();
       const panel = page.locator(".sk-float-panel");
       await panel.getByRole("button", { name: "更多交付操作", exact: true }).click();
-      await panel.getByRole("menuitem", { name: "生成核验草稿", exact: true }).click();
+      await panel.getByRole("menuitem", { name: "起草检查清单", exact: true }).click();
     } else {
-      await page.getByRole("button", { name: /^待处理(?:\s*\d+)?$/ }).click();
+      await page.getByRole("button", { name: /^等我处理(?:\s*\d+)?$/ }).click();
       await page.getByRole("button", { name: "继续", exact: true }).click();
     }
     await page.waitForFunction(() => document.querySelector(".sk-continue-textarea")?.value.includes("核对交付报告"));

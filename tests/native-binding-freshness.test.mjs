@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { EventEmitter } from "node:events";
+import { randomUUID } from "node:crypto";
 import { createKanbanService } from "../server/service.mjs";
 import { createStore, createEmptyState } from "../server/store.mjs";
 import { createSessionReadLane } from "../server/session-reads.mjs";
 import { SESSION_FILE_NAME } from "../server/sessions.mjs";
-import { cardFixture } from "./helpers/card-write-fixture.mjs";
+import { cardFixture, request } from "./helpers/card-write-fixture.mjs";
 
 function fixture(t, hook, count=2, seedCache) {
   let service;
@@ -159,4 +160,81 @@ test("incomplete native discovery defers source-based creation and idea promotio
     assert.equal(response.data.error, "session-read-unavailable");
     assert.deepEqual(fs.readFileSync(f.stateFile), before);
   }
+});
+
+test("DSH inbox binding and reviewed edits commit together only for a current, available and unclaimed source", async t => {
+  const f = fixture(t);
+  const [first, second] = f.disk().tasks;
+  const save = (task, sessionId, change = {}) => f.command("task.captureSession", {
+    id: task.id, sessionId, expectedUpdatedAt: task.updatedAt,
+    patch: { sessionId, inboxStamp: Date.now(), notes: "Collected evidence", ...change },
+  });
+  assert.equal((await save({ ...first, updatedAt: null }, "native-0")).status, 400);
+  assert.equal((await save({ ...first, updatedAt: 1 }, "native-0")).status, 400);
+  assert.equal((await save(first, "absent")).status, 404);
+  assert.equal((await save(first, "native-0", { sessionId: "native-1" })).status, 400);
+  assert.equal((await save(first, "native-0", { status: "done" })).status, 400);
+  const result = await save(first, "native-0", { reviewedSteps: [first.subtasks[0].text] });
+  assert.equal(result.status, 409);
+  assert.deepEqual(f.disk().tasks, [first, second]);
+  assert.deepEqual((await f.board()).data.tasks[0].sessions, []);
+  const linked = await save(first, "native-0", { reviewedSteps: ["Verify report"] });
+  assert.equal(linked.status, 200, linked.data.message);
+  const card = linked.data.data;
+  assert.equal(card.primarySessionId, "native-0");
+  assert.ok(card.subtasks.some(step => step.text === "Verify report"));
+  assert.equal(card.notes, "Collected evidence");
+  assert.equal((await save(second, "native-0")).status, 409);
+  assert.equal((await save(first, "native-1")).status, 409);
+  assert.equal((await save(card, "native-0")).status, 409);
+  const another = await save(card, "native-1", { notes: "Another session" });
+  assert.equal(another.status, 200, another.data.message);
+  assert.equal(another.data.data.primarySessionId, "native-0");
+  assert.deepEqual(another.data.data.sessions.map(link => link.id), ["native-0", "native-1"]);
+  assert.equal(another.data.data.sessions[0].inboxStamp, card.sessions[0].inboxStamp);
+  assert.ok(another.data.data.sessions[1].inboxStamp > 0);
+  assert.deepEqual(f.disk().tasks[1], second);
+});
+
+test("inbox create, attach and update all reject a stale reply without breaking manual edits or exact replays", async t => {
+  const f = fixture(t);
+  const [first] = f.disk().tasks;
+  const sessionId = "native-0", file = path.join(f.root, "scope", sessionId, SESSION_FILE_NAME);
+  const at = Date.now() - 60_000;
+  const stale = { sessionId, inboxStamp: at, notes: "old progress" };
+  const attach = patch => f.command("task.captureSession", { id: first.id, sessionId, expectedUpdatedAt: first.updatedAt, patch });
+  const create = { title: "Imported progress", requestId: randomUUID(), ...stale };
+  const before = fs.readFileSync(f.stateFile);
+  assert.equal((await attach(stale)).status, 409);
+  assert.equal((await f.command("task.create", create)).status, 409);
+  assert.deepEqual(fs.readFileSync(f.stateFile), before);
+
+  const stamp = Date.now();
+  fs.writeFileSync(file, [
+    { type: "session", seq: 1, time: stamp - 1, data: { id: sessionId, createdAt: stamp - 1, cwd: f.home } },
+    { type: "turn/end", seq: 2, time: stamp, data: { turn: 1, reason: { kind: "completed" } } },
+  ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  const detail = await request(f.service, "/session/" + sessionId);
+  const inboxVersion = detail.data.session.reviewVersion;
+  assert.ok(inboxVersion);
+  assert.equal((await f.command("task.create", { title: "Detached review", inboxVersion })).status, 400);
+  assert.deepEqual(fs.readFileSync(f.stateFile), before);
+  const reviewed = { ...create, inboxStamp: stamp, inboxVersion };
+  assert.equal((await f.command("task.create", { ...reviewed, inboxStamp: at })).status, 409);
+  const created = await f.command("task.create", reviewed);
+  assert.equal(created.status, 200, created.data.message);
+  const card = created.data.data;
+  assert.equal(card.sessions[0].inboxStamp, stamp);
+  assert.equal(JSON.stringify(card).includes(inboxVersion), false);
+  const edit = patch => f.command("task.update", { id: card.id, expectedUpdatedAt: card.updatedAt, patch });
+  fs.appendFileSync(file, JSON.stringify({ type: "turn/start", seq: 3, time: stamp, data: { turn: 2 } }) + "\n");
+  const stored = fs.readFileSync(f.stateFile);
+  assert.equal((await edit({ sessionId, inboxStamp: stamp, inboxVersion, notes: "outdated" })).status, 409);
+  assert.equal((await edit({ ...stale, inboxStamp: at + 1 })).status, 409);
+  assert.equal((await f.command("task.create", reviewed)).data.data.id, card.id);
+  assert.deepEqual(fs.readFileSync(f.stateFile), stored);
+  fs.renameSync(f.root, f.root + "-offline");
+  assert.ok((await edit({ sessionId, inboxStamp: stamp, inboxVersion, notes: "offline" })).status >= 400);
+  assert.deepEqual(fs.readFileSync(f.stateFile), stored);
+  assert.equal((await edit({ notes: "ordinary edit" })).status, 200);
 });

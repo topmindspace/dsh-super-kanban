@@ -21,9 +21,9 @@ function sampleCard(i) {
   };
 }
 
-export async function request(service, route, data) {
+export async function request(service, route, data, headers = {}) {
   const req = new EventEmitter();
-  req.headers = { "content-type": "application/json" };
+  req.headers = { "content-type": "application/json", ...headers };
   const res = {
     writeHead(status, headers) { this.status = status; this.headers = headers; },
     end(body) { this.body = body; },

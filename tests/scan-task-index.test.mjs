@@ -43,3 +43,13 @@ test("split subjects may narrow or reorder, but duplicate input/owners and ambig
   assert.equal(matchSplitSubjects([one],[one,{...one,id:"copy"}],true),null);
   assert.equal(matchSplitSubjects([two,newRow],[two],false),null);
 });
+
+test("subject formatting cannot create duplicates, capture an ambiguous owner or erase scope markers", () => {
+  const paper = { id: "a", title: "Review café" }, desktop = { id: "b", title: "Verify login v1.2" };
+  const formatted = { title: "review   cafe\u0301." }, mobile = { title: "Verify login v12" };
+  assert.deepEqual(matchSplitSubjects([desktop, formatted, mobile], [paper, desktop], true), [desktop, paper, null]);
+  assert.equal(matchSplitSubjects([formatted, paper], [paper], true), null);
+  assert.equal(matchSplitSubjects([formatted], [paper, { ...formatted, id: "copy" }], true), null);
+  assert.equal(matchSplitSubjects([mobile], [desktop], true), null);
+  assert.equal(matchSplitSubjects([{ title: "Check C#" }], [{ title: "Check C++" }], true), null);
+});

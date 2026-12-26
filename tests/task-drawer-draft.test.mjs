@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { assembleClient } from "../scripts/build-client.mjs";
 import vm from "node:vm";
 
 // Use the shipped components and draft/patch logic. Only the host, clipboard and wall-clock
 // DOM effects are replaced; the tests never contact a real DSH instance or persisted board.
-const source = readFileSync(new URL("../client.js", import.meta.url), "utf8");
+const source = assembleClient();
 const script = new vm.Script(source.replace("return { apply, inject:", [
   "command = fixture.command; copyToClipboard = fixture.copy;",
   "useDialogFocus = (_, escape) => { fixture.escape = escape; }; useBodyScrollLock = () => {};",
@@ -43,6 +43,11 @@ function mount({ command = async () => {}, copy = async () => true, pager = {} }
     },
     useRef(current) { return keep(() => ({ current })); },
     useId() { return keep(() => "draft-title-" + pos); },
+    useMemo(make, deps) {
+      const c = keep(() => ({}));
+      if (depsChanged(c.deps, deps)) { c.value = make(); c.deps = deps; }
+      return c.value;
+    },
     useCallback(fn, deps) {
       const c = keep(() => ({}));
       if (depsChanged(c.deps, deps)) { c.value = fn; c.deps = deps; }
@@ -98,6 +103,58 @@ test("dirty Escape/backdrop and incoming deep links keep the editor; explicit Sa
   assert.equal(f.commands[0].payload.patch.title, title);
   f.paint(); f.select().open("b");
   assert.equal(f.select().id, "b");
+});
+
+test("each conflict requires its own choice, fresh remote changes invalidate prior choices and old saves cannot write", async () => {
+  const f = mount();
+  const editor = tree => first(tree, n => n.type?.name === "TaskPlanningFields").props;
+  const review = (tree, key) => first(tree, node => node.props?.["data-field"] === key);
+  editor(f.changeTitle("My title")).update({notes:"My notes"});
+  const oldSave = button(f.paint(), "保存");
+  const remote = { ...initial, title:"Other title", notes:"Other notes", dueDate:"2027-02-02", updatedAt:"rev-2" };
+  f.setIndex([remote]);
+  f.paint();
+  const conflict = f.paint();
+  assert.equal(editor(conflict).values.dueDate, remote.dueDate);
+  assert.ok(button(conflict, "保存").props.disabled);
+  await click(oldSave);
+  assert.equal(f.commands.length, 0);
+  await click(button(review(conflict, "title"), "保留我的修改"));
+  const single = f.paint();
+  assert.ok(!review(single, "title"));
+  assert.ok(review(single, "notes"));
+  const staleChoice = button(review(single, "notes"), "采用最新值");
+  f.setIndex([{ ...remote, updatedAt:"rev-3", title:"Third title", notes:"Third notes" }]);
+  f.paint();
+  await click(staleChoice);
+  assert.ok(review(f.paint(), "title"));
+  assert.equal(editor(f.paint()).values.notes, "My notes");
+  await click(button(review(f.paint(), "title"), "保留我的修改"));
+  await click(button(review(f.paint(), "notes"), "采用最新值"));
+  assert.equal(editor(f.paint()).values.notes, "Third notes");
+  await click(button(f.paint(), "保存"));
+  assert.equal(f.commands.length, 1);
+  assert.equal(f.commands[0].payload.expectedUpdatedAt, "rev-3");
+  assert.deepEqual({ ...f.commands[0].payload.patch }, { title:"My title" });
+});
+
+test("cancel protects an edited task, Escape resumes it and discard invalidates stale Save callbacks", async () => {
+  const f = mount();
+  const dirty = f.changeTitle("Do not lose me");
+  const save = button(dirty, "保存");
+  click(button(dirty, "取消"));
+  const leaving = f.paint();
+  assert.ok(button(leaving, "继续编辑"));
+  await click(save);
+  await click(button(leaving, "复制完整草稿"));
+  assert.match(f.copies[0], /Do not lose me/);
+  f.fixture.escape();
+  assert.equal(field(f.paint(), "标题").props.value, "Do not lose me");
+  click(button(f.paint(), "取消"));
+  click(button(f.paint(), "放弃修改"));
+  await click(save);
+  assert.ok(!field(f.paint(), "标题"));
+  assert.deepEqual(f.commands, []);
 });
 
 test("a clean editor can Escape; a missing clean card never becomes a recovery draft", () => {
@@ -267,7 +324,7 @@ test("drawer delete requires a fresh two-click review if the selected task chang
   assert.equal(reviewed.label, "确认删除任务");
   await Promise.all([reviewed.run(), reviewed.run()]);
   assert.equal(f.commands.length, 1);
-  assert.deepEqual({ ...f.commands[0].payload }, { id: "a", expectedUpdatedAt: "rev-2" });
+  assert.deepEqual({ ...f.commands[0].payload }, { id: "a", expectedCreatedAt: initial.createdAt, expectedUpdatedAt: "rev-2" });
 });
 
 test("drawer delete refuses missing revisions or an already closed review, and resets after a host conflict", async () => {

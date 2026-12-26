@@ -25,3 +25,12 @@ test("focused read rejects stale task incarnations, archive, replaced/resolved/a
   }
   assert.throws(() => read(task, focus, "other"), err => err.code === "invalid-input");
 });
+
+test("editable drafts keep routing outside user text while API prompts still name the destination", () => {
+  const render = destinationInEditor => buildContinuePrompt({ ...task, title: "Example", status: "backlog" },
+    { target: "session", sessionId: "second", destinationInEditor },
+    { allTasks: [], metaForSessionId: () => null, sessionContextFromMeta: () => null }).prompt;
+  assert.match(render(undefined), /当前续做目标/);
+  assert.doesNotMatch(render(true), /当前续做目标/);
+  assert.match(render(true), /second/);
+});

@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 // Hold a completed *old* lookup to prove even a transport ignoring abort is safe.
 export async function verifyProjectDirectoryChanges(page, fixture, language = "zh") {
   const en = language === "en";
-  const s = en ? { scope: "Filter by workspace or custom project", directory: "Project directory", find: "Find matching tools",
+  const s = en ? { scope: "Filter by project or workspace", directory: "Project directory", find: "Find matching tools",
     auto: "Auto-detect tools in this folder", sync: "Auto-sync linked sessions (every 5 min)", connect: "Connect selected (1)" }
-    : { scope: "按工作区或自建项目筛选", directory: "项目目录", find: "查找同目录工具", auto: "自动发现同目录工具",
+    : { scope: "按项目或工作区筛选", directory: "项目目录", find: "查找同目录工具", auto: "自动发现同目录工具",
       sync: "自动同步已关联会话（每 5 分钟）", connect: "接入所选工具（1）" };
   const state = fixture.readState(), project = state.projects[0];
   const { scope, directory, tool } = state.localSources[0];

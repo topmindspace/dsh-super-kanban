@@ -84,6 +84,20 @@ export async function verifyInterruptedQuickChat(page, fixture) {
     assert.equal(await chat.locator(".sk-chat-turn").count(), 0);
     assert.equal(await chat.getByText(/用户决定不保留的片段|不可复活/).count(), 0);
     await waitRun(6);
+    for (let n = 7; n <= 13; n++) {
+      await send("长对话问题 " + n, n);
+      await done(n - 1, "长对话回答 " + n);
+      await finished.getByText("长对话回答 " + n, { exact: true }).waitFor();
+    }
+    assert.equal(await finished.count(), 6);
+    await input.fill("保留追问");
+    await chat.locator(".sk-chat-earlier").click();
+    assert.equal(await finished.count(), 7);
+    assert.equal(await input.inputValue(), "保留追问");
+    assert.equal(await finished.first().evaluate(el => el === document.activeElement), true);
+    await button("重新生成").click(); await waitRun(14); await done(13, "最新修订回答");
+    await finished.last().getByText("最新修订回答").waitFor();
+    assert.equal(await finished.count(), 7);
   } finally {
     await page.evaluate(() => { const fake = window.__interruptedChat; window.fetch = fake.original; delete window.__interruptedChat; });
   }

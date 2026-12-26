@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 // Real fixture board/command handling, synthetic native draft input. No model,
 // transcript, source tree, real user workspace or third-party host is involved.
@@ -9,6 +12,14 @@ export async function verifyIssueDraft(page, fixture, lang = "zh") {
     assert.equal(reply.status(), 200, await reply.text());
     return (await reply.json()).data;
   };
+  const home = path.resolve(fixture.readState().localSources[0].directory);
+  assert.equal(path.dirname(home), path.resolve(os.tmpdir()));
+  assert.match(path.basename(home), /^kanban-browser-/);
+  const ws = "fixture-ws";
+  fs.writeFileSync(path.join(home, "storages", "workspace.json"), JSON.stringify({
+    global: { workspaceIds: [ws] },
+    tables: { workspaces: { [ws]: { title: "Draft workspace", path: home, sessionIds: ["draft-a", "draft-b"] } } },
+  }), { flag: "wx" });
   const card = await act("task.create", { sessionId: "draft-a", title: "Check panel layout", notes: "private unrelated notes" });
   const selected = "Sidebar footer overlaps", sibling = "Unrelated navigation issue";
   await act("task.issue", { id: card.id, text: sibling });
@@ -29,7 +40,9 @@ export async function verifyIssueDraft(page, fixture, lang = "zh") {
     const probe = `window.__placements=[];window.__bindingReads=0;
       const issueServices={layout:{panelInfo:{getSnapshot:()=>({activePanelId:null})}},
         sidebarRight:{mounted:{getSnapshot:()=>"draft-a"}},
+        uiWorkspace:{async openWorkspace(id,prepare){prepare("occupied");window.__leftBoard=true;}},
         sessions:{binding:id=>{++window.__bindingReads;return window.__holdBinding ? null : {id};}},conversation:{input:{requestDraftInitialization:(binding,draft)=>{
+          if(binding.id==="occupied" && draft.whenDraftExists==="keep")return "preserved";
           window.__placements.push([binding.id,draft.prompt,draft.whenDraftExists]);return "applied";}}}};
     `;
     assert.ok(original.includes(" : undefined,"));
@@ -86,6 +99,24 @@ export async function verifyIssueDraft(page, fixture, lang = "zh") {
   const ordinaryDraft = ordinary.locator(".sk-continue-textarea");
   const insert = button(ordinary,en ? "Place in session" : "放入会话");
   await insert.waitFor(); await ordinaryDraft.fill("preserve this handoff");
+  await page.setViewportSize({width:320,height:640});
+  await ordinary.locator(".sk-draft-to").click();
+  const targets = ordinary.locator(".sk-continue-target button");
+  await targets.last().click();
+  await button(ordinary, en ? "Create and place" : "新建并放入").click();
+  const notice = ordinary.locator(".sk-modal-foot [role=status]");
+  await notice.waitFor();
+  assert.match(await notice.innerText(), en ? /unsent draft/ : /已有未发送的草稿/);
+  assert.ok(await notice.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+      el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+  }), "the preserved-draft warning must be fully visible without scrolling");
+  assert.equal(await page.evaluate(() => window.__leftBoard), undefined);
+  assert.equal(await ordinaryDraft.inputValue(), "preserve this handoff");
+  await targets.first().click();
+  assert.equal(await notice.count(), 0);
+  await page.setViewportSize({width:1180,height:850});
   await page.evaluate(() => { window.__holdBinding=true; window.__bindingReads=0; });
   await insert.click(); await page.waitForFunction(() => window.__bindingReads>0);
   await act("task.archive",{id:card.id,archived:true});

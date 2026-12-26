@@ -89,7 +89,9 @@ export async function verifyPaneOverlays(page, url, language = "en") {
     assert.ok(Math.abs((await foot.boundingBox()).y-before.y)<2,"scrolling moved the dialog actions");
   }
   assert.notEqual(await page.evaluate(()=>document.body.style.overflow),"hidden","pane dialog locked the whole host");
-  await page.locator("#native").click(); await page.keyboard.press("Escape");
+  await page.locator("#native").click();
+  // WebKit does not focus a native host button on pointer activation.
+  await page.locator("#native").focus(); await page.keyboard.press("Escape");
   assert.ok(await source.isVisible() && await page.locator("#native").evaluate(el=>document.activeElement===el),"side dialog intercepted unrelated DSH focus/Escape");
   const back = source.locator(".sk-modal-foot button").first(); await back.focus();
   await page.keyboard.press("Escape"); await settings.waitFor(); await geometry(settings);
@@ -103,6 +105,8 @@ export async function verifyPaneOverlays(page, url, language = "en") {
   assert.ok(await create.evaluate(el=>el===document.activeElement),"new task did not return to the board");
   await open("page"); await openSettings(); await openSource();
   assert.equal(await mask.evaluate(el=>el.matches(":popover-open")),true,"global Connections lost its intentional top layer");
+  assert.equal(await source.locator(".sk-toasts[role=status]").count(), 1, "notices need to be in the top layer and focus scope");
+  assert.equal(await board.locator(".sk-toasts").count(), 1, "announcements must not be duplicated");
   assert.equal(await source.getAttribute("aria-modal"),"true");
   const b = await mask.boundingBox();assert.ok(Math.abs(b.width-view.width)<2 && Math.abs(b.height-view.height)<2,"global mask became pane-sized");
   const s = await source.boundingBox();assert.ok(Math.abs(s.x+s.width/2-view.width/2)<2,"global Connections is not centered");

@@ -1,5 +1,56 @@
 import assert from "node:assert/strict";
 
+export async function verifyQuietStartupScan(page, url) {
+  const state = await (await page.request.get(url + "/super-kanban/api/state")).json();
+  const at = new Date(Date.now() - 2700).toISOString();
+  let scan = {
+    ...state.scan, state: "done", mode: "full", first: true, manual: false, trigger: "automatic",
+    resultKind: "complete", startedAt: at, finishedAt: at, newTasks: 0, updatedTasks: 0,
+    message: "首次自动扫描完成，已有任务均无变化",
+  };
+  const details = [];
+  await page.route(/\/super-kanban\/api\/state(?:\?.*)?$/, route => route.fulfill({ json: { ...state, scan } }));
+  await page.route("**/super-kanban/api/command", route => {
+    const { op, payload } = route.request().postDataJSON();
+    if (op !== "scan.details") return route.continue();
+    details.push(payload);
+    return route.fulfill({ json: { ok: true, data: { scan, createdIds: [], updatedIds: [], failures: [] } } });
+  });
+  await page.goto(url + "/?lang=zh");
+  const receipt = page.getByRole("button", { name: "查看本次扫描明细", exact: true });
+  const banner = page.locator(".sk-scan-result");
+  await receipt.waitFor();
+  assert.equal(await receipt.innerText(), "未发现变化");
+  assert.equal(await banner.count(), 0);
+  assert.equal(details.length, 0);
+  await receipt.click();
+  const dialog = page.getByRole("dialog", { name: "扫描明细", exact: true });
+  await dialog.getByText(scan.message, { exact: true }).waitFor();
+  assert.match(await dialog.locator(".sk-scan-detail-scope").innerText(), /自动扫描/);
+  assert.deepEqual(details, [{ startedAt: at }]);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await receipt.waitFor();
+
+  // The same automatic scan with an actual update still merits a banner.
+  scan = { ...scan, updatedTasks: 1, message: "首次自动扫描已更新一项任务" };
+  await page.reload();
+  await banner.getByRole("button", { name: "查看明细", exact: true }).waitFor();
+  assert.equal(await receipt.count(), 0);
+
+  // A new installation with no conversations should lead with the task form.
+  // Its successful 0/0 receipt is still available alongside the import actions.
+  state.tasks = [];
+  scan = { ...scan, updatedTasks: 0, processed: 0, total: 0, aiPending: 0, message: "扫描完成：0/0 个会话" };
+  await page.reload();
+  await page.locator("[data-sk-view=today]").click();
+  await page.locator(".sk-start-scan summary").click();
+  await receipt.waitFor();
+  assert.equal(await banner.count(), 0);
+  await receipt.click();
+  await dialog.getByText(scan.message, { exact: true }).waitFor();
+}
+
 // A scoped external refresh is a scan mutation, not dismiss-and-forget navigation.
 export async function verifyScopedScanReceipt(page, fixture) {
   const origin = fixture.url;

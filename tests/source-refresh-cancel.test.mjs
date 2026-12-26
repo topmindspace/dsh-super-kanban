@@ -67,3 +67,21 @@ test("clearing an old source binding cancels an in-flight explicit preview", asy
   await assert.rejects(pending, { code:"busy" });
   assert.deepEqual((await c.commands["source.list"](source)).rows, []);
 });
+
+test("a burst of index previews reuses at most three workers and queued cancellation is isolated", async () => {
+  const { createHook } = await import("node:async_hooks");
+  let created = 0;
+  const hook = createHook({init(_id, type) { if (type === "WORKER") created++; }}).enable();
+  try {
+    const row = {tool:"codex", directory:path.resolve("/example"), ids:[]};
+    const jobs = Array.from({length:24}, () => previewLocalIndex(row));
+    const controller = new AbortController();
+    const queued = previewLocalIndex(row, {signal:controller.signal});
+    controller.abort(new Error("queued cancellation"));
+    await assert.rejects(queued, /queued cancellation/);
+    assert.deepEqual(await Promise.all(jobs), Array(24).fill({rows:[], more:false}));
+    assert.ok(created <= 3, String(created));
+    await assert.rejects(previewLocalIndex({...row, invalid() {}}), /clone/i);
+    assert.deepEqual(await previewLocalIndex(row), {rows:[],more:false});
+  } finally { hook.disable(); }
+});

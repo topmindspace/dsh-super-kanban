@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 
 const terms = {
   zh: { settings: "设置", more: "更多看板操作", overview: "看板设置", manage: "管理连接", choose: "管理范围", back: "返回看板设置",
-    scope: "按工作区或自建项目筛选", autoImport: "自动建为待办", autoRefresh: "自动刷新已关联会话", enable: "启用连接",
+    scope: "按项目或工作区筛选", autoImport: "自动建为待办", autoRefresh: "自动刷新已关联会话", enable: "启用连接",
     projectDir: "项目目录", preview: "连接并预览", close: "关闭", autoScan: "自动扫描", editing: "继续编辑",
     autoDetect: "自动发现同目录工具", paused: "已暂停", conflict: "自动建卡归属冲突", cancel: "取消", add: "添加其他工具", import: "从工具导入项目" },
   en: { settings: "Settings", more: "More board actions", overview: "Board settings", manage: "Manage connection", choose: "Manage connections for",
-    back: "Back to board settings", scope: "Filter by workspace or custom project", autoImport: "Auto-create to-dos",
+    back: "Back to board settings", scope: "Filter by project or workspace", autoImport: "Auto-create to-dos",
     autoRefresh: "Auto-refresh linked sessions", enable: "Enable connection", projectDir: "Project directory", preview: "Connect and preview",
     close: "Close", autoScan: "Automatic scans", editing: "Keep editing", autoDetect: "Auto-detect tools in this folder",
     paused: "Paused", conflict: "Multiple auto-create destinations", cancel: "Cancel", add: "Add another tool", import: "Import from a local tool" },
@@ -90,6 +90,7 @@ export async function verifySourceControls(page, fixture, lang = "zh", legacy = 
   // Another window changes the suggested project while the user reviews a new tool.
   // Moving back to the original suggestion must not resurrect the checkbox.
   await button(fold, n.import).click();
+  await button(source, lang === "en" ? "Choose tools or enter a path" : "自选工具或输入路径").click();
   await source.locator('.sk-tool-picker input[value="claude"]').check();
   await source.getByLabel(n.projectDir, { exact: true }).fill(key.directory);
   const unsavedGrant = checkbox(source, n.autoImport);
@@ -144,7 +145,8 @@ export async function verifyEmptySourceEntry(page, fixture) {
   await page.goto(fixture.url);
   const n = terms.zh, settings = await openSettings(page, n), fold = settings.locator(".sk-source-scopes");
   await openFold(fold); await button(fold, n.import).click();
-  await page.locator(".sk-source-modal .sk-tool-picker").waitFor();
+  await button(page.locator(".sk-source-modal"), "查找本机项目").waitFor();
+  assert.equal(await page.locator(".sk-source-modal .sk-tool-picker").count(), 0);
   assert.equal(await page.locator(".sk-tool-picker input:checked").count(), 0);
   assert.equal(fixture.readState().localSources.length, 0);
   assert.equal(fixture.readState().tasks.length, 0);

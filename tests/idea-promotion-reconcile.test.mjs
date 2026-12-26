@@ -55,7 +55,7 @@ function mount(opts = {}) {
     document: { documentElement: { lang: "zh" } }, setTimeout, clearTimeout, URL });
   const view = () => {
     i = 0; layout = [];
-    const node = api.NewTaskModal({ idea: openingIdea, latestIdea: latest, ...opts.defaults, projects: ["p", "other", "custom-project"].map(id => ({ id, name: id })),
+    const node = api.NewTaskModal({ board: {}, idea: openingIdea, latestIdea: latest, ...opts.defaults, projects: ["p", "other", "custom-project"].map(id => ({ id, name: id })),
       workspaces: ["w", "other", "w3", "w4", "w5", "w6", "w7"].map(id => ({ id, title: id })), defaultWorkspaceId: "w",
       defaultProjectId: "p", sessionId: "s", onCreate: opts.onCreate || (() => {}),
       onIdeaRefresh: async () => { refreshes++; if (opts.refresh) latest = await opts.refresh(); },
@@ -84,6 +84,18 @@ test("metadata-only updates use the live idea revision; pending submits freeze e
   assert.equal(payload.notes, "private\nnotes "); assert.equal(payload.projectId, "other"); assert.equal(payload.dueDate, "2026-12-31");
   assert.equal(payload.workspaceId, "w"); assert.equal(payload.sessionId, "s");
   finish({ data: { id: "task" } }); await pending; await click(button); assert.equal(f.writes.length, 1);
+});
+
+test("initial and adopted idea titles stay within 80 UTF-16 units without splitting a pair", () => {
+  const prefix = "测".repeat(79);
+  const f = mount({ idea: { ...idea, text: prefix + "🎯\nMore" } });
+  assert.equal(title(f.view()).props.value, prefix);
+  const next = "a".repeat(78) + "🎯";
+  click(btn(f.latest({ ...idea, updatedAt: "r2", text: next + "more" }), "采用新版便签"));
+  assert.equal(title(f.view()).props.value, next);
+  input(title(f.view()), "My title");
+  click(btn(f.latest({ ...idea, updatedAt: "r3", text: prefix + "🌕" }), "采用新版便签"));
+  assert.equal(title(f.view()).props.value, "My title");
 });
 
 test("only the exact reviewed version can promote; adopting text changes only untouched title/notes", async () => {
@@ -173,7 +185,7 @@ test("all nine new-task fields protect a single edit; restoring the opening valu
     ["goal", (n, changed) => input(find(n, x => x.props?.id?.endsWith("-goal-input")), changed ? " goal " : "")],
     ["acceptance", (n, changed) => input(find(n, x => x.props?.id?.endsWith("-criteria-input")), changed ? " verify " : "")],
     ["status", (n, changed) => click(btn(n, changed ? "待办" : "进行中"))],
-    ["priority", (n, changed) => click(btn(n, changed ? "P0" : "P2"))],
+    ["priority", (n, changed) => click(btn(n, changed ? "紧急 P0" : "普通 P2"))],
     ["workspace", (n, changed) => input(find(n, x => x.props?.id?.endsWith("-workspace")), changed ? "w2" : "w")],
     ["project", (n, changed) => planning(n).props.update({ projectId: changed ? "p2" : "p" })],
     ["due date", (n, changed) => planning(n).props.update({ dueDate: changed ? "2027-01-01" : "" })],

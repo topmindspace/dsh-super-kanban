@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { seedSessions } from "./session-inbox.mjs";
 
 // Emulate DSH's actual slot contract: collapsing hides the same mounted side
 // body; the main slot is independent. The bundle, React, HTTP and SSE are real.
@@ -40,8 +41,40 @@ export async function verifyHiddenSideSync(page, url) {
   assert.equal(reads, 0, "initially collapsed side must not fetch");
   const show = (side, main = false) => page.evaluate(([s, m]) => window.fixtureSurfaces(s, m), [side, main]);
   const nextRead = () => page.waitForResponse((r) => isState(r.url()));
-  await Promise.all([nextRead(), show(true)]);
   const side = page.locator("#kept-side");
+  // Every real SSE connection sends scan + changed(init). When this notification
+  // races ahead of /state, it invalidates the first read. Hold the handshake so
+  // the opening fetch and the follow-up reconciliation can be counted separately.
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 60_000)));
+  await page.evaluate(() => {
+    window.EventSource = class extends EventSource {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("changed", event => {
+          if (JSON.parse(event.data).reason === "init") document.documentElement.dataset.streamReady = "true";
+        }, { once: true });
+      }
+    };
+  });
+  const openAndSync = async (main, expected) => {
+    const prior = reads, connect = Promise.withResolvers();
+    await page.evaluate(() => { delete document.documentElement.dataset.streamReady; });
+    await page.route("**/super-kanban/api/events", async route => {
+      await connect.promise;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      const [initial] = await Promise.all([nextRead(), show(true, main)]);
+      await initial.finished();
+      await expected.waitFor();
+      assert.equal(reads, prior + 1, main ? "two simultaneous visible boards share a catch-up" : "one side catch-up");
+    } finally { connect.resolve(); }
+    await page.locator("html[data-stream-ready=true]").waitFor();
+    const [synced] = await Promise.all([nextRead(), page.clock.runFor(200)]);
+    await synced.finished();
+    assert.equal(reads, prior + 2, "one shared reconciliation after the initial event pair");
+  };
+  await openAndSync(false, side.locator(".sk-card").first());
   await side.getByRole("button", { name: "新建任务", exact: true }).click();
   const draft = side.getByRole("dialog", { name: "新建任务" }).getByLabel("标题", { exact: true });
   await draft.fill("收起前未提交的草稿");
@@ -55,19 +88,182 @@ export async function verifyHiddenSideSync(page, url) {
   assert.ok(saved);
   await page.clock.runFor(32_000);
   assert.equal(reads, beforeIdle, "a visible DSH window with only a collapsed side must be quiet");
-  await Promise.all([nextRead(), show(true)]);
-  assert.equal(reads, beforeIdle + 1);
+  await openAndSync(false, side.locator(".sk-card").getByText("收起期间新增的卡", { exact: true }));
   assert.equal(await draft.inputValue(), "收起前未提交的草稿");
   await side.getByRole("dialog", { name: "新建任务" }).getByRole("button", { name: "取消" }).click();
   await side.locator(".sk-card").getByText("收起期间新增的卡", { exact: true }).waitFor();
 
   await show(false);
-  const prior = reads;
-  await Promise.all([nextRead(), show(true, true)]);
-  await page.locator("#visible-main .sk-card").first().waitFor();
-  assert.equal(reads, prior + 1, "two simultaneous visible boards share a catch-up");
+  await openAndSync(true, page.locator("#visible-main .sk-card").first());
   await show(false, true);
   const mainOnly = reads;
   await Promise.all([nextRead(), page.clock.runFor(4_050)]);
   assert.equal(reads, mainOnly + 1, "collapsing side must not stop or duplicate the visible main poll");
+}
+
+export async function verifyHiddenMaintenance(page, url) {
+  await page.route("**/host.js", route => route.fulfill({
+    contentType: "application/javascript", body: "(" + sideHost.toString() + ")()",
+  }));
+  const pair = "/paired-sync", summary = "/brief-schedule?summary=1";
+  const reads = { [pair]: 0, [summary]: 0 };
+  page.on("request", request => {
+    for (const path of Object.keys(reads)) if (request.url().endsWith(path)) reads[path]++;
+  });
+  const next = path => page.waitForResponse(response => response.url().endsWith(path) && response.ok());
+  await page.clock.install({ time: new Date("2026-02-01T00:00:01Z") });
+  await page.goto(url);
+  await page.waitForFunction(() => typeof window.fixtureSurfaces === "function");
+  const show = flag => page.evaluate(value => window.fixtureSurfaces(value, false), flag);
+  await show(true);
+  const side = page.locator("#kept-side");
+  await side.getByRole("button", { name: "更多看板操作" }).click();
+  await page.getByRole("menuitem", { name: "维护与备份" }).click();
+  await Promise.all([next(pair), side.getByRole("button", { name: "保持两边更新" }).click()]);
+  assert.ok(await side.locator("details.sk-pair").evaluate(el => el.open));
+  await side.getByRole("button", { name: "生成配对码" }).waitFor();
+  assert.equal(reads[pair], 1);
+  await show(false);
+  await page.clock.fastForward(31_000);
+  assert.equal(reads[pair], 1, "a collapsed pane stops paired sync UI polls");
+  await Promise.all([next(pair), show(true)]);
+  assert.equal(reads[pair], 2, "one paired sync catch-up");
+  await side.locator(".sk-maint-bar button").click();
+  const today = side.locator('[data-sk-view="today"]');
+  const [initial] = await Promise.all([next(summary), today.click()]);
+  const settings = (await initial.json()).data;
+  const change = async data => {
+    const response = await page.request.post(url + "/super-kanban/api/brief-schedule", { headers: { Origin: url }, data });
+    const result = await response.json();
+    assert.equal(response.status(), 200, result.message);
+    return result.data;
+  };
+  const search = side.getByLabel("搜索任务、会话或标签", { exact: true });
+  await search.fill("示例");
+  await search.fill("");
+  await side.locator('[data-sk-view="board"]').click();
+  await today.click();
+  await page.clock.runFor(1_000);
+  assert.equal(reads[summary], 1, "typing and same-minute view switches reuse the summary");
+  await show(false);
+  const updated = await change({ op: "set", expectedRevision: settings.revision, time: "00:00", enabled: true, includeTitles: false });
+  await page.clock.fastForward(61_000);
+  assert.equal(reads[summary], 1, "a hidden Today view does not refresh the summary");
+  await Promise.all([next(summary), show(true)]);
+  await side.locator(".sk-brief-unread").waitFor();
+  assert.equal(reads[summary], 2, "one summary catch-up");
+  await change({ op: "seen", expectedRevision: updated.revision });
+  await Promise.all([next(summary), page.clock.fastForward(61_000)]);
+  await side.locator(".sk-brief-unread").waitFor({ state: "hidden" });
+  assert.equal(reads[summary], 3, "a visible new minute picks up another window's changes");
+  assert.equal(reads[pair], 2, "leaving maintenance disposes its timer");
+  const history = "/brief-schedule";
+  let histories = 0;
+  page.on("request", req => { if (req.url().endsWith(history) && req.method() === "GET") histories++; });
+  const brief = side.locator(".sk-brief>summary");
+  await brief.click();
+  await Promise.all([next(history), side.locator(".sk-brief-schedule>summary").click()]);
+  const clear = side.getByRole("button", { name: "清除简报历史", exact: true });
+  await clear.click();
+  const confirm = side.getByRole("button", { name: "确认清除历史", exact: true });
+  await confirm.waitFor();
+  await brief.click();
+  await confirm.waitFor({ state: "detached" });
+  await Promise.all([next(summary), page.clock.fastForward(61_000)]);
+  assert.equal(histories, 1, "folding the outer brief stops reading full history");
+  await Promise.all([next(history), brief.click()]);
+  await clear.waitFor();
+  assert.equal(await confirm.count(), 0, "a folded destructive confirmation must be re-armed");
+}
+
+export async function verifySideInboxDraft(page, url, fixture) {
+  seedSessions(fixture, true);
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async value => { window.testDraftCopy = value; } },
+  }));
+  await page.route("**/host.js", route => route.fulfill({
+    contentType: "application/javascript", body: "(" + sideHost.toString() + ")()",
+  }));
+  const writes = [];
+  page.on("request", r => { if (r.method() === "POST") writes.push(r.url()); });
+  await page.goto(url);
+  await page.waitForFunction(() => typeof window.fixtureSurfaces === "function");
+  const show = flag => page.evaluate(value => window.fixtureSurfaces(value, false), flag);
+  await show(true);
+  await page.getByRole("button", { name: "更多看板操作" }).click();
+  await page.getByRole("menuitem", { name: "会话收件箱" }).click();
+  const dialog = page.getByRole("dialog", { name: "会话收件箱" });
+  const button = name => dialog.getByRole("button", { name });
+  await button("发现最近会话").click();
+  const source = button(/Review desktop toolbar/);
+  await source.press("Enter");
+  await dialog.locator(".sk-inbox-summary strong:focus").waitFor();
+  await page.keyboard.press("Tab");
+  assert.ok(await dialog.evaluate(node => node.contains(document.activeElement)));
+  await page.keyboard.press("Escape");
+  await source.waitFor();
+  assert.ok(await source.evaluate(node => node === document.activeElement));
+  await source.press("Enter");
+  const title = dialog.getByRole("textbox", { name: "标题", exact: true });
+  const note = dialog.getByRole("textbox", { name: "进展", exact: true });
+  const step = dialog.getByRole("checkbox", { name: "Verify keyboard access" });
+  await title.fill("手写标题");
+  await note.fill("请保留备注");
+  await step.check();
+  await show(false);
+  await show(true);
+  const kept = async () => {
+    assert.equal(await title.inputValue(), "手写标题");
+    assert.equal(await note.inputValue(), "请保留备注");
+    assert.ok(await step.isChecked());
+  };
+  await kept();
+  assert.equal(await button("创建任务").count(), 0);
+  await button("复制草稿").click();
+  const copied = await page.evaluate(() => window.testDraftCopy);
+  assert.match(copied, /手写标题/);
+  assert.match(copied, /请保留备注/);
+  await button("查看新进展").click();
+  await button("创建任务").waitFor();
+  await kept();
+  await page.keyboard.press("Escape");
+  await button("继续编辑").click();
+  await kept();
+  assert.deepEqual(writes, []);
+  // A rejected write allows a manual recheck. A revoked permission clears the source immediately.
+  let attempts = 0;
+  await page.route("**/api/command", route => route.fulfill(++attempts === 1
+    ? { status: 503, json: { error: "storage-unavailable" } }
+    : { status: 403, json: { error: "forbidden" } }));
+  await button("创建任务").click();
+  await button("查看新进展").click();
+  await button("创建任务").waitFor();
+  await kept();
+  assert.equal(writes.length, 1);
+  await button("创建任务").click();
+  await title.waitFor({ state: "hidden" });
+  assert.equal(await source.count(), 0);
+  assert.equal(writes.length, 2);
+  const recovery = dialog.getByRole("textbox", { name: "未保存的任务草稿", exact: true });
+  assert.equal(await recovery.inputValue(), "手写标题\n\n请保留备注",
+    "revoked access preserves only manually edited fields, never the original reply or selected steps");
+  assert.ok(await recovery.evaluate(node => node.readOnly));
+  await button("复制草稿").click();
+  assert.equal(await page.evaluate(() => window.testDraftCopy), "手写标题\n\n请保留备注");
+  await button("关闭").click();
+  await button("放弃编辑").click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "更多看板操作" }).click();
+  await page.getByRole("menuitem", { name: "会话收件箱" }).click();
+  await button("发现最近会话").click();
+  await source.press("Enter");
+  await title.waitFor();
+  assert.notEqual(await title.inputValue(), "手写标题");
+  await show(false);
+  await page.route("**/api/session/inbox-example?*", route => route.fulfill({ status: 403, json: { error: "forbidden" } }));
+  await show(true);
+  await button("查看新进展").click();
+  await title.waitFor({ state: "hidden" });
+  assert.equal(await source.count(), 0);
+  assert.equal(writes.length, 2);
 }

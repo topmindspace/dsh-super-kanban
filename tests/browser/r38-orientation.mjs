@@ -20,7 +20,7 @@ export async function verifyOrientation(page, url, fixture, language) {
   });
   await page.goto(url+"/?lang="+language);
   const root=page.locator('[data-super-kanban="page"]');
-  const card=root.locator('.sk-card[data-task-id="t_extra_0"]'), within=by(root,"combobox","按工作区或自建项目筛选");
+  const card=root.locator('.sk-card[data-task-id="t_extra_0"]'), within=by(root,"combobox","按项目或工作区筛选");
   await card.locator(".sk-card-ws").getByText(k.name,{exact:true}).or(card.getByText(k.name,{exact:true})).first().waitFor();
   const before=(await card.boundingBox()).height;
   await within.selectOption(k.id); await root.locator(".sk-title-v3").getByText(k.name,{exact:true}).or(root.getByRole("heading",{name:k.name,level:1})).first().waitFor();
@@ -37,7 +37,7 @@ export async function verifyOrientation(page, url, fixture, language) {
   if (language === "en") assert.equal(await root.locator('[data-sk-view="projects"]').innerText(), "Projects");
   await go("projects");
   await root.getByRole("heading",{name:t("项目总览"),level:1,exact:true}).waitFor();
-  await root.locator(".sk-stats-total").getByText(t("工作区 {0} · 在用自建项目 {1}",0,2),{exact:true}).waitFor();
+  await root.locator(".sk-stats-total").getByText(t("工作区 {0} · 在用项目 {1}",0,2),{exact:true}).waitFor();
   await page.keyboard.press("/"); const projectQuery=by(root,"textbox","搜索项目或工作区");
   assert.ok(await projectQuery.evaluate(el=>document.activeElement===el));
   await projectQuery.fill("Archived board");
@@ -60,7 +60,7 @@ export async function verifyOrientation(page, url, fixture, language) {
   const clear=by(panel,"button","清空筛选"); await clear.press("Enter");
   assert.ok(await search.evaluate(el=>el===document.activeElement));
   await panel.getByText(t("匹配任务：{0}",8),{exact:true}).waitFor();
-  await panel.getByRole("button",{name:"P0",exact:true}).press("Enter");
+  await panel.getByRole("button",{name:t("紧急")+" P0",exact:true}).press("Enter");
   await panel.getByText(t("匹配任务：{0}",0),{exact:true}).waitFor();
   await done.focus();
   const fit=await done.evaluate(el=>{const r=el.getBoundingClientRect(),page=el.closest(".sk-page"),body=el.closest(".sk-filter-popover").querySelector(".sk-filter-choices");
