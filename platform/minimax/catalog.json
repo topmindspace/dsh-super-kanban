@@ -1,0 +1,13 @@
+{
+  "en": {
+    "title": "Super Kanban",
+    "description": "Discover conversations, review progress and deliveries, refine with AI and restore backups. Experimental, requires MiniMax Code 3.1.20 or newer.",
+    "credit": "[topmindspace](https://github.com/topmindspace)"
+  },
+  "zh-CN": {
+    "title": "Super Kanban · 个人工作台",
+    "description": "发现近期会话，提取任务，复核进展与交付。可选 AI 提炼，支持本机备份与恢复。实验版需要 MiniMax Code 3.1.20 或更高版本。",
+    "credit": "[topmindspace](https://github.com/topmindspace)",
+    "readme": "README.zh-CN.md"
+  }
+}
