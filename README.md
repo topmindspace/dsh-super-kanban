@@ -2,37 +2,40 @@
 
 **简体中文** · [English](https://github.com/topmindspace/dsh-super-kanban/blob/main/README.en.md) · [安装与升级](#安装与升级) · [50 秒演示](https://topmindspace.github.io/dsh-super-kanban/#demo) · [使用指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md)
 
-把几次对话里的进展记到同一张任务卡。打开「今日」决定先做什么，在「项目」看哪件事卡住了，到「等我处理」核对交付。**手动记任务、拆清单和验收都不需要模型。**
+写代码、写稿、做研究，用一块轻量的 AI 看板，从开工跟到交付。按项目目录找回不同智能体里的会话，把进展归到同一张任务卡上。**手动建卡、拆清单和验收都不需要模型。**
 
 [![Super Kanban · 你的个人 AI 项目看板。观看 DeepSeek Harness 插件与 MiniMax Code 轻应用的 50 秒同屏演示](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/cover.png)](https://topmindspace.github.io/dsh-super-kanban/#demo)
 
-视频里的「河畔夜市」是虚构示例，安装后不会自动创建。演示使用开发预览，项目、会话和 AI 回复为模拟。[复制示例清单](https://topmindspace.github.io/dsh-super-kanban/#examples) · [看截图](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/SCREENSHOTS.md)
+「河畔夜市」是虚构示例，安装后不会自动创建。[试试示例清单](https://topmindspace.github.io/dsh-super-kanban/#examples) · [看截图](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/SCREENSHOTS.md)
 
 ## 安装与升级
 
-选你常用的一端就行。两端独立安装，数据默认分开保存。**升级前先暂停配对，导出完整备份**。旧版只有 JSON 导出时，另存交付文件。升级后先核对版本和一张旧卡，再恢复同步。
-
 ### DeepSeek Harness（DSH）
 
-适合自动跟进工作区会话、处理审批和验收文件。
-
-1. **已发布版**　在「插件 → 添加插件」输入 `dsh-super-kanban`。也可以在「插件 → 发现」添加下方索引，选择兼容版本。
-2. **打开**　安装并启用，刷新窗口，点左侧「任务看板」。
-3. **升级**　在插件详情核对目标版本，点「升级」或「更新」。没有按钮时，备份后按原来源重装兼容版本。本地链接只需更新原目录后重启。[升级与回退步骤](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#3-更新插件升级)
-
-```text
-https://topmindspace.github.io/dsh-super-kanban/index.json
-```
-
-> **使用 DSH 0.3.0-rc.5 或 0.4.0-alpha.1 / alpha.2？** 已发布的看板 `0.12.11` 尚未声明支持这些版本。试用预览时，在「添加插件」粘贴 `https://github.com/topmindspace/dsh-super-kanban` 并核对提交，或选择包含适配代码的本地根目录。[预览安装与版本核对](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
+📦 **安装**　插件 → 添加插件 → 输入 **dsh-super-kanban**，安装后点「立即启用」。<br>
+🚀 **打开**　刷新窗口，点左侧「任务看板」。<br>
+🔄 **升级**　在插件管理里点「升级」或「更新」。[其他安装方式](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
 
 ### MiniMax Code 桌面端
 
-适合在本地对话旁提取进展，确认后再更新任务。需要客户端 `>=3.1.20`。**轻应用 `0.2.0-beta.14` 仍在测试，尚未上架。**
+📦 **安装**　轻应用 →「创建」旁的下拉箭头 → 从 Git 仓库导入，粘贴下面的地址。
 
-1. **安装**　拿到成品目录链接后，在「插件市场 → 创建 → 轻应用 → 从 Git 仓库导入」预览并核对权限。已有测试包时，可把校验过的 `super-kanban.zip` 交给智能体安装。只有源码时，先按[轻应用指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md)构建。仓库首页和源码模板都不能直接导入。
-2. **打开**　在「轻应用 → 已安装 → Super Kanban」点「使用」。要绑定对话，在已有本地对话右侧选「添加标签页 → 轻应用 → 我的轻应用」。
-3. **升级**　Git 导入固定在当次提交，重复导入可能重名。手动升级先退出客户端，保留备份，用新成品替换整个插件目录。作者市场仍在试验，开放后可在「管理 → 市场」检查更新。[安装、更新与卸载](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md#升级和卸载)
+```text
+https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
+```
+
+🚀 **打开**　轻应用 → 已安装 → Super Kanban → 使用。<br>
+🔄 **升级**　作者市场安装的，点「检查更新」。Git 导入的，请智能体帮你更新或[手动升级](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md#升级和卸载)。
+
+[下载 ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.0/super-kanban.zip) · [添加作者市场](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md#安装) · 需要 MiniMax Code 3.1.20 及以上
+
+### 🤖 也可以直接发给智能体
+
+```text
+请按 https://github.com/topmindspace/dsh-super-kanban 的说明，帮我安装或升级 Super Kanban。先确认我用的是 DSH 还是 MiniMax Code，已有数据先备份。核对正式版和权限后再装。
+```
+
+两端可单独使用，数据默认分开。升级前先暂停同步，导出完整备份。
 
 ## 第一次使用
 
@@ -47,11 +50,11 @@ DSH 新看板默认用本机规则扫描会话，可在「看板设置」关闭�
 [从其他工具建卡](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md) · [迁移与同步](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md#把进度带到另一个应用) · [常见问题](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/TROUBLESHOOTING.md) · [安全与隐私](https://github.com/topmindspace/dsh-super-kanban/blob/main/SECURITY.md)
 
 <details>
-<summary>开发预览兼容范围与贡献入口</summary>
+<summary>版本、兼容性与贡献</summary>
 
-DSH 插件 `0.12.12` 尚未发布。发布后才能用 `dsh-super-kanban@0.12.12` 安装。源码要求 Node.js `>=22.19.0`，桌面版自带运行时，独立 CLI 另看[版本对照](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)。
+DSH 如果只显示旧版，可稍后重试，或在「添加插件」输入 `dsh-super-kanban@0.13.0`。MiniMax Code 轻应用 `0.2.0` 独立更新。源码开发需要 Node.js `>=22.19.0`。[独立 CLI 要求](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)
 
-当前源码声明的 DSH 范围为 `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2`。
+支持的 DSH 版本为 `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2`。
 
 [已发布版本](https://github.com/topmindspace/dsh-super-kanban/releases) · [更新记录](https://github.com/topmindspace/dsh-super-kanban/blob/main/CHANGELOG.md) · [贡献指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/CONTRIBUTING.md) · [开发与测试](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/DEVELOPMENT.md) · [投稿与发布](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/RELEASE.md)
 

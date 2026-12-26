@@ -496,7 +496,17 @@ function checkLandingPage(root, failures) {
     fail(failures, `docs/index.html hard-codes a version ("${staleVersion[0]}"); read it from index.json instead`);
   }
   const visibleHtml = html.replace(/<script[\s\S]*?<\/script>/giu, "").replace(/<style[\s\S]*?<\/style>/giu, "");
-  const hardcodedBodyVer = visibleHtml.replace(/<[^>]*data-latest-version[^>]*>[^<]*<\/[^>]+>/giu, "").match(/\bv0\.\d+\.\d+\b/gu);
+  // DSH follows the market index. The independent Mini App ZIP must instead
+  // link to its exact release, even when the most recent release is DSH.
+  const manifest = path.join(root, "platform/minimax/.minimax-plugin/plugin.json");
+  let body = visibleHtml.replace(/<[^>]*data-latest-version[^>]*>[^<]*<\/[^>]+>/giu, "");
+  if (fs.existsSync(manifest)) {
+    try {
+      const { version } = JSON.parse(readText(manifest));
+      body = body.replaceAll('href="https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v' + version + '/super-kanban.zip"', "");
+    } catch { /* checkHostDocs reports an invalid manifest. */ }
+  }
+  const hardcodedBodyVer = body.match(/\bv0\.\d+\.\d+\b/gu);
   if (hardcodedBodyVer) {
     fail(failures, `docs/index.html hard-codes version(s) in static copy (${[...new Set(hardcodedBodyVer)].join(", ")}); bind to index.json via data-latest-version`);
   }

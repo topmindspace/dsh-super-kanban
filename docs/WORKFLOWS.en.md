@@ -8,13 +8,13 @@
 
 In the video, DSH on the left updates the article card during a scan. MiniMax Code on the right extracts feedback on a video edit. Both interfaces are real. The chats, AI replies and day change are simulated.
 
-This guide covers the unreleased preview. Earlier builds may lack **Today** or **Session inbox**. [Install or upgrade](INSTALL.md) · [Follow conversations](#let-the-board-follow-conversations) · [Transfer work](#continue-in-another-app) · [DSH features](#dsh-sessions-and-workspaces) · [Back up and restore](#export-restore-points-and-recovery)
+[Install or upgrade](../README.en.md) · [Follow conversations](#let-the-board-follow-conversations) · [Transfer work](#continue-in-another-app) · [DSH features](#dsh-sessions-and-workspaces) · [Back up and restore](#export-restore-points-and-recovery)
 
 ## Open the board for the first time
 
 **Want to explore without saving?** On an empty board, **Projects → Try a sample project review** uses three fictional tasks. It leaves no projects or tasks behind. Confirming an AI review sends a real request and may use credits. The reading club below is a separate exercise. Saving it creates a task.
 
-On a first visit to an empty board, type a task in **Today** and press Enter. A previously selected view stays in place. Use the check mark to complete a simple personal task, and **Undo** in the notice to reopen it. Manual completion does not record an acceptance.
+Type a task in **Today** and press Enter. Use the check mark to complete a simple personal task, and **Undo** in the notice to reopen it. Manual completion does not record an acceptance.
 
 **Try a reading club.** Type “Organize a reading club for 20 people”, then choose **Plan steps**. Enter up to five lines of 60 characters each. You can paste a title and a checklist together. To ask for suggestions, inspect the goal, instructions and destination, then select **Send once**. Review the draft before saving. The result is one task with ordered subtasks. A model is optional.
 

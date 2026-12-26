@@ -206,10 +206,10 @@ await page.screenshot({ path: "board-light.png" });
   node -p "require(require('os').homedir() + '/.dsh/profiles/desktop/node_modules/dsh-super-kanban/package.json').version"
   ```
 
-- **演练升级**　在同时兼容新旧插件的宿主中，按[隔离验证](INSTALL.md#8-开发者隔离环境安装与升级验证)用两份解包目录检查旧卡、升级、回退和恢复。仅在正式发布后才使用精确包名 `dsh-super-kanban@0.12.12`。
+- **演练升级**　在同时兼容新旧插件的宿主中，按[隔离验证](INSTALL.md#8-开发者隔离环境安装与升级验证)用两份解包目录检查旧卡、升级、回退和恢复。已发布版本可直接指定包名 `dsh-super-kanban@0.13.0`。
 - **文档同步**：涉及安装/升级/UI 入口的改动，需同步更新 [INSTALL.md](INSTALL.md)、[TROUBLESHOOTING.md](TROUBLESHOOTING.md)、[MARKET.md](MARKET.md) 以及中英文 README 的截图与描述。
 - **文档检查（CI 强制）**：`npm run check:docs` 会校验公开文档的相对链接与锚点、README 中英结构（章节数 / 表格 / 代码块 / 截图集合）、截图引用、GitHub Pages 落地页与历史 `plugin/` 布局残留；`npm run check:version` 会校验 `package.json`、`CHANGELOG.md`、`docs/index.json`、`SECURITY.md` 与文档中兼容范围的一致性。改文档后必须跑这两项。
-- **发布包与文档版本**：README 的安装示例随发布更新；示例版本号（如 `0.12.12`）只用于演示精确安装，实际以 npm latest / 插件页为准。
+- **发布包与文档版本**：README 的安装示例随发布更新；示例版本号（如 `0.13.0`）只用于演示精确安装，实际以 npm latest / 插件页为准。
 
 ## 8. 代码风格
 

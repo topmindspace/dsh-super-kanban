@@ -37,12 +37,16 @@
     time{white-space:nowrap;flex:none;font:14px ui-monospace,monospace;color:var(--blue)}small{display:block;font-size:13px;font-weight:450;margin-top:3px}
     .intro{margin-top:9px;max-width:780px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:23px}
     article,details{border:1px solid var(--line);border-radius:18px;padding:26px;background:var(--panel)}
-    article h3{margin-bottom:10px}.host{display:flex;align-items:center;gap:8px;font-size:clamp(17px,3.8vw,22px)}.host img{flex:none;margin-left:-4px}ol{margin:16px 0 20px;padding-left:1.5em}li+li{margin-top:8px}
+    article h3{margin-bottom:10px}.host{display:flex;align-items:center;gap:8px;font-size:clamp(17px,3.8vw,22px)}.host img{flex:none;margin-left:-4px}
+    #install article{display:flex;flex-direction:column}#install article p{text-wrap:balance}#install article p span{white-space:nowrap}#install article p+p{margin-top:6px}#install strong{color:var(--ink)}
+    #install article .links{margin-top:auto;padding-top:16px;gap:16px}#install article .links a{color:var(--blue)}
     details{padding:16px 22px;margin-top:12px}summary{cursor:pointer;font-weight:550}details p{margin-top:12px}
     code,pre{font:14px/1.65 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
     pre{margin:16px 0;background:var(--bg);border-radius:11px;padding:18px;color:var(--ink)}
     button:hover{background:var(--soft)}.row{gap:8px}.row span{font-size:14px;color:var(--muted)}
     [data-copy]{justify-content:flex-start;margin:12px 0;gap:12px}[data-copy] code{min-width:0;overflow-wrap:anywhere}[data-copy] button{font-size:14px;padding:6px 12px}
+    #install article [data-copy] button{background:var(--blue);color:var(--panel);border-color:var(--blue)}
+    #install article [data-copy] button:hover{opacity:.9}
     .subtitle{font-size:14px;margin:12px 0}.screens a{display:block;font-weight:550;text-decoration:none}.screens img{display:block;width:100%;height:auto;border-radius:12px;border:1px solid var(--line);margin-bottom:10px}
     footer{padding:24px 0 40px;border-top:1px solid var(--line)}footer p{margin-top:12px}
     @media(max-width:1210px){.chapters{grid-template-columns:repeat(3,minmax(0,1fr))}.chapters a{gap:8px;font-size:15px}}
@@ -109,31 +113,31 @@
       </nav>
     </section>
     <section id="install">
-      <h2>你平时在哪里和 AI 工作？</h2>
-      <p class="intro">两端任选其一，数据默认分开保存。视频展示开发预览。升级前请暂停配对并导出备份，升级后核对旧卡再恢复同步。</p>
+      <h2>安装与升级</h2>
+      <p class="intro">选一端，或<a href="#agent-install">让智能体帮你装</a>。</p>
       <div class="grid">
         <article>
           <h3 class="host"><img src="./media/deepseek-harness.png" width="36" height="36" alt="">DeepSeek Harness</h3>
-          <p>跟进多个会话，在看板处理审批和验收。</p>
-          <ol>
-            <li>打开「插件 → 添加插件」，粘贴下方包名。先核对<a href="#dsh-market">兼容范围</a>。试用预览版可用<a href="https://github.com/topmindspace/dsh-super-kanban">仓库地址</a>或本地源码根目录。</li>
-            <li>安装、启用并刷新窗口，点左侧「任务看板」。</li>
-            <li>升级时在插件详情核对目标版本。没有更新入口时按原来源重装，本地链接更新原目录即可。</li>
-          </ol>
+          <p><strong>安装</strong>　<span>插件 → 添加插件</span>，输入下方包名。</p>
           <div class="row" data-copy="复制包名"><code>dsh-super-kanban</code><span role="status"></span></div>
-          <a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md">安装、升级与回退 →</a>
+          <p><strong>打开</strong>　启用并刷新，点左侧「任务看板」。</p>
+          <p><strong>升级</strong>　插件管理 → 升级或更新。</p>
+          <div class="links"><a href="#dsh-market">兼容范围</a><a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md">其他安装方式</a></div>
         </article>
         <article>
-          <h3 class="host"><img src="./media/minimax-code.png" width="36" height="36" alt="">MiniMax Code · 实验版</h3>
-          <p>在本地对话旁提取任务，核对后再保存。尚未上架。</p>
-          <ol>
-            <li>使用桌面端 3.1.20 或更高版本。核对测试包校验值后，可把 ZIP 交给智能体安装。源码需先构建。</li>
-            <li>在「轻应用 → 已安装」打开。绑定对话时从对话右侧添加轻应用标签页。读取权限覆盖全部对话。</li>
-            <li>Git 导入固定在当前提交。手动升级请退出客户端后替换完整插件目录。作者市场仍在试验，开放后可从市场检查更新。</li>
-          </ol>
-          <a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md">安装、权限与升级 →</a>
+          <h3 class="host"><img src="./media/minimax-code.png" width="36" height="36" alt="">MiniMax Code</h3>
+          <p><strong>安装</strong>　轻应用 →<span>「创建」旁的下拉箭头</span> → <span>从 Git 仓库导入</span>，粘贴链接。</p>
+          <div class="row" data-copy="复制导入链接"><a href="https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban">查看成品目录</a><span role="status"></span></div>
+          <p><strong>打开</strong>　轻应用 → 已安装 → Super Kanban → 使用。</p>
+          <p><strong>升级</strong>　手动更新，或<a href="#agent-install">请智能体升级</a>。</p>
+          <div class="links"><a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md">作者市场与升级指南</a><a href="https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.0/super-kanban.zip">下载 ZIP</a></div>
         </article>
       </div>
+      <p class="subtitle">MiniMax Code 需桌面端 3.1.20 或更高版本，读取权限覆盖全部对话。两端数据默认分开，升级前请暂停配对并备份。</p>
+      <details id="agent-install"><summary>让智能体帮你安装或升级</summary>
+        <p>把下面这句话发给能操作本机的智能体。</p>
+        <div class="row" data-copy="复制安装请求"><code>请从 https://github.com/topmindspace/dsh-super-kanban 安装或升级 Super Kanban。先问我用 DSH 还是 MiniMax Code，核对来源和权限，升级前先备份，等我确认后再操作。</code><span role="status"></span></div>
+      </details>
       <details id="dsh-market"><summary>DSH 已发布版 · <span id="index-version">版本见索引</span> · 查看兼容范围和市场地址</summary>
         <p>支持的宿主范围为 <code id="dsh-range">详见安装指南</code>。<a href="./index.json">市场索引</a>只收录<a href="https://github.com/topmindspace/dsh-super-kanban/releases">已发布版本</a>。在「插件 → 发现」添加下方索引源后，选择与宿主兼容的版本。</p>
         <div class="row" data-copy="复制索引地址"><code>https://topmindspace.github.io/dsh-super-kanban/index.json</code><span role="status"></span></div>
@@ -282,13 +286,18 @@
       button.setAttribute("aria-label", label);
       status.setAttribute("role", "status");
       button.onclick = async () => {
-        try { await navigator.clipboard.writeText(sample.textContent); status.textContent = success; }
-        catch { window.getSelection().selectAllChildren(sample); status.textContent = "已选中，请手动复制"; }
+        const value = sample.href || sample.textContent;
+        try { await navigator.clipboard.writeText(value); status.textContent = success; }
+        catch {
+          if (sample.href) sample.textContent = value;
+          window.getSelection().selectAllChildren(sample);
+          status.textContent = "已选中，请手动复制";
+        }
       };
       row.insertBefore(button, status);
     }
     for (const row of document.querySelectorAll("[data-copy]")) {
-      addCopyButton(row, row.querySelector("code"), row.dataset.copy, row.dataset.copy, "已复制");
+      addCopyButton(row, row.querySelector("code, a"), row.dataset.copy, row.dataset.copy, "已复制");
     }
     for (const article of document.querySelectorAll("#examples article")) {
       const reply = article.hasAttribute("data-reply");

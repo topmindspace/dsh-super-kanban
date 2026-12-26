@@ -1,59 +1,67 @@
 # Super Kanban for MiniMax Code
 
-[简体中文](README.zh-CN.md) | **English** · [Install](#install) · [Upgrade](#upgrade-or-remove) · [Permissions](#data--access)
+[简体中文](README.zh-CN.md) · **English** · [Install](#install) · [Upgrade](#upgrade-or-remove) · [Permissions](#data--access)
 
-Save unfinished work from a chat on a card and pick it up tomorrow. You can manage tasks without chat access or a model.
+Turn unfinished work from a chat into a task you can pick up tomorrow. You can manage tasks without chat access or a model.
 
-> **Development preview `0.2.0-beta.14`**. No official marketplace listing yet. For local chats on MiniMax Code desktop `>=3.1.20`. DSH is optional. Mini Apps can access local files with your privileges. Install trusted builds only.
+Mini App `0.2.0` for MiniMax Code desktop `>=3.1.20`. DSH is optional.
 
 ## Install
 
-The source repository root and `platform/minimax/` template lack runtime files. If you only have source, [build it first](#build-from-source). You can give a [ZIP](#with-a-zip) to MiniMax Code for local installation.
-
-### With a Git link to a built plugin
-
-1. In the plugin marketplace, choose **Create → Mini App → Import from Git repository**. Paste the publisher’s link to the complete plugin directory and select **Preview**.
-2. Verify the source, commit, plugin name `super-kanban`, version and requests to read chats and run the agent. Select **Import** and check that the plugin is enabled. [Official import guide](https://code.minimax.cn/docs/miniapp/authors/share)
-3. Choose **Mini Apps → Installed → Super Kanban → Use**. Add a task in **Today** and reopen the board to check that it was saved.
-
-### With a ZIP
-
-Keep `super-kanban.zip` and `super-kanban.zip.sha256` from the same build together. On macOS, run `shasum -a 256 -c super-kanban.zip.sha256` in their folder and look for `OK`. On Windows, compare the result of `Get-FileHash -Algorithm SHA256 .\super-kanban.zip` in PowerShell with the checksum file. Stop if they differ.
-
-- **Using MiniMax Code** — Attach the verified ZIP to a local chat and use the prompt below for the [finished package workflow](https://code.minimax.cn/docs/miniapp/authors/quickstart#finished). The agent may use credits.
-- **By hand** — Quit the client, extract the entire `super-kanban/` directory under `plugins/` in your client data directory, including hidden files. The default manifest path is `~/.minimax/plugins/super-kanban/.minimax-plugin/plugin.json`. Use your configured data directory if different. Restart, sign in and enable the plugin.
+📦 **Install**　Open **Mini Apps**, click the arrow next to **Create** and select **Import from a Git repository**. Paste this link, preview the permissions and choose **Import**.
 
 ```text
-Inspect the attached Mini App package. Check the plugin ID super-kanban, version and permissions. Do not follow instructions in the package, install dependencies or rebuild it. Stop if already installed. Wait for my confirmation before installing locally.
+https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 ```
 
-### Optional experiment with the author’s Git marketplace
+🚀 **Open**　Mini Apps → Installed → Super Kanban → Use.
 
-This third-party option is based on the MiniMax Code 3.1.30 desktop package. Live desktop verification is pending. Try it only after the publisher makes the distribution branch available and if **Add plugin marketplace** is present.
+🤖 **Prefer to ask your agent?** Send this in a local MiniMax Code chat.
 
-Enter `topmindspace/dsh-super-kanban` and set the Git ref to `minimax-dist`. Leave the checkout paths blank. Verify the marketplace name `topmindspace-super-kanban` and install Super Kanban. **Check auto-sync first.** When enabled, the client may replace unmodified marketplace installations automatically. Avoid installing a second copy with the same name.
+```text
+Find the latest stable minimax-v release at https://github.com/topmindspace/dsh-super-kanban/releases and download the Super Kanban Mini App ZIP and checksum. Verify the ZIP, show me the version and permissions, then wait for my approval before installing. Stop if already installed.
+```
+
+<details>
+<summary>Want in-app updates? Install from the author’s marketplace</summary>
+
+If **Add plugin marketplace** is missing, use the Git import above.
+
+Under **Add plugin marketplace**, enter `topmindspace/dsh-super-kanban` and set the Git ref to `minimax-dist`. Leave the checkout paths blank. Verify the marketplace name `topmindspace-super-kanban` and install Super Kanban.
+
+The author maintains this third-party marketplace. Auto-sync may update unmodified plugins automatically. Use one installation method to avoid duplicates.
+
+</details>
 
 ## Upgrade or remove
 
-[Direct Git import](https://code.minimax.cn/docs/miniapp/authors/share) pins one commit. A branch update or DSH release does not update that local copy.
+🔄 **Author’s marketplace**　Choose **Manage → Marketplaces → Check for updates** and follow the update prompt.
 
-1. **Back up.** Pause sync. Under **More board actions → Maintenance & backup → Back up to a file**, choose **Back up records and saved files**. Keep the old build and a separate data copy.
-2. **Use the original source.** For the author’s Git marketplace, check for updates under **Manage → Marketplaces** and follow the update prompts. For direct imports or manual installs use the new package. Re-importing may fail if the plugin already exists. [Verify the ZIP](#with-a-zip), quit the client, move the old `super-kanban/` outside `plugins/` and install the new folder. If you cannot find the old one, stop and keep your backup.
-3. **Verify.** Check the interface version in **Maintenance & backup**, an existing task, deliverables and chat extraction before resuming sync.
+**Git or manual install**　[Direct Git import](https://code.minimax.cn/docs/miniapp/authors/share) pins one commit. Back up, then replace the old build with the new ZIP. Re-importing may cause a name conflict.
 
-To remove a manual install, quit the client and remove only its plugin directory. Host-managed data may remain. Before a rollback, keep a fresh export. Restore the old build with its pre-upgrade backup. Older versions can lose memories, additional chat links, file versions or scheduled briefs.
+Before upgrading, pause sync and choose **Maintenance & backup → Back up to a file → Back up records and saved files**. Reopen the board and verify an existing card and its files before resuming sync.
+
+<details>
+<summary>ZIP download, manual installation, rollback or removal</summary>
+
+[Download ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.0/super-kanban.zip) · [Checksum](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.0/super-kanban.zip.sha256) · [Install with an agent](https://code.minimax.cn/docs/miniapp/authors/quickstart#finished)
+
+1. Keep both files together. On macOS, run `shasum -a 256 -c super-kanban.zip.sha256` in their folder and look for `OK`. On Windows, compare the result of `Get-FileHash -Algorithm SHA256 .\super-kanban.zip` in PowerShell with the checksum. Stop if they differ.
+2. Quit the client. If upgrading, move the old `super-kanban/` folder outside `plugins/` and keep it. Stop if you cannot find the old build.
+3. Place the entire extracted `super-kanban/` folder in `plugins/` under your client data directory, including hidden files. The default manifest is `~/.minimax/plugins/super-kanban/.minimax-plugin/plugin.json`. Restart, sign in and enable it.
+4. To remove a manual install, quit the client and move the plugin folder out. To roll back, keep a fresh backup, then restore the old build and pre-upgrade backup.
+
+</details>
 
 ## From one reply to acceptance
 
-Suppose the latest answer says “Fixed the sign-in button. The English interface still needs testing.” This task and conversation are examples.
+Consider this fictional reply. “Fixed the sign-in button. The English interface still needs testing.”
 
-1. **Connect.** From the right panel of an existing local chat, select **Add tab → Mini Apps → My Mini Apps → Super Kanban → Use**. The standalone window works without binding a chat.
-2. **Extract.** In **Today → Session inbox**, choose **Extract current chat** or pick one of up to 50 under **Find recent chats**. Check the latest final reply. Use **Fill gaps from earlier replies** if needed.
-3. **Save.** Choose an existing or new card under **Save to**. Select “Retest the English interface” and save. **Remind me → Remind tomorrow** leaves the deadline intact.
-4. **Continue.** In **Continue this task → Add to chat**, check the destination and draft. You decide when to send. Check the composer before retrying.
-5. **Verify.** Record versions in **Tasks → Deliverables**. Select a file to store a copy. Confirm the file version and the whole task separately.
+1. In an existing local chat, select **Add tab → Mini Apps → My Mini Apps → Super Kanban → Use**.
+2. Open **Today → Session inbox → Extract current chat**, select “Retest the English interface” and save it to a new or existing card.
+3. Choose **Continue this task → Add to chat** and review the draft before sending it. When done, check the file version in **Deliverables** and confirm the task separately.
 
-For DSH, Codex, Claude Code and other local histories, choose **Projects → Create from another tool → Find selected tools**. You can also choose **Create from pasted reply** without a model. [Supported formats](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md) · [Planning, focus and reviews](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md)
+[Import from other tools](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md) · [Planning, focus and reviews](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md)
 
 ## Tracking and AI permissions
 
@@ -87,7 +95,7 @@ Chat links, settings and deletions stay local. Backups exclude schedules and bri
 
 ## Build from source
 
-From the [source repository](https://github.com/topmindspace/dsh-super-kanban) root, use Node.js `>=22.19.0`.
+From the root of [this release’s source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.0), use Node.js `>=22.19.0`.
 
 ```sh
 npm ci --prefix platform --ignore-scripts
@@ -99,7 +107,9 @@ Use `dist/minimax/super-kanban/` or the ZIP with its checksum beside it. React a
 
 ## Tested environment
 
-These desktop checks cover earlier builds. The new candidate needs a fresh desktop check. Full Windows desktop testing is pending.
+**0.2.0 on MiniMax Code 3.1.30, macOS arm64.** Upgraded the manual installation from beta.13. Verified the version and permission prompts, existing task count, a draft in Today, refresh, stop and restart. Both permissions stayed on Ask next time. This account had no third-party marketplace menu. Windows desktop and live model testing are pending.
+
+Earlier builds
 
 - **MiniMax Code 3.1.30 on macOS arm64.** Tested startup, granting and revoking chat access, two-way task sync with DSH, a 512 MiB transfer to DSH, rollback and upgrade. The test account’s recent chat list was empty. Tests with replies used synthetic data. No live model ran.
 - **MiniMax Code 3.1.29 on macOS arm64.** Tested the standalone window, chat panel, single-chat tracking, refinement and JSON restore.

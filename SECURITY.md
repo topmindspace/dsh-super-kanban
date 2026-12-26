@@ -4,11 +4,11 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.12.x | ✅ (current release line) |
-| 0.11.x | 🟡 (previous line, best-effort fixes) |
-| < 0.11 | ❌ (end of support) |
+| 0.13.x | ✅ (current release line) |
+| 0.12.x | 🟡 (previous line, best-effort fixes) |
+| < 0.12 | ❌ (end of support) |
 
-Security fixes land on `0.12.x`. The `0.11.x` line receives best-effort fixes. See [INSTALL.md](./docs/INSTALL.md).
+Security fixes land on `0.13.x`. The `0.12.x` line receives best-effort fixes. See [INSTALL.md](./docs/INSTALL.md).
 
 ## Reporting a vulnerability
 

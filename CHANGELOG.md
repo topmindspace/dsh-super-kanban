@@ -7,12 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- 双端开发预览。下列候选版仍待正式发布。DSH 市场索引保留已发布版本，MiniMax Code 轻应用独立构建与分发。
-- The following build is a development preview. The DSH market index stays on the published release. The MiniMax Code Mini App ships separately.
+## [0.13.0] - 2026-12-26
 
-## [0.12.12] - 2026-12-24
-
-**开发预览，未发布。** 日期为候选记录日期。新增对 DSH 0.3.0-rc.5、0.4.0-alpha.1 和 0.4.0-alpha.2 的支持。升级前建议导出完整备份。旧版看板和来源绑定留在原宿主。
+**Super Kanban 双端正式版。** DSH 插件 `0.13.0`，MiniMax Code 轻应用 `0.2.0`。新增对 DSH 0.3.0-rc.5、0.4.0-alpha.1 和 0.4.0-alpha.2 的支持。升级前建议导出完整备份。旧版看板和来源绑定留在原宿主。
 
 ### 任务与项目
 
@@ -32,12 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 数据与兼容性
 
-- 适配 DSH 0.4.0-alpha.2 的工作区文件接口，保留旧版读取方式。MiniMax Code 轻应用预览升到 `0.2.0-beta.14`，逐项核对可导入目录与 ZIP 内的内容。
+- 适配 DSH 0.4.0-alpha.2 的工作区文件接口，保留旧版读取方式。MiniMax Code 轻应用提供 [Git 成品目录](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban)、[安装包](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.0/super-kanban.zip)和作者市场清单。
 - 支持同端完整恢复、跨端追加、手动同步、同账户显式配对、交付文件副本和定时加密备份。设置、删除和会话绑定保留在原端。备份口令请另行妥善保管。
 - 修复同步预览单侧缺失、保留本机后的回传和便签对照。大包导出在后台处理。存储检查文件链接，备份恢复入口共用互斥，旧回执及过期版本停止写入。
 - 轻应用启动检查宿主回环保护。修正暗色前景、中文标点和英文提示，增加窄屏与键盘操作检查。更新双语指南、横幅和 50 秒双端演示，展示安装、项目总览、AI 拆分、自动扫描与 AI 研判、今日排序和交付验收。
 
-**English preview notes.** DSH 0.4.0-alpha.2 file access is supported. Optional read-only job receipts separate run status from task acceptance. The MiniMax Code preview checks its import folder against the ZIP. Plan daily work, follow up across sessions and review individual delivery versions. DSH and MiniMax Code keep separate local boards. Review changes before importing, pairing or restoring. Encrypted backups, conflict review and revision-checked undo protect local decisions. This build also limits index workers, checks Mini App loopback protection, fixes multi-frame log parsing and improves dark themes and localization.
+**English release notes.** DSH 0.4.0-alpha.2 file access is supported. Optional read-only job receipts separate run status from task acceptance. MiniMax Code 0.2.0 ships as an importable Git folder and a matching ZIP with a checksum. Plan daily work, follow up across sessions and review individual delivery versions. DSH and MiniMax Code keep separate local boards. Review changes before importing, pairing or restoring. Encrypted backups, conflict review and revision-checked undo protect local decisions. This build also limits index workers, checks Mini App loopback protection, fixes multi-frame log parsing and improves dark themes and localization.
 
 ## [0.12.11] - 2026-12-23
 
@@ -761,8 +758,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.12...HEAD
-[0.12.12]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.11...v0.12.12
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.11...v0.13.0
 [0.12.11]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.10...v0.12.11
 [0.12.10]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.9...v0.12.10
 [0.12.9]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.8...v0.12.9

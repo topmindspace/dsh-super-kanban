@@ -109,6 +109,18 @@ test("MiniMax Git marketplace points at the verified sibling without changing th
   const catalog = JSON.parse(await readFile(market));
   assert.equal(market, join(outDir, ".agents/plugins/marketplace.json"));
   assert.equal(catalog.name, "topmindspace-super-kanban");
+  const repo = "https://github.com/topmindspace/dsh-super-kanban";
+  for (const file of ["README.md", "README.zh-CN.md"]) {
+    const guide = await readFile(join(folder, file), "utf8");
+    assert.ok(guide.includes(repo + "/tree/minimax-dist/" + plugin.name), file + " needs the Git import URL");
+    if (!plugin.version.includes("-")) {
+      const zip = repo + "/releases/download/minimax-v" + plugin.version + "/" + plugin.name + ".zip";
+      assert.ok(guide.includes("](" + repo + "/tree/minimax-v" + plugin.version + ")"), file + " needs the source tag");
+      assert.ok(guide.includes("](" + zip + ")"), file + " needs this version's ZIP");
+      assert.ok(guide.includes("](" + zip + ".sha256)"), file + " needs the matching checksum");
+    }
+    assert.ok(guide.includes(catalog.name), file + " needs the marketplace name");
+  }
   assert.equal(catalog.plugins.length, 1);
   const [entry] = catalog.plugins;
   assert.equal(entry.name, plugin.name);

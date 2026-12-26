@@ -95,6 +95,21 @@ test("market pin and release require identical installed code, not identical rep
   assert.throws(() => checkPinnedPackage(cwd,indexPin,indexOnly,["src/*.js"]), /cannot verify release package paths/);
 });
 
+test("Pages allows only the current Mini App ZIP without freezing the DSH version", t => {
+  const root = temporary(t);
+  for (const dir of ["docs", "platform/minimax/.minimax-plugin"]) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  fs.writeFileSync(path.join(root, "package.json"), '{"name":"synthetic"}');
+  fs.writeFileSync(path.join(root, "platform/minimax/.minimax-plugin/plugin.json"), '{"version":"0.2.0"}');
+  const check = (version, label) => {
+    const href = "https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v" + version + "/super-kanban.zip";
+    fs.writeFileSync(path.join(root, "docs/index.html"), '<a href="' + href + '">' + label + '</a>');
+    return runCheckDocs({ root }).failures.some(f => f.includes("hard-codes version"));
+  };
+  assert.equal(check("0.2.0", "ZIP"), false);
+  assert.equal(check("0.1.9", "ZIP"), true);
+  assert.equal(check("0.2.0", "DSH v0.2.0"), true);
+});
+
 test("new public guides are checked without adding their file names to a registry", t => {
   const root = temporary(t);
   fs.mkdirSync(path.join(root, "docs"), { recursive: true });

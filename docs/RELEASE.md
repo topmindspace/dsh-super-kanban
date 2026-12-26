@@ -46,7 +46,7 @@ node platform/tests/http-transfer.mjs "$DSH_CLI" "$DSH_NEW" dist/minimax/super-k
 node platform/tests/http-transfer.mjs "$DSH_CLI" "$DSH_NEW" dist/minimax/super-kanban.zip --paired
 ```
 
-- DSH 使用新建的临时 Web profile 和回环端口，验证旧版写入、升级后交付与验收、回退编辑、再升级、恢复三个时间点、卸载重装与附件原文。可用同时支持两版插件的 0.3.0-rc.4 复测 0.12.11 和 0.12.12。
+- DSH 使用新建的临时 Web profile 和回环端口，验证旧版写入、升级后交付与验收、回退编辑、再升级、恢复三个时间点、卸载重装与附件原文。可用同时支持两版插件的 0.3.0-rc.4 复测 0.12.11 和 0.13.0。
 - 轻应用核对 ZIP 同名 `.sha256` 或同目录 `SHA256SUMS.txt` 中唯一匹配项。运行实际成品入口，模拟宿主请求鉴权。仍需登录桌面客户端检查真实安装列表、打开入口、权限提示、撤权和重启。
 - HTTP 传输不加参数只传 16 MiB。`--full` 测试双向 32 × 16 MiB，`--incremental` 从 16 MiB 增至 512 MiB。两者都核对任务身份、每份文件的内容与归属、重启、纯任务增量和拒绝重放。大包测试请预留数 GiB 临时空间。
 - `--paired` 让两端使用同一个临时系统用户目录，分开保存两份测试看板。脚本在测试资料内配对，等待后台定时器传输 512 MiB，暂停一个调度周期，恢复后核对反向任务、解绑和两端重启。只读取进度，遇到需人工确认的冲突就停止。
@@ -60,7 +60,7 @@ node platform/tests/http-transfer.mjs "$DSH_CLI" "$DSH_NEW" dist/minimax/super-k
 
 | 想让用户怎么装 | 发布者准备什么 | 怎样更新 |
 | --- | --- | --- |
-| 无需手动下载 | 独立 Git 分支的完整成品目录。用户在「插件市场 → 创建 → 轻应用 → 从 Git 仓库导入」预览链接 | 固定提交，不自动跟随分支。重名时不要重复导入，按[升级指南](../platform/minimax/README.zh-CN.md#升级和卸载)处理 |
+| 无需手动下载 | 独立 Git 分支的完整成品目录。用户在「轻应用 → 创建旁的下拉箭头 → 从 Git 仓库导入」预览链接 | 固定提交，不自动跟随分支。重名时不要重复导入，按[升级指南](../platform/minimax/README.zh-CN.md#升级和卸载)处理 |
 | 在客户端检查更新 | 同一成品分支附作者市场清单。仅在提供「添加插件市场」的客户端上试用 | 在「管理 → 市场」检查更新，核对自动同步开关。这个入口仍待真实客户端验证 |
 | 本地测试或离线回退 | 同次构建的 ZIP 和校验文件 | 退出客户端后替换整个插件目录，保留数据和旧包 |
 | 分享给社区 | 向 [MiniApps 社区](https://github.com/MiniMax-AI/MiniMax-Code-MiniApps) 提交独立 PR | 每次更新沿用 ID、递增版本并提交新 PR。收录不保证出现在官方市场 |
@@ -121,6 +121,6 @@ git archive --prefix=sources/topmindspace/super-kanban/ HEAD LICENSE .gitattribu
 ## 发布顺序和回退
 
 1. **DSH**　按[市场发布步骤](MARKET.md)完成版本提交、索引校验和标签前检查。仅在决定正式发布时，由仓主为已合入 `main` 的提交推送匹配版本的新标签。标签工作流跑完双端 CI 后自动发布 DSH，核对公开包与 npm 分发标签后创建 GitHub Release。普通推送和本地演练不会启动发布。
-2. **MiniMax Code**　在审核过的提交上手动运行 MiniMax Code preview 工作流，取同一次构建的 ZIP 和校验文件。确认桌面实测通过、包名和文件层级正确，再按批准的渠道分发。手动构建不会自动上架，DSH 的标签也不会公开此 ZIP。个人作者按[投稿和更新](#minimax-code-投稿和更新)办理社区收录。
+2. **MiniMax Code**　在审核过的提交上手动运行 MiniMax Code preview 工作流，取同一次构建的 ZIP 和校验文件。确认桌面实测通过、包名和文件层级正确。在源码提交上创建 `minimax-v<轻应用版本>` 标签和独立 GitHub Release，附 ZIP 和校验文件，指定 `--latest=false` 保留 DSH 默认发行页。推送核验过的 `minimax-dist` 成品后，用客户端预览 Git 目录，重新下载发行包并比对摘要。两个标签各自独立，均不会自动上架轻应用。个人作者按[投稿和更新](#minimax-code-投稿和更新)办理社区收录。
 3. **演示页**　Pages 随 main 分支的 docs 目录更新。稳定版公开验包通过后，按[市场步骤](MARKET.md)审核并合入同次运行的索引补丁。核对线上索引、视频跳转及两条安装路径。各端的安装入口与版本标识分别按实际发布状态更新。
 4. **出现问题**　暂停对应渠道的分发。关闭自动配对，保留新旧两份备份。DSH 退到已验证的精确版本，MiniMax Code 恢复先前已校验的完整插件文件夹。先在隔离目录验证版本可读性，再恢复兼容备份。保留历史标签、市场版本和发布页，用新版本修复。

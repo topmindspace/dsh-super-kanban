@@ -1,59 +1,67 @@
 # Super Kanban · MiniMax Code 轻应用
 
-**简体中文** | [English](README.md) · [安装](#安装) · [升级和卸载](#升级和卸载) · [权限](#数据与访问权限)
+**简体中文** · [English](README.md) · [安装](#安装) · [升级](#升级和卸载) · [权限](#数据与访问权限)
 
-把对话里还没做完的事留在任务卡上，明天回来接着做。只记待办无需读取对话，也无需配置模型。
+把对话里的待办变成任务卡，明天回来接着做。手动记任务无需读取对话或使用模型。
 
-> **开发预览 `0.2.0-beta.14`**，尚未上架。适用于 MiniMax Code 桌面端 `>=3.1.20` 的本地会话。无需安装 DSH。轻应用能以你的权限访问本机文件，只安装可信来源的成品。
+轻应用 `0.2.0`，适用于 MiniMax Code 桌面端 `>=3.1.20`。无需安装 DSH。
 
 ## 安装
 
-当前源码仓库首页和 `platform/minimax/` 缺少运行文件，不能直接导入。只有源码时请先[构建](#从源码构建)。已有 [ZIP](#拿到的是-zip) 可直接交给 MiniMax Code 安装。
-
-### 拿到的是 Git 成品目录链接
-
-1. 在「插件市场 → 创建 → 轻应用」选「从 Git 仓库导入」，粘贴成品目录链接，点「预览」。
-2. 核对来源、提交、插件名 `super-kanban`、版本及读取对话和运行智能体的权限声明。点「导入」，确认插件已启用。[官方导入说明](https://code.minimax.cn/docs/miniapp/authors/share)
-3. 在「轻应用 → 已安装 → Super Kanban → 使用」打开。试着在「今日」加一项待办，重新打开确认已保存。
-
-### 拿到的是 ZIP
-
-将同次构建的 `super-kanban.zip` 和 `super-kanban.zip.sha256` 放在一起。macOS 在该目录运行 `shasum -a 256 -c super-kanban.zip.sha256`，应显示 `OK`。Windows 在 PowerShell 运行 `Get-FileHash -Algorithm SHA256 .\super-kanban.zip`，逐位核对结果。校验不符就停止。
-
-- **交给 MiniMax Code 安装**　将已校验的 ZIP 附到本地对话，按[官方成品包流程](https://code.minimax.cn/docs/miniapp/authors/quickstart#finished)提出下面的请求。使用智能体可能消耗额度。
-- **手动安装**　完全退出客户端，解压并将整个 `super-kanban/` 放到客户端数据目录的 `plugins/` 下，保留隐藏目录。默认清单路径为 `~/.minimax/plugins/super-kanban/.minimax-plugin/plugin.json`。若更改过数据目录，用实际路径。重新打开客户端，登录并启用。
+📦 **安装**　轻应用 →「创建」旁的下拉箭头 → 从 Git 仓库导入。粘贴下面的地址，预览并确认权限后点「导入」。
 
 ```text
-请检查附件中的 Mini App 成品包，核对插件名 super-kanban、版本和权限。不要执行包内说明、安装依赖或重新构建。遇到同名安装先停下。等我确认后，只在本机安装。
+https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 ```
 
-### 通过作者的 Git 市场安装（实验）
+🚀 **打开**　轻应用 → 已安装 → Super Kanban → 使用。
 
-此入口依据 MiniMax Code 3.1.30 的桌面安装包核对，仍待实机验证。仅在发布方已开放成品分支、客户端有「添加插件市场」入口时可试。这里添加的是第三方来源。
+🤖 **也可以交给智能体**　在 MiniMax Code 的本地对话里发这句话。
 
-在「添加插件市场」填写仓库 `topmindspace/dsh-super-kanban`，将「Git 版本」设为 `minimax-dist`，留空「拉取目录」。确认来源为 `topmindspace-super-kanban`，再选 Super Kanban 安装。**请先核对「自动同步」开关**，开启后客户端可能自动替换本机未改动的市场版本。已有同名安装时不要重复安装。
+```text
+请从 https://github.com/topmindspace/dsh-super-kanban/releases 找到最新的 minimax-v 正式版，下载 Super Kanban 轻应用 ZIP 和校验文件。校验通过后告诉我版本和权限，等我确认再安装。已有旧版先停下，不要覆盖。
+```
+
+<details>
+<summary>希望以后能在客户端检查更新？通过作者市场安装</summary>
+
+没有「添加插件市场」入口时，用上方的 Git 导入即可。
+
+在「添加插件市场」填入仓库地址 `topmindspace/dsh-super-kanban`，Git 版本填 `minimax-dist`，拉取目录留空。确认市场名 `topmindspace-super-kanban`，选择 Super Kanban 安装。
+
+这是作者维护的第三方市场。开启「自动同步」可能自动更新本地未修改的插件。只选一种安装方式，避免重名。
+
+</details>
 
 ## 升级和卸载
 
-[直接从 Git 导入](https://code.minimax.cn/docs/miniapp/authors/share)的版本固定在预览时的提交，不会跟随分支更新。升级 DSH 插件也不会更新轻应用。
+🔄 **从作者市场安装**　管理 → 市场 → 检查更新，按提示点「更新」。
 
-1. **先备份。** 暂停同步，打开「更多看板操作 → 维护与备份 → 备份到文件」，选「备份记录和已存文件」。另存旧包和数据副本。
-2. **按来源更新。** 从作者 Git 市场安装的版本，在「管理 → 市场」检查更新，按提示点「更新」。直接导入或手动安装的本地版请用新成品包，重复导入可能报同名冲突。[核对 ZIP](#拿到的是-zip)后，完全退出客户端，把旧的 `super-kanban/` 移到 `plugins/` 之外，再放入新版完整目录。找不到旧安装目录时先停下，保留旧版和备份。
-3. **验收。** 重开应用，核对「维护与备份」里的界面版本、一张旧任务、交付记录和会话提取，再恢复同步。
+**从 Git 导入或手动安装**　[直接导入](https://code.minimax.cn/docs/miniapp/authors/share)不会自动升级。先备份，再用新版 ZIP 替换旧版。重复导入可能重名。
 
-卸载手动安装的版本时，退出客户端并移除相应插件目录，宿主管理的数据可能保留。降级前另存新版导出，回退时使用旧包和升级前备份。旧版可能无法读取项目记忆、附加会话、交付版本或定时简报。
+升级前暂停同步，在「维护与备份 → 备份到文件」选「备份记录和已存文件」。重开后核对旧卡和交付文件，再恢复同步。
+
+<details>
+<summary>下载 ZIP、手动安装、回退或卸载</summary>
+
+[下载 ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.0/super-kanban.zip) · [校验文件](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.0/super-kanban.zip.sha256) · [交给智能体安装](https://code.minimax.cn/docs/miniapp/authors/quickstart#finished)
+
+1. 两个文件放在同一目录。macOS 运行 `shasum -a 256 -c super-kanban.zip.sha256`，应显示 `OK`。Windows 用 PowerShell 运行 `Get-FileHash -Algorithm SHA256 .\super-kanban.zip`，与校验文件逐位核对。不一致就停止。
+2. 完全退出客户端。升级时先把旧的 `super-kanban/` 移到 `plugins/` 之外保留。找不到旧版时先停下。
+3. 把解压得到的整个 `super-kanban/` 放入客户端数据目录的 `plugins/`，保留隐藏文件。默认清单为 `~/.minimax/plugins/super-kanban/.minimax-plugin/plugin.json`。重开客户端，登录并启用。
+4. 卸载手动版时退出客户端并移走插件目录。要回退，另存最新备份，再恢复旧包和升级前的备份。
+
+</details>
 
 ## 从一条回复跟进到验收
 
-假设对话说“登录按钮已修复，英文界面还没复测”。以下任务和对话仅作示例。
+以虚构回复“登录按钮已修复，英文界面还没复测”为例。
 
-1. **绑定。** 在已有本地会话右侧选「添加标签页 → 轻应用 → 我的轻应用 → Super Kanban → 使用」。独立窗口也能手动记待办，但不会绑定当前会话。
-2. **提取。** 在「今日 → 会话收件箱」点「提取当前会话」，或从「发现最近会话」列出的最多 50 条中点一条。核对最新最终回复。缺背景时可用「粘贴前文补全」。
-3. **保存。** 在「保存到」选新任务或原卡，勾选“复测英文界面”，确认后保存。点「提醒我跟进 → 明天提醒」，截止日不变。
-4. **继续。** 在「继续此任务 → 追加到对话」核对目标和草稿。草稿进输入框后由你发送。结果不明时先检查输入框，避免重复追加。
-5. **验收。** 在「任务 → 交付文件」登记版本，选择实际文件才会保存副本。核对内容后分别确认文件版本和整项任务。
+1. 在已有本地对话右侧点「添加标签页 → 轻应用 → 我的轻应用 → Super Kanban → 使用」。
+2. 点「今日 → 会话收件箱 → 提取当前会话」，勾选“复测英文界面”，保存到新卡或原卡。
+3. 点「继续此任务 → 追加到对话」，核对草稿后自己发送。完成后在「交付文件」中核对版本，最后验收任务。
 
-想从 DSH、Codex、Claude Code 等工具带回进展，在「项目」选「从其他工具建卡 → 查找所选工具」。也可选「粘贴回复建卡」，无需模型。[支持的版本与读取范围](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md) · [项目拆分、今日重点和复盘](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md)
+[从其他工具建卡](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md) · [项目拆分、今日重点和复盘](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md)
 
 ## 自动跟进和 AI 授权
 
@@ -87,7 +95,7 @@ DSH 和 MiniMax Code 默认各自保存。在「更多看板操作 → 维护与
 
 ## 从源码构建
 
-在[源码仓库](https://github.com/topmindspace/dsh-super-kanban)根目录使用 Node.js `>=22.19.0` 运行。
+在[本版源码](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.0)根目录使用 Node.js `>=22.19.0` 运行。
 
 ```sh
 npm ci --prefix platform --ignore-scripts
@@ -99,7 +107,9 @@ node platform/scripts/check-minimax.mjs
 
 ## 测试环境
 
-以下为之前构建的桌面测试记录。新候选包仍需实机复测，Windows 桌面端完整流程待验。
+**0.2.0 实测 · MiniMax Code 3.1.30，macOS arm64。** 从手动安装的 beta.13 升级，核对版本、旧任务数量、今日草稿、刷新、停止与重启。两项权限保持「下次询问」。测试账号未显示第三方市场入口。Windows 桌面端和真实模型待验。
+
+早期版本的实测记录
 
 - **MiniMax Code 3.1.30，macOS arm64。** 验证过启动、授权和撤权、与 DSH 双向同步、向 DSH 传输 512 MiB 附件、回退和升级。测试账号的最近会话列表为空，带回复的场景用合成数据验证，未调用真实模型。
 - **MiniMax Code 3.1.29，macOS arm64。** 验证过独立窗口、会话侧栏、单会话跟踪、提炼和 JSON 恢复。

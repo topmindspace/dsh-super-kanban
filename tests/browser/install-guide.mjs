@@ -25,6 +25,20 @@ export async function verifyInstallGuide(page, url) {
     assert.equal(await page.evaluate(() => window.copied), expected);
   };
   await copy("复制包名", plugin.name);
+  const repository = "https://github.com/topmindspace/dsh-super-kanban";
+  const mini = JSON.parse(readFileSync(new URL("../platform/minimax/.minimax-plugin/plugin.json", docs)));
+  const source = repository + "/tree/minimax-dist/" + mini.name;
+  const link = name => page.getByRole("link", { name, exact: true });
+  assert.match(await page.locator("#install").textContent(), /轻应用 →「创建」旁的下拉箭头 → 从 Git 仓库导入/);
+  assert.equal(await link("查看成品目录").getAttribute("href"), source);
+  assert.equal(await link("下载 ZIP").getAttribute("href"),
+    repository + "/releases/download/minimax-v" + mini.version + "/" + mini.name + ".zip");
+  await copy("复制导入链接", source);
+  await page.locator("#agent-install summary").click();
+  const request = await page.locator("#agent-install code").textContent();
+  assert.ok(request.includes(repository));
+  assert.match(request, /备份.*确认/);
+  await copy("复制安装请求", request);
   await page.getByRole("link", { name: "兼容范围" }).click();
   await page.locator("#dsh-market[open]").waitFor();
   await page.locator("#dsh-market summary").click();
@@ -35,8 +49,10 @@ export async function verifyInstallGuide(page, url) {
   await page.setViewportSize({ width: 320, height: 720 });
   await copy("复制河畔夜市的三项任务", "核对公众号长文\n验收小红书图文\n精剪 B 站短片");
   await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error("Denied"); }; });
+  await page.getByRole("button", { name: "复制导入链接" }).click();
+  assert.equal(await page.evaluate(() => window.getSelection().toString()), source);
   await page.getByRole("button", { name: "复制剪辑反馈" }).click();
-  await page.getByText("已选中，请手动复制").waitFor();
+  await page.locator("[data-reply]").getByText("已选中，请手动复制").waitFor();
   assert.match(await page.evaluate(() => window.getSelection().toString()), /把开场压到 3 秒/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   assert.deepEqual(errors, []);
