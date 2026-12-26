@@ -35,12 +35,17 @@ export async function verifyDeliveryDecisions(page, fixture, language) {
   assert.ok((await accepted).ok());
   assert.equal(read().status, "done");
   assert.deepEqual(read().deliverySeries, revised.deliverySeries);
-  if (await page.locator(".sk-drawer").isVisible()) await page.keyboard.press("Escape");
+  // The POST can finish before the board refresh. Opening the delivery
+  // against the old revision would correctly invalidate it on refresh.
+  await page.locator(".sk-drawer .sk-acceptance-summary.is-accepted").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".sk-drawer").waitFor({ state: "hidden" });
   await page.locator('[data-sk-view="today"]').click();
   const outstanding = page.locator(".sk-today-versions .sk-today-row").filter({ hasText: "report.pdf" });
   await outstanding.waitFor();
   assert.equal(await page.locator(".sk-today-empty").count(), 0);
   await outstanding.click();
+  await review.locator("header").getByText(language === "en" ? en["整项已验收"] : "整项已验收").waitFor();
   await review.getByText("Correct the caption", { exact: false }).first().waitFor();
   assert.deepEqual(read().deliverySeries, revised.deliverySeries);
   const action = zh => review.getByRole("button", { name: language === "en" ? en[zh] : zh, exact:true });
