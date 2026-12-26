@@ -143,7 +143,22 @@ export async function verifyProjectWorkspace(page, url, fixture, language = "zh"
   await button("更多项目操作：{0}", "Second review").click();
   await page.getByRole("menuitem", { name: t("编辑"), exact: true }).click();
   await dialog.getByLabel(t("项目名称"), { exact: true }).fill("Ready to ship");
-  await button("保存项目").click();
+  if (language === "en") {
+    // An older list can arrive after a successful rename. It must not consume
+    // the save notification while the old name still matches the search.
+    const previous = await (await page.request.get(url + "/super-kanban/api/state")).json();
+    const state = /\/super-kanban\/api\/state(?:\?.*)?$/;
+    const stale = route => route.fulfill({ json: previous });
+    await page.route(state, stale);
+    try {
+      const read = page.waitForResponse(state);
+      await button("保存项目").click();
+      await dialog.waitFor({ state: "hidden" });
+      await (await read).finished();
+      assert.equal(await search.inputValue(), "Review");
+    } finally { await page.unroute(state, stale); }
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  } else await button("保存项目").click();
   await page.getByRole("heading", { name: "Ready to ship", exact: true }).waitFor();
   assert.equal(await search.inputValue(), "");
 }

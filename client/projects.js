@@ -1427,7 +1427,8 @@ function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onEx
   React.useLayoutEffect(() => {
     if (!projectSave || projectSave === handledSave.current) return;
     const saved = projects.find(project => project.id === projectSave.id);
-    if (!saved) return;
+    // A superseded read can still show the old name under the same ID.
+    if (!saved || saved.updatedAt !== projectSave.revision) return;
     if (!matches(saved.name)) { setQuery(""); return; }
     if (filtered && !custom.some(item => item.project.id === saved.id)) { setFocus("all"); return; }
     const key = saved.archived ? "archived" : "custom";

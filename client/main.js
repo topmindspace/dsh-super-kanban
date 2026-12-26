@@ -1874,7 +1874,7 @@ window.__ModuleLoader__.load({
         if (missing || pending.current || confirming.current || committed.current || outcomeRef.current === "collision" || changes.conflicts.length || !draft.name.trim()) return;
         pending.current = true; setBusy(true); setError("");
         try {
-          let savedId = project?.id;
+          let saved = project;
           if (!project) {
             intent.current ||= { payload: { ...draft, ...(supportsCreateReceipt ? { requestId: newCreationIntentId() } : {}) },
               baseline: guardedCreateAt };
@@ -1890,12 +1890,15 @@ window.__ModuleLoader__.load({
               outcomeRef.current = "collision"; setOutcome("collision");
               return;
             }
-            savedId = data.id;
-          } else if (Object.keys(changes.patch).length) await command("project.update", {
-            id: project.id, patch: changes.patch, expectedUpdatedAt: project.updatedAt,
-          });
+            saved = data;
+          } else if (Object.keys(changes.patch).length) {
+            const { data } = await command("project.update", {
+              id: project.id, patch: changes.patch, expectedUpdatedAt: project.updatedAt,
+            });
+            saved = data;
+          }
           committed.current = true;
-          await onSave(savedId);
+          await onSave({ id: saved.id, revision: saved.updatedAt });
         } catch (cause) {
           if (!project && intent.current && !committed.current) {
             const rejected = ["invalid-input", "storage-conflict", "storage-busy"].includes(cause.code) || (cause.status === 409 && cause.code === "busy");

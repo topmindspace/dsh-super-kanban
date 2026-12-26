@@ -2315,11 +2315,11 @@ function BoardPage(props) {
           guardedCreateAt: data?.capabilities?.projectCreateMissingGuard === true ? data.storage?.savedAt : null,
           onClose: () => setProjectEditor(null),
           onChanged: () => reload(true),
-          onSave: async (id) => {
+          onSave: async (receipt) => {
             setProjectEditor(null);
             pushToast(t("项目已保存"), "info", 2400, "project");
+            setProjectSave(receipt);
             await reload(true);
-            setProjectSave({ id });
           } })
       : null,
     inboxOpen && host.conversations && surfaceActive ? h(SessionInbox, { feed, host, projects, visibleTasks: visible, tasks: data.tasks, canCreate, pushToast,
