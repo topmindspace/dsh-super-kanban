@@ -49,13 +49,26 @@ test("market page takes the package version and supported DSH builds from the sa
     { name: "dsh-super-kanban", versions: [latest] },
   ] };
   const range = {}, current = {}, npm = { getAttribute: () => "npm" };
+  const subtitle = { srclang: "zh", track: Object.assign(new EventTarget(), { mode: "disabled" }), addEventListener() {} };
+  const poster = Object.assign(new EventTarget(), { setAttribute() {}, remove() { this.removed = true; } });
+  const player = Object.assign(new EventTarget(), {
+    paused: true, currentTime: 0, controls: true, textTracks: new EventTarget(),
+    classList: { toggle() {} }, querySelectorAll: () => [subtitle],
+    after(element) { assert.equal(element, poster); },
+  });
   const document = {
-    getElementById: id => ({ "index-version": current, "dsh-range": range, "demo-player": { addEventListener() {} } })[id],
+    createElement(tag) { assert.equal(tag, "button"); return poster; },
+    getElementById: id => ({ "index-version": current, "dsh-range": range, "demo-player": player })[id],
+    querySelector: selector => selector === ".step-caption" ? {} : null,
     querySelectorAll: selector => selector === "[data-latest-version]" ? [npm] : [],
   };
   assert.match(html, /id="dsh-range"/);
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
   await vm.runInNewContext(script, { document, fetch: async () => ({ ok: true, json: async () => index }) });
+  assert.equal(player.controls, false);
+  player.dispatchEvent(new Event("error"));
+  assert.equal(player.controls, true, "media failure restores native playback controls");
+  assert.ok(poster.removed);
   assert.equal(range.textContent, latest.engines.dsh);
   assert.equal(current.textContent, "当前版本 " + latest.version);
   assert.equal(npm.textContent, "dsh-super-kanban@" + latest.version);
@@ -110,12 +123,16 @@ test("release parity includes the English README and the published mirror icon",
   }
 });
 
-test("pack inventory rejects unexpected root files and checks implicit public docs", async () => {
-  const { checkPackReport } = await import("../scripts/check-package.mjs");
+async function packageFiles() {
   const { REQUIRED_SERVER_FILES } = await import("../scripts/validate.mjs");
-  const required = ["package.json", "README.md", "README.en.md", "LICENSE", "CHANGELOG.md", "index.mjs",
+  return ["package.json", "README.md", "README.en.md", "LICENSE", "CHANGELOG.md", "index.mjs",
     "client.js", "cordis.patch.yml", "icon.svg", "locale/en.json", "locale/zh.json", "locales/en.mjs",
     "docs/plugin/en.md", "docs/plugin/zh.md", ...REQUIRED_SERVER_FILES];
+}
+
+test("pack inventory rejects unexpected root files and checks implicit public docs", async () => {
+  const { checkPackReport } = await import("../scripts/check-package.mjs");
+  const required = await packageFiles();
   const report = names => [{ files: names.map(path => ({ path })) }];
   assert.equal(checkPackReport(report(required)), required.length);
   assert.equal(checkPackReport(report([...required, "docs/icon.svg"])), required.length + 1);
@@ -123,4 +140,40 @@ test("pack inventory rejects unexpected root files and checks implicit public do
   assert.throws(() => checkPackReport(report(required.filter(p => p !== "README.en.md"))), /missing: README.en.md/);
   assert.throws(() => checkPackReport(report([...required, "dev/fixture.json"])), /unexpected: dev/);
   assert.throws(() => checkPackReport([]), /expected one npm pack/);
+});
+
+test("DSH preview stages only reviewed bytes with checkout permissions and never changes the source", async t => {
+  const { stagePackFiles } = await import("../scripts/check-package.mjs");
+  const names = await packageFiles();
+  const root = temporary(t), stage = path.join(root, "staged");
+  for (const name of names) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), name, { mode: 0o600 });
+  }
+  const report = [{ files: names.map(path => ({ path })) }];
+  const extra = { path: "../unreviewed" };
+  assert.throws(() => stagePackFiles(root, stage, [{ files: [...report[0].files, extra] }]), /unexpected/);
+  assert.ok(!fs.existsSync(stage));
+  stagePackFiles(root, stage, report);
+  for (const name of names) {
+    const copy = path.join(stage, name);
+    assert.equal(fs.readFileSync(copy, "utf8"), name);
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(path.join(root, name)).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(copy).mode & 0o777, 0o644);
+    }
+  }
+});
+
+test("a new literal API and a changed Mini App version must reach the public guides", t => {
+  const root = temporary(t);
+  for (const dir of ["docs", "server", "platform/minimax/.minimax-plugin"]) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  fs.writeFileSync(path.join(root, "package.json"), '{"name":"synthetic"}');
+  fs.writeFileSync(path.join(root, "docs/CONTRACT.md"), "GET /feature/detail");
+  fs.writeFileSync(path.join(root, "server/service.mjs"), 'if (route === "/feature") return;');
+  fs.writeFileSync(path.join(root, "platform/minimax/.minimax-plugin/plugin.json"), '{"version":"9.8.7-beta.1"}');
+  const { failures, checks } = runCheckDocs({ root });
+  assert.ok(failures.some(row => row.includes("missing route /feature")));
+  assert.equal(failures.filter(row => row.includes("Mini App version differs")).length, 4);
+  assert.ok(!checks.some(row => row.startsWith("required files")));
 });

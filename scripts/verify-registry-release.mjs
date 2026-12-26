@@ -14,6 +14,26 @@ function httpFailure(resource, status) {
   });
 }
 
+// A matching archive alone does not prove that users of the intended
+// channel will install it. Allow the separate dist-tag cache to catch up.
+export async function verifyReleaseChannel({ name, version }, request = fetch, pause = sleep) {
+  const prerelease = version.includes("-");
+  const channel = prerelease ? "next" : "latest";
+  for (const delay of [0, 5000, 15000, 30000]) {
+    if (delay) await pause(delay);
+    const response = await request(registry + "-/package/" + name + "/dist-tags", options());
+    if (response.status !== 200) {
+      const failure = httpFailure("dist-tags", response.status);
+      if (!failure.temporary) throw failure;
+      continue;
+    }
+    const tags = await response.json();
+    if (prerelease && tags?.latest === version) throw new Error("Prerelease occupies the latest dist-tag. Inspect npm before continuing.");
+    if (tags?.[channel] === version && (!prerelease || /^\d+\.\d+\.\d+$/.test(tags.latest))) return;
+  }
+  throw new Error("Public npm dist-tags do not match the expected release channel. Inspect npm before continuing.");
+}
+
 // The metadata and archive can reach public registry caches at different times.
 // Only the post-publish step waits. Never reinterpret a failed check as absence.
 export async function waitForPublicArtifact(pack, commit, request = fetch, pause = sleep, now = () => performance.now()) {
@@ -74,8 +94,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     checkPackReport(report);
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     if (pkg.name !== report[0].name || pkg.version !== report[0].version) throw new Error("Local pack report does not describe this checkout");
-    const verify = mode === "--required" ? waitForPublicArtifact : verifyPublicArtifact;
-    console.log(await verify(report[0], commit));
+    if (mode === "--required") {
+      await waitForPublicArtifact(report[0], commit);
+      await verifyReleaseChannel(report[0]);
+      console.log("verified");
+    } else {
+      console.log(await verifyPublicArtifact(report[0], commit));
+    }
   } catch (error) {
     console.error("Release verification failed: " + error.message);
     process.exitCode = 1;

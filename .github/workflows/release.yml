@@ -1,12 +1,7 @@
 name: Release
 
-# Push a version tag (for example `vX.Y.Z`) to publish the exact package version
-# to npm with provenance and create the matching GitHub Release:
-#
-#   git tag -a vX.Y.Z -m "vX.Y.Z"
-#   git push --atomic origin HEAD:refs/heads/main refs/tags/vX.Y.Z
-#
-# npm Trusted Publisher: topmindspace/dsh-super-kanban, release.yml (publish only).
+# The repository owner's new version tag is the release decision.
+# Keep the npm OIDC grant separate from GitHub Release write access.
 
 on:
   push:
@@ -22,34 +17,35 @@ concurrency:
 jobs:
   verify:
     name: Verify release
+    if: >-
+      github.repository == 'topmindspace/dsh-super-kanban' &&
+      github.event.created && !github.event.deleted && !github.event.forced &&
+      github.actor_id == '11499866' && github.triggering_actor == 'topmindspace'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a new tag on the main line
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.19"
 
-      - name: Check tag matches package version
-        run: |
-          expected="v$(node -p "require('./package.json').version")"
-          if [ "$expected" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version ($expected). Bump the version and re-tag."
-            exit 1
-          fi
-          echo "Tag $GITHUB_REF_NAME matches package.json version."
+      - name: Verify the repository, owner, workflow and package version tag
+        run: node scripts/release.mjs --verify-candidate
 
-      - name: Ensure the plugin-market index is committed
+      - name: Require an unlisted candidate and an intact public index
         run: |
-          if [ ! -f docs/index.json ]; then
-            echo "::error::docs/index.json is missing. Run 'npm run market:index' and commit the result before tagging."
-            exit 1
-          fi
+          test -f .github/market-preview.json
           node scripts/build-market-index.mjs --check
           node scripts/release.mjs --verify-pin
 
@@ -60,30 +56,45 @@ jobs:
     needs: verify
     uses: ./.github/workflows/ci.yml
 
+  # A DSH release can change shared storage and handoff code. Test the
+  # other host on the exact same revision, without distributing its ZIP.
+  cross-host:
+    needs: verify
+    uses: ./.github/workflows/minimax.yml
+
   publish:
     name: Publish to npm
-    needs: quality
+    needs: [quality, cross-host]
+    if: github.actor_id == '11499866' && github.triggering_actor == 'topmindspace'
     runs-on: ubuntu-latest
-    # Public verification can use 15 minutes including both final requests.
-    # Leave time for setup, npm publish and creation of the GitHub Release.
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
-      # `gh release create` writes the GitHub Release; npm publishing and provenance use OIDC.
-      contents: write
+      contents: read
       id-token: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.19"
+
+      - name: Recheck the owner, tag and main ancestry after CI
+        run: |
+          node scripts/release.mjs --verify-candidate
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
 
       - name: Install npm CLI for trusted publishing
         run: npm install --global npm@11.21.3 --ignore-scripts --no-audit --no-fund
 
+      # All checks ran without OIDC. Do not execute package lifecycle hooks here.
       - name: Publish with provenance
+        shell: bash
         run: |
           package="$(node -p "require('./package.json').name")"
           version="$(node -p "require('./package.json').version")"
@@ -96,13 +107,52 @@ jobs:
             exit 0
           fi
           test "$status" = absent
-          if ! npm publish --registry=https://registry.npmjs.org --provenance --access public; then
-            echo "::error::npm publish failed for dsh-super-kanban@$version. Check the npm trusted publisher for $GITHUB_REPOSITORY (release.yml) and the registry version."
-            exit 1
-          fi
+          git fetch --no-tags origin "$GITHUB_REF"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$GITHUB_SHA"
+          channel=()
+          if [[ "$version" == *-* ]]; then channel=(--tag next); fi
+          npm publish --registry=https://registry.npmjs.org --provenance --access public --ignore-scripts "${channel[@]}"
 
-      - name: Verify public npm tarball before creating the release
-        run: node scripts/verify-registry-release.mjs "$RUNNER_TEMP/release-pack.json" "$(git rev-parse HEAD)" --required
+  public-package:
+    name: Verify the published npm package
+    needs: publish
+    runs-on: ubuntu-latest
+    # Allow for registry propagation, the separate dist-tag cache and setup.
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.19"
+      - name: Rebuild the expected pack report without OIDC
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm install --global npm@11.21.3 --ignore-scripts --no-audit --no-fund
+          report="$RUNNER_TEMP/release-pack.json"
+          npm pack --dry-run --ignore-scripts --json > "$report"
+          node scripts/verify-registry-release.mjs "$report" "$GITHUB_SHA" --required
+
+  finalize:
+    name: Create the GitHub Release for the verified package
+    needs: public-package
+    if: github.actor_id == '11499866' && github.triggering_actor == 'topmindspace'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the live tag still resolves to the reviewed commit
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch --no-tags origin "$GITHUB_REF"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$GITHUB_SHA"
 
       - name: Create GitHub Release
         env:
@@ -120,22 +170,56 @@ jobs:
             found { print }
           ' CHANGELOG.md > "$notes"
           test -s "$notes"
+          channel=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then channel=(--prerelease --latest=false); fi
           gh release create "$GITHUB_REF_NAME" \
             --title "$GITHUB_REF_NAME" \
             --notes-file "$notes" \
-            --verify-tag
+            --verify-tag "${channel[@]}"
 
       # Retain release pages unless the repository explicitly opts in.
-      # When enabled, this removes pages, not their tags or commits.
+      # When enabled, consider only stable DSH versions. Preserve other channels.
       - name: Prune old releases (explicit opt-in)
-        if: vars.PRUNE_OLD_RELEASE_PAGES == 'true'
+        if: vars.PRUNE_OLD_RELEASE_PAGES == 'true' && !contains(github.ref_name, '-')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release list --limit 100 --json tagName,createdAt \
-            --jq 'sort_by(.createdAt) | reverse | .[3:] | .[].tagName' |
+            --jq 'map(select(.tagName | test("^v[0-9]+[.][0-9]+[.][0-9]+$"))) | sort_by(.createdAt) | reverse | .[3:] | .[].tagName' |
           while read -r tag; do
             if [ -z "$tag" ]; then continue; fi
             echo "Deleting old release page $tag (tag and commit are kept)"
             gh release delete "$tag" --yes || true
           done
+
+  market:
+    name: Prepare reviewed Pages update
+    needs: finalize
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # No push to main. A GITHUB_TOKEN push would not trigger branch-based Pages.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.19"
+      - name: Recheck candidate and generate a two-file patch
+        run: |
+          node scripts/build-market-index.mjs --check
+          mv .github/market-preview.json "$RUNNER_TEMP/market-preview.json"
+          node scripts/build-market-index.mjs --source=npm
+          node scripts/build-market-index.mjs --check
+          node scripts/check-version.mjs
+          git diff --check
+          git diff -- .github/market-preview.json docs/index.json > "$RUNNER_TEMP/market-index.patch"
+          git apply --reverse --check "$RUNNER_TEMP/market-index.patch"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/market-index.patch
+          archive: false
+          if-no-files-found: error

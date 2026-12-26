@@ -10,17 +10,118 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
 const exists = (relative) => fs.existsSync(path.join(ROOT, relative));
 
-test("npm release uses OIDC without a registry token", () => {
+function bashExecutable() {
+  if (process.platform !== "win32") return "bash";
+  // Avoid the legacy WSL launcher. Use the Bash shipped with Git for Windows.
+  const git = spawnSync("git", ["--exec-path"], { encoding: "utf8" });
+  assert.equal(git.status, 0, git.stderr || git.error?.message);
+  return path.resolve(git.stdout.trim(), "../../../bin/bash.exe");
+}
+
+test("only the owner's tag can publish with OIDC and only a verified package gets a GitHub Release", () => {
   const workflow = fs.readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8");
-  const job = workflow.split(/^  publish:\s*$/m)[1]?.split(/^  [\w-]+:/m)[0];
-  assert.ok(job, "missing publish job");
-  const permissions = job.match(/^    permissions:\n((?:      .*\n)+)/m)?.[1] || "";
-  assert.match(permissions, /^      id-token: write\s*$/m);
-  const steps = job.split(/^      - /m).slice(1);
-  const install = steps.findIndex(step => /^        run: npm install --global npm@11\.21\.3(?:\s|$)/m.test(step));
-  const publish = steps.findIndex(step => /^          (?:if ! )?npm publish .*--provenance\b/m.test(step));
-  assert.ok(install >= 0 && publish > install, "install the pinned npm CLI before publishing");
-  assert.doesNotMatch(job, /NODE_AUTH_TOKEN|NPM_TOKEN|registry-url:/);
+  const job = name => workflow.split(new RegExp("^  " + name + ":$", "m"))[1]?.split(/^  [\w-]+:/m)[0] || "";
+  const ordered = (body, ...parts) => {
+    for (const part of parts) {
+      const index = body.indexOf(part);
+      assert.ok(index >= 0, "missing or out of order: " + part);
+      body = body.slice(index + part.length);
+    }
+  };
+  assert.doesNotMatch(workflow, /\bnpm stage\b|NODE_AUTH_TOKEN|NPM_TOKEN|registry-url:|pull_request_target|environment:|workflow_dispatch/);
+  assert.match(workflow, /^on:\n  push:\n    tags: \["v\*"\]$/m);
+  assert.equal(workflow.match(/id-token: write/g)?.length, 1);
+  assert.equal(workflow.match(/contents: write/g)?.length, 1);
+  ordered(job("verify"), "github.event.created", "!github.event.deleted", "!github.event.forced",
+    "git merge-base --is-ancestor", "--verify-candidate", "--verify-pin");
+  const publish = job("publish");
+  ordered(publish, "needs: [quality, cross-host]", "github.actor_id == '11499866'", "github.triggering_actor == 'topmindspace'",
+    "contents: read", "id-token: write", "persist-credentials: false", "--verify-candidate", "git merge-base --is-ancestor",
+    "npm install --global npm@11.21.3", "npm pack --dry-run --ignore-scripts", "verify-registry-release.mjs",
+    "FETCH_HEAD^{commit}", "npm publish --registry=https://registry.npmjs.org --provenance --access public --ignore-scripts");
+  assert.doesNotMatch(publish, /contents: write|GH_TOKEN|gh release/);
+  const verify = job("public-package");
+  ordered(verify, "needs: publish", "contents: read", "persist-credentials: false", "npm install --global npm@11.21.3",
+    "npm pack --dry-run --ignore-scripts", "verify-registry-release.mjs", "--required");
+  assert.doesNotMatch(verify, /id-token:|npm publish|contents: write/);
+  const finalize = job("finalize");
+  ordered(finalize, "needs: public-package", "github.triggering_actor == 'topmindspace'", "contents: write", "persist-credentials: false",
+    "FETCH_HEAD^{commit}", "gh release create", "--verify-tag");
+  assert.doesNotMatch(finalize, /id-token:|npm publish/);
+  assert.match(job("market"), /needs: finalize/);
+});
+
+test("execute the release decision with no network, publishing tools or credentials", t => {
+  const workflow = fs.readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8");
+  const script = workflow.match(/- name: Publish with provenance\n +shell: bash\n +run: \|\n((?: {10}[^\n]*\n)+)/)?.[1];
+  assert.ok(script);
+  // Resolve commands exclusively to these in-memory stubs. Never inherit
+  // workflow credentials, Bash startup scripts or a path to the real CLI.
+  const stubs = `
+    set -eo pipefail
+    PATH=/nonexistent
+    RUNNER_TEMP=.
+    GITHUB_REF=refs/tags/v$VERSION
+    GITHUB_SHA=reviewed
+    node() {
+      case "$*" in
+        *package.json*name) echo dsh-super-kanban ;;
+        *package.json*version) echo "$VERSION" ;;
+        scripts/verify-registry-release.mjs*) [[ "$STATUS" != error ]] && echo "$STATUS" ;;
+        *) return 91 ;;
+      esac
+    }
+    git() {
+      case "$*" in
+        "rev-parse HEAD") echo reviewed ;;
+        "fetch --no-tags origin $GITHUB_REF") [[ "$REMOTE" != missing ]] ;;
+        "rev-parse FETCH_HEAD^{commit}") echo "$REMOTE" ;;
+        *) return 92 ;;
+      esac
+    }
+    npm() {
+      case "$*" in
+        "pack --dry-run --ignore-scripts --json") echo '[]' ;;
+        "publish "*) echo "SIMULATED $*"; [[ "$FAIL" != yes ]] ;;
+        *) return 93 ;;
+      esac
+    }
+  `;
+  const cwd = fs.mkdtempSync(path.join(ROOT, ".sk-install-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const bash = bashExecutable();
+  const simulate = (overrides, success, expected) => {
+    const result = spawnSync(bash, ["--noprofile", "--norc", "-c", stubs + script], {
+      cwd, encoding: "utf8", env: {
+        SystemRoot: process.env.SystemRoot, VERSION: "1.2.3", REMOTE: "reviewed", STATUS: "absent", ...overrides,
+      },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status === 0, success, result.stderr);
+    const calls = result.stdout.split(/\r?\n/).filter(line => line.startsWith("SIMULATED "));
+    const base = "SIMULATED publish --registry=https://registry.npmjs.org --provenance --access public --ignore-scripts";
+    assert.deepEqual(calls, expected === undefined ? [] : [base + expected]);
+  };
+  simulate({}, true, "");
+  simulate({ VERSION: "1.2.3-rc.2" }, true, " --tag next");
+  simulate({ STATUS: "verified" }, true);
+  for (const failure of [{ REMOTE: "moved" }, { REMOTE: "missing" }, { STATUS: "error" }, { STATUS: "unknown" }]) {
+    simulate(failure, false);
+  }
+  simulate({ FAIL: "yes" }, false, "");
+});
+
+test("MiniMax test builds cannot publish npm or get pruned as DSH releases", () => {
+  const read = name => fs.readFileSync(path.join(ROOT, ".github/workflows", name), "utf8");
+  const experiment = read("minimax.yml");
+  assert.match(experiment, /contents: read/);
+  assert.doesNotMatch(experiment, /npm publish|gh release|contents: write|id-token: write|pull_request_target/);
+  assert.match(experiment, /node platform\/tests\/browser.mjs/);
+  const prune = read("release.yml").match(/--jq 'map\(select\(\.tagName \| test\("([^"]+)"\)\)\) \| sort_by/);
+  assert.ok(prune, "restrict the list before counting releases");
+  const dsh = new RegExp(prune[1]);
+  assert.ok(dsh.test("v" + pkg.version.split("-")[0]));
+  for (const tag of ["minimax-v0.1.0-beta.1", "minimax-v1.0.0", "v1.0.0-web", "other"]) assert.ok(!dsh.test(tag));
 });
 
 test("source install and uninstall preserve an existing non-link package and manifest", (t) => {
@@ -35,14 +136,7 @@ test("source install and uninstall preserve an existing non-link package and man
   fs.writeFileSync(path.join(module, "existing.txt"), "managed package");
   fs.writeFileSync(manifest, '{"dependencies":{"dsh-super-kanban":"1.0.0"}}\n');
   const before = fs.readFileSync(manifest, "utf8");
-  let bash = "bash";
-  if (process.platform === "win32") {
-    // PATH may resolve bash to the legacy WSL launcher, which does not forward
-    // this process's environment. Use the Bash shipped by Git for Windows.
-    const git = spawnSync("git", ["--exec-path"], { encoding: "utf8" });
-    assert.equal(git.status, 0, git.stderr || git.error?.message);
-    bash = path.resolve(git.stdout.trim(), "../../../bin/bash.exe");
-  }
+  const bash = bashExecutable();
   for (const script of ["install.sh", "uninstall.sh"]) {
     const result = spawnSync(bash, [script, "-y"], {
       cwd: ROOT,
@@ -97,7 +191,7 @@ test("DSH can resolve the packaged locale metadata and read both detail document
 test("package.json engines are valid SemVer ranges", () => {
   assert.match(pkg.engines?.dsh ?? "", /^[<>]=?\d+\.\d+\.\d+/);
   assert.match(pkg.engines?.node ?? "", /^[<>]=?\d+\.\d+\.\d+/);
-  assert.equal(pkg.engines?.dsh, ">=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4");
+  assert.equal(pkg.engines?.dsh, ">=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1");
   assert.equal(pkg.engines?.node, ">=22.19.0");
 });
 
@@ -143,6 +237,24 @@ test("the host, client and bundle files exist", () => {
     "docs/icon.svg",
     "server/service.mjs",
     "server/sessions.mjs",
+    "server/delivery-versions.mjs",
+    "server/delivery-files.mjs",
+    "server/board-package.mjs",
+    "server/portable-state.mjs",
+    "server/backup-schedule.mjs",
+    "server/schedule-time.mjs",
+    "server/backup-once.mjs",
+    "server/backup-agent.mjs",
+    "server/paired-relay.mjs",
+    "server/paired-sync.mjs",
+    "server/portfolio-actions.mjs",
+    "server/private-sidecar.mjs",
+    "server/package-lock.mjs",
+    "server/sync-plan.mjs",
+    "server/sync-ledger.mjs",
+    "server/brief-schedule.mjs",
+    "server/brief-events.mjs",
+    "server/brief-once.mjs",
     "server/analyzer-rules.mjs",
     "server/analyzer-llm.mjs",
     "server/store.mjs",

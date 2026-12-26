@@ -29,7 +29,7 @@ function fixture(t) {
 test("install and uninstall are idempotent and preserve other profile entries", posix, (t) => {
   const { pkg, backup, module, run } = fixture(t);
   const original = { dependencies: { other: "1.0.0" }, dsh: { profile: { bundles: ["other"] } } };
-  const originalText = JSON.stringify(original);
+  const originalText = JSON.stringify(original, null, 2).replaceAll("\n", "\r\n") + "\r\n";
   const realManifest = path.join(path.dirname(pkg), "manifest.json");
   fs.writeFileSync(realManifest, originalText);
   fs.symlinkSync(path.basename(realManifest), pkg);

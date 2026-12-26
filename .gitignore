@@ -26,7 +26,7 @@ dev/
 .env.*
 *.local.md
 
-# build output (none currently, kept for future)
+# Local preview archives and build output
 dist/
 lib/
 
@@ -38,3 +38,7 @@ coverage/
 .npmrc
 *.tsbuildinfo
 .playwright-mcp/
+
+# Staging directories used by local install and market checks
+.sk-install-*/
+.market-index-*/

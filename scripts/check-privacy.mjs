@@ -39,6 +39,11 @@ const TEXT_EXTENSIONS = new Set([
   ".css",
   ".vtt",
   ".ts",
+  ".py",
+  ".pem",
+  ".key",
+  ".p8",
+  ".ps1",
   ".editorconfig",
   ".gitignore",
   ".gitattributes",
@@ -68,7 +73,7 @@ export const CONTENT_RULES = [
   {
     // Absolute macOS/Linux/Windows home directories.
     id: "absolute-home-path",
-    regex: new RegExp(join("/Use", "rs/", "|/ho", "me/", "|[A-Za-z]:", "\\\\", "Use", "rs", "\\\\"), "g"),
+    regex: new RegExp(join("/Use", "rs/", "|/ho", "me/", "|[A-Za-z]:", "[/\\\\]+Use", "rs[/\\\\]+"), "gi"),
   },
   {
     // Local temporary paths, typically internal QA artifacts.
@@ -76,16 +81,6 @@ export const CONTENT_RULES = [
     // Only internal QA artifact prefixes are forbidden; generic temp examples such
     // as `/tmp/x` in an install script are public-safe and must pass.
     regex: new RegExp(join("/tm", "p/(?:qa2?[-./]|ui[-./]|design|probe|verify|shot|dsh-(?:test|ui|demo))"), "g"),
-  },
-  {
-    // Personal name (CJK code points, kept as escapes on purpose).
-    id: "personal-name",
-    regex: new RegExp(join("\\u6f58", "\\u4e01"), "g"),
-  },
-  {
-    // Local account name of the original development machine.
-    id: "known-username",
-    regex: new RegExp(join("\\b", "pa", "nd", "\\b"), "gi"),
   },
   {
     // DSH session ids and bare UUIDs (real sessions are UUID-shaped).
@@ -100,7 +95,7 @@ export const CONTENT_RULES = [
   },
   {
     id: "email-address",
-    regex: new RegExp(join("[A-Za-z0-9._%+-]+@", "[A-Za-z0-9.-]+", "\\.[A-Za-z]{2,}"), "g"),
+    regex: new RegExp(join("(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@", "[A-Za-z0-9.-]+", "\\.[A-Za-z]{2,}"), "g"),
     allow: (value) => ALLOWED_EMAIL_DOMAINS.some((domain) => value.toLowerCase().endsWith(join("@", domain))),
   },
   {
@@ -132,8 +127,16 @@ export const CONTENT_RULES = [
     regex: new RegExp(join("np", "m_[A-Za-z0-9]{36}"), "g"),
   },
   {
+    id: "google-api-key",
+    regex: /\bAIza[\w-]{35}/g,
+  },
+  {
+    id: "jwt",
+    regex: /\beyJ[\w-]{5,}\.[\w-]+\.[\w-]+/g,
+  },
+  {
     id: "private-key",
-    regex: new RegExp(join("-----BEGIN ", "PRIVATE KEY-----"), "g"),
+    regex: new RegExp(join("-----BEGIN ", "(?:[A-Z0-9]+ )*PRIVATE KEY-----"), "g"),
   },
 ];
 
@@ -168,22 +171,25 @@ function lineNumberAt(text, index) {
   return line;
 }
 
-function redactSnippet(lineText, matched) {
-  const trimmed = String(lineText || "").trim();
-  const safe = matched ? trimmed.split(matched).join("[redacted]") : trimmed;
-  return safe.length > 120 ? `${safe.slice(0, 117)}...` : safe;
+// One literal per line. Never store a person's name or login in the public rules.
+function localRules(terms) {
+  const values = new Set(terms.split(/\r?\n/).map(value => value.trim()).filter(Boolean));
+  return [...values].map(value => ({
+    id: "local-term",
+    regex: new RegExp(value.replace(/[.*+?^$|\x7b\x7d()\x5b\x5d\\]/g, "\\$&"), "gi"),
+  }));
 }
 
 /**
  * Scan one text blob. Exported so tests can exercise the rules without writing
  * forbidden strings to disk.
  * @param {string} text
- * @param {{file?: string}} [options]
+ * @param {{file?: string, terms?: string}} [options]
  * @returns {{file: string, line: number, rule: string, snippet: string}[]}
  */
-export function scanText(text, { file = "<text>" } = {}) {
+export function scanText(text, { file = "<text>", terms = process.env.SK_PRIVACY_TERMS || "" } = {}) {
   const findings = [];
-  for (const rule of CONTENT_RULES) {
+  for (const rule of [...CONTENT_RULES, ...localRules(terms)]) {
     rule.regex.lastIndex = 0;
     let match = rule.regex.exec(text);
     while (match !== null) {
@@ -193,7 +199,8 @@ export function scanText(text, { file = "<text>" } = {}) {
           file,
           line: lineNumberAt(text, match.index),
           rule: rule.id,
-          snippet: redactSnippet(text.slice(text.lastIndexOf("\n", match.index) + 1, text.indexOf("\n", match.index) === -1 ? undefined : text.indexOf("\n", match.index)), value),
+          // Even an adjacent value on this line can be a credential.
+          snippet: "[redacted]",
         });
         if (findings.length >= 500) return findings;
       }
@@ -204,7 +211,7 @@ export function scanText(text, { file = "<text>" } = {}) {
   return findings.sort((left, right) => left.line - right.line);
 }
 
-/** Read one candidate file and scan it; binary or oversized files are skipped. */
+/** Read one candidate file and scan it; oversized text is a blocking finding. */
 export function scanFile(filePath, { relativeTo = path.dirname(filePath) } = {}) {
   const relativePath = path.isAbsolute(filePath) ? path.relative(relativeTo, filePath) : filePath;
   const pathFindings = checkFilePath(relativePath);
@@ -212,18 +219,15 @@ export function scanFile(filePath, { relativeTo = path.dirname(filePath) } = {})
   let buffer;
   try {
     const stat = fs.lstatSync(filePath);
-    if (!stat.isFile() || stat.size > MAX_SCAN_BYTES) return pathFindings;
+    if (!stat.isFile()) return pathFindings;
+    if (stat.size > MAX_SCAN_BYTES) return [{ file: relativePath, line: 0, rule: "oversized-text", snippet: "text exceeds 4 MiB scan limit" }];
     buffer = fs.readFileSync(filePath);
-  } catch {
-    return pathFindings;
+  } catch (error) {
+    // A tracked deletion no longer contributes bytes to the working tree.
+    if (error.code === "ENOENT") return pathFindings;
+    return [{ file: relativePath, line: 0, rule: "unreadable-text", snippet: "could not read text" }];
   }
-  if (buffer.subarray(0, Math.min(buffer.length, 8192)).includes(0)) return pathFindings;
-  let text;
-  try {
-    text = buffer.toString("utf8");
-  } catch {
-    return pathFindings;
-  }
+  const text = buffer.toString("utf8");
   return [...pathFindings, ...scanText(text, { file: relativePath })];
 }
 

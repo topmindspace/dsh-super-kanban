@@ -5,15 +5,13 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { listCandidates, CONTENT_RULES, checkFilePath, scanText } from "../scripts/check-privacy.mjs";
+import { listCandidates, CONTENT_RULES, checkFilePath, scanFile, scanText } from "../scripts/check-privacy.mjs";
 
 /**
  * The forbidden samples are assembled from fragments exactly like the scanner's
  * own rule patterns, so this test file stays clean under `check-privacy`.
  */
 const HOME = "/Use" + "rs/";
-const USER = "pa" + "nd";
-const NAME = String.fromCharCode(0x6f58, 0x4e01);
 const UUID = "00000000-0000-4000-8000-" + "000000000000";
 const SESSION = "sess" + "ion-" + "12345678-1234-4321-8765-" + "123456789abc";
 
@@ -31,11 +29,6 @@ test("absolute home directories are reported", () => {
   assert.equal(findings[0].rule, "absolute-home-path");
   assert.equal(findings[0].file, "docs/INSTALL.md");
   assert.equal(findings[0].line, 1);
-});
-
-test("personal names and machine account names are reported", () => {
-  assert.deepEqual(rules(`作者是${NAME}`), ["personal-name"]);
-  assert.deepEqual(rules(`logged in as ${USER} on the workstation`), ["known-username"]);
 });
 
 test("real session ids are reported and the syntactic all-zero id is allowed", () => {
@@ -109,4 +102,28 @@ test("privacy scan includes new source files before staging and skips ignored fi
   execFileSync("git", ["add", ".gitignore"], { cwd:root });
   for (const name of ["new.mjs","ignored.md",".env"]) fs.writeFileSync(path.join(root,name), "sample");
   assert.deepEqual(listCandidates(root).map((file) => path.basename(file)).sort(), [".env",".gitignore","new.mjs"]);
+});
+
+test("local terms are literal, optional and never exposed in the same-line report", () => {
+  const terms = "Example(Private)\n演示私名";
+  const source = "演示私名 Example(Private) " + "gh" + "p_" + "z".repeat(30);
+  const flagged = scanText(source, { terms });
+  assert.equal(flagged.filter(row => row.rule === "local-term").length, 2);
+  assert.ok(flagged.every(row => row.snippet === "[redacted]"));
+  assert.deepEqual(scanText("ExamplePrivate", { terms }), []);
+});
+test("Python, private key variants, forward slash paths and large files do not bypass scanning", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sk-check-"));
+  t.after(() => fs.rmSync(root, {recursive:true, force:true}));
+  for (const type of ["RSA", "EC", "OPENSSH", "ENCRYPTED"]) {
+    assert.ok(rules("-----BEGIN " + type + " PRIVATE KEY-----").includes("private-key"));
+  }
+  assert.equal(rules("C:" + HOME + "demo")[0], "absolute-home-path");
+  assert.equal(rules("C:" + HOME.toLowerCase() + "demo")[0], "absolute-home-path");
+  assert.ok(rules("AI" + "za" + "X".repeat(35)).includes("google-api-key"));
+  assert.ok(rules("ey" + "J" + "x".repeat(12) + ".abcdefghi.abcdefghi").includes("jwt"));
+  const script = path.join(root, "example.py");
+  fs.writeFileSync(script, " ".repeat(4 * 1024 * 1024 + 1));
+  assert.ok(listCandidates(root).includes(script));
+  assert.equal(scanFile(script)[0]?.rule, "oversized-text");
 });

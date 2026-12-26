@@ -13,7 +13,7 @@
  *   - every release heading has a matching link definition at the bottom and
  *     the link points at the tag (or compare range) for that version;
  *   - the Unreleased compare link starts at the current release;
- *   - `docs/index.json` (the plugin-market index) already lists this version;
+ *   - the market lists this release or the exact base of a declared preview;
  *   - `SECURITY.md` lists the current `MAJOR.MINOR.x` line as supported;
  *   - the DSH / Node compatibility ranges claimed in the user docs match
  *     `package.json` `engines`, and exact install examples use this version.
@@ -27,7 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { dshReleaseRangeProblem } from "./validate.mjs";
+import { dshReleaseRangeProblem, marketPreview } from "./validate.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -234,6 +234,12 @@ function checkMarketIndexVersion(root, pkg, failures) {
   }
   const latestRecord = entry.versions?.[0];
   const latest = latestRecord?.version;
+  try {
+    if (marketPreview(root, pkg, entry.versions)) {
+      if (compareSemver(pkg.version, latest) <= 0) failures.push("market preview must follow the latest published version");
+      return;
+    }
+  } catch (error) { failures.push(error.message); return; }
   if (latest === pkg.version && latestRecord.engines?.dsh !== pkg.engines?.dsh) {
     failures.push("docs/index.json: latest engines.dsh differs from package.json; published records must not be rewritten");
   }

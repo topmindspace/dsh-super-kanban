@@ -22,6 +22,7 @@
 *.jpeg binary
 *.gif binary
 *.mp4 binary
+*.m4a binary
 *.webp binary
 *.ico binary
 *.zst binary
@@ -31,3 +32,6 @@
 # Generated lockfiles are noise in diffs.
 package-lock.json -diff
 pnpm-lock.yaml -diff
+
+# The board source is reviewed under client/ and locales/.
+/client.js linguist-generated=true -diff

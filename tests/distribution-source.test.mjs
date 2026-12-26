@@ -88,6 +88,7 @@ test("source install distinguishes a linked checkout from a current browser buil
 test("market check catches stale listing fields without editing or repinning history", t => {
   const dir = temporary(t);
   copyInputs(dir, ["package.json", "locale", "icon.svg", "docs/icon.svg", "docs/index.json"]);
+  if (fs.existsSync(path.join(root, ".github/market-preview.json"))) copyInputs(dir, [".github/market-preview.json"]);
   const index = path.join(dir, "docs/index.json"), original = read(index), versions = json(index).plugins[0].versions;
   const locale = path.join(dir, "locale/en.json"), update = json(locale);
   update.meta.title += " revised";

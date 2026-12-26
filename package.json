@@ -1,6 +1,6 @@
 {
   "name": "dsh-super-kanban",
-  "version": "0.12.11",
+  "version": "0.12.12",
   "description": "DSH AI 任务看板：从会话提取任务，跟踪进度和验收。 / AI task board for DSH: turn sessions into tasks, track progress, and review deliverables.",
   "type": "module",
   "main": "./index.mjs",
@@ -43,7 +43,7 @@
     "url": "https://github.com/topmindspace/dsh-super-kanban/issues"
   },
   "engines": {
-    "dsh": ">=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
+    "dsh": ">=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1",
     "node": ">=22.19.0"
   },
   "scripts": {
@@ -54,6 +54,10 @@
     "test": "node --test \"tests/**/*.test.mjs\"",
     "validate": "node scripts/validate.mjs",
     "check:privacy": "node scripts/check-privacy.mjs",
+    "replay": "node scripts/replay.mjs",
+    "record:demo": "node scripts/record-demo.mjs && npm run build:demo",
+    "pack:preview": "node scripts/pack-preview.mjs && npm --prefix platform run build:minimax && node platform/scripts/check-minimax.mjs && npm run build:demo",
+    "check:preview": "npm run check && npm --prefix platform test && node scripts/build-market-index.mjs --check && npm run pack:preview",
     "build:demo": "node scripts/build-demo.mjs",
     "check:docs": "node scripts/check-docs.mjs && node scripts/build-demo.mjs --check",
     "check:version": "node scripts/check-version.mjs",

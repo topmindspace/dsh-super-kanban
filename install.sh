@@ -34,6 +34,11 @@ case "${1:-}" in
   *) usage >&2; exit 2 ;;
 esac
 
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "ERROR: Python 3 is required to manage a source profile. No profile changes made." >&2
+  exit 1
+fi
+
 echo "Super Kanban source profile ($ACTION)"
 echo "  plugin : $PLUGIN_DIR"
 echo "  profile: $PROFILE_DIR"

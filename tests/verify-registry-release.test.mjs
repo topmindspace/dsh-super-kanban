@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { verifyPublicArtifact, waitForPublicArtifact } from "../scripts/verify-registry-release.mjs";
+import { verifyPublicArtifact, waitForPublicArtifact, verifyReleaseChannel } from "../scripts/verify-registry-release.mjs";
 
 const bytes = Buffer.from("reviewed release bytes");
 const commit = "a".repeat(40);
@@ -9,6 +9,27 @@ const pack = { name: "dsh-super-kanban", version: "1.2.3", size: bytes.length,
   integrity: "sha512-" + createHash("sha512").update(bytes).digest("base64") };
 const meta = { name: pack.name, version: pack.version, gitHead: commit, dist: {
   integrity: pack.integrity, tarball: "https://registry.npmjs.org/dsh-super-kanban/-/dsh-super-kanban-1.2.3.tgz" } };
+
+test("stable releases must reach latest, prereleases must reach next without replacing latest", async () => {
+  const pre = { ...pack, version: "1.2.4-rc.1" };
+  const current = { latest: pack.version, next: pre.version };
+  const tags = value => async (url, opts) => {
+    assert.equal(url, "https://registry.npmjs.org/-/package/dsh-super-kanban/dist-tags");
+    assert.equal(opts.redirect, "error");
+    assert.equal(opts.headers, undefined);
+    return Response.json(value);
+  };
+  for (const pkg of [pack, pre]) await verifyReleaseChannel(pkg, tags(current));
+  const skip = async () => {};
+  for (const [pkg, actual] of [[pack, {latest: "1.2.2"}], [pre, {latest: pre.version, next: pre.version}],
+    [pre, {latest: pack.version}], [pre, {next: pre.version}], [pack, {}]]) {
+    await assert.rejects(verifyReleaseChannel(pkg, tags(actual), skip), /dist-tag/);
+  }
+  let count = 0;
+  await verifyReleaseChannel(pack, async () => ++count === 1 ? Response.json({ latest: "1.2.2" }) : Response.json(current), skip);
+  assert.equal(count, 2);
+  await assert.rejects(verifyReleaseChannel(pack, async () => new Response(null, { status: 403 }), skip), /HTTP 403/);
+});
 
 function fixture(first, second) {
   const urls = [];

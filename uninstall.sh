@@ -34,6 +34,11 @@ case "${1:-}" in
   *) usage >&2; exit 2 ;;
 esac
 
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "ERROR: Python 3 is required to manage a source profile. No profile changes made." >&2
+  exit 1
+fi
+
 echo "Super Kanban uninstaller — profile: $PROFILE_DIR"
 if [ -e "$MODULE" ] && [ ! -L "$MODULE" ]; then
   echo "ERROR: this is a package directory; uninstall it from the DSH plugin page." >&2

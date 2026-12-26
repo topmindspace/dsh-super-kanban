@@ -1,5 +1,6 @@
 // One reviewed package inventory for CI, tag publication, and Git/registry parity.
 import fs from "node:fs";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { REQUIRED_SERVER_FILES } from "./validate.mjs";
 
@@ -29,6 +30,19 @@ export function checkPackReport(report) {
       unexpected.length && "unexpected: " + unexpected.join(", ")].filter(Boolean).join("; "));
   }
   return actual.size;
+}
+
+// npm preserves owner-only modes in tar headers. A fresh Git checkout gives
+// all files in this package 0644. Normalize disposable copies, never the source.
+export function stagePackFiles(root, stage, report) {
+  checkPackReport(report);
+  for (const { path } of report[0].files) {
+    const source = join(root, path), target = join(stage, path);
+    if (!fs.lstatSync(source).isFile()) throw new Error("Expected a regular package file: " + path);
+    fs.mkdirSync(dirname(target), { recursive: true });
+    fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(target, 0o644);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { buildMarketIndex, compareSemver, readPackage, syncIcon } from "../scripts/build-market-index.mjs";
 import { runCheckVersion } from "../scripts/check-version.mjs";
-import { MarketIndexError, deriveIndexUrl, normalizeRepositoryUrl, validateMarketIndex } from "../scripts/validate.mjs";
+import { MarketIndexError, deriveIndexUrl, marketPreview, normalizeRepositoryUrl, validateMarketIndex } from "../scripts/validate.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const INDEX_URL = "https://topmindspace.github.io/dsh-super-kanban/index.json";
@@ -98,7 +98,10 @@ function marketFixture(t) {
     fs.cpSync(path.join(ROOT, relative), path.join(root, relative), { recursive: true });
   }
   const output = path.join(root, "docs", "index.json");
-  const index = JSON.parse(fs.readFileSync(path.join(ROOT, "docs", "index.json"), "utf8"));
+  // Exercise the published state even when the checkout is a preview.
+  const previous = JSON.parse(fs.readFileSync(path.join(ROOT, "docs", "index.json"), "utf8"));
+  const index = previous.plugins[0].versions[0].version === pkg.version ? previous
+    : buildMarketIndex({ pkg, previous, source: "npm", publishTimestamp: 1_700_000_000 });
   fs.writeFileSync(output, JSON.stringify(index));
   const run = (...args) => spawnSync(process.execPath, [path.join(ROOT, "scripts", "build-market-index.mjs"), `--root=${root}`, ...args],
     { cwd: root, encoding: "utf8", env: { ...process.env, SOURCE_DATE_EPOCH: "1700000000" } });
@@ -146,6 +149,37 @@ test("default CLI retry and --check keep all release history; no repository or f
   }
 });
 
+test("preview listings preserve the exact previous release and reject premature or stale entries", t => {
+  const { root, output, run } = marketFixture(t);
+  const candidate = "999.0.0";
+  const marker = path.join(root, ".github", "market-preview.json");
+  fs.mkdirSync(path.dirname(marker));
+  fs.writeFileSync(marker, JSON.stringify({ candidate, latest: pkg.version }));
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ ...pkg, version: candidate }));
+  const original = fs.readFileSync(output, "utf8");
+  for (const args of [[], ["--check"], ["--print"]]) {
+    const result = run(...args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.readFileSync(output, "utf8"), original);
+  }
+  for (const option of ["--source=npm", "--commit=" + COMMIT_A, "--timestamp=42"]) {
+    assert.notEqual(run(option).status, 0);
+    assert.equal(fs.readFileSync(output, "utf8"), original);
+  }
+  fs.writeFileSync(marker, JSON.stringify({ candidate, latest: "0.0.1" }));
+  assert.match(run("--check").stderr, /market-preview/);
+  fs.unlinkSync(marker);
+  assert.notEqual(run("--check").status, 0, "a stale index requires an explicit preview");
+  assert.equal(run("--source=npm").status, 0);
+  const promoted = JSON.parse(fs.readFileSync(output, "utf8")).plugins[0].versions;
+  assert.equal(promoted[0].version, candidate);
+  assert.equal(promoted[0].source.type, "npm");
+  assert.deepEqual(promoted.slice(1), JSON.parse(original).plugins[0].versions);
+  assert.equal(run("--check").status, 0);
+  fs.writeFileSync(marker, JSON.stringify({ candidate, latest: pkg.version }));
+  assert.match(run("--check").stderr, /market-preview/);
+});
+
 test("future releases must exclude next-minor prereleases in the builder and the release validation path", (t) => {
   const { root, output, index, run } = marketFixture(t);
   // Synthetic greater than the current package, independent of the next real tag.
@@ -153,7 +187,7 @@ test("future releases must exclude next-minor prereleases in the builder and the
   const unsafe = ">=0.2.1-rc.5 <0.3.0";
   const safe = ">=0.2.1-rc.5 <0.3.0-0";
   for (const range of [unsafe, `${safe} || >=0.3.0-alpha.1`, `${safe} || >=0.3.0-rc.1`,
-    `${safe} || >=0.3.0-rc.2`, `${safe} || 0.3.0-rc.5`, `${safe} || 0.3.0`]) {
+    `${safe} || >=0.3.0-rc.2`, `${safe} || 0.3.0-rc.6`, `${safe} || 0.4.0-alpha.2`, `${safe} || 0.3.0`]) {
     next.engines = { ...pkg.engines, dsh: range };
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(next));
     assert.throws(() => buildMarketIndex({ pkg: next, commit: COMMIT_B, previous: index }), /0\.3\.0-0/);
@@ -170,7 +204,7 @@ test("future releases must exclude next-minor prereleases in the builder and the
     assert.ok(runCheckVersion({ root }).failures.some((failure) => failure.includes("<0.3.0-0")));
     fs.writeFileSync(output, raw);
   }
-  const verified = `${safe} || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4`;
+  const verified = `${safe} || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1`;
   next.engines = { ...pkg.engines, dsh: verified };
   fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(next));
   const valid = run(`--commit=${COMMIT_B}`);
@@ -242,10 +276,10 @@ test("the committed docs/index.json is valid format 1 when present", (context) =
   const validated = validateMarketIndex(index, deriveIndexUrl(pkg));
   const plugin = validated.plugins.find((entry) => entry.name === pkg.name);
   assert.ok(plugin, "index must list this plugin");
-  assert.ok(
-    plugin.versions.some((entry) => entry.version === pkg.version),
-    `index must include the current version ${pkg.version}`,
-  );
+  if (marketPreview(ROOT, pkg, plugin.versions)) {
+    assert.ok(compareSemver(pkg.version, plugin.versions[0].version) > 0);
+    assert.ok(!plugin.versions.some(entry => entry.version === pkg.version));
+  } else assert.equal(plugin.versions[0].version, pkg.version);
   assert.equal(plugin.repository.url, "https://github.com/topmindspace/dsh-super-kanban");
   assert.ok(fs.existsSync(path.join(ROOT, "docs", "icon.svg")), "docs/icon.svg must accompany the index");
 });

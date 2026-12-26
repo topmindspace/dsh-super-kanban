@@ -1,4 +1,4 @@
-# Dependabot checks workflow actions and the isolated browser test dependencies.
+# Dependabot checks workflow actions and the isolated web build and browser test dependencies.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
@@ -25,11 +25,13 @@ updates:
         patterns:
           - "*"
   - package-ecosystem: "npm"
-    directory: "/tests/browser"
+    directories:
+      - "/tests/browser"
+      - "/platform"
     schedule:
       interval: "weekly"
-    # The fixture serves the React 18 UMD bundles from disk. A major upgrade
-    # needs a matching change to fixture.mjs before Chromium can start.
+    # The test fixture and packaged Mini App both serve the React 18 UMD files.
+    # Migrate both consumers before changing the major version.
     ignore:
       - dependency-name: "react"
         update-types: ["version-update:semver-major"]

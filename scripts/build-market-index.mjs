@@ -20,7 +20,7 @@ import { execFileSync } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { MARKET_INDEX_PATH, deriveIndexUrl, dshReleaseRangeProblem, normalizeRepositoryUrl, validateMarketIndex } from "./validate.mjs";
+import { MARKET_INDEX_PATH, deriveIndexUrl, dshReleaseRangeProblem, marketPreview, normalizeRepositoryUrl, validateMarketIndex } from "./validate.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const INDEX_TITLE = { en: "TopMindSpace DSH plugins", zh: "TopMindSpace DSH 插件索引" };
@@ -288,14 +288,24 @@ function main() {
     return 1;
   }
   const hasPublishedIcon = path.basename(outputFile) === "index.json" && path.basename(path.dirname(outputFile)) === "docs";
-  if (options.check && (!previous || history[0]?.version !== pkg.version)) {
+  const preview = marketPreview(root, pkg, history);
+  if (preview) {
+    if (compareSemver(pkg.version, history[0].version) <= 0) throw new Error("market preview must follow the latest published version");
+    if (options.source || options.commit || options.timestamp !== null) {
+      throw new Error("Preview releases cannot change published versions. Verify public npm before promotion.");
+    }
+  }
+  if (options.check && !preview && (!previous || history[0]?.version !== pkg.version)) {
     console.error(`market:index: committed index latest version is ${String(history[0]?.version)}, expected ${pkg.version}; run "npm run market:index"`);
     return 1;
   }
 
-  const source = options.source ?? published?.source.type ?? "git";
+  // Rebuild listing text against the latest published entry during preview.
+  // Its original source, date and supported host range remain immutable.
+  const listed = preview ? history[0] : published;
+  const source = options.source ?? listed?.source.type ?? "git";
   let commit = options.commit;
-  if (source === "git" && commit === null && !published) {
+  if (source === "git" && commit === null && !listed) {
     try {
       commit = gitHead(root);
     } catch (error) {
@@ -306,9 +316,10 @@ function main() {
   let index;
   try {
     index = buildMarketIndex({
-      pkg, root, indexUrl, source, commit, previous,
+      pkg: preview ? { ...pkg, version: listed.version, engines: listed.engines } : pkg,
+      root, indexUrl, source, commit, previous,
       // A build system's SOURCE_DATE_EPOCH must not redetermine a released timestamp.
-      publishTimestamp: published && options.timestamp === null ? null : resolveTimestamp(options),
+      publishTimestamp: listed && options.timestamp === null ? null : resolveTimestamp(options),
     });
     validateMarketIndex(index, indexUrl);
   } catch (error) {
@@ -330,13 +341,14 @@ function main() {
         return 1;
       }
     }
-    console.log(`✓ committed market index is valid for ${pkg.name}@${pkg.version} (${published.source.type} source)`);
+    console.log(`✓ committed market index is valid for ${pkg.name}@${listed.version} (${listed.source.type} source)` +
+      (preview ? `; preview ${pkg.version} remains unlisted` : ""));
     return 0;
   }
   const json = `${JSON.stringify(index, null, 2)}\n`;
-  const version = index.plugins[0].versions.find((entry) => entry.version === pkg.version);
+  const version = index.plugins[0].versions.find((entry) => entry.version === (preview ? listed.version : pkg.version));
   const summary = [
-    `  plugin          : ${pkg.name}@${pkg.version}`,
+    `  plugin          : ${pkg.name}@${version.version}`,
     `  source          : ${version.source.type}${version.source.commit ? ` ${version.source.url}@${version.source.commit}` : " (npm registry)"}`,
     `  publishTimestamp: ${version.publishTimestamp} (${new Date(version.publishTimestamp * 1000).toISOString()})`,
     `  versions        : ${index.plugins[0].versions.map((entry) => entry.version).join(", ")}`,

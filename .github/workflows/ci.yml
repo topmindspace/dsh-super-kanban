@@ -26,10 +26,10 @@ jobs:
         node: ["22.19", "24"]
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js ${{ matrix.node }}
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
 
@@ -89,32 +89,49 @@ jobs:
         run: npm pack --dry-run --ignore-scripts --json | node scripts/check-package.mjs
 
   browser:
-    name: Chromium board workflows
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "22.19"
-      - run: npm ci --prefix tests/browser
-      - run: npm run install:chromium --prefix tests/browser -- --with-deps
-      - run: npm test --prefix tests/browser
-
-  windows:
-    name: Windows Node ${{ matrix.node }}
-    runs-on: windows-latest
-    timeout-minutes: 10
+    name: ${{ matrix.engine }} on ${{ matrix.os }} ${{ matrix.cases }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        node: ["22.19", "24"]
+        include:
+          - { os: ubuntu-latest, engine: chromium, cases: "--shard=1/2" }
+          - { os: ubuntu-latest, engine: chromium, cases: "--shard=2/2" }
+          - { os: macos-latest, engine: webkit, cases: "" }
+          - { os: windows-latest, engine: chromium, cases: "--filter=FirstUse" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.19"
+      - run: npm ci --prefix tests/browser --ignore-scripts
+      - run: npm run install:chromium --prefix tests/browser -- --with-deps
+        if: runner.os == 'Linux'
+      - run: npx --no-install playwright install ${{ matrix.engine }}
+        working-directory: tests/browser
+        if: runner.os != 'Linux'
+      - run: npm test --prefix tests/browser -- ${{ matrix.cases }}
+        env:
+          KANBAN_BROWSER_ENGINE: ${{ matrix.engine }}
+
+  desktop:
+    name: ${{ matrix.os }} Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, node: "22.19" }
+          - { os: windows-latest, node: "24" }
+          - { os: macos-latest, node: "22.19" }
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js ${{ matrix.node }}
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
 
@@ -123,8 +140,9 @@ jobs:
           node --version
           npm --version
 
-      - name: Unit tests, repository validation, privacy, docs and version checks
-        run: npm run check
+      - run: npm ci --prefix platform --ignore-scripts
+      - name: Both packages, platform tests, market, docs and privacy
+        run: npm run check:preview
 
       - name: Package contents (npm pack --dry-run)
-        run: npm pack --dry-run
+        run: npm pack --dry-run --ignore-scripts --json | node scripts/check-package.mjs

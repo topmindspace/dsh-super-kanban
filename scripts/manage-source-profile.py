@@ -114,8 +114,9 @@ def inspect_profile(profile, checkout):
 
 
 def install(profile, manifest, module, plugin_dir):
-    original = manifest.read_text(encoding="utf-8")
-    data = json.loads(original)
+    # Keep the first-install snapshot byte-for-byte, including CRLF endings.
+    original = manifest.read_bytes()
+    data = json.loads(original.decode("utf-8"))
     confirm_source(profile, data, module, plugin_dir, "install")
     deps = data.setdefault("dependencies", {})
     bundles = data.setdefault("dsh", {}).setdefault("profile", {}).setdefault("bundles", [])
@@ -141,7 +142,7 @@ def install(profile, manifest, module, plugin_dir):
         backup = profile / "super-kanban-profile-backup.json"
         with tempfile.TemporaryDirectory(dir=profile) as backup_temp:
             staged_backup = Path(backup_temp) / "backup.json"
-            staged_backup.write_text(original, encoding="utf-8")
+            staged_backup.write_bytes(original)
             staged_backup.chmod(0o600)
             try:
                 os.link(staged_backup, backup)

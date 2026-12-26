@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- 双端开发预览。下列候选版仍待正式发布。DSH 市场索引保留已发布版本，MiniMax Code 轻应用独立构建与分发。
+- The following build is a development preview. The DSH market index stays on the published release. The MiniMax Code Mini App ships separately.
+
+## [0.12.12] - 2026-12-24
+
+**开发预览，未发布。** 日期为候选记录日期。支持 DSH 0.3.0-rc.5 和 0.4.0-alpha.1。升级前建议导出完整备份。旧版看板和来源绑定留在原宿主。
+
+### 任务与项目
+
+- 今日支持手写待办、最多三项重点、可调序的建议、改期和跨日跟进。目标可以拆成可选步骤或一次确认的项目任务。项目支持记忆、复盘、简报和跟进日期。
+- 按工作区区分同名会话和项目。支持分页查找、历史和归档搜索、时间线与交付文件。验收交付版本、确认任务完成和继续工作分别操作。
+- 单条和批量归档、删除可撤销。跨窗口修改会复核任务版本和创建时间，整批撤销不覆盖变化后的回收记录。保留未发送的续做与编辑草稿。
+
+### 会话与模型
+
+- DSH 与 MiniMax Code 可按需提取当前或已选会话，核对变更、追溯原文、追加进度和复制交接稿。支持本机工具和手动粘贴。手动粘贴不会建立原生会话绑定。
+- 改进多轮目标变化、未完成验证、拆分任务、取消与重试的判断。模型建议需与来源核对，验收由用户决定。发送前可检查模型、任务范围和资料。
+- 增加外部索引并发限制，修复多帧日志中间截断，缩短第三方索引的读事务。增强研判、润色和快聊任务参考资料的常见凭据遮盖。
+
+### 数据与兼容性
+
+- 支持同端完整恢复、跨端追加、手动同步、同账户显式配对、交付文件副本和定时加密备份。设置、删除和会话绑定保留在原端。备份口令请另行妥善保管。
+- 修复同步预览单侧缺失、保留本机后的回传和便签对照。大包导出在后台处理。存储检查文件链接，备份恢复入口共用互斥，旧回执及过期版本停止写入。
+- 轻应用启动检查宿主回环保护。修正暗色前景、中文标点和英文提示，增加窄屏与键盘操作检查。更新双语指南、横幅和 50 秒双端演示，展示安装、项目总览、AI 拆分、自动扫描与 AI 研判、今日排序和交付验收。
+
+**English preview notes.** Plan daily work, follow up across sessions and review individual delivery versions. DSH and MiniMax Code keep separate local boards. Review changes before importing, pairing or restoring. Encrypted backups, conflict review and revision-checked undo protect local decisions. This build also limits index workers, checks Mini App loopback protection, fixes multi-frame log parsing and improves dark themes and localization.
+
 ## [0.12.11] - 2026-12-23
 
 - 批量修改、验收和删除会核对提交的每张卡片版本。传入的版本表有缺项、无效值或已过期时，整批取消。旧客户端仍可省略版本表。
@@ -729,7 +756,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.11...HEAD
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.12...HEAD
+[0.12.12]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.11...v0.12.12
 [0.12.11]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.10...v0.12.11
 [0.12.10]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.9...v0.12.10
 [0.12.9]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.8...v0.12.9

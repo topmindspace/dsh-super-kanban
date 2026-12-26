@@ -64,6 +64,19 @@ export const REQUIRED_FILES = [
   "scripts/build-client.mjs",
   "scripts/build-i18n.mjs",
   "scripts/build-demo.mjs",
+  "scripts/replay.mjs",
+  "tests/replay.test.mjs",
+  "tests/helpers/replay-days.mjs",
+  "scripts/demo/art.mjs",
+  "scripts/demo/compose.mjs",
+  "scripts/demo/hosts.mjs",
+  "scripts/demo/market.mjs",
+  "scripts/demo/river.m4a",
+  "scripts/demo/scenes.mjs",
+  "scripts/demo/studio.mjs",
+  "scripts/demo/workbench.mjs",
+  "scripts/record-demo.mjs",
+  "scripts/pack-preview.mjs",
   "scripts/validate.mjs",
   "scripts/check-privacy.mjs",
   "scripts/check-package.mjs",
@@ -71,9 +84,17 @@ export const REQUIRED_FILES = [
   "scripts/check-version.mjs",
   "scripts/build-market-index.mjs",
   "scripts/release.mjs",
+  "scripts/verify-npm-trust.mjs",
   "scripts/verify-registry-release.mjs",
+  "tests/npm-trust.test.mjs",
+  "tests/release-candidate.test.mjs",
+  "tests/verify-registry-release.test.mjs",
   "tests/ai-budget.test.mjs",
   "tests/ai-models.test.mjs",
+  "tests/multiday-assessment.test.mjs",
+  "tests/multiday-continuation.test.mjs",
+  "tests/multiday-followup.test.mjs",
+  "tests/multiday-review.test.mjs",
   "tests/board-response.test.mjs",
   "tests/store.test.mjs",
   "tests/store-robustness.test.mjs",
@@ -97,6 +118,10 @@ export const REQUIRED_FILES = [
   "tests/i18n.test.mjs",
   "tests/install.test.mjs",
   "tests/local-sources.test.mjs",
+  "tests/agent-log-sources.test.mjs",
+  "tests/project-plan.test.mjs",
+  "tests/portable-handoff.test.mjs",
+  "tests/browser/workbench-roundtrip.mjs",
   "tests/locale-server.test.mjs",
   "tests/text-projection.test.mjs",
   "tests/package.test.mjs",
@@ -112,6 +137,7 @@ export const REQUIRED_FILES = [
   "docs/LOCALIZATION.md",
   "docs/LOCAL-TOOLS.md",
   "docs/MARKET.md",
+  "docs/RELEASE.md",
   "docs/QUALITY-REVIEW.md",
   "docs/ROADMAP.md",
   "docs/SCREENSHOTS.md",
@@ -128,6 +154,40 @@ export const REQUIRED_FILES = [
 /** Host implementation modules that must ship with the plugin. */
 export const REQUIRED_SERVER_FILES = [
   "server/service.mjs",
+  "server/board-runtime.mjs",
+  "server/delivery-versions.mjs",
+  "server/delivery-files.mjs",
+  "server/board-package.mjs",
+  "server/portable-state.mjs",
+  "server/backup-schedule.mjs",
+  "server/schedule-time.mjs",
+  "server/backup-once.mjs",
+  "server/backup-agent.mjs",
+  "server/paired-relay.mjs",
+  "server/paired-sync.mjs",
+  "server/portfolio-actions.mjs",
+  "server/private-sidecar.mjs",
+  "server/package-lock.mjs",
+  "server/sync-plan.mjs",
+  "server/sync-ledger.mjs",
+  "server/brief-schedule.mjs",
+  "server/brief-events.mjs",
+  "server/brief-once.mjs",
+  "server/session-capture.mjs",
+  "server/session-insights.mjs",
+  "server/transcript-review.mjs",
+  "server/external-turn.mjs",
+  "server/agent-log-index.mjs",
+  "server/agent-log-transcript.mjs",
+  "server/project-plan.mjs",
+  "server/portable-handoff.mjs",
+  "server/dsh-transcript.mjs",
+  "server/minimax-transcript.mjs",
+  "server/tool-transcripts.mjs",
+  "server/workbuddy-transcript.mjs",
+  "server/antigravity-transcript.mjs",
+  "server/manual-transcript.mjs",
+  "server/session-plan.mjs",
   "server/ai-route.mjs",
   "server/ai-budget-ledger.mjs",
   "server/continue-prompt.mjs",
@@ -135,6 +195,9 @@ export const REQUIRED_SERVER_FILES = [
   "server/local-sources.mjs",
   "server/claude-index.mjs",
   "server/sqlite-adapters.mjs",
+  "server/minimax-source.mjs",
+  "server/dsh-local-index.mjs",
+  "server/external-import.mjs",
   "server/scan-task-index.mjs",
   "server/source-records.mjs",
   "server/sse.mjs",
@@ -142,6 +205,7 @@ export const REQUIRED_SERVER_FILES = [
   "server/board-response.mjs",
   "server/sessions.mjs",
   "server/session-sqlite.mjs",
+  "server/session-frame.mjs",
   "server/session-goal.mjs",
   "server/session-reads.mjs",
   "server/session-exclusions.mjs",
@@ -196,7 +260,7 @@ export function dshReleaseRangeProblem(pkg) {
   // This is our tested host line, not a replacement for the SemVer parser.
   // A decision to support a new DSH minor should update this policy and its host tests together.
   const ceiling = "<0.3.0-0";
-  const verified = ["0.3.0-rc.1", "0.3.0-rc.2", "0.3.0-rc.3", "0.3.0-rc.4"];
+  const verified = ["0.3.0-rc.1", "0.3.0-rc.2", "0.3.0-rc.3", "0.3.0-rc.4", "0.3.0-rc.5", "0.4.0-alpha.1"];
   if (isSemverRange(range) && range.split("||").every((branch) =>
     verified.includes(branch.trim()) || branch.trim().split(/\s+/u).includes(ceiling))) return null;
   return `package.json: every engines.dsh range branch for a new release must include ${ceiling} or exactly pin ${verified.join(" or ")}; DSH includes prereleases`;
@@ -683,6 +747,20 @@ function checkSyntax(root, problem, note, failures) {
   if (failures.length === before) note(`JavaScript syntax (${files.length} files)`);
 }
 
+// Only the explicitly reviewed candidate may lag its package version. Do
+// not relax checks for arbitrary stale, missing or prematurely promoted lists.
+export function marketPreview(root, pkg, versions) {
+  const file = path.join(root, ".github", "market-preview.json");
+  if (!fs.existsSync(file)) return false;
+  const preview = readJson(file);
+  if (preview?.candidate !== pkg.version || !SEMVER.test(preview?.latest) ||
+      !Array.isArray(versions) || versions[0]?.version !== preview.latest ||
+      versions.some(entry => entry.version === pkg.version)) {
+    throw new Error("market-preview.json must match package.json and the latest published index, excluding the candidate");
+  }
+  return true;
+}
+
 function checkMarketIndex(root, pkg, problem, warn, note, failures) {
   const before = failures.length;
   const file = path.join(root, MARKET_INDEX_PATH);
@@ -709,12 +787,15 @@ function checkMarketIndex(root, pkg, problem, warn, note, failures) {
   if (!entry) {
     problem(`${MARKET_INDEX_PATH}: does not list plugin "${pkg.name}"`);
   } else {
-    const version = entry.versions?.[0]?.version ?? entry.versions?.[entry.versions.length - 1]?.version;
-    if (version !== pkg.version) {
+    let preview;
+    try { preview = marketPreview(root, pkg, entry.versions); }
+    catch (error) { problem(error.message); return; }
+    const version = entry.versions[0].version;
+    if (!preview && version !== pkg.version) {
       problem(`${MARKET_INDEX_PATH}: latest version ${String(version)} does not match package.json ${pkg.version}; run "npm run market:index"`);
     }
     const dshRange = entry.versions?.[0]?.engines?.dsh;
-    if (dshRange !== pkg.engines?.dsh) {
+    if (!preview && dshRange !== pkg.engines?.dsh) {
       problem(`${MARKET_INDEX_PATH}: engines.dsh ${String(dshRange)} does not match package.json ${String(pkg.engines?.dsh)}`);
     }
     const iconFile = path.join(root, "docs", "icon.svg");
