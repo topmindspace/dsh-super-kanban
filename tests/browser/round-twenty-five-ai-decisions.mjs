@@ -30,7 +30,10 @@ export async function verifyOverlayAiRecovery(page, fixture) {
   await page.route("**/host.js", r => r.fulfill({contentType:"application/javascript", body:"(" + conversationShell.toString() + ")()"}));
   await page.route(stateUrl, async r => {
     requests++;
-    const online = await page.evaluate(() => window.__fixtureModelOnline === true);
+    const [online, refreshed] = await page.evaluate(() => [
+      window.__fixtureModelOnline === true, window.__fixtureModelRefresh === true,
+    ]);
+    if (refreshed) selected = a;
     return !online ? r.fulfill({status:503,json:{error:"offline",message:"offline fixture"}})
       : r.fulfill({json:{...baseline,settings:{...baseline.settings,aiProvider:selected.provider,aiModel:selected.model},aiRoute:{ok:true,...selected}}});
   });
@@ -77,7 +80,14 @@ export async function verifyOverlayAiRecovery(page, fixture) {
   const select=picker.getByRole("combobox"), value=v=>JSON.stringify([v.provider,v.model]);
   await select.selectOption(value(c));await button(picker,"应用模型").click();
   const manualRefresh=button(picker,"刷新模型设置"); await manualRefresh.waitFor();
-  assert.ok(settingsConflict); const beforeRead=requests;selected=a;
+  assert.ok(settingsConflict);
+  // A 409 starts an automatic refresh. The button is visible but disabled
+  // during that read. Only expose the next model on the user's retry click,
+  // otherwise the automatic response can remove the button before the click.
+  await manualRefresh.evaluate(button => button.addEventListener("click", () => {
+    window.__fixtureModelRefresh = true;
+  }, { capture: true, once: true }));
+  const beforeRead=requests;
   await manualRefresh.click();await button(picker,"采用当前模型").waitFor();
   assert.ok(requests>beforeRead,"overlay conflict retry must actually read board settings");
   await button(picker,"采用当前模型").click(); assert.equal(await select.inputValue(),value(a));assert.equal(picked,1);
