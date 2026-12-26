@@ -53,6 +53,22 @@ function endpoint(view, request, host) {
 }
 
 async function pair(dsh, mini) {
+  const permission = mini.panel.getByRole("switch", { name: "允许同机配对" });
+  await permission.waitFor();
+  assert.equal((await mini.read()).exchangeEnabled, false);
+  assert.equal(await permission.getAttribute("aria-checked"), "false");
+  assert.equal(await mini.panel.getByRole("checkbox").count(), 0);
+  assert.equal(await button(mini.panel, "生成配对码").count(), 0);
+  assert.equal(await button(mini.panel, "已有配对码").count(), 0);
+  await permission.click();
+  await click(mini.panel, "已有配对码");
+  await mini.panel.getByLabel("配对码", { exact: true }).fill("discard");
+  await mini.panel.getByRole("checkbox").check();
+  await permission.click();
+  await mini.panel.getByRole("checkbox").waitFor({ state: "hidden" });
+  assert.equal((await mini.read()).exchangeEnabled, false);
+  assert.equal(await mini.panel.locator("input").count(), 0);
+  await permission.click();
   for (const end of [dsh, mini]) {
     assert.equal((await end.read()).state, "off", "Expected a fresh isolated host");
     assert.ok(await end.panel.evaluate(node => node.open), "Choosing sync opens the local connection directly");
@@ -62,6 +78,8 @@ async function pair(dsh, mini) {
     assert.ok(await button(end.panel, "生成配对码").isDisabled());
     assert.equal(await end.panel.locator('input[type="password"]').count(), 0);
   }
+  assert.equal(await dsh.panel.getByRole("switch").count(), 0);
+  assert.equal((await mini.read()).exchangeEnabled, true);
   const input = mini.panel.getByLabel("配对码", { exact: true });
   const connect = button(mini.panel, "连接 DSH");
   const consent = mini.panel.getByRole("checkbox");
@@ -72,6 +90,7 @@ async function pair(dsh, mini) {
   page.on("request", countJoin);
   await button(mini.panel, "已有配对码").press("Enter");
   await input.and(page.locator(":focus")).waitFor();
+  assert.equal(await input.inputValue(), "");
   await consent.check();
   assert.ok(await connect.isDisabled());
   await input.press("Enter");

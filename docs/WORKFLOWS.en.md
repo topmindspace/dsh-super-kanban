@@ -86,6 +86,8 @@ Reminders appear inside the board and remain visible when you return. They do no
 
 The apps keep separate boards. Back up both first. Open **More board actions → Maintenance & backup**. To share just one card’s context, choose **Continue in another tool** on the task and copy its draft. Migration and the initial sync cover the **whole board**, including other projects.
 
+**Same-computer sync** is off by default in the Mini App. Under **Keep both apps in sync → Background sync**, turn on **Allow pairing on this computer**. This resumes existing pairings and allows the app to read, write and remove local exchange files. Manual transfers work with the switch off.
+
 | Goal | Sending app | Receiving app |
 | --- | --- | --- |
 | Copy once | **Copy to another app → Export for another app** | In the same section, **Choose a file to preview**. Confirm to add projects, tasks, memories, notes and linked copies. Matching records are skipped. A conflicting ID stops the whole import |

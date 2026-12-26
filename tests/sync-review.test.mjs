@@ -22,6 +22,7 @@ function hosts(t) {
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const a = board(t, "minimax", home), b = board(t, "dsh", home);
   const connect = async () => {
+    await pair(a, "setExchange", { enabled: true });
     const { code } = await pair(a, "invite", { consent: true });
     await pair(b, "join", { code, consent: true });
   };

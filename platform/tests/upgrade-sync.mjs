@@ -308,12 +308,33 @@ async function flush(a, b) {
   assert.equal(settled.pending, undefined);
 }
 
+async function exchangePermission(current) {
+  const mini = await current(join(root, "permission"));
+  const relay = join(homedir(), ".super-kanban-exchange");
+  try {
+    const off = { state: "off", revision: "initial", exchangeEnabled: false };
+    assert.deepEqual(await mini.pair(), off);
+    await mini.pair("invite", { consent: true }, 403);
+    await mini.pair("join", { consent: true, code: "a".repeat(43) }, 403);
+    assert.equal(fs.existsSync(relay), false);
+    assert.equal((await mini.pair("setExchange", { enabled: true })).exchangeEnabled, true);
+    await mini.pair("invite", {}, 400);
+    assert.deepEqual(await mini.pair("setExchange", { enabled: false }), off);
+    await mini.pair("invite", { consent: true }, 403);
+    assert.equal(fs.existsSync(relay), false);
+    console.log("PASS Mini App pairing defaults off, requires separate consent and leaves the exchange directory absent");
+  } finally { await mini.close(); }
+}
+
 async function paired(previous, current) {
   const data = join(root, "paired");
   let mini = await previous(data), peer;
   try {
     const { id } = await mini.cmd("task.create", { title: "Shared title" });
     peer = await dsh(join(root, "paired-dsh"));
+    // Older packages have pairing credentials but no independent write permission.
+    const legacy = (await mini.pair()).exchangeEnabled === undefined;
+    if (!legacy) await mini.pair("setExchange", { enabled: true });
     const { code } = await mini.pair("invite", { consent: true });
     await peer.pair("join", { code, consent: true });
     await flush(mini, peer);
@@ -326,6 +347,11 @@ async function paired(previous, current) {
     await peer.edit(id, { title: "DSH revision" });
     await mini.close();
     mini = await current(data);
+    assert.equal((await mini.pair()).exchangeEnabled, !legacy);
+    if (legacy) {
+      assert.equal((await mini.pair()).state, "off");
+      await mini.pair("setExchange", { enabled: true });
+    }
     assert.equal((await mini.pair()).peerPaused, true);
     assert.equal((await mini.pair()).state, "active");
     assert.equal((await mini.card(id)).notes, "From DSH before upgrade");
@@ -389,6 +415,7 @@ try {
   else assert.equal(before.manifest.version, after.manifest.version);
   leaveHome = isolateMiniHome(root);
   const previous = await release(before), current = await release(after);
+  await exchangePermission(current);
   await upgrade(previous, current);
   await rollback(previous, current);
   await paired(previous, current);

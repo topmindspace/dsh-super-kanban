@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { board, seed, raw, duringTransfer } from "./helpers/package-fixture.mjs";
-import { createPairedSync } from "../server/paired-sync.mjs";
+import { createPairedSync, hasPairedSync } from "../server/paired-sync.mjs";
 import { createStore } from "../server/store.mjs";
 
 function fixture(t) {
@@ -21,8 +21,79 @@ const attempt = (f, op, input) => f.rawRequest("/paired-sync", { op, ...input })
 const command = async (f, op = "run", args) => pair(f, op, { revision: (await pair(f)).revision, ...args });
 const pause = async peer => assert.equal((await command(peer, "pause")).paused, true);
 const invite = f => pair(f, "invite", { consent: true });
-const connect = async (a, b) => pair(b, "join", { code: (await invite(a)).code, consent: true });
+const setExchange = (f, enabled) => pair(f, "setExchange", { enabled });
+const connect = async (a, b) => {
+  await setExchange(a, true);
+  return pair(b, "join", { code: (await invite(a)).code, consent: true });
+};
 const task = async f => (await f.call("/export")).state.tasks[0];
+
+test("MiniMax denies exchange by default even with per-operation consent", async t => {
+  const { a, b, parent } = fixture(t);
+  assert.equal((await attempt(a, "invite", { consent: true })).status, 403);
+  assert.equal((await attempt(a, "join", { consent: true, code: "A".repeat(43), enabled: true })).status, 403);
+  for (const enabled of [undefined, "true", 1, null]) {
+    assert.equal((await attempt(a, "setExchange", { enabled })).status, 400);
+  }
+  assert.deepEqual(await pair(a), { state: "off", revision: "initial", exchangeEnabled: false });
+  assert.deepEqual(await pair(a, "receipts"), []);
+  assert.equal((await attempt(b, "setExchange", { enabled: true })).status, 403);
+  assert.deepEqual(await pair(b), { state: "off", revision: "initial" });
+  assert.equal((await setExchange(a, true)).exchangeEnabled, true);
+  a.restart();
+  assert.equal((await pair(a)).exchangeEnabled, true);
+  assert.equal((await attempt(a, "invite")).status, 400);
+  assert.equal(fs.existsSync(parent), false);
+});
+
+test("disabling MiniMax exchange blocks a valid join and suspends an existing pair across restarts", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { a, b } = fixture(t);
+  const { code } = await invite(b);
+  const input = { code, consent: true };
+  assert.equal((await attempt(a, "join", input)).status, 403);
+  await setExchange(a, true);
+  const joined = await pair(a, "join", input);
+  assert.equal(joined.exchangeEnabled, true);
+  await flush(a, b);
+  assert.equal((await setExchange(a, false)).exchangeEnabled, false);
+  await a.cmd("task.create", { title: "Held until explicitly enabled" });
+  for (const op of ["invite", "join", "run", "unlink"]) {
+    assert.equal((await attempt(a, op, { ...input, revision: joined.revision })).status, 403);
+  }
+  t.mock.timers.tick(60_000);
+  assert.equal(await task(b), undefined);
+  a.restart();
+  assert.equal((await pair(a)).exchangeEnabled, false);
+  t.mock.timers.tick(60_000);
+  assert.equal(await task(b), undefined);
+  assert.equal((await setExchange(a, true)).state, "active");
+  t.mock.timers.tick(60_000);
+  assert.equal((await task(b)).title, "Held until explicitly enabled");
+});
+
+test("an old pairing without an exchange preference cannot access the relay at startup", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { a, parent } = fixture(t);
+  const dataDir = dirname(dirname(a.disk));
+  const preference = join(dirname(a.disk), "paired-exchange.json");
+  await setExchange(a, true);
+  await invite(a);
+  assert.equal(hasPairedSync(dataDir), true);
+  fs.unlinkSync(preference);
+  const stat = t.mock.method(fs, "lstatSync");
+  for (const value of [null, '{"enabled":"true"}', '{"enabled":']) {
+    if (value) fs.writeFileSync(preference, value);
+    assert.equal(hasPairedSync(dataDir), false);
+    a.restart();
+    assert.equal((await pair(a)).exchangeEnabled, false);
+    t.mock.timers.tick(60_000);
+    assert.equal((await attempt(a, "invite", { consent: true })).status, 403);
+  }
+  assert.ok(!stat.mock.calls.some(({ arguments: [path] }) => path === parent));
+  stat.mock.restore();
+  assert.equal((await setExchange(a, true)).state, "invited");
+});
 
 test("stopping a service fences off late pair requests and previously queued ticks", async t => {
   const { a, b } = fixture(t);
@@ -115,6 +186,7 @@ test("an automatic tick sends a file-only WAL commit before checkpoint and stays
 
 test("opt in on both hosts, reject expired and reused codes, never export credentials", async t => {
   const { a, b, home, parent } = fixture(t);
+  await setExchange(a, true);
   assert.equal((await pair(a)).state, "off");
   assert.equal(fs.existsSync(parent), false);
   assert.equal((await attempt(a, "invite")).status, 400);
@@ -122,7 +194,9 @@ test("opt in on both hosts, reject expired and reused codes, never export creden
   assert.equal(first.state, "invited");
   assert.ok(!(await pair(a)).code);
   const replay = { code: first.code, consent: true };
-  assert.equal((await attempt(board(t, "minimax", home), "join", replay)).status, 400);
+  const sameHost = board(t, "minimax", home);
+  await setExchange(sameHost, true);
+  assert.equal((await attempt(sameHost, "join", replay)).status, 400);
   const now = t.mock.method(Date, "now", () => first.expires + 1);
   assert.equal((await attempt(b, "join", replay)).status, 400);
   now.mock.restore();

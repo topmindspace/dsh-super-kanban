@@ -164,6 +164,8 @@ async function automatic(dsh, mini, markers) {
     }
     assert.fail("No background receipt after two minutes");
   };
+  assert.equal((await pair(mini, "read")).exchangeEnabled, false);
+  assert.equal((await pair(mini, "setExchange", { enabled: true })).exchangeEnabled, true);
   const { code } = await pair(mini, "invite", { consent: true });
   assert.equal((await pair(dsh, "join", { code, consent: true })).state, "active");
   await waitForCards(mini, count);

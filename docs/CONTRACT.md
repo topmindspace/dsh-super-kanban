@@ -453,6 +453,8 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 
 ### POST `/paired-sync` 收发状态
 
+MiniMax Code 轻应用 0.2.1 起，`read` 返回 `data.exchangeEnabled`，初始为 `false`。仅轻应用支持独立请求 `{"op":"setExchange","enabled":true}`，传 `false` 关闭。关闭期间仅可读取本端状态和收发记录，生成配对码、加入等访问交换目录的请求返回 403。开启开关后，首次配对仍需 `consent: true`。
+
 JSON `op` 支持 `invite/join`、`read/receipts`、`run`、`pause/resume`、`review/resolve` 与 `unlink`。交换损坏时 `forget` 仅清除本机关系。`tick` 只供内部调度。修改前核对本次读取的 revision。双方各自确认配对，未解决的冲突按整包等待，明确选择保留本机的普通字段会在下一次发送时重新声明。归档和人工验收等本地保护仍然独立。
 
 

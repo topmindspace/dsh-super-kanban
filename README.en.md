@@ -27,7 +27,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 🚀 **Open**　Mini Apps → Installed → Super Kanban → Use.<br>
 🔄 **Upgrade**　Choose **Check for updates** in the author's marketplace. For Git imports, ask your agent or [update manually](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.md#upgrade-or-remove).
 
-[Download ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.0/super-kanban.zip) · [Add the author's marketplace](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.md#install) · Requires MiniMax Code 3.1.20 or later
+[Download ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.1/super-kanban.zip) · [Add the author's marketplace](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.md#install) · Requires MiniMax Code 3.1.20 or later
 
 ### 🤖 Or ask your agent
 
@@ -52,7 +52,7 @@ New DSH boards scan sessions with local rules by default. Turn this off in board
 <details>
 <summary>Versions, compatibility and contributing</summary>
 
-If DSH shows an older version, try again later or enter `dsh-super-kanban@0.13.0`. The MiniMax Code Mini App `0.2.0` updates separately. Development requires Node.js `>=22.19.0`. [Standalone CLI requirements](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)
+If DSH shows an older version, try again later or enter `dsh-super-kanban@0.13.0`. The MiniMax Code Mini App `0.2.1` updates separately. Development requires Node.js `>=22.19.0`. [Standalone CLI requirements](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)
 
 Supported DSH versions are `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2`.
 

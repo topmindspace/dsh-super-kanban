@@ -233,6 +233,7 @@ async function exercise() {
   await measure("sync-import", () => destination.ingest(packet, ticket));
   verify(destination, rows);
   const { code } = await pair(destination, "invite", { consent: true });
+  await pair(other, "setExchange", { enabled: true });
   await pair(other, "join", { consent: true, code });
   await measure("paired-encrypted-export", () => run(destination));
   await measure("paired-encrypted-import", () => run(other));

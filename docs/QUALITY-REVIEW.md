@@ -37,7 +37,7 @@ node platform/tests/cross-host.mjs
 | DSH 0.4.0-alpha.2 | macOS arm64、Node.js 24.24.0、官方 CLI 隔离 Web 环境中安装、打开、保存、重启与卸载重装保留数据。文件接口已对照 [迁移说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.2/docs/upgrade-guide/v0.4.0-alpha.2/explicit-hostid-workspace-files/guide.zh.md)检查 | 原生桌面文件操作、真实远程主机和 Windows |
 | DSH 升级 | 兼容两版插件的 0.3.0-rc.4 中，从 0.12.11 升到 0.13.0，回退、再次升级、恢复三份备份及核对附件均通过 | 在目标桌面客户端复查实际安装来源和按钮 |
 | [后台作业回执](JOB-RECEIPTS.md) | 合成样例覆盖重跑、过期回执、错误绑定、关闭后停止读取，检查回执与人工验收分开 | 第三方工具导出和重跑联调 |
-| MiniMax Code | macOS arm64 的 3.1.30 手动安装从 beta.13 升到 0.2.0，实测旧卡、版本、权限状态、今日草稿、刷新和重启 | 测试账号未开放作者市场，无法验证该渠道的自动更新。Windows 桌面和真实模型待验 |
+| MiniMax Code | macOS arm64 的 3.1.30 从 beta.13 升到 0.2.0，实测 Git 导入、权限、今日草稿、刷新和重启。再手动升级到 0.2.1，核对界面版本、旧卡保留和「允许同机配对」默认关闭 | 测试账号未开放作者市场，无法验证该渠道的自动更新。Windows 桌面和真实模型待验 |
 
 ## 发布前另验
 

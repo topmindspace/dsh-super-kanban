@@ -19,7 +19,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 🚀 **打开**　轻应用 → 已安装 → Super Kanban → 使用。<br>
 🔄 **升级**　从作者市场安装的，在「管理 → 市场」检查更新。直接从 Git 导入的版本不会自动升级，请按[轻应用升级步骤](../platform/minimax/README.zh-CN.md#升级和卸载)更新。
 
-轻应用 0.2.0 需要 MiniMax Code 桌面端 3.1.20 及以上。[下载 ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.0/super-kanban.zip) · [作者市场与安装指南](../platform/minimax/README.zh-CN.md#安装) · [从源码构建](../platform/minimax/README.zh-CN.md#从源码构建)
+轻应用 0.2.1 需要 MiniMax Code 桌面端 3.1.20 及以上。[下载 ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.1/super-kanban.zip) · [作者市场与安装指南](../platform/minimax/README.zh-CN.md#安装) · [从源码构建](../platform/minimax/README.zh-CN.md#从源码构建)
 
 ## 想请智能体帮忙？
 
@@ -29,7 +29,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 请按 https://github.com/topmindspace/dsh-super-kanban 的说明，帮我安装或升级 Super Kanban。先确认我用的是 DSH 还是 MiniMax Code，已有数据先备份。核对正式版和权限后再装。
 ```
 
-**升级前先备份。** 已配对就先暂停同步，在「维护与备份 → 备份到文件」选「备份记录和已存文件」。旧版只有 JSON 导出时，另存交付文件。升级后核对一张旧卡和交付文件，再恢复同步。
+**升级前先备份。** 已配对就先暂停同步，在「维护与备份 → 备份到文件」选「备份记录和已存文件」。旧版只有 JSON 导出时，另存交付文件。升级后核对一张旧卡和交付文件，再恢复同步。MiniMax Code 从 0.2.0 或更早版本升级后，要在「保持两边更新 → 后台自动同步」打开「允许同机配对」才能继续自动同步。
 
 **第一次使用**　在「今日」输入一件事，回车保存。演示里的「河畔夜市」是虚构示例，安装后不会自动出现。[跟着示例试一遍](WORKFLOWS.md#第一次打开看板)
 
