@@ -1,123 +1,111 @@
-# Super Kanban · DSH 任务看板
+# Super Kanban · 你的个人 AI 项目看板
 
-Super Kanban 把 DeepSeek Harness（DSH）会话整理成任务卡，集中查看进度、待处理事项和交付物。在看板上可以处理审批、跟进项目并验收结果。
+**项目管理 · 智能规划 · 跨工具跟进 · 交付验收**
 
-[![CI](https://github.com/topmindspace/dsh-super-kanban/actions/workflows/ci.yml/badge.svg)](https://github.com/topmindspace/dsh-super-kanban/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/dsh-super-kanban.svg)](https://www.npmjs.com/package/dsh-super-kanban)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/topmindspace/dsh-super-kanban/blob/main/LICENSE)
+**简体中文** | [English](https://github.com/topmindspace/dsh-super-kanban/blob/main/README.en.md) · [DSH 安装](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md) · [MiniMax Code 安装](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md) · [日常使用](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md)
 
-**简体中文** | [English](https://github.com/topmindspace/dsh-super-kanban/blob/main/README.en.md)
+[![Super Kanban · 你的个人 AI 项目看板。观看 DeepSeek Harness 插件与 MiniMax Code 轻应用的 50 秒同屏演示](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/cover.png)](https://topmindspace.github.io/dsh-super-kanban/#demo)
 
-![Super Kanban 封面](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/cover.png)
+把不同工具里的会话进展归到同一张任务卡上。在「项目」看哪些任务卡住了，在「等我处理」核对交付，第二天打开「今日」就能接着做。
 
-> 封面为功能示意。[查看实际界面](#界面演示)
+你可以请 AI 把目标拆成任务，从会话中提炼下一步，或建议今天先做什么。**手动管理项目和任务无需配置模型。**
+
+> **当前源码为开发预览。** DSH 插件 `0.12.12` 与 MiniMax Code 轻应用 `0.2.0-beta.13` 尚未发布。两端任选其一，数据默认分开保存。[DSH 已发布版本](https://github.com/topmindspace/dsh-super-kanban/releases)的功能和兼容范围可能不同。
+
+**[50 秒双端演示](https://topmindspace.github.io/dsh-super-kanban/#demo)**　左侧是 DeepSeek Harness（DSH）插件，右侧是 MiniMax Code 轻应用。看夜市专题的三份稿如何从拆分任务、跟进会话走到验收。片中使用真实界面，项目、会话和 AI 回复为模拟。
+
+[试用交互示例](https://topmindspace.github.io/dsh-super-kanban/#examples) · [双端演示 MP4](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/media/super-kanban-dual.mp4) · [48 秒 DSH Web 实录](https://topmindspace.github.io/dsh-super-kanban/#first-day) · [界面截图](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/SCREENSHOTS.md)
+
+## 选择你的应用
+
+| 想做什么 | DeepSeek Harness（DSH）插件 | MiniMax Code 轻应用 |
+| --- | --- | --- |
+| 打开看板 | 左侧「任务看板」、会话右侧或悬浮看板 | 独立窗口，或已有本地对话右侧的标签页 |
+| 跟进会话 | 收件箱逐条核对，或扫描工作区，自动创建和更新任务 | 选当前或最近会话，按需开启跟踪，有新回复时核对建议再保存 |
+| 调用 AI | 使用 DSH 已配置的模型，可开启扫描研判，也可快聊、润色草稿 | 单次确认后调用宿主智能体，可提炼最新回复、拆分项目或复盘 |
+| 继续工作 | 放入关联会话或同工作区的新会话，可在看板处理宿主支持的审批 | 在宿主确认框核对后追加到绑定对话的输入框。独立窗口可复制草稿 |
+
+两端都能管理项目、清单和跟进提醒，查看时间线、每日简报与项目记忆，登记交付版本并分别验收文件和整项任务。**续做草稿由你发送，验收由你确认。**
+
+**还能从哪些工具建卡？** 两端都能按需查找对方和 **Codex、Claude Code、OpenCode、WorkBuddy、Antigravity** 的本机会话。**pi、Grok Build** 需另行勾选，DSH 查找 MiniMax Code 也需勾选。Grok Build 2.x 需粘贴回复才能提取正文，旧版 Cursor CLI 可手动导入日志。[支持的版本与读取范围](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md)
+
+## 安装
+
+### DeepSeek Harness（DSH）
+
+- **已发布版**　在「插件 → 发现」添加索引源 `https://topmindspace.github.io/dsh-super-kanban/index.json`，选择兼容版本。没有「发现」入口时，可在「插件 → 添加插件」输入 `dsh-super-kanban` 安装 npm 最新版。先核对宿主兼容性。
+- **试用演示里的功能**　在「插件 → 添加插件」选择预览源码的仓库根目录，里面应有 `package.json`、`index.mjs` 和 `client.js`。发布后才可用 `dsh-super-kanban@0.12.12` 安装该版本。
+
+安装后启用插件，刷新窗口，点左侧「任务看板」。已有看板请先备份，再按原安装来源升级。[验证、升级和回滚](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
+
+### MiniMax Code
+
+轻应用单独安装，无需 DSH。有可信的 `super-kanban.zip` 测试包时，先核对同次构建的 `super-kanban.zip.sha256`。只有源码时，在仓库根目录运行以下命令，使用生成的 `dist/minimax/super-kanban.zip`。直接复制 `platform/minimax/` 会缺少运行文件。
+
+```sh
+npm ci --prefix platform --ignore-scripts
+npm run build:minimax --prefix platform
+```
+
+解压后把完整的 `super-kanban/` 放入客户端数据目录的 `plugins/` 下。默认清单路径是 `~/.minimax/plugins/super-kanban/.minimax-plugin/plugin.json`。登录并启用后，任选一个入口。
+
+- **绑定当前对话**　在已有本地会话右侧选「添加标签页 → 轻应用 → 我的轻应用 → Super Kanban → 使用」。读取授权覆盖所有对话。
+- **独立窗口**　选「轻应用 → 已安装 → Super Kanban → 使用」。手动记待办无需授权读取对话。
+
+[轻应用安装、授权、升级与卸载](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md)
 
 ## 快速开始
 
-### 安装
+河畔夜市拍完了。小红书的九图攻略等着验收，公众号长文还要核对营业时间，B 站短片要从 72 秒剪到 60 秒。明天先做什么？
 
-> 当前源码 `0.12.11` 支持 DSH 0.2 系列（从 `0.2.1-rc.5` 起）、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3` 和 `0.3.0-rc.4`。看板可读取压缩或明文 v4 日志，以及 SQLite v3 数据库中尚未冷归档的会话。冷归档需要先在 DSH 打开。
+1. **从项目看全局。** 在「项目」新建「河畔夜市」，点「拆分项目」。输入“制作河畔夜市专题，准备公众号导读、小红书九图和 B 站预告”，点「预览 AI 拆分」，核对后发送。选好要做的任务再保存。也可以用「逐行列任务」手动建卡。
+2. **跟进会话里的变化。** 片中 DSH 扫描到新采访记录，把原来的公众号任务移到进行中。MiniMax Code 在绑定对话后，点「今日 → 会话收件箱 → 提取当前会话」查看本地提取结果。需要 AI 时点「AI 提炼」，核对内容后点「确认提炼」。在「保存到」选回原卡，勾选“把开场压到 3 秒”后保存。
+3. **决定明天先做什么。** 点「提醒我跟进 → 明天提醒」，截止日不变。次日在「今日」点靶心选最多三项重点。若有模型且至少有两项候选，可先点「AI 帮我排序」，确认发送，看过理由再点「设为今日重点」。
+4. **分别验收。** 小红书攻略首图是亮灯全景，末图标明了地铁出口，核对无误就点「确认验收」。短片改动已反馈给剪辑师，点「已跟进」，任务仍在进行中。回到「项目」查看还差哪一步。
 
-- **插件市场** · 在 DSH 的 **插件 → 发现** 添加索引源 `https://topmindspace.github.io/dsh-super-kanban/index.json`，打开 **Super Kanban**，选择版本并安装。找不到「发现」时，按[安装指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#方式-a插件市场索引推荐)开启实验性插件市场。
-- **npm** · 在 **插件 → 添加插件** 输入 `dsh-super-kanban@0.12.11`。升级后请核对插件页显示的版本。
-- **Git 或本地目录** · 在插件页添加仓库地址或选择本地目录。需要固定版本时，先检出对应标签，再按[源码安装步骤](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#方式-d本地目录源码脚本)安装。
-
-安装后启用插件并刷新 DSH。[验证版本、升级、回滚与卸载](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
-
-### 第一次使用
-
-1. 从左侧栏打开 **任务看板**。空看板可扫描近期会话，也可直接新建任务。新安装默认用本地规则扫描。
-2. 在 **项目** 选择一个 DSH 工作目录，点 **打开项目** 查看任务，或点 **扫描此工作区** 更新该目录。扫描结果的 **查看明细** 可定位新增、更新或读取失败的会话。
-3. 在 **待处理** 打开需要介入的会话，或进入任务详情查看验收条件和主交付物。
-4. 核对交付物、完成子任务后点 **确认验收**。还需要补做时，点 **继续此任务**，检查草稿并放入关联会话或新会话，由你发送。
-
-## 功能特色
-
-### 核心概念
-
-- **工作区** · 对应 DSH 的一个工作目录，自动出现在看板里。
-- **项目** · 你自建的分组，可以把多个工作区的任务归到一起，带备注、到期日和归档。
-- **任务** · 一项可单独验收的工作，可归入工作区或独立项目，并关联多条来源会话。
-- **会话** · DSH 里实际执行工作的对话。看板从会话提取进展、阻塞和交付物；工具权限审批与方案审阅可直接在看板内查看命令或正文后知情处理，也可随时跳回会话，发送消息仍在会话里完成。
-
-### 跟进多条会话
-
-- **自动整理任务** · 增量扫描提取任务目标、进展、阻塞和交付物，用来创建或更新任务卡。同一任务可关联多条会话。开启自动扫描后，会话轮次结束可提前触发更新。
-- **自定义标签** · 新建或编辑任务时，每行写一个标签，例如「挂起」「长期」「定时」。在「筛选」里隐藏多个标签后，切换项目仍保留设置。点「只看已隐藏」可临时查看，点「返回常规任务」切回。全局看板的隐藏设置也适用于悬浮看板，审批和提问仍会提醒。[管理标签](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md#用标签暂时隐藏任务)
-- **固定状态** · 已判对的任务可一键固定，手动改列也会自动固定。进度可以单独保护。会话说明验证未完成时，清单全勾也会提示待验证。[怎样修正判断](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md#判断不准时怎么修正)
-- **会话状态** · 看任务标题旁的图标，或悬停查看各会话的状态。待处理、运行中、上一轮已完成、出错、中断、空闲和已归档各有标识。信息不足时标为未知。图标独立于任务列，列表、侧栏、悬浮看板和详情也能看到。[如何读懂会话状态](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md#跟进并行会话)
-- **看板审批** · 在「待处理」集中查看审批、问题和方案，也可以从卡片、任务详情或悬浮入口处理。先核对完整命令、工作目录、执行主机或方案正文，再决定是否批准。电脑操作的应用授权默认不记住选择。有倒计时的请求在你查看时会向 DSH 申请取消本次自动拒绝，仍需你明确决定。
-- **全局、右侧与悬浮** · 同一块看板可以占满主区域、停靠在会话右侧，或悬浮在会话之上，同一时刻只显示一种。悬浮入口默认常驻会话界面，可拖动位置，可从右键菜单或设置里隐藏。展开后处理待验收、待处理、运行中和最近的任务，也能随手记一条待办或打开快聊。
-- **会话结果提醒** · 会话一轮结束后，卡片会出现在悬浮入口上方。点卡片回到来源会话，点绿色对号「标记本轮已查看」。需要验收整张任务时，进任务详情核对交付和子任务，再点「确认验收」。
-- **长列与快捷操作** · 各列独立滚动，每页最多显示 30 张卡。「已完成」可折叠，折叠后仍可拖入任务。右键或点「⋯」即可移动、置顶和归档任务。
-
-### 规划与交付
-
-- **灵感便签** · 在全局看板或会话右侧看板点灯泡，或按 `I` 打开。按回车保存，按 `Shift + Enter` 换行。便签可编辑、置顶、勾选完成，也可转为任务，原文会填入任务备注。
-- **工作区项目、时间线与日程** · 已纳入看板的工作区自动出现在项目页，自建项目可组织多个工作区的任务。用时间线回看状态、会话进展和交付，点击页头的到期提醒，只看逾期和今天到期的任务。逾期行可直接改到今天或明天。近期和历史可以随时切换。
-- **其他工具动态（本机会话预览）** · 项目会提示同目录有哪些工具可接入。一次勾选多个工具后，项目内直接显示这些工具的近期会话。想继续跟踪时可一键建待办，或把相关会话挂到同一任务。可在项目里随时暂停某个工具。Claude Code、WorkBuddy 和 Antigravity 提供实验适配。[操作与兼容范围](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md)
-- **手动整理与恢复** · 扫描时查看进度，在列表批量改状态、归档或恢复。锁定字段可保留人工编辑，按任务或来源会话搜索可归集合并。支持任务依赖、回收站和备份恢复。
-- **交付证据与人工验收** · 在详情查看验收条件、主交付物和来源会话，在「产出」按文件类型筛选。可预览产物、复制路径或在文件管理器中定位，验收后保留确认记录。
-- **带上下文续做** · 将验收条件、关键决策、未完成事项和产物生成草稿，可放入关联会话或同工作区的新会话。关闭已编辑的草稿前会提示继续编辑或明确放弃。
-
-### 模型与快聊
-
-- **共享模型选择** · 扫描、重新研判、润色和快聊共用看板选择。默认跟随 DSH，也可在「更多看板操作 → 选择模型」选用 DSH 已配置的模型。新看板默认用本地规则扫描。要启用联网研判，请在看板设置查看数据范围、选择模型后开启。
-- **流式快聊** · 问答可连续追问，另有写提示词、解释、总结、润色和中英翻译。回答按 Markdown 显示，可复制、放入当前会话的输入框、存为任务或重新生成。在任务详情可就此任务快聊，任务摘要会作为参考。记录只在当前窗口的内存里，刷新窗口或点「新对话」即清空。
-
-## 界面演示
-
-**[观看《从打开，到交付》 · 64 秒 · 中英双语](https://topmindspace.github.io/dsh-super-kanban/#demo)**
-
-演示开启了「AI 联网研判」。06 秒看扫描建卡，13 秒看工具审批，21 秒看续做草稿，39 秒看交付验收，47 秒看本地工具与灵感便签。
-
-[下载 MP4](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/media/super-kanban-demo.mp4) · [观看演示动图](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/demo.gif) · [查看全部截图](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/SCREENSHOTS.md)
-
-![浅色全局看板，任务标题旁的图标显示关联会话状态](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/board-light.png)
-
-**有了对勾，任务为什么还在进行中？** 看「重构 Orbit 指标卡片查询层」这张卡。对勾表示上一轮会话已结束，8 项子任务只完成了 6 项。切到「列表」可以直接读到每个图标的含义。
-
-![任务列表中的待审批、上一轮出错、上一轮已完成、会话运行中、会话空闲和上一轮中断](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/session-states.png)
-
-**限时审批** · 「拒绝 (24s)」表示这条请求将在 24 秒后自动拒绝。查看这条请求时，看板会请 DSH 取消本次倒计时。[查看后仍需手动决定](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/approval-held.png)。
-
-![模拟的电脑操作审批，拒绝按钮显示剩余秒数，记住选择默认未勾选](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/approval-timer.png)
-
-[窄屏改期](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/schedule-narrow.png) · [悬浮看板中的会话状态](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/floating-attention.png)
-
-| 项目管理 | 按到期日分组 |
+| DSH · 小红书图文已验收 | MiniMax Code · B 站短片仍在剪辑 |
 | --- | --- |
-| ![项目管理](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/projects.png) | ![项目日程](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/project-schedule.png) |
+| ![河畔夜市项目看板，已完成列中的小红书图文已人工验收](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/dsh-projects.png) | ![河畔夜市项目看板，精剪 B 站短片仍在进行中](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/minimax-projects.png) |
 
-| 深色看板 | 任务详情 |
-| --- | --- |
-| ![深色看板](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/board-dark.png) | ![任务详情](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/drawer-light.png) |
+**拿不准先做什么？** 尚未选重点时，清空搜索，在「今日 → 建议先做」看推荐原因和下一步。普通建议可以点「明天再看」，任务仍在列表中，日期不变。需要时点「恢复建议」。
 
-| 悬浮看板 | 快聊 |
-| --- | --- |
-| ![悬浮看板的待验收列表、验收条件和操作](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/floating-summary.png) | ![快聊的模式切换和 Markdown 回答](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/quick-chat.png) |
+**只有一段回复？** 在「今日 → 会话收件箱 → 从其他工具建卡」点「粘贴回复建卡」，本地提取后选回原项目和任务，核对再保存。只想手动管理时，DSH 用户可在看板设置关闭自动扫描。
 
-> 所有示例均使用虚构数据。会话状态列表和限时审批使用模拟的宿主事件，未实际授权任何操作。
+[一周跟进示例](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md#从周一安排到下周交接) · [从其他工具建卡](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md) · [修正 DSH 判断](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md#判断不准时怎么修正)
 
 ## AI 与模型
 
-模型和凭证在 **DSH 设置 → 模型** 配置。回到看板后可跟随 DSH 默认，或选择具体模型。[配置第三方模型](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/TROUBLESHOOTING.md#接入第三方模型或自定义模型-api)
+**DSH** 新看板默认开启自动扫描，先用本机规则。要让 AI 在会话结束后参与研判，先在「更多看板操作 → 选择模型」核对接收方，再在「看板设置」开启「使用 AI 分析会话」。扫描与单卡重判可发送压缩会话摘要和对应卡片的简短标题、状态。关闭此项后，手动发起的排序、复盘、润色和快聊仍可使用。[模型配置和用量](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/TROUBLESHOOTING.md#ai-预算与剩余会话)
 
-扫描默认每天最多 150 个研判单位。可调整单次预算，未处理完的会话会在后续扫描继续。[预算与扫描进度](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/TROUBLESHOOTING.md#ai-预算与剩余会话)
+**MiniMax Code** 默认关闭跟踪。「跟踪此会话」或「开启自动发现」只在轻应用运行时接收动态，关闭收件箱后仍会继续，可点「暂停跟踪」。读取授权覆盖所有对话。跟踪不会自动调用 AI 或改卡。「AI 提炼」确认后会发送提取的标题和最多 4,000 字符的最新最终回复。智能体可能消耗额度并拥有工具和工作区权限。
 
-任务和项目备注保存在本机 `~/.dsh/storages/super-kanban/`，插件无遥测。启用 AI 研判时，所选模型服务接收压缩会话摘要；若会话已有对应卡片，会附上该卡片的简短标题和状态。不发送其他卡片信息或看板任务 ID。主动使用润色或快聊时会发送对应输入。[安全与隐私说明](https://github.com/topmindspace/dsh-super-kanban/blob/main/SECURITY.md)
+## 数据与迁移
+
+DSH 默认写入 `~/.dsh/storages/super-kanban/`，轻应用写入宿主分配的 `context.dataDir/super-kanban/`。外部工具提取在看板服务所在的电脑上进行。使用远程 DSH 时，请先核对主机。向模型发送内容、复制草稿或分享备份前，先检查其中的私密文字和文件路径。
+
+在「更多看板操作 → 维护与备份」按目的选择。
+
+| 目的 | 选择 | 结果 |
+| --- | --- | --- |
+| 恢复同一应用 | 备份到文件 | 完整包包含已保存副本，恢复会替换看板。仅导出记录的 JSON 为明文，不含文件 |
+| 复制一次 | 复制到另一个应用 | 迁移包向目标追加项目、任务、记忆、便签及关联副本 |
+| 持续更新 | 保持两边更新 | 同机同系统账户可配对，跨设备按顺序手动传包。首次传整个看板的可迁移内容，冲突由你核对 |
+
+跨应用传递不带会话绑定、设置或删除操作。手动导出的 `.skpack` 可选口令加密。[迁移与同步步骤](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md#把进度带到另一个应用) · [安全与隐私](https://github.com/topmindspace/dsh-super-kanban/blob/main/SECURITY.md)
 
 ## 兼容性
 
-当前源码（0.12.11）声明的宿主范围是 DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4`，插件自身需要 Node.js `>= 22.19.0`。DSH 桌面版自带运行时，不必另装 Node；独立运行 `dsh web` 时，还要满足该版本 DSH CLI 的 Node 要求。[版本对照与安装说明](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)。macOS 已验证，其他桌面平台尚未逐一验证。插件无第三方运行时依赖。
+- **DSH** 当前源码声明 `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1`。插件要求 Node.js `>=22.19.0`，桌面版自带运行时。独立 CLI 另看[版本对照](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)。
+- **MiniMax Code** 要求桌面客户端 `>=3.1.20`。从源码构建需要 Node.js `>=22.19.0`。实机验证主要在 macOS，Windows 桌面端仍待完整验证。[测试范围](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/QUALITY-REVIEW.md)
 
 ## 文档与贡献
 
-- **使用** · [安装、升级与卸载](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md) · [日常使用](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.md) · [常见问题与排障](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/TROUBLESHOOTING.md)
-- **版本** · [更新日志](https://github.com/topmindspace/dsh-super-kanban/blob/main/CHANGELOG.md) · [产品路线图](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/ROADMAP.md)
-- **开发** · [贡献指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/CONTRIBUTING.md) · [开发指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/DEVELOPMENT.md) · [架构](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/ARCHITECTURE.md) · [接口契约](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/CONTRACT.md) · [本地化](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCALIZATION.md)
+[常见问题](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/TROUBLESHOOTING.md) · [更新记录](https://github.com/topmindspace/dsh-super-kanban/blob/main/CHANGELOG.md) · [路线图](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/ROADMAP.md) · [贡献指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/CONTRIBUTING.md) · [开发指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/DEVELOPMENT.md) · [架构](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/ARCHITECTURE.md) · [接口契约](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/CONTRACT.md) · [本地化](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCALIZATION.md)
 
-运行 `npm run check` 执行测试和校验。安全问题请按安全说明私下报告。
+[![DSH CI](https://github.com/topmindspace/dsh-super-kanban/actions/workflows/ci.yml/badge.svg)](https://github.com/topmindspace/dsh-super-kanban/actions/workflows/ci.yml)
+[![MiniMax Code CI](https://github.com/topmindspace/dsh-super-kanban/actions/workflows/minimax.yml/badge.svg)](https://github.com/topmindspace/dsh-super-kanban/actions/workflows/minimax.yml)
+[![DSH npm](https://img.shields.io/npm/v/dsh-super-kanban.svg)](https://www.npmjs.com/package/dsh-super-kanban)
+[![MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/topmindspace/dsh-super-kanban/blob/main/LICENSE)
 
 ## 贡献者
 

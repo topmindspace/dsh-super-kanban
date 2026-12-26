@@ -4,6 +4,9 @@
 
 ## 0. 运行形态
 
+- MiniMax 轻应用从 `platform/minimax/miniapp/node/server.mjs` 启动。宿主在 HTTP 处理器之前验证请求。监听地址仅限分配的 `127.0.0.1` 端口。匿名探测没有得到 401 时启动失败。页面同源访问，POST 必须带匹配的 Origin。独立存储根为 `context.dataDir/super-kanban/`。
+- 独立端只允许 `server/board-runtime.mjs` 列出的读写和命令。宿主会话与智能体授权另计。原生 DSH 扫描、模型、快聊、审批和定时任务接口仅在 DSH 可用。以下 DSH 专用说明不扩大轻应用权限。
+
 - DSH 插件包，通过 profile 的 `dsh.profile.bundles` 加载；`cordis.patch.yml` 插入 host 插件行。
 - Host 入口 `index.mjs` 只做路由挂载与 owner 鉴权，`server/service.mjs` 协调存储、扫描、来源、模型和命令等领域模块。
 - 浏览器半边由 `client/` 源码、`locales/en.mjs` 和共享的翻译、验收判定函数经零依赖 `scripts/build-client.mjs` 装配为随包分发的单文件 `client.js`，由 DSH 模块加载器直接加载（运行时无构建、零第三方依赖）。
@@ -30,6 +33,9 @@ type Priority = "P0" | "P1" | "P2" | "P3";
   "status": "in_progress",
   "progress": 63,                        // 0-100；有 subtasks 时 = round(done/total*100)
   "priority": "P1",
+  "followUpDate": "2026-12-28",          // 可选，当地日期，独立于 dueDate
+  "acceptedAt": null,                     // 当前任务验收时间，不能由状态或文件验收推断
+  "deliverySeries": [],                   // 可选，按 key 保存 versions 及各版审核记录
   "tags": ["示例标签"],
   "origin": "auto",                      // auto | manual | auto+edited
   "creationSource": "rules",             // 可选，创建时记录；manual | local-tool | rules | llm
@@ -156,7 +162,7 @@ type Priority = "P0" | "P1" | "P2" | "P3";
 
 ## 3. HTTP API
 
-所有路由前缀 `/super-kanban/api`（注册 `auth: "required"`），同源请求（`credentials: "same-origin"`），仅对未中止的 `owner` 身份开放：DSH `>= 0.2.3` 由宿主 `WebServer` 预校验并传入第 3 参数 `peer`（非 `owner` 直接返回 403，不回退）；旧版 DSH（`< 0.2.3`）回退 `connection.admit(req)` 校验。错误响应统一携带 `Cache-Control: no-store`：
+两端路由前缀均为 `/super-kanban/api`。下述身份校验适用于 DSH（注册 `auth: "required"`），同源请求（`credentials: "same-origin"`），仅对未中止的 `owner` 身份开放：DSH `>= 0.2.3` 由宿主 `WebServer` 预校验并传入第 3 参数 `peer`（非 `owner` 直接返回 403，不回退）；旧版 DSH（`< 0.2.3`）回退 `connection.admit(req)` 校验。错误响应统一携带 `Cache-Control: no-store`：
 
 ```json
 { "ok": false, "error": "code", "message": "说明" }
@@ -181,7 +187,8 @@ type Priority = "P0" | "P1" | "P2" | "P3";
   "ok": true,
   "generatedAt": "ISO",
   "tasks": [ /* 含归档任务，客户端按 archived 过滤 */ ],
-  "projects": [ /* 自建项目列表：{ id, name, notes, dueDate, workspaceId, archived, updatedAt } */ ],
+  "capabilities": { "standalone": false, "projectPlan": true, "taskCreateReceipts": true, "sourceAutoImport": true },
+  "projects": [ /* 自建项目含可选的 memories[] 及 id、name、notes、dueDate、workspaceId、archived、updatedAt */ ],
   "ideas": [ /* 灵感便签列表：{ id, text, pinned, done, createdAt, updatedAt } */ ],
   "localSources": [ /* 已连接的外部工具来源与运行态同步信息 */ ],
   "lastManualScan": null,                 // 本次宿主运行中最近一次手动扫描结论（供后台扫描后继续查看）
@@ -324,9 +331,12 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 请求必须携带 `Content-Type: application/json`（否则返回 HTTP 400 / `invalid-input`），请求体为 `{ "op": "<op>", "payload": { ... } }`；响应：`{ "ok": true, "data": ... }`。扫描触发为 202 语义但返回 HTTP 200。
 请求体不是 JSON 对象、`payload` 不是对象或 `op` 未知时返回 `400`（`invalid-input` / `unknown-op`）。
 
+- 开发版界面在单项验收、删除时随更新时间提交 `expectedCreatedAt`。批量操作的 `revisions` 和 `expectedCreatedAts` 分别按任务 ID 映射更新时间和创建时间。传入映射时必须覆盖每个选中目标，任一不符整批不写入。旧卡没有创建时间时显式传 `null`，不匹配有创建时间的替换卡。为兼容旧调用方，省略创建时间字段仍按原协议检查。
+- 会话收件箱的创建、关联和更新使用预览返回的 `inboxVersion`。建卡时与 `sessionId` 同传，关联或更新时按预览提交来源字段。版本缺少对应来源时拒绝请求。来源变化后须重新核对，不能自动套用旧结论。
+
 | op | payload | 说明 |
 | --- | --- | --- |
-| `task.create` | `{title, goal?, status?, priority?, tags?, workspaceId?, sessionId?, progress?, projectId?, dueDate?, notes?, acceptanceCriteria?, requestId?, ifMissingAt?}` | 手动建卡；可对同一次创建安全重试 |
+| `task.create` | `{title, goal?, status?, priority?, tags?, workspaceId?, sessionId?, inboxVersion?, progress?, projectId?, dueDate?, notes?, acceptanceCriteria?, requestId?, ifMissingAt?}` | 手动建卡；可对同一次创建安全重试 |
 | `idea.add` | `{text, requestId?, ifMissingAt?}` | 新增便签并返回。支持 `capabilities.ideaCreateReceipts` 的客户端为一次保存使用独立 UUID；同次重试返回当前便签，不覆盖后续编辑/勾选。同文的两次明确保存仍是两条。结果不明时用最初的 `storage.savedAt` 作为 `ifMissingAt`，已删除或无法确认时返回 409，不复建。旧客户端可省略两个字段。 |
 | `idea.update` | `{id, text?, pinned?, done?, expectedUpdatedAt?}` | 编辑正文、置顶或勾选，返回便签 |
 | `idea.delete` | `{id, expectedUpdatedAt?}` | 删除便签，返回 `{removed: true}` |
@@ -336,13 +346,14 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 | `task.move` | `{id, status, index?, expectedUpdatedAt?}` | 拖拽换列。位置须为整数，卡片版本已变化时返回 409 |
 | `task.archive` | `{id, archived: boolean, expectedUpdatedAt?}` | 归档 / 恢复（支持乐观锁校验） |
 | `task.nativeArchivePreview` | `{id, sessionId, expectedUpdatedAt, withTask?}` | 只读核对 DSH 主会话。`withTask: true` 为未归档卡片预览，其他情况要求卡片已归档。卡片保存后用新修订号再次核对，由 DSH 宿主执行会话归档。 |
-| `task.delete` | `{id, expectedUpdatedAt?}` | 删除并写入 `recovery`；从其他卡片移除指向本卡的关系，保存恢复所需信息 |
+| `task.delete` | `{id, expectedCreatedAt?, expectedUpdatedAt?}` | 删除并写入 `recovery`；从其他卡片移除指向本卡的关系，保存恢复所需信息 |
+| `task.captureSession` | `{id, sessionId, expectedUpdatedAt, patch}` | DSH 收件箱把回复关联到未完成、未归档任务。patch 中的 sessionId 必须和外层一致。先核对任务与来源版本，再关联并更新摘录，不能在此操作中标为完成。 |
 | `task.relink` | `{id, sessionIds: string[]}` | 手动改来源会话（**Host 接口已支持，当前 UI 未暴露**，保留给后续版本） |
 | `task.unlock` | `{id, fields?: string[], expectedUpdatedAt?}` | 仅解除指定的保护。省略 fields 表示全部解除，空数组、未知字段和错误类型返回 400。解锁不触发研判 |
 | `task.analyze` | `{id, expectedUpdatedAt?, expectedRoute?}` | 只重判主来源会话（`primarySessionId`，旧卡回退 `sessions[0]`）。一次最多 1 个预算单位。与扫描和其他 AI 命令互斥，模型不可用或超预算时使用本地规则 |
-| `task.continuePrompt` | `{id, target: "session"\|"newSession", purpose?, sessionId?}` | 本地生成续做草稿，`sessionId` 可指定当前任务的任一关联会话 |
-| `task.accept` | `{id, expectedUpdatedAt?}` | 人工验收并锁定完成状态，同时清空 `review`。归档任务须先恢复。还有未完成子任务或修订过期时返回 409。 |
-| `task.confirmCompleted` | `{id, expectedUpdatedAt?}` 或 `{ids, revisions?}` | 对含手动完成但未验收任务的单项或整批选择明确记录验收。旧 Host 不认识此命令时提示更新并重启，不降级为可能假成功的旧命令。 |
+| `task.continuePrompt` | `{id, target: "session"\|"newSession", purpose?, sessionId?, destinationInEditor?}` | 本地生成续做草稿，`sessionId` 可指定当前任务的任一关联会话 |
+| `task.accept` | `{id, expectedCreatedAt?, expectedUpdatedAt?, keepDeliveryVersionIds?}` | 人工验收并锁定完成状态，同时清空 `review`。归档任务须先恢复。还有未完成子任务或修订过期时返回 409。 |
+| `task.confirmCompleted` | `{id, expectedCreatedAt?, expectedUpdatedAt?, keepDeliveryVersionIds?}` 或 `{ids, revisions?, expectedCreatedAts?}` | 对含手动完成但未验收任务的单项或整批选择明确记录验收。旧 Host 不认识此命令时提示更新并重启，不降级为可能假成功的旧命令。 |
 | `task.acknowledgeReview` | `{ id, sessionId, seq, at, expectedUpdatedAt? }` | 确认已查看指定会话轮次，保留任务状态和进度。轮次变化返回 409。 |
 | `task.polishPrompt` | `{id?, prompt, expectedRoute?}` | 返回可核对的 AI 润色稿。输入和输出上限均为 3000 字符，超长或截断的模型结果返回原稿。与扫描及其他 AI 命令互斥，模型调用计 1 个预算单位 |
 | `task.importTodos` | `{id, expectedUpdatedAt?}` | 从主会话导入待办。可完整核对的新快照（含显式空清单）替换该来源未手改的旧项；无快照、无法证明来源、清单已锁定或快照不完整时不据此移除旧项。导入后有未完成项，活跃的已完成卡会重开并保留旧验收记录；归档的已完成卡不可因此增加未完成项 |
@@ -354,9 +365,9 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 | `task.relate` | `{id, taskId, type, remove?, expectedUpdatedAt?}` | 建立或移除任务关系（`parent` / `depends_on` / `related`），拒绝自引用、未知类型、悬空目标与环路 |
 | `task.linkSession` | `{id, sessionId, primary?, continuation?, remove?, expectedUpdatedAt?}` | 关联或解除 DSH 来源会话 |
 | `task.merge` | `{id, sourceId, expectedUpdatedAt?, expectedSourceUpdatedAt?}` | 显式合并两张任务卡并保存可撤销快照 |
-| `task.restoreReviewed` | `{id, receipt}` | 维护页按展示的单条回收记录恢复或撤销合并；同一 ID 再次删除/合并、恢复整板或重启宿主后，旧记录返回 409。无关卡片更新不会失效。旧服务不能核对时不回退按 ID 恢复。 |
+| `task.restoreReviewed` | `{id, receipt}` | 单条删除后的撤销或维护页按展示的单条回收记录恢复或撤销合并；同一 ID 再次删除/合并、恢复整板或重启宿主后，旧记录返回 409。无关卡片更新不会失效。旧服务不能核对时不回退按 ID 恢复。 |
 | `task.restore` | `{id}` | 按原任务 ID 恢复已删除的卡片及仍适用的关系，或撤销合并；成功响应的 `data` 是任务，仅在有关系未能恢复时附 `skippedRelations` 数量 |
-| `task.batch` | `{ids, revisions?, status?, accept?, archived?, priority?, projectId?, delete?}` | 批量操作（最多 200 项），删除需单独提交 |
+| `task.batch` | `{ids, revisions?, expectedCreatedAts?, status?, accept?, archived?, includeArchiveReceipt?, priority?, projectId?, delete?}` | 批量操作（最多 200 项），删除需单独提交 |
 | `project.create` / `project.update` | `{name, ...}` / `{id, patch, expectedUpdatedAt?}` | 创建或更新自建项目 |
 | `project.retryCreate` | 原始创建字段、相同 `requestId`、`ifMissingAt` | 仅在支持保护性重试的 Host 上核对回执，旧 Host 不补建 |
 | `session.ignore` / `session.unignore` | `{sessionId}` | 跳过或恢复自动扫描，在会话关系与维护视图操作 |
@@ -395,7 +406,7 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 ```jsonc
 { "task": { /* 更新后的 Task */ }, "engine": "llm|rules", "aiCalls": 1, "tokens": 3120, "sessions": 1,  // 只重判主来源会话，固定为 1
   "model": "deepseek-flash", "provider": "deepseek-account",  // 可选：本次实际使用的 route（rules 时 model:""、provider:null）
-  "message": "AI 研判完成|AI 判断该会话无需建卡（已消耗 1 次）|今日 AI 预算已用完，已用规则引擎重判|<route 失败原因>，已用规则引擎重判|AI 不可用或未启用，已用规则引擎重判" }
+  "message": "AI 研判完成|AI 判断该会话无需建卡（已消耗 1 次）|今日 AI 额度已用完，已用本地规则重新分析。|已用本地规则重新分析。<route 失败原因>|已用本地规则重新分析。" }
 ```
 
 - **只研判主来源会话**：取 `task.primarySessionId`（旧卡 / 重链卡缺失时回退 `task.sessions[0].id`）；无可用会话返回
@@ -415,6 +426,33 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 { "prompt": "结构化的继续任务提示词", "target": "session", "sessionId": "session-...",
   "workspaceId": "workspace-id", "workspaceTitle": "示例工作区", "isLive": false, "updatedAt": "ISO 8601" }
 ```
+
+可选布尔值 `destinationInEditor` 缺省为 `false`，保留草稿中「当前续做目标」的标记。仅在编辑器单独展示和核对目标时传 `true`，正文省略该标记。返回的目标、关联校验和放入操作不变。
+
+### 双端命令与恢复
+
+- `project.applyPlan` 传 `boardId, projectId, expectedUpdatedAt, expectedSavedAt, items`。每项有独立 `requestId, title`，可带 `plannedSteps, dueDate`。按整批顺序校验回执和同项目重名，成功返回 `tasks: [{ id, createdAt }]`。部分回执、旧版本或重名均停止整批写入。
+- `task.delivery` 传任务标识、修订、交付物 `key` 和 `action`。用 `register` 登记，`accepted` 验收或 `revise` 要求修改。审核时核对 `versionId`，登记和要求修改时需填 `note`。交付物验收不会自动验收任务。
+- `task.batch` 删除时加 `includeDeleteReceipt: true` 可得到 `deletedTasks: [{ id, receipt }]`。将原数组提交给 `task.restoreBatchReviewed`。同批记录须完整、唯一且仍然有效，按删除的逆序恢复。任何一项冲突都回滚。整板替换和进程重启使旧回执失效。单条恢复用 `task.restoreReviewed`。归档用 `includeArchiveReceipt` 取得本次新归档的版本，撤销时带回这些版本。
+
+### 文件与定时操作
+
+| 接口 | 请求与结果 |
+| --- | --- |
+| POST `/package/export` | JSON 的 `mode` 为 `full`、`migrate` 或 `sync`，可带 `password`，仅同步允许 `reset`。响应为二进制 .skpack。完整恢复限同端，迁移追加可移植记录。 |
+| POST `/package/preview` 和 POST `/package/restore` | 传原包 `application/octet-stream`。带控制项时用 `application/x-super-kanban-package`，先写四字节大端 JSON 长度、最多 4 MiB 的控制 JSON，再接原包。确认时重传并核对 `X-Super-Kanban-Expected-Saved-At`、`X-Super-Kanban-Backup-Hash`。口令只放请求体。 |
+| POST `/delivery-files` | `action` 为 `list/attach/read/remove` 时核对任务 ID、创建和更新版本及交付物 key。上传带版本、文件名和 base64。维护视图用 `inventory/recover/discard` 查看、取回或移除副本。取回与移除核对 archiveId。响应包含 files、usedBytes、limitBytes 和 maxFileBytes。 |
+| POST `/backup-schedule` | `op` 为 `read/set/download`。更新复核 expectedRevision，启用需配置加密，下载传 day。DSH 的 `agent` 仅提供本机命令预览，轻应用返回 403。 |
+| GET 或 POST `/brief-schedule` | GET 可传 `summary=1`。POST 的 `op` 为 `read/set/seen/clear`。写入带 expectedRevision，设置含 enabled、time 及可选标题和项目名开关。 |
+
+请求或文件无效返回 400，能力不足为 403，记录不存在为 404。409 包括 `busy`、`revision-conflict`、`storage-conflict`、`route-changed`。先刷新并核对差异。413 包括 `backup-too-large`、`archive-too-large`，连接关闭。503 包括 `storage-busy`、`storage-unavailable`、`cache-unavailable`、`session-read-busy`、`session-read-unavailable` 和 `stopped`。只对忙碌状态延后重试，存储故障要先检查文件、权限和实例。未知服务错误为 500。
+
+### POST `/paired-sync` 收发状态
+
+JSON `op` 支持 `invite/join`、`read/receipts`、`run`、`pause/resume`、`review/resolve` 与 `unlink`。交换损坏时 `forget` 仅清除本机关系。`tick` 只供内部调度。修改前核对本次读取的 revision。双方各自确认配对，未解决的冲突按整包等待，明确选择保留本机的普通字段会在下一次发送时重新声明。归档和人工验收等本地保护仍然独立。
+
+
+已配对时，响应中 `data.sent` 表示本端最近发出的包，`data.received` 表示本端最近处理的包。可选的 `data.peerReceived` 是另一端最近处理的回执，包含序号 `sequence` 和毫秒时间戳 `at`。仅当回执序号等于本端最近发出的序号时显示该包已处理。旧服务缺少此字段时不能据发送记录推断已处理。回执不代表对方采用了所有字段。
 
 ### GET `/session/:sessionId`
 
@@ -527,7 +565,9 @@ Host 只构造用户文本和助手文本消息。
 | `start` | 实际调用的 `provider`、`model` 和本次使用的历史轮数 `contextUsed`。使用了参考资料时带 `reference: true` |
 | `delta` | `text` 文本片段 |
 | `done` | 回答完成 |
-| `error` | 可展示的 `message`，保留已收到的片段 |
+| `error` | 可展示的 `message` 和可选的 `failureKind`，保留已收到的片段 |
+
+`failureKind` 仅使用 `credential`、`sign-in`、`quota`、`rate-limit`、`context`、`model`、`upgrade`、`timeout`。未知分类省略。服务端不回传提供方原始错误。排序和复盘在收到有效的 `start` 后可按分类给出操作提示，保留本机结果和可能计费的提醒，不自动重新提交。旧客户端可忽略此字段。
 
 同一宿主一次接受一个快聊请求，适配器清理期间返回 409。模型服务或路由不可用时返回 503。限时 60 秒，输出上限 2,000 tokens，
 客户端断开会触发取消。快聊内容由浏览器在当前窗口的内存中管理，Host 不保存。关闭快聊时保留浏览器已收到的初次回答片段，标为停止且不进入后续问答上下文；重新生成被中止时保留之前的完整回答。使用量独立于研判开关与预算。
@@ -552,11 +592,12 @@ Host 只构造用户文本和助手文本消息。
 - `task.linkSession` 接受 `{ id, sessionId, primary?, continuation?, remove? }`。续做会话被设为主会话，旧会话可继续补充产物与证据。 确认新关联时后台核对本次 DSH 会话目录：可读目录中找不到目标返回 404，目录无法完整读取返回 503（可重试），不会使用旧列表冒充成功。解绑不要求日志仍在。仅 Host 使用的 `task.relink` 可在完整目录中为离线 ID 保留不带过期元数据的占位引用；从未建立会话索引且尚无会话目录的空白配置也支持这种占位。目录无法核实时不改变原绑定。核对期间卡片版本或来源归属变化则返回冲突，不覆盖另一窗口的变更。
 - `task.relate` 接受 `{ id, taskId, type, remove?: boolean, expectedUpdatedAt? }`。类型为 `parent`、`depends_on`、`related`，父子与依赖关系分别检查循环。重放相同添加或移除操作会保留卡片修订和历史。实际变更若遇修订不符则返回 409。
 - `task.issue` 接受 `{ id, text, resolve? }`。手动记录的问题和已解决的同名问题在后台刷新后保留。
+- `task.batch` 仅在 `archived: true` 和 `includeArchiveReceipt: true` 同时指定时返回 `{count, archivedTasks: [{id, createdAt, updatedAt}]}`。总数按请求去重，回执只含本次从未归档转为归档的任务，创建时间缺失时为 `null`。撤销用这批回执的身份和归档后版本整批核对。
 - `task.batch` 单次最多传 200 个 ID，按请求顺序去重。`delete: true` 将选择移到回收站，不能与其他修改同时提交。
 - 批量操作和批量 `task.confirmCompleted` 可传 `revisions` 对象，键为任务 ID，值为所见版本的 `updatedAt`。一旦传入，每个选中任务都必须有非空字符串版本，缺项、无效值或版本不符时整批返回 409 `revision-conflict`，不会部分写入。旧客户端可省略整个对象。
 - 批量状态沿用 `task.update` 的状态变更语义并锁定状态。`accept: true` 沿用 `task.accept` 的确认完成语义（不可与 `status` 同时传入，未同时传 `archived: false` 时拒绝已归档任务）。`task.pin` 接受 `{ id, pinned }`。
 - `board.resetPreview` 返回将重建的任务数、标题预览和当前修订。随后 `board.reset` 接受 `{ days?, expectedSavedAt?, rescan? }`，保存恢复点，只重建尚未人工整理、没有持久关系或待查看轮次的自动卡。实时轮次即使尚无正式序号也保留。保留人工编辑与验收、删除抑制、忽略清单、关联凭据和当日用量。
-- `backup.points` 列出本机恢复点，`backup.preview` / `backup.restore` 支持 `restorePointId`。恢复继续核对修订和内容摘要。
+- `backup.points` 列出本机恢复点，`backup.preview` / `backup.restore` 支持 `restorePointId`。预览和确认时都按文件内容核对本机快照指纹。校验失败返回 400，禁止使用该副本覆盖看板。早期 DSH 未提供指纹的兼容副本在预览中标记 `legacyPoint: true`，确认时仍核对修订和预览摘要。
 - `GET /state` 返回 ETag。由同一语言请求得到的 ETag 可随 `If-None-Match` 提交，使用弱比较，标签值一致时允许省略 `W/` 前缀。内容相同时返回空的 304。服务会重新检查元数据、任务版本和展示翻译目录；扫描期间重新生成快照。
 - `task.merge` 接受 `{ id, sourceId, expectedUpdatedAt?, expectedSourceUpdatedAt? }`。主会话优先保留目标任务的主会话；无可核实的主会话信息时，不借用辅助会话的运行、失败或进度状态。合并后的会话按人工关联处理。删除和合并记录可用 `task.restore` 恢复。恢复删除卡时同时验证出边与入边：不会强行重挂已经调整的父任务，也不会恢复指向缺失任务、超限或成环的关系。当关系的另一端仍在同一删除批次的回收记录中，可等它恢复后重新核对，而不会生成悬空关系。`deferredRelations` 与 `skippedRelations` 是本次恢复的计数，不写入任务。合并后目标版本发生变化时，撤销仍返回冲突以保护新修改。
 - 网页文件预览使用 `POST /backup/preview`，正文为导出文件本身（`Content-Type: application/json`，不是命令信封）。返回当前和待恢复的任务、项目、便签数量，以及 `expectedSavedAt`、`backupHash`。
@@ -601,7 +642,7 @@ data: {"reason":"init"|"scan"|"task"|"settings","tasksChanged":2}
   `ai.provider` 缺失的旧任务只展示 `model`，不再显示空的分隔符；
   当来源会话在研判后又有新活动（`sessionContext.lastActivityAt`，缺失时取 `task.lastActivityAt`，
   晚于 `ai.analyzedAt + 5 分钟`）时标记「可能已过期」，没有新活动时旧研判仍然有效。用户从抽屉
-  「⋯」→「重新研判」调用 `task.analyze`。
+  「⋯」→「重新分析」调用 `task.analyze`。
 - 工具栏、快聊和设置共用模型选择弹窗。按提供方分组，首项为「跟随 DSH 默认」，应用后保存共享模型。
   目录读取失败和已保存模型缺失时提供重试或改为跟随默认。交互细节见 [设计规范](DESIGN.md)。
 - 设置弹窗的预算与用量：单次上限为单个下拉（`自动（推荐）/ 20 / 40 / 80 / 150`，当前值不在档位时补「固定 N 次」）；
@@ -650,7 +691,7 @@ if (target) ctx.get("sidebarRight").toggleFullscreen(target);
 ### 5.1 存储、输出与门控
 
 - 存储裁剪上限见 [§2.1](#21-文本与裁剪上限host-单一来源)；`truncateTask` 在加载与保存时都执行同一套上限。
-- 会话摘要 digest ≤1.5KB/会话；单次 LLM 请求 `maxTokens` ≤4096（Host 按模型能力取 `min(4096, 模型输出上限)`）；
+- 会话摘要 digest ≤1,500 字节/会话。优先保留最新用户要求。中途明确更换目标且后续已有新请求时，用带原序号的目标变更摘要替代首轮背景。不会拼接整段历史。单次 LLM 请求 `maxTokens` ≤4096（Host 按模型能力取 `min(4096, 模型输出上限)`）。
   每个会话最多产出 `maxTasksPerSession`（默认 3）个任务。
 - 重新研判门控：用户消息数增加 **或** 最后 turn 结束原因变化 **或** 首次 **或** 手动触发；活跃会话同一 turn 内不重复；
   同一会话最小分析间隔 180 秒。
@@ -689,6 +730,7 @@ if (target) ctx.get("sidebarRight").toggleFullscreen(target);
 - 手动重判或润色期间关闭 AI 或切换所选模型时，在途请求取消。重判返回 409，润色返回原稿及 `reason: "settings-changed"`。润色客户端断开时，Host 取消仍在进行的润色并释放后续扫描；不会将取消记为成功。已发起的调用按原有预算规则计入。人工编辑导致修订冲突时，保留人工版本，成功研判的缓存标记仅在任务写入成功后保存。 扫描等待期间会话日志发生变化时，不应用旧结论或推进完成标记，下一轮读取新版本。
 - AI 的直接引文按已保留的原文核对。引文与所给事件不符但唯一匹配另一事件时，采用后者的编号和时间。多个事件均可能是出处且原编号未获印证时，保留文字并留空链接。概括性事实和待办沿用编号定位。
 - **优先级**：从未做过 AI 研判的欠账 > 本轮有变化 > 最近活跃时间降序 > 会话 id 兜底（确定性）。
+- **无法匹配的模型输出**　研判原样复述模板占位符（`analysis-template-echo`），或本次取用的多个标题在截断、规范化和合并空白后相同（`duplicate-analysis-subject`），本次分析停止纠错请求。按失败处理并保留本机判断。以上是内部校验原因，不是新的 HTTP 接口或状态码。
 - **失败冷却 300 秒（5 分钟）**：会话级 analyze 失败后记录 `llmError` / `aiErrorAt`，冷却期内本轮不再尝试，
   避免每轮扫描反复烧预算；用户取消（abort）不写错误、不冷却。
 - **超限行为**：超出单次预算 / 墙钟 / 每日上限后，未研判会话降级规则引擎并**保留待下次重试**；
@@ -725,6 +767,8 @@ if (target) ctx.get("sidebarRight").toggleFullscreen(target);
 
 ## 本地工具来源
 
+DSH 的 `source.*` 命令识别 `codex`、`opencode`、`claude`、`workbuddy`、`antigravity`、`minimax`。最后一种必须主动选择，不参与 `source.matches` 和 `source.suggest`。用 MiniMax 预览建卡或关联前，在写事务外按所选 ID 重新检查目录、标题、可见性和时间，提交时仍校验连接、忽略状态和目标。
+
 沿用 owner 鉴权与 `POST /command`。`/state.localSources` 和备份包含已连接工具、目录、范围及忽略清单。旧备份缺省为空。`task.externalRefs[]` 每条保存 `tool, nativeId, directory, title, at`。来源明确给出占位标题时可记录 `titleFallback`；索引暂时不给标题不会抹掉已知标题。原生 ID 按工具区分。DSH 的 `sessions` 与 `primarySessionId` 单独维护。界面在当前项目范围内按任一所选工具匹配任务，同一卡片仅显示一次。旧客户端的单工具筛选在读取时转换为多选。
 
 |命令|输入|结果|
@@ -735,7 +779,7 @@ if (target) ctx.get("sidebarRight").toggleFullscreen(target);
 |`source.suggest`|`scope, directory, refresh?`|限已登记工作区、项目绑定工作区或项目已连接目录。返回 `tools, errors, scope, directory, token, expires`。仅检查近 7 天是否有可见匹配，未安装的工具略过，其他读取失败按工具返回。发现句柄在内存中保留最多 5 分钟，同目录并发复用。|
 |`source.connectSuggested`|`token, tools[]`|一次保存已确认的候选连接，重复确认相同连接去重，返回 `scope, directory, tools`。确认时再次验证目录、项目与容量；断开来源会使同项目同目录的发现句柄和在途发现失效。重置或恢复备份会使全部发现句柄失效。|
 |`source.directories`|`tools[]` 或兼容参数 `tool`|多选返回 `directories[{directory,at,tools}], more, errors[{tool,error}]`。精确目录合并，取最近活动时间排序，最多 50 个。某一来源失败时保留其余结果。旧单工具参数沿用原返回结构和错误码。|
-|`source.preview`|`scope, directory, tools[]`（或 `tool`），可带 `existingOnly`|可传 1–5 个工具，按选择顺序去重。首项在分页前排除已忽略会话，若读取期间忽略清单改变则需重新预览，返回 `rows, more, token` 供当前标签浏览，其他项仅验证索引。所有读取成功后一次写入连接，返回 `scope, directory, tools`。仅刷新已有连接时传 `existingOnly: true`，断开返回 409。范围为 `ws:<id>` 或 `project:<id>`。|
+|`source.preview`|`scope, directory, tools[]`（或 `tool`），可带 `existingOnly`|可传 1–6 个工具，按选择顺序去重。首项在分页前排除已忽略会话，若读取期间忽略清单改变则需重新预览，返回 `rows, more, token` 供当前标签浏览，其他项仅验证索引。所有读取成功后一次写入连接，返回 `scope, directory, tools`。仅刷新已有连接时传 `existingOnly: true`，断开返回 409。范围为 `ws:<id>` 或 `project:<id>`。|
 |`source.list`|`scope, tool, directory, filter?, query?, allTime?, offset?`|以 50 条为一页查询已连接来源。支持索引内历史搜索和忽略清单。忽略页在索引暂不可读时可返回 `indexWarning`，保留可手工恢复的已有 ID，不把它们当作索引中已确认缺失。若读取期间该页依赖的忽略或关联集合发生变化，返回 409，可重新请求同一页。|
 |`source.restoreIgnored`|`scope, tool, directory, nativeId`|移除忽略标记，会话已从索引消失时仍可操作。|
 |`source.preview` 新项目|`scope="new", name, requestId, tools[], directory`|requestId 为 UUID。项目与连接在成功读取后一起落盘，相同请求重试复用同一项目。|
@@ -757,10 +801,35 @@ if (target) ctx.get("sidebarRight").toggleFullscreen(target);
 
 备份保存连接、忽略项、`task.externalRefs`、`task.localFiles` 及已经选择的文本摘录。恢复时，仅当前看板和备份中均明确启用的同一连接保留对应自动开关；自动建卡时间边界取两者较晚者。同步错误、重试时间及预览句柄仅属于本次运行。
 
-### GET /native-schedules
+### MiniMax 轻应用按次查找本机标题
 
-Owner-only, read-only, and not part of board polling, storage, or backup. No schedules are dispatched and no owner-only schedule files are read. Uses the optional native DSH `schedule.list({offset,limit})` and `schedule.history({id,limit})` services; hosts without the read method stay usable. The active timer, supported kinds, time zones, and retention belong to DSH. This endpoint never returns prompts, paths, schedule rules, or raw host exceptions.
+仅独立宿主的 owner 页面可调用以下 `POST /command` 操作。不开放 DSH 的 `source.*` 命令。原生 MiniMax 对话继续使用宿主的聊天接口。
 
-- `?page=1`: at most 20 entries in host order, stable schedule ID, name, repeat indicator, active/paused/ended, next planned delivery (active only, max of scheduledAt and deliveryFloorEndsAt), latest acknowledged delivery timestamp, and optional `sessionBusy: true` only if the host confirms a reused delivery session's execution slot is held. Absence is **not** an outcome.
-- `?id=<host schedule ID>`: up to 10 recent receipts, newest first, retaining message ID, destination session ID and acknowledged time. The key is **(schedule ID, message ID)** since a batch can share a message across schedules. Truncation/pruning is signaled by `limited`. No attempt to infer success, failure or human acceptance.
-- `availability` distinguishes `ready` (including an empty list), `unavailable` (the host has no required service), `missing` (the requested schedule disappeared) and `error` (read failed or shape unrecognized). No scheduling metadata is written onto cards and no changes to `state.version`.
+| 操作 | 请求 | 结果与限制 |
+| --- | --- | --- |
+| `external.folders` | `tool, allTime?, query?, offset?, includeUngrouped?` | 选择 `dsh` 或上列前五种工具之一。按目录名查询。仅 DSH 允许另选未分组会话，默认关闭。返回 `folders[{name, at, token}]`，不返回完整路径。 |
+| `external.sessions` | `token, allTime?, query?, offset?` | 使用目录选择标识。按可见标题查询，返回 `rows[{title, at, token, ungrouped?, taskId?, taskCreatedAt?, deleted?}]`。已建卡按 ID 和创建时间定位。 |
+| `external.create` | `token, title, projectId?` | 使用会话选择标识，复核原页、身份、分组状态、时间和标题。来源已改变时返回 409。重试返回原卡，回收站内的卡需先恢复。 |
+
+默认最近 7 天。两种列表每页 50 条，偏移须为 50 的倍数，返回 `more` 和 `warning`。选择标识仅在当前服务内保留，最长 5 分钟。完整恢复或跨端合入后清除。建卡保存本机去重摘要，随本端备份保留，不生成原生会话绑定。
+
+### 选取最近一轮、完整多轮或本页粘贴
+
+两端通过 `POST /command` 调用。来源列表和自动刷新均不触发下列操作。
+
+| 操作 | 请求与限制 |
+| --- | --- |
+| `transcript.preview` | DSH 使用 `{token,nativeId,manual}`，轻应用使用 `{token,manual}`。自动提取时 `manual:false`，只接受刚预览过的记录。可加 `history:true` 复核完整多轮，默认最近一轮。粘贴模式不可传 `history`。粘贴模式 `manual:true` 仅复查元数据。免连接建卡只允许 `{detached:true,manual:true}`，不读来源。 |
+| `transcript.apply` | 提交 `{ticket,fields,projectId?}`。仅轻应用新建或免连接新建可选项目。成功返回 `{id,createdAt,title}`，按 ID 与创建时间查回。 |
+
+预览返回 `ticket`，自动提取附 `insight`，已关联时附 `owner`。多轮限 100 轮，请求和回复共计最多 524288 个 UTF-16 代码单元。适配器可另有限制。返回 `timeline`（按时间排列的节选）、`start`（当前目标的首轮，从 1 开始）、`earlierSteps`、`resolvedSteps` 和带轮次的候选引用。保存前服务端复读同一范围，逐轮请求和最终回复的摘要仅在服务端比较。任一轮不可核实时整次多轮读取失败。用户请求与最终回复各不超过 65536 个 UTF-16 代码单元，页面仅获过滤后的限长节选。每个服务最多同时读取 2 次、保留 64 张预览凭据。凭据最长 5 分钟，成功写入后失效。到期或目录、文件、任务发生不相容变化时请重新选择。手动粘贴不上传原文，仍需核对将保存的文字。
+
+`fields` 只接受 `summary,steps,files,status,progress`，新建时还需 `title,goal,criteria`。仅自动多轮更新原卡时可附 `retire` 字符串数组，逐项要求原卡下一步原文和复读时的对应解决记录。状态限 `backlog/in_progress/blocked`，进度为空或整数 0–99，已在 100 的原卡可原样保留。已有卡只追加去重的摘要、下一步和勾选的未核实引用，不替换目标及验收条件。自动提取的引用必须在复读结果内。来源会话不会成为当前宿主的原生续做目标。免连接建卡是普通手动任务，不保存工具标识。
+
+### GET `/native-schedules`
+
+限 DSH 所有者主动查看。通过宿主可选的 `schedule.list` 和 `schedule.history` 查询，禁止调度任务或读取宿主私有计划文件。结果不进入看板轮询、备份或任务记录。响应不含提示词、目录、计划规则和宿主原始异常。
+
+- `?page=1` 按宿主顺序返回最多 20 项，包括计划 ID、名称、是否重复、状态、下次投递时间与最近确认投递时间。复用会话的执行位确认被占用时才返回 `sessionBusy: true`。
+- `?id=<计划 ID>` 返回最近 10 条投递回执，含消息 ID、目标会话 ID 和确认时间。以计划 ID 与消息 ID 的组合去重。`limited` 表示记录被截断或清理。投递回执不表明任务成功或已验收。
+- `availability` 可为 `ready`（含空列表）、`unavailable`（缺少宿主能力）、`missing`（计划已移除）或 `error`（读取失败或响应格式不兼容）。

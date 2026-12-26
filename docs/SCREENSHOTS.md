@@ -2,6 +2,40 @@
 
 [简体中文](../README.md) | [English](../README.en.md)
 
+## 双端预览 / Side by side
+
+[你的个人 AI 项目看板 · 50 秒双端演示](https://topmindspace.github.io/dsh-super-kanban/#demo) · [MP4](media/super-kanban-dual.mp4) · [封面](media/super-kanban-dual.jpg) · [中文字幕](media/super-kanban-dual.zh.vtt) · [English subtitles](media/super-kanban-dual.en.vtt) · [章节](media/super-kanban-dual.zh.chapters.vtt)
+
+| DeepSeek Harness · 小红书图文已验收 / Guide accepted | MiniMax Code · B 站短片仍在剪辑 / Video in progress |
+| --- | --- |
+| ![浅色项目看板中的已验收图文 / Accepted photo guide on the light board](screenshots/dsh-projects.png) | ![深色项目看板中的短片剪辑任务 / Video edit on the dark board](screenshots/minimax-projects.png) |
+
+左侧在 DeepSeek Harness（DSH）从本地目录安装并启用插件，从左栏打开「任务看板」。右侧展示 MiniMax Code 轻应用安装包在隔离目录中的解压结果。实机截取了「＋ → 轻应用」和「我的轻应用 → 使用」两个入口，镜头与指针为后期合成。要提取当前会话，请在本地对话旁打开。
+
+从项目总览进入「河畔夜市」，看 AI 如何把目标拆成任务。左侧自动扫描在启用 AI 分析后更新公众号稿原卡，右侧把“开场压到 3 秒”列入短片的下一步。次日核对 AI 排序建议、选重点、验收图文，再回到完整看板查看进度。两端分别运行真实看板界面和本机服务，数据独立保存。项目为虚构示例，会话、AI 回复和日期变化为模拟。
+
+**Your personal AI project board.** The 50-second demo shows the DeepSeek Harness (DSH) plugin on the left and the MiniMax Code Mini App on the right. Install the DSH plugin from a local folder, enable it and open **Task board** from the sidebar. The MiniMax Code sequence combines an isolated extraction of the verified package with captures of the desktop app. To connect a local chat, choose **+ → Mini Apps → My Mini Apps → Super Kanban → Use** beside that chat.
+
+Open Riverside Night Market from **Projects** and see how AI breaks the goal into tasks. With AI analysis enabled, DSH automatically scans the chat and updates the article card. In MiniMax Code, capture the next video edit, “Trim the opening to three seconds.” The next day, review the suggested priorities, accept the photo guide and return to the full board. Each board runs its own interface and local service with separate data. The project is fictional. Chats, AI replies and the day change are simulated.
+
+| DeepSeek Harness · 自动扫描 / Automatic scan | MiniMax Code · 今日排序 / Prioritize with AI |
+| --- | --- |
+| ![扫描明细，原卡已更新 / Scan details showing an updated card](screenshots/dsh-details.png) | ![核对短片优先的理由 / Review the AI recommendation](screenshots/minimax-advice.png) |
+
+| DeepSeek Harness · 次日跟进 | MiniMax Code · 保存前核对 |
+| --- | --- |
+| ![次日打开「今日」，跟进公众号长文，核对小红书图文](screenshots/dsh-follow.png) | ![从会话提炼短片修改意见，勾选“把开场压到 3 秒”](screenshots/minimax-preview.png) |
+
+## 第一天 / Your first day
+
+[48 秒 DSH Web 实录](media/super-kanban-first-day.mp4) · [中文字幕](media/super-kanban-first-day.zh.vtt) · [English subtitles](media/super-kanban-first-day.en.vtt) · [章节](media/super-kanban-first-day.zh.chapters.vtt)
+
+官方 DSH Web 宿主加载预览包，从空白看板开始。先保存读书会清单，次日处理提醒，再粘贴另一位助手的回复，更新原卡并生成交接草稿。使用隔离资料和模拟日期，未调用在线模型。两段录屏中的提醒都要打开看板才能看到。
+
+Recorded in the official DSH web host with sample data and a simulated day change. Review a pasted reply, update one task and prepare a handoff without an online model.
+
+以下保留早期 DSH 版本的操作示例。新版以双端录屏和[日常使用](WORKFLOWS.md)为准。
+
 ## Super Kanban v0.12.8 · DSH 0.3.0-rc.4
 
 这组截图使用虚构的工作区和任务。看板、详情、日程、侧栏和悬浮面板来自隔离的 DSH 实例。列表和审批特写使用同一版插件及模拟的会话事件，没有向模型授予电脑操作权限。
@@ -74,7 +108,7 @@ In **List → By due date**, the two date shortcuts wrap below the overdue task 
 
 ## 产品演示 / Product demo
 
-[播放 64 秒双语产品片 / Watch the 64-second bilingual film](https://topmindspace.github.io/dsh-super-kanban/#demo) · [下载 MP4](media/super-kanban-demo.mp4) · [中文字幕](media/super-kanban-demo.zh.vtt) · [English subtitles](media/super-kanban-demo.en.vtt)
+[播放 64 秒双语产品片 / Watch the 64-second bilingual film](https://topmindspace.github.io/dsh-super-kanban/#dsh-tour) · [下载 MP4](media/super-kanban-demo.mp4) · [中文字幕](media/super-kanban-demo.zh.vtt) · [English subtitles](media/super-kanban-demo.en.vtt)
 
 采用 OpenMotion 原生动态合成制作，从初次打开看板出发，完整呈现自动连接 DSH 工作区、AI 研判动态上板、看板内知情审批、带着上下文续做与 AI 润色、会话推进自动刷新落位、核对交付物人工验收，以及跨工具项目整合与灵感便签。全程使用虚构演示数据。
 

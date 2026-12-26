@@ -6,9 +6,20 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug. Please **do not paste tokens, credentials or private
-        session content** — remove them from logs and screenshots first. Security issues
-        must be reported privately via the Security Advisory link, not as public issues.
+        This report will be public. Use a synthetic example. Remove personal paths, chat content,
+        sign-in links, pairing codes and credentials. Never attach backups or sync packages.
+        [Report security vulnerabilities privately](https://github.com/topmindspace/dsh-super-kanban/security/advisories/new).
+
+  - type: dropdown
+    id: host
+    attributes:
+      label: Which host is affected?
+      options:
+        - DeepSeek Harness (DSH)
+        - MiniMax Code
+        - Both hosts or cross-host transfer
+    validations:
+      required: true
 
   - type: textarea
     id: what-happened
@@ -32,16 +43,18 @@ body:
   - type: input
     id: plugin-version
     attributes:
-      label: Super Kanban version
-      placeholder: e.g. 0.11.0 (see package.json or the plugin market entry)
+      label: Super Kanban version and installation method
+      description: |
+        Include each affected installation (DSH market, npm, local checkout or MiniMax Code ZIP).
+        For previews, include Maintenance & backup → Interface build if available.
     validations:
       required: true
 
   - type: input
-    id: dsh-version
+    id: host-version
     attributes:
-      label: DeepSeek Harness version
-      placeholder: e.g. 0.2.3-alpha.2
+      label: Host version
+      description: Enter the DSH desktop or Web version, the MiniMax Code desktop version, or both.
     validations:
       required: true
 
@@ -61,6 +74,8 @@ body:
         - In-board approvals
         - Floating board / review strip
         - Session analysis (AI or rules)
+        - Session discovery and permissions
+        - Backup, migration or sync
         - Session hand-off ("continue this task")
         - Subtasks / artifacts / goals
         - Right-sidebar presentation
@@ -74,7 +89,7 @@ body:
     id: logs
     attributes:
       label: Relevant logs or screenshots
-      description: Remove tokens, credentials, personal data and private session content.
+      description: Share only the shortest redacted excerpt that reproduces the problem.
       render: shell
     validations:
       required: false
@@ -86,5 +101,5 @@ body:
       options:
         - label: I searched existing issues and did not find a duplicate.
           required: true
-        - label: I removed tokens, credentials, personal data and private session content from this report.
+        - label: I removed credentials, pairing codes, personal data and private chat content from this report.
           required: true

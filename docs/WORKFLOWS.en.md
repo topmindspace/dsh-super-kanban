@@ -2,15 +2,140 @@
 
 **English** · [简体中文](WORKFLOWS.md)
 
-The [64-second demo](https://topmindspace.github.io/dsh-super-kanban/#demo) runs from the first scan through delivery review.
+[Your personal AI project board · 50-second demo](media/super-kanban-dual.mp4)
+
+The DeepSeek Harness (DSH) plugin is on the left and the MiniMax Code Mini App on the right. Install either one, open Riverside Night Market and plan tasks with AI. An automatic scan updates the article card in DSH with AI analysis enabled. MiniMax Code extracts the next video edit. The next day, review the AI ranking, pick a focus and accept the finished photo guide. The video still needs editing. The interfaces are real. The project, chats, AI replies and day change are simulated.
+
+This guide covers the unreleased preview. Earlier builds may lack **Today** or **Session inbox**. [Install or upgrade](INSTALL.md) · [Follow conversations](#let-the-board-follow-conversations) · [Transfer work](#continue-in-another-app) · [DSH features](#dsh-sessions-and-workspaces) · [Back up and restore](#export-restore-points-and-recovery)
 
 ## Open the board for the first time
 
-The board shows progress when the first scan starts. If automatic scanning is off, choose **Scan recent sessions**. When the scan finishes, you can review the results and organize new tasks. If the scan finds no sessions to turn into tasks, choose **New task** or connect local tools from **Projects**.
+On a first visit to an empty board, type a task in **Today** and press Enter. A previously selected view stays in place. Use the check mark to complete a simple personal task, and **Undo** in the notice to reopen it. Manual completion does not record an acceptance.
 
-If the board fails to load, choose **Retry**. If a scan stops early, retry from its result banner to use the same scan scope.
+**Try a reading club.** Type “Organize a reading club for 20 people”, then choose **Plan steps**. Enter up to five lines of 60 characters each. You can paste a title and a checklist together. To ask for suggestions, inspect the goal, instructions and destination, then select **Send once**. Review the draft before saving. The result is one task with ordered subtasks. A model is optional.
 
-## Choose a board surface
+**When the venue changes**, open the original task and choose **Add update**. If the original note says “North Hall”, paste “From North Hall to South Hall. Next step: notify readers.” Up to three unfinished tasks in the same project and current list that still mention North Hall in their title, goal or notes will appear for review. No files are read. Preview the destination, note and any suggested follow-up. **Add to notes** appends the update without changing dates, sending a message or accepting work. Select **Undo this update** in the result dialog to reverse it. If someone edited the task meanwhile, check the latest version first.
+
+For the full form, choose **Add your first task** on the empty board or press N. Type a title and press Enter. The project picker appears when a project is available. Choose **Today** or **Tomorrow** to add an optional due date. Adding from a column keeps that status. Normal is the default priority. Use **Open task** after saving. If filters hide the new card, a notice stays on the page. Choose **Open task** there to view it without clearing the filters.
+
+Today, Tasks and Projects remain available at every width. The selector beside Tasks opens the list, timeline or deliverables. When decisions are pending, choose the numbered **Needs attention** shortcut.
+
+## Let the board follow conversations
+
+Choose a finished conversation in **Today → Session inbox** and select **Review source excerpt**. Decide whether to create a card or update one. Inbox suggestions require confirmation. A DSH workspace scan can write tasks directly.
+
+| Goal | DSH | MiniMax Code |
+| --- | --- | --- |
+| Inspect a reply | Choose **Find recent chats** to compare the last two turns when identifiable within the latest 180 events | Select **Extract current chat** for a connected local chat or choose among up to 50 entries in **Find recent chats** to extract the latest final reply |
+| Follow new activity | Automatic scans start enabled on new boards. Turn completion and scheduled scans can create or update cards. Adjust scope under **Board settings** | Off by default. Choose **Track this chat** or **Start auto-discovery**. While the Mini App runs, it prepares local suggestions for you to review and save |
+| Ask AI | Check the recipient and enable **Use AI to analyze chats** for scans and manual reassessment | **Refine with AI** previews the title and latest reply excerpt. **Confirm refinement** sends one request. Tracking alone never calls AI |
+| Catch up after a break | Review recent scans in Maintenance. Retry a stopped scan from its result banner to keep the same scope | **Check linked chats for updates** compares timestamps in the latest 50 entries. Missing chats and unknown dates appear separately. Intermediate offline turns cannot be replayed |
+| Stop following | Disable **Automatic scans**. Turn off any separate external-tool updates under each connection | Choose **Pause tracking**. Closing the inbox leaves tracking active until the page unloads. Unlinking a card leaves separate tracking in place |
+
+**MiniMax Code example.** From an existing local chat’s right panel, choose **Add tab → Mini Apps**. If the latest reply just says “South Hall confirmed” and your new card lacks acceptance criteria, open **Fill gaps from earlier replies** and paste this line from an earlier reply.
+
+```text
+Acceptance criteria: Seating for 20, up to CNY 500.
+```
+
+Keep the “Acceptance criteria” label so local rules can identify the field. Review and choose **Use these fields**, then save. When a new reply arrives, compare the proposed update with your notes. A completed or archived card opens a summary. Choose **Open task** to see the original.
+
+**Permissions and cost.** MiniMax chat access covers all user conversations. Auto-discovery can receive events that include replies but only uses metadata for unrelated chats. Refinement sends the extracted title and up to 4,000 characters of the latest final reply, excluding your edits and pasted earlier context. The agent may have tool permissions and use credits. See [Mini App access and cancellation](../platform/minimax/README.md#tracking-and-ai-permissions). On both boards, AI ranking, project planning and reviews each require separate confirmation. Read the preview before sending.
+
+## From goal to handoff in the development build
+
+On an empty **Today** page, try **Plan a Sunday book club**. The example stays in the draft until saved. Pick **Today** or **Tomorrow** to set the due date and select it again to clear. The full form inherits the title, steps and date. Closing it leaves the original draft intact.
+
+**One task or a whole project?** Booking a hotel needs one card. For a reading club, create a project and choose **Plan tasks**. Enter one task per line, or describe your goal. By default only the goal is included. Use **Add project context** to select a saved constraint or an open task. Choose **Preview AI request** and check what will be sent. Edit the suggestions and dates, then save only the tasks you checked. Find them together in **Tasks → List → By project**.
+
+For example, select a saved budget and an open venue booking. The preview adds the memory category and text, plus the task title and status. Notes and chat transcripts stay local. Duplicate titles are checked locally. Review changed context again before saving. You can edit any retained draft by hand. Save 1–5 tasks with up to five steps each. Without a model, choose **One task per line**.
+
+**Where did my task go?** In task details, choose **Today** or **Tomorrow** to reschedule immediately. For another date, open the calendar and save a date or choose **Clear due date**. On **Today**, expand **Next due** to find the next three deferred tasks. Priority work and requests for your attention can still appear in their own groups.
+
+**Forgot which tool you used?** In a DSH project with at least two active connections, open **View local sessions → New across tools**. This shows up to six recent conversations from the past seven days that you can add. Pick a title to check it against the source list before creating or linking a task or extracting progress. Switch back to **Recent sessions** to search a specific tool.
+
+**Switch tools mid-task.** Open a task, choose **Continue this task → Continue in another tool**, edit the handoff and remove private details before copying it to the other tool. Bring the reply back via **Session inbox → Create from another tool → Create from pasted reply**. Extract it locally, choose the original project and review the matching card. **Save progress** appends the update. The board never sends the message, merges tasks or accepts a result on your behalf.
+
+Pasted replies add reviewed fields only. In DSH, **Link and save progress** also links the selected local conversation. Check the original project, title, time and next steps. A change of status, progress or removal of existing steps requires your input.
+
+**What gets read.** Opt in to pi and Grok Build separately. To discover and refresh pi sessions the app reads bounded sections at the start and end of local logs for folders, titles and times. Only a selected conversation is analyzed for exchanges. Supported formats include pi v3, older Grok Build ACP logs and compatible Antigravity desktop transcripts. For Grok Build 2.x, discovery covers metadata only. Paste the reply to review progress. You can also pick a compatible legacy Cursor log manually.
+
+## Follow a task across a week
+
+1. **Monday.** Add “Confirm venue” to the reading club project and set Friday as the deadline. Another project can have a task with the same title. Check the project label. Matching project names get numbers for display.
+2. **Tuesday.** The venue expects to reply tomorrow. Open the club task and choose **Remind me → Remind tomorrow**. For another date, pick a day and select **Save reminder**. If the venue replies early, open the follow-up date and choose **Clear reminder**.
+3. **Wednesday.** Check **Today**. A task that also needs a reply, is blocked or falls due appears once with both signals. Record the update and choose **Followed up**, or pick another day. This leaves the Friday deadline and task status intact.
+4. **Thursday.** Copy the handoff to another tool. When bringing its reply back, compare the goal and the existing notes. Pick the card yourself when several could match. Previously saved paragraphs are skipped. Check the warning if a dated reply predates a newer update.
+5. **Next Monday.** You can bring the last unfinished picks forward for seven days. Use the daily brief or portfolio review to check activity, approvals and revisions by day. Catch-up reports can only reconstruct activity with retained records.
+
+Reminders appear inside the board and remain visible when you return. They do not send messages or system notifications. Completing or archiving a card pauses reminders. Reopening it restores the saved date. If a task seems missing, check the project, date range and hidden tags.
+
+## From a conversation to a finished task
+
+1. **Choose a project.** Find it in **Projects**, open it and switch to **Today**. For a quick to-do, use **New task** on a custom project card. Your search stays in place. Switching projects updates the suggested workspace and keeps any workspace you chose yourself.
+2. **Capture the work.** Choose **Session inbox → Find recent chats**. Pick a chat and check the title and project. To add it to an existing task, select that task first. When more chats need attention, choose **Create and continue**, **Update and continue** or **Link and continue**. Pick the next chat yourself. A single save closes the inbox.
+3. **Plan the day.** Select up to three targets in order and check the count on the draft button. Valid picks survive trips to Tasks and Projects. They survive a refresh on the same site and board in this browser. Within seven days, review the project and current status of your last unfinished picks before bringing them forward. Due dates stay the same. **Skip** only removes the picks in the current filter. Clear filters first to bring picks from several projects into today.
+4. **Resume work.** Open the task and choose **Continue this task**. In DSH, check **Destination** before choosing **Place in session**. In MiniMax Code, select **Add to chat** and verify the destination in the host confirmation. Copy the draft when no chat is connected. Review the composer and send the message yourself.
+5. **Review the work.** Request changes if needed, then record the revised file. **Accept this version → Confirm acceptance** applies only to that file version. Choose **Accept** in task details when the whole task meets its criteria.
+
+## Continue in another app
+
+The apps keep separate boards. Back up both first. Open **More board actions → Maintenance & backup**. To share just one card’s context, choose **Continue in another tool** on the task and copy its draft. Migration and the initial sync cover the **whole board**, including other projects.
+
+| Goal | Sending app | Receiving app |
+| --- | --- | --- |
+| Copy once | **Copy to another app → Export for another app** | In the same section, **Choose a file to preview**. Confirm to add projects, tasks, memories, notes and linked copies. Matching records are skipped. A conflicting ID stops the whole import |
+| Pair under the same computer and OS account | Open **Keep both apps in sync → Background sync**. Confirm the scope, generate a code and copy it | Choose **Enter a pairing code**, paste it within 10 minutes and confirm the scope. Check **Transfer history**, pause or disconnect at any time |
+| Stay current across devices | **Keep both apps in sync → Move sync files between devices**. Each export advances the sequence | Select files in order and preview before merging. After a missed file or cancelled download, send a full sync from the source |
+
+Initial sync includes portable records and linked copies. Later syncs send only changes. Existing tasks keep local acceptance and archive decisions. Review conflicts on the receiving side. Deletions, settings, chat links and Trash stay local. To track a chat again, select it on the destination board. Manual packages are unencrypted unless you choose a passphrase. Preview sends the file to the current board service. Only select trusted files. [Transfer scope and limits](WORKSPACE.md)
+
+## Working with a large board (development build)
+
+- Projects appear in groups of 12 per page. Search covers all pages, including archived projects. Clear the search to return to the previous page.
+- In the DSH inbox, discover recent conversations first. Enter a query and choose **Search local titles, workspaces or IDs** for older sessions. Narrow the query if you reach 50 index results. Select a session to preview recent replies. The Mini App only lists recent conversations.
+- Numbers of up to five digits match content, dates and business references. Paste a full generated task or session ID to search by that identifier.
+- If a search is empty, follow the prompt to older archives. Include archived tasks and choose **Archived only**. Restored tasks can move to the recent list. Use **Show active matches** to keep your query. **Undo archive** immediately restores just the tasks newly archived in that batch. Review the archive if any of them have changed.
+- Search the timeline by text or date. Close task details to return to your results. DSH Quick chat shows the last six turns first. Expand earlier turns as needed.
+- In Trash, type the project name and task title separated by spaces. Check the time before restoring. Export a current backup before replacing a whole board. Choose another restore point if verification fails. Older snapshots with no checksum show a warning.
+
+## Find a task after creating it
+
+1. Choose **Open task** in the notice. If you create several cards in succession, this opens the latest one.
+2. If the notice is gone, search for the title in **Tasks**. On a small screen, choose **Search and filter tasks** and press Enter after typing. The match count reflects the current results.
+3. Choose **Keep search and relax filters** if other criteria hide matches. Choose **View hidden matches** to check tasks with a hidden tag. **Back to visible tasks** keeps your original hidden tags.
+4. Check the current project and time range. Switch to **All scopes** to search across projects. If the task was archived, include archived tasks in the filters.
+
+## Choose today’s work from recent chats
+
+1. Save a [reviewed chat](#let-the-board-follow-conversations) to a new or existing card. Clear search in **Today** before picking a focus. When several items qualify, expand **Start here** for up to three suggestions, each with a reason and next action. Open a suggestion to check the task, unfinished steps or a file needing revision.
+2. Choose **Revisit tomorrow** on a routine suggestion or **Restore suggestions** to bring it back. This only defers suggestions in this browser for the current board. Tasks stay in the list, dates remain intact and you can still pick a task manually. Suggestions are reassessed on a new day, new activity or a change in priority. Urgent items such as pending replies, overdue work, tasks due today and revision requests cannot be deferred.
+3. With a model available and at least two candidates, choose **Prioritize with AI**. Check the recipient and expand **See the full request**. The board sends temporary codes, dates, priorities and status signals for up to 12 candidates. The title key stays local. **Send and prioritize** starts the request and may use credits. If the codes or reasons cannot be verified, the local suggestions remain available.
+4. Select **Use as today’s focus** to adopt up to three suggestions. This changes only your focus in the current view. Priorities and pins stay as they were. Drafting a plan or continuing one task is a separate choice.
+
+## Check project progress
+
+Open **Project review** on a project board. Check current blockers, overdue work and pending reviews in the selected scope, along with activity and still-valid acceptances from the past seven days. **Preview AI review** shows totals and numbered facts for up to 12 tasks. Selecting project memories includes their text. Check the preview before choosing **Send and review**. You can copy the outline even without a model.
+
+For decisions across projects, use **Portfolio review**. The outline covers up to eight projects and 12 actions. Project names and task titles stay in a local key. Choose **Create task** to review the criteria, priority and date before saving an action as a subtask of its source. Acceptance remains a manual decision.
+
+- **Project memory.** Record decisions, constraints and lessons, or select **Find memory candidates** to review evidence from tasks. Confirm each AI refinement, then save the version you choose. Recheck changed sources before keeping or updating a memory. Copy a handoff summary in the order you selected the entries.
+- **Daily brief.** In **Today**, look back over seven days with the current filters. Scheduled briefs are off by default. When enabled, they cover the whole board in the service’s local time and keep up to 14 reports. Opt in to task titles and project names separately. Catch-up uses retained records. Briefs never send messages or call a model automatically.
+- **Deliverables.** Open **Record version** or a version number. Select and confirm a file to save a copy. Each file can be up to 16 MiB with a 512 MiB total. Compare two versions as text, images or summaries. Copies can remain under **Maintenance & backup** after task deletion. Back up before removing them.
+
+## When something changes
+
+- **Deleted the wrong task?** Choose **Undo** to restore a single card or the entire reviewed batch. If the notice expires or a record has changed, open **Maintenance & backup** and review the remaining records individually. You can also undo a single or bulk archive from its notice.
+- **Missing a focus task?** Clear the search. Groups containing selected matches expand. Check the draft count after collapsing a group or changing filters. If all picks were removed, choose new ones or select **Use current list**.
+- **Another window edited the task?** Choose **Review changes** and compare each field. For example, choose **Keep my changes** for the title and **Use latest** for notes. Then choose **Save**. To review later, copy the draft or choose **Save as text**. Keep the text file private if the task contains sensitive details.
+- **Another window changed the brief schedule?** The latest settings load automatically. Compare the times and the options for task titles and project names. **Use saved settings** discards the draft. To keep your edits, choose **Keep my changes** and then **Save schedule**. If the read fails, **Retry loading** keeps your draft.
+- **The original DSH Quick chat project was deleted?** Choose another project or **Unassigned** below the reply before saving it as a task. You can reuse the answer.
+
+## DSH sessions and workspaces
+
+The following sections cover DSH panels, approvals, workspace scans and model settings. MiniMax Code users can refer to the [Mini App guide](../platform/minimax/README.md) or go straight to [backups and recovery](#export-restore-points-and-recovery) for both apps.
+
+### Choose a board surface
 
 The board has three surfaces. Only one is shown at a time and you can switch freely:
 
@@ -18,9 +143,9 @@ The board has three surfaces. Only one is shown at a time and you can switch fre
 - **Side board** docks beside the active conversation and defaults to the current session's tasks. Click the board icon in the session header.
 - **Floating board** floats over the conversation for quick status checks, approvals, and acceptance. Click the persistent floating launcher.
 
-Switch surfaces from **More board actions** in the board toolbar, the small chevron beside the session header board icon, or the floating launcher's context menu. Drag the floating launcher along the edge to reposition it, or hide it from its context menu and re-enable it from **Board settings → Display & launcher**.
+Switch surfaces from **More board actions** in the board toolbar, the small chevron beside the session header board icon, or the floating launcher's context menu. Drag the floating launcher along the edge to reposition it, or hide it from its context menu and re-enable it from **Board settings → Notifications and appearance**.
 
-## Follow parallel sessions and in-board approvals
+### Follow parallel sessions and in-board approvals
 
 **Read the session icon.** Hover over the icon by the title to inspect all linked sessions. Pending requests take priority over running sessions. The number counts sessions in the displayed state. A completed turn can still leave work to verify or accept. Session icons never move a task to another column.
 
@@ -42,7 +167,7 @@ Switch surfaces from **More board actions** in the board toolbar, the small chev
 
 On a multi-column board, click the plus button in a column header, enter a title, and press Enter. You can immediately type the next title. Choose **Full form** to add a goal, acceptance criteria, or a due date. The form opens with your title filled in. Reaching either end of a column with the keyboard moves focus to the remaining paging button. If the new-task form has unsaved edits, closing it lets you keep editing or discard the draft. If current filters hide the new card, open it directly without clearing those filters. If the connection drops before creation is confirmed, retry the same draft. If the task was already saved, this returns the existing card rather than creating a duplicate.
 
-## Hide tasks by tag
+### Hide tasks by tag
 
 1. When creating a task, converting an idea or editing a card, enter one tag per line. You can enter up to four tags of up to 12 characters each. The form removes duplicates. The board protects manually entered tags during reassessment and when you merge another card into this one.
 2. Open **Filter tasks**. Under **Hide tasks with any of these tags**, choose tags such as “On hold” and “Long term”. A single match hides the card. Project summaries, schedules and due reminders follow this filter. The task keeps its status, due date and acceptance history.
@@ -50,22 +175,24 @@ On a multi-column board, click the plus button in a column header, enter a title
 
 The full board and side pane remember separate settings. The floating board follows the full board. It still shows approvals and questions while muting ordinary updates and turn results for hidden tasks. A temporary look at hidden tasks leaves these reminders muted.
 
-## Correct an assessment
+### Correct an assessment
 
 - **Previous subtasks** preserves the earlier checkboxes. A new request needs its own evidence before the board can show progress. A checklist you explicitly import into a manual card can still track that card.
-- Select **Lock status** next to the current status to keep it during scans and manual reassessments. Changing the status or moving a card to a different column locks it automatically. Progress has a separate control in **Field protection**.
-- Use **Restore automatic status** on automatically tracked tasks. For a manually created task with a linked session, use **Unlock for reassessment** and reassess when ready. Unlocking leaves the card in place and makes no model call.
+- For tasks with a DSH session, select **Keep my status** next to the current status to preserve it during scans and manual reassessments. Independent tasks have this option in **Task properties**. Changing the status or moving a card to a different column locks it automatically. Progress has a separate control in **Field protection**.
+- Use **Restore automatic status** on automatically tracked tasks. For a manually created task with a linked session, use **Allow status changes on reanalysis** and reassess when ready. Unlocking leaves the card in place and makes no model call.
 - Checked items remain visible when validation is outstanding. Continue the task to gather missing results, or accept it after reviewing the evidence yourself. A locked Done task retains its checklist until you deliberately change it. Importing outstanding items reopens the task.
 - An explicit discussion without a requested output does not advance an existing card. A requested report or assessment can be work in its own right. If a conversation is misclassified, create a task and link the session.
 
-## From deliverables to human acceptance
+### From deliverables to human acceptance
 
 1. Open a task awaiting acceptance and review its acceptance criteria, subtasks, and main deliverable. **View deliverable** opens the file in its source session; **Open source** jumps back to the conversation.
 2. Once acceptance criteria and subtasks are satisfied, select **Accept**. The board records when you accepted it and locks the status. Moving a card to Done yourself does not accept it; **Accept** remains available. Changing acceptance criteria requires a new review without erasing the prior acceptance history. The task editor pauses editing while a save is in flight. If the save fails, your draft stays in place. Completing or reopening an imported subtask preserves your choice on later reads; untouched subtasks still follow the source. A complete replacement checklist from that session removes retired, untouched entries so they no longer block acceptance. Manual entries and your checkbox choices remain. Explicitly importing unfinished subtasks reopens an accepted task without erasing its acceptance history. Scans leave archived verdicts unchanged. Restore the task before reanalyzing it or making a checklist change that would reopen it. A response to an earlier entry does not clear the next subtask you have typed.
-3. If more work or verification is needed, select **Continue this task** (or **Draft verification**). Review the draft and expand **Purpose and destination** to change its purpose or target. The options open by default when a destination still needs to be selected. The draft carries acceptance criteria, key facts, unfinished subtasks, and deliverables. The board verifies the destination again when the composer is ready. If the card was archived, the session was unlinked, or the workspace is no longer available, it keeps your draft instead of placing it in another conversation.
+3. If more work or verification is needed, select **Continue this task** (or **Draft a checklist**). Review the draft and expand **Purpose and destination** to change its purpose or target. The options open by default when a destination still needs to be selected. The draft carries acceptance criteria, key facts, unfinished subtasks, and deliverables. The board verifies the destination again when the composer is ready. If the card was archived, the session was unlinked, or the workspace is no longer available, it keeps your draft instead of placing it in another conversation.
 4. Use **Polish with AI** to preview a refined draft. If you discard the draft and close the dialog, the host cancels any polish still in progress so scanning can resume. Keep the original or apply the polished version (with one-click undo). Use **Restore template** to regenerate for the current selection. Review the draft and choose **Place in session** or **Start new session**, then confirm and send from the composer. If the composer already holds text or no workspace is available, use **Copy draft**. Archiving or removing the source task in another window does not discard your current draft. You can still copy it, but cannot use it to link a session while the source is unavailable.
 
-### Example: delivering a homepage motion update
+5. When you choose **New session**, the board tries to link the new conversation after placing the draft. Without a suitable workspace, you can still copy the draft.
+
+#### Example: delivering a homepage motion update
 
 In the demo project **Aurora**, the homepage motion task has 5/8 subtasks done and still needs a real-device LCP check:
 
@@ -76,13 +203,13 @@ In the demo project **Aurora**, the homepage motion task has 5/8 subtasks done a
 | Finish verification in the session and scan the workspace | The card updates with the new report, source evidence, and remaining checklist items |
 | Select **Accept** once every requirement is met and open the project timeline | Human acceptance and timestamp appear in the timeline |
 
-## Archive tasks and linked sessions
+### Archive tasks and linked sessions
 
 - **Archive both.** Open the task menu and choose **Archive task and primary session…**. Review both items before confirming. The session must have ended and have no other linked tasks. If it starts running or its links change after the card is saved, the card stays archived and the dialog reports what happened. See [Issue #26](https://github.com/topmindspace/dsh-super-kanban/issues/26).
 - **Manage a card on its own.** The regular archive, restore, and bulk actions affect cards only. Use **Include archived** in Filters to find archived cards. From an archived card, you can also review its primary session archive separately in the **Session** section.
 - **Reopen a conversation.** Choose **Restore and open DSH session** from the task menu or details, then confirm the session. If it was restored but failed to open, choose **Retry opening only**. To bring the card back to the board too, choose **Restore task** separately.
 
-## Capture ideas and turn them into tasks
+### Capture ideas and turn them into tasks
 
 1. On the full-page or side board, click **Capture idea** (or the lightbulb) or press `I`. Press `Enter` to save and `Shift + Enter` for a new line.
 2. Click an idea to edit it, pin it, mark it done, or click `+` to promote it into a task with the original text stored in task notes. If another window changes the source text during promotion, review the new version before creating the task; manually entered fields stay intact. If the idea was removed or completed, you can copy the draft without creating a duplicate.
@@ -91,7 +218,7 @@ In the demo project **Aurora**, the homepage motion task has 5/8 subtasks done a
 
 When creating a task in the session sidebar, the form shows the conversation in which you started the draft. Switching conversations won’t change its source. Uncheck the session to create a standalone card without re-entering your draft.
 
-## Scan, organize, and merge tasks
+### Scan, organize, and merge tasks
 
 Select the overdue or due-today count in the main board header to group open tasks by due date. The board keeps your project, query and date range. The shortcut selects **Overdue and due today only**. Move an overdue task to today or tomorrow directly from its row. A task moved to tomorrow leaves the filtered list. Clear the checkbox or choose **Show full schedule** in the empty list to see upcoming and undated tasks. Completed and archived cards are excluded. On smaller screens, open **List** and choose **By due date**.
 
@@ -99,30 +226,39 @@ Select the overdue or due-today count in the main board header to group open tas
 
 DSH forks contribute their own work. Rewinds retain history, and subagent activity supports the parent session. For paused or blocked goals, open the source from the card to continue. Check the deliverable if the model hit its output limit or a turn lacks a normal finish.
 
+A greeting alone does not create an automatic task. A later substantive reply, image or work record can still qualify. After scanning, filter existing small-talk cards and archive only the ones you select.
+
 1. **Choose scan scope.** Use **Scan this workspace** from a project overview to scan a single DSH folder, the toolbar button to scan all included workspaces, or **Maintenance & backup → Scan all history** to backfill older sessions. If the board cannot verify the required workspace ownership, it stops the affected scan without asking the model. Retry when the DSH workspace list is available. A refused scoped retry keeps its original details and does not widen the scope. DSH sessions you ignore or suppress by deleting an automatic card stay excluded as the list grows. Search or page through ignored native DSH sessions in Maintenance, and restore individual entries without affecting the others.
 2. **Review results and retry.** Manual scans report scope, new/updated counts, and failures; select **View details** to inspect affected cards or retry failed sessions individually or in bulk. A session still in scope remains listed until it can be read, even when an incremental scan does not reopen the unchanged log. Local rules do not use an earlier turn's completed checklist or waiting-for-user state as current progress after a new user message has arrived. In Maintenance, the expanded recent scan history refreshes when a new scan finishes. When a background scan changes tasks, select **Auto-updated** under the board title to see what changed. If a connected tool is locked, fails, or is busy, the scan is marked partially complete. Review the affected tools and rescan the same scope; successful updates are kept.
 3. **Search and bulk actions.** Search matches task IDs, subtask text, linked sessions, and evidence. When matches sit in another time window, click **View past tasks** or **View recent tasks** to switch without losing your query or project scope. In **List**, switch between flat, by-workspace, and by-due-date grouping, and bulk-update up to 200 tasks at a time. List, Schedule, Hierarchy, and Attention show up to 50 tasks per page. Unlinked sessions in Attention have their own pager. Selection persists across pages. Tasks excluded by a changed filter are deselected and do not rejoin the batch when you clear the filter. The task drawer follows the filtered list in group order; from Timeline, it follows the order in which tasks appear in the displayed events. Returning to the list from **Maintenance & backup** restores the grouping and filters such as **Only awaiting review**. If only archived tasks match, the empty view lets you show them without clearing the search or switching projects. Restore an archived task before moving it to another status. Bulk actions use the revisions you selected. If another window changes one of them, none are updated; review the refreshed selection before trying again. Bulk delete still requires its own confirmation. If another window changes a card while you drag it, dropping it leaves the newer state intact. Review the updated card before dragging again.
 4. **Merge and relate tasks.** Expand **Sessions & task relations** inside task details to search by task ID, title, project, workspace, or session (up to 50 matches per search). Merge preserves notes and earliest due date. If either card changes before confirmation, review the latest versions before proceeding. Undo is available in **Maintenance & backup** if the target card has not changed since merging.
-5. **Artifacts.** Filter deliverables by file extension (case-insensitive) or inspect extensionless files in **Artifacts**, keeping links to both the file and source task. The view shows up to 50 artifacts per page and keeps the full match count.
+5. **Deliverables.** Filter deliverables by file extension (case-insensitive) or inspect extensionless files in **Deliverables**, keeping links to both the file and source task. The view shows up to 50 artifacts per page and keeps the full match count.
 
-## Manage workspace projects and external local tools
+### Manage workspace projects
 
 1. Open **Projects** to see DSH working folders, progress, AI/rule analysis coverage, and pending issues. Create custom projects to group tasks across multiple workspaces with notes and due dates. When several folders have tools to connect, choose the folder on the project card first. If a new project’s save response is interrupted, review or retry that same request rather than creating it again. When closing a new or edited project with unsaved changes, choose whether to keep editing or discard them.
-2. Expand **Available tools** on a project (or choose **Import project from tools**) to connect Codex, OpenCode, or experimental adapters (Claude Code, WorkBuddy, Antigravity) for a folder. Changing the tools does not replace a destination you chose. If changing the folder makes that destination unavailable, choose a new one before continuing.
-3. Browse recent activity inline, or select **Show all sessions** to search recent or full history by title or ID and restore ignored entries. Select **Create to-do** for a standalone item or **Link to task** (with task search when over 50 eligible cards exist). If the underlying index changes mid-read, select **Retry** to repeat the same query and page.
-4. Open **Board settings → External tool connections** or the project’s local-tool entry to manage the same saved connections. Updating already-linked sessions and automatically turning new sessions into to-dos are separate options. Auto-creation is off by default; turn it on once per tool, folder and destination. A new connection does not inherit it. A new card is a to-do, not an analysis or acceptance result. The verified local indexes supply a title and activity, not the task body or progress. Cards created manually from a tool retain that origin and appear under manual creation. Open the card to add what needs doing or attach a file you already have.
-5. Attach local file records (and optional 1,200-character text excerpts) under linked external sessions, pause any source in source settings, or review and confirm a disconnect. Disconnecting clears the connection’s ignored-session list without deleting linked tasks or saved snapshots; pause it if you only want to hide it temporarily. See [Local tools and compatibility](LOCAL-TOOLS.md).
 
-## Models and quick chat
+
+### Connect local tools
+
+1. Expand **Available tools** on a project (or choose **Import project from tools**) to connect Codex, OpenCode, or experimental adapters (Claude Code, WorkBuddy, Antigravity, pi, Grok Build) for a folder. Changing the tools does not replace a destination you chose. If changing the folder makes that destination unavailable, choose a new one before continuing.
+2. Browse recent activity inline, or select **Show all sessions** to search recent or full history by title or ID and restore ignored entries. Select **Create to-do** for a standalone item or **Link to task** (with task search when over 50 eligible cards exist). If the underlying index changes mid-read, select **Retry** to repeat the same query and page.
+3. Open **Board settings → External tool connections** or the project’s local-tool entry to manage the same saved connections. Updating already-linked sessions and automatically turning new sessions into to-dos are separate options. Auto-creation is off by default; turn it on once per tool, folder and destination. A new connection does not inherit it. A new card is a to-do, not an analysis or acceptance result. The verified local indexes supply a title and activity, not the task body or progress. Cards created manually from a tool retain that origin and appear under manual creation. Open the card to add what needs doing or attach a file you already have.
+4. Attach local file records (and optional 1,200-character text excerpts) under linked external sessions, pause any source in source settings, or review and confirm a disconnect. Disconnecting clears the connection’s ignored-session list without deleting linked tasks or saved snapshots; pause it if you only want to hide it temporarily. See [Local tools and compatibility](LOCAL-TOOLS.md).
+
+### Models and assessment
 
 - Check the recipient in task details before reassessing, or below the draft before polishing. If another window has changed the model and the displayed choice is stale, the board stops before sending. Your draft and quota are preserved. Review the updated model before retrying.
-- New boards scan with local rules by default. Daily AI quota is charged on the local date the request starts, not when its response arrives. Configure providers and credentials in **DSH Settings → Models**, select a model (or follow the DSH default) under **More board actions → Select model**, and enable **AI analysis** in board settings when you want the model to analyze compact session digests. An untouched model picker follows changes from other windows; if you have edited the selection, review the conflict before applying it. If you leave board settings for Maintenance with unsaved changes, choose whether to save them, discard them, or stay in settings.
+- New boards scan with local rules by default. Daily AI quota is charged on the local date the request starts, not when its response arrives. Configure providers and credentials in **DSH Settings → Models**, select a model (or follow the DSH default) under **More board actions → Select model**, and enable **Use AI to analyze chats** in **Board settings** for scans and manual reassessment. Prioritization, reviews, memory refinement, polishing and quick chat share the model selection and work independently of this switch. An untouched model picker follows changes from other windows; if you have edited the selection, review the conflict before applying it. If you leave board settings for Maintenance with unsaved changes, choose whether to save them, discard them, or stay in settings.
 - **What updates automatically?** When automatic scanning is on, a completed DSH turn or the periodic scan can update the board. The model participates only when AI analysis is enabled and both the selected model and budget are available. Otherwise the board uses local rules. While DSH confirms an active turn is still open, background scans use rules first and wait for the turn to finish before calling the model. Re-analyzing one card reads its primary DSH session without rescanning the whole project. For cards split from the same session, verdicts must match their cards before writeback; response order does not decide the destination. An ambiguous match leaves the cards intact; retry it from that scan's details. Background scans do not keep spending budget on the same input and model. A compact retry after a truncated reply does not erase fields it omitted.
 - **What stays yours?** Acceptance, session merges, and permissions require your confirmation. The board can organize work and estimate progress; Done does not by itself mean you accepted it. Manually protected fields keep their current values. In task details, review the protected fields and choose which ones may update automatically again. Removing protection does not run an analysis.
 - **Where to look?** Use task details for creation, recent analysis, evidence, and acceptance. Use recent scan history in Maintenance & backup to see how each scan started, what ran, and what changed, was deferred, or failed. Older entries with no recorded trigger are not classified. History retains the latest 20 events per card and the 10 most recent board scans. The current acceptance date survives when older events leave this list. It is not an archive of raw prompts or full conversations.
+
+### Quick chat and recovery
+
 - Open **Quick chat** from the toolbar, floating board, or task drawer (**Quick chat about this task** attaches the task summary as a removable reference block). Choose **Ask** (multi-turn follow-ups on the same model) or one-shot modes (**Prompt**, **Explain**, **Summarize**, **Polish**, **Translate to Chinese / English**). Replies render Markdown and stay in window memory until reload or **New chat**. Closing a streaming reply stops the request and keeps text already shown. Reopen chat to see it marked **Stopped**. Incomplete replies are not sent as follow-up context. You can place a reply in the session composer or save it as a task. Long replies show the exact excerpt that will fit in task notes; you can copy the full reply, cancel, or explicitly save the excerpt. Retry and Regenerate do not send the question if its original attachment or model no longer matches. Restore those settings or send a new question.
 
-Single-card deletion confirms the revision you reviewed. If another window updates the card, review it again before confirming.
+Single-card deletion confirms the revision you reviewed. Choose **Undo** in the receipt to restore the same card. If another window updates the card, review it again before confirming.
 
 Resetting automatic tasks also keeps cards with an unread turn, even when you have never edited them. After you mark the turn as reviewed, its card may be eligible for reset. Preview the reset to see which cards would be rebuilt.
 
@@ -130,15 +266,31 @@ For a single deleted card, use **Restore** in the recovery list under **Maintena
 
 Merges prioritize manual issues and stop without changes if the distinct manual issues exceed the limit. In task details, Escape leaves an edited draft intact. If another window removes the original task, you can copy the preserved draft or explicitly discard it.
 
+### DSH scheduled tasks (read-only)
+
+In **List → By due date**, expand **DSH scheduled tasks** for the host-wide schedule list, separate from card due dates and project filters. Data is read on expansion or refresh. One host schedule ID is one row, even if two titles match. Both one-off and recurring schedules are listed.
+
+Only active entries show the host's next scheduled delivery, including its admission floor, in the device's time zone. Open a row for up to ten retained delivery receipts and follow a session to check its outcome. A reused delivery session shows **Delivery session is still busy** only if the host confirms it. Neither the absence of this indicator nor an inbox receipt **proves success or acceptance**. We don't recreate missing history. DSH still owns editing, pausing and dispatch.
+
+No new board column, implicit completion reset, inference by title, or automatic merge of historical cards. A session may receive several deliveries or a batch for multiple schedules; neither a session ID nor its title uniquely identifies a run. Schedule-only sessions do not automatically create cards, even on a rerun. A genuine task request later in the session remains eligible under the normal scan rules.
+
 ## Export, restore points, and recovery
 
-1. Open **Maintenance & backup** and select **Export backup** to save the board as JSON. Keep the file private: it can include notes, project paths and source information.
-2. Pick an exported JSON file (including older exports, up to 64 MiB) or expand **Local restore points** and click **Preview restore** to compare current vs. incoming task, project, and idea counts.
-3. Click **Confirm restore**. If the board changed after previewing, compare the refreshed counts and confirm again. The board always saves a local restore point before replacing data. On the same machine, restoring the same source card does not surface a previously acknowledged, unchanged turn again; a turn explicitly pending in the backup is retained.
+Both apps support these steps. Full backups work in the original app only. Use [migration or sync](#continue-in-another-app) to move between apps. Backups exclude originals you never saved as copies, schedule settings and brief history. Restore points revert board records only.
 
-For a board above the web limit, fully quit DSH and copy the entire `$DSH_HOME/storages/super-kanban/` directory to private storage. The default home is `~/.dsh/`. To restore that directory, quit DSH again, keep a copy of the current directory, replace it with the complete saved copy, then restart DSH. Do not replace individual files while DSH is running.
+1. In **Maintenance & backup → Back up to a file**, choose **Back up records and saved files**. Check **Encrypt this file with a passphrase** first if needed. Records-only JSON is always unencrypted and excludes files. Verify the download in the intended folder.
+2. Under **Restore from a backup**, select **Choose a file to preview** or expand **Local restore points**. Preview uploads the file to the current board service. Older JSON exports up to 64 MiB are supported. Check the app, time and counts, especially if the task count will fall. Choose **Cancel** if the file is wrong. Restore replaces the board. Added copies remain after a rollback.
+3. Click **Confirm restore**. If the board changed after previewing, compare the refreshed counts and confirm again. To roll back, choose **View restore points** in the confirmation notice. Choose **Preview restore** for the entry from before the change and check it before confirming. When restoring on the same DSH machine, a previously acknowledged turn that has not changed stays quiet. A turn marked pending in the backup stays pending.
+
+Under **Back up to a file → Scheduled encrypted backups**, set a time and passphrase to enable this optional feature. The service keeps seven full snapshots locally and creates a current snapshot after restarting if it missed a run. On macOS, follow the optional system scheduling instructions for backups after quitting the host. Lost passphrases cannot be recovered. Keep a separate copy on another device.
+
+MiniMax Code stores its board in the host’s `context.dataDir/super-kanban/`. Keep DSH state files out of that directory.
+
+For a DSH board above the web limit, fully quit DSH and copy the entire `$DSH_HOME/storages/super-kanban/` directory to private storage. The default home is `~/.dsh/`. To restore that directory, quit DSH again, keep a copy of the current directory, replace it with the complete saved copy, then restart DSH. Do not replace individual files while DSH is running.
 
 ## Keyboard shortcuts
+
+These shortcuts describe DSH. The Mini App has no floating panel or Quick chat.
 
 | Shortcut | Scope | Action |
 | --- | --- | --- |
@@ -151,11 +303,3 @@ For a board above the web limit, fully quit DSH and copy the entire `$DSH_HOME/s
 | `Enter` / `Shift + Enter` | Idea pad / quick chat input | Save or send / insert newline (IME-safe) |
 
 [Install and update](INSTALL.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Local tools](LOCAL-TOOLS.md) · [Data handling](../SECURITY.md)
-
-### DSH scheduled tasks (read-only)
-
-In **List → By due date**, expand **DSH scheduled tasks** for the host-wide schedule list, separate from card due dates and project filters. Data is read on expansion or refresh. One host schedule ID is one row, even if two titles match. Both one-off and recurring schedules are listed.
-
-Only active entries show the host's next scheduled delivery, including its admission floor, in the device's time zone. Open a row for up to ten retained delivery receipts and follow a session to check its outcome. A reused delivery session shows **Delivery session is still busy** only if the host confirms it. Neither the absence of this indicator nor an inbox receipt **proves success or acceptance**. We don't recreate missing history. DSH still owns editing, pausing and dispatch.
-
-No new board column, implicit completion reset, inference by title, or automatic merge of historical cards. A session may receive several deliveries or a batch for multiple schedules; neither a session ID nor its title uniquely identifies a run. Schedule-only sessions do not automatically create cards, even on a rerun. A genuine task request later in the session remains eligible under the normal scan rules.

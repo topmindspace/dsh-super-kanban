@@ -30,27 +30,35 @@ fix before any public disclosure.
 
 ## Scope and threat model
 
-Super Kanban is a local DSH plugin. It does not run a standalone server and
-does not collect telemetry.
+Super Kanban runs inside DSH or as a separately installed MiniMax Code Mini App. Both use local storage. Neither sends telemetry. A user with access to the board data directory can read its unencrypted state.
+
+In DSH, the host admits the owner. In MiniMax, the [host's loopback guard](https://github.com/MiniMax-AI/MiniMax-Code-MiniApps/blob/main/docs/runtime.md#loopback-authentication) authenticates requests before the app handler. The app binds only to the assigned 127.0.0.1 port. At startup it keeps its routes closed until an unauthenticated local probe receives HTTP 401. A failed check closes the listener. The app also checks Host and Origin and limits headers and request duration. These checks depend on a trusted host and OS account. Do not expose the listener through a proxy or run the entry as a public server.
 
 ### Where data lives
+
+- The Mini App stores its board in `context.dataDir/super-kanban/`. Both editions may retain restore points, delivery copies, local pairing credentials, sync history and encrypted scheduled backups. Protect each directory separately. See the [file inventory](docs/INSTALL.md).
 
 - The board state and session analysis cache are written to
   `$DSH_HOME/storages/super-kanban/` using atomic file writes.
 - DSH session logs are read **read-only** from `$DSH_HOME/sessions/` and the
   project cache under `$DSH_HOME/storages/`. The optional SQLite session reader uses read-only connections to schema 3. It does not migrate sessions, restore cold payloads or change session records. SQLite may create shared-memory or WAL sidecar files. The same workspace exclusions and network analysis settings apply to readable sessions in both backends.
 - Opening Projects or a project board checks known project directories for visible sessions in the last seven days. Users can disable automatic detection in either view. Existing off preferences are honored. The check returns tool names and per-tool errors. Saving a connection requires an explicit choice. By default, an owner also chooses which sessions to add. Enabling automatic to-dos for one tool, folder and destination allows new matching sessions to create cards there without another prompt; it does not authorize other connections or destinations. The project activity panel reads titles from enabled saved connections only. Pausing a source stops automatic reads and invalidates activity actions for that source. Activity does not send source data to the model.
+- DSH never includes MiniMax Code in automatic tool discovery. Select it only if all accounts sharing the local MiniMax data directory may be accessed. The supported schema has no per-account marker. The adapter checks project ownership and visibility, including committed WAL changes. SQLite may maintain shared-memory or WAL files while reading.
+- The Mini App owner can choose local indexes from DSH, Codex, OpenCode, Claude Code, WorkBuddy and Antigravity. In development builds, pi and Grok Build are additional opt-in sources in both hosts. Host chat permissions are separate. Only the service resolves paths. The browser selects a folder and session using temporary tokens. Saving revalidates the selection and keeps a local deduplication digest, the edited title, project and tool tag. No chat binding, background scan or original path is added. Titles themselves can contain private information.
+- Discovery and refresh for pi can read up to 64 KiB from each end of a session log to validate identity, title and activity. This may cover the entire file for a short conversation. Grok Build discovery uses local descriptors. An explicitly linked DSH connection can refresh in the background or create new cards if enabled. The default search excludes both tools.
+- **On-demand extraction** is separate from list, refresh and automatic import. Selecting one conversation on the owner page allows a bounded local read from the other host, Codex, OpenCode, Claude Code or compatible single-account WorkBuddy text logs. Only closed, paired Read, Glob and Grep steps may intervene in supported WorkBuddy records. Tool data is excluded from the proposal. The default is the latest exchange. An explicit history request checks up to 100 user requests and final replies. The worker checks identity, visibility, ordering and completion, then returns filtered excerpts and suggested fields. Saving rechecks the selected scope, including changes to earlier exchanges. The timeline is transient. Development builds can also read pi v3, older Grok ACP logs and completed Antigravity desktop exchanges in a single verified workspace. Grok 2.x is metadata-only. Manual input remains available. The file picker processes the chosen log on the page, never submits the file or its path, and does not verify ownership of a manually selected excerpt. A step status cannot confirm whole-session completion.
+- Pasted text is parsed in the page. Pasting without a source can create a standalone task or append reviewed fields to a selected one. It does not grant session access. For a connected source in DSH, explicitly linking and saving progress updates the source and card together. No model call, clipboard read, attachment download, foreign-session write or automatic acceptance occurs. Rules reduce common leaks but cannot reliably identify all secrets. Review each field, including the request-derived goal, and deselect unwanted references. Approved text may enter exports, synchronization, future prompts or other enabled board features. A reference is a text claim and conveys no permission to open the file.
 - Recent-directory discovery runs on request for the selected tools and returns directory names, matching tools and activity times. A project preview then reads sessions for the selected absolute directory. SQLite indexes are opened read-only. Claude Code reads bounded head and tail slices of candidate transcripts to verify the first identifiable main-session working directory. Project discovery returns tool matches only. A session preview can additionally extract explicit title metadata. Linking stores the tool, native ID, directory, title, and activity time. Optional background refresh looks up previously linked sessions. These operations make no model requests.
 - When the owner selects a file as task evidence, the browser submits its name, size and modification time. The owner can preview and opt in to saving up to 1,200 characters of UTF-8 text. Board exports include these records and excerpts. Unlinking a session retains saved file records, which the owner can remove individually.
 - Plugin diagnostics use operation names, failure categories and recovery filenames.
   Corrupt JSON, admission failures and provider errors can include private data.
   Their raw messages are excluded from these logs.
-- Board files and raw session logs are stored locally. Optional AI requests go through the configured DSH provider.
+- Board files and raw session logs are stored locally. The DSH plugin routes model requests through DSH. The MiniMax Code Mini App uses the host agent.
 
 ### Network and credentials
 
-- AI analysis does **not** talk to a model provider directly. The plugin asks
-  DSH's native LLM service for the analysis, so provider routing, model
+- For session analysis, the DSH plugin uses the host’s native LLM service.
+  Provider routing, model
   selection and credentials (DSH account, API key, third-party providers) are
   all resolved by DSH. The plugin does not read `~/.dsh/.credentials.yaml`
   or request the provider token. Secrets included in user content may still
@@ -64,23 +72,28 @@ does not collect telemetry.
 
 ### Where model requests go (data recipients)
 
-- Current clients include the displayed provider and model with manual reassessment, draft polishing and Quick chat requests. When the recipient has changed, the server stops before dispatch and leaves the quota untouched. Older clients may omit this check.
-- Analysis sends a system prompt, a **compacted session digest** (≤1.5KB per session) and, only when there is a corresponding card, that card’s short title and status. It does not include neighboring cards or board task IDs. The digest can contain recent messages, todo and error summaries, and file paths.
-- The analysis path masks common credential patterns in excerpts, the bound title and malformed output reused for a correction. Examples include authorization and cookie headers, key assignments, common command-line token and password flags, signed URL parameters, connection strings and PEM private keys. This is a best-effort filter. Unrecognized secrets and private project information may remain. Keep network analysis off for sensitive work. The filter leaves local source evidence intact and does not cover Quick chat or AI polishing.
-- Handoff generation is local. Choosing **AI 润色** sends the current draft of up to 3,000 characters to the configured model, including any criteria, paths and source references present in the draft.
+In development builds, project planning sends the displayed instructions and the entered goal after confirmation. Existing titles are checked locally for duplicates. A cross-tool handoff is a separate editable draft built locally from a single card. It may include excerpts from private notes. Check the text before copying it.
+
+- The DSH session inbox uses local rules. The board’s **Use AI to analyze chats** setting controls scans and manual reassessment. User-initiated prioritization, project reviews and memory refinement use the selected model independently of this switch.
+- For native MiniMax chats, **Refine with AI** sends the extracted title and up to 4,000 characters from the latest final reply after confirmation. It excludes manual edits and pasted earlier replies. The Mini App uses a fresh `agent:run` request for each confirmed refinement, prioritization or review. These requests may use credits. The host agent may have workspace or tool permissions. The app declines tool requests and attempts to cancel on tool events, but preauthorized operations may already have run.
+- Project review sends totals and numbered facts for up to 12 tasks. Portfolio review covers up to eight projects and 12 actions. Title and project name keys stay local. If you select project memories for a review, their text is included in the request. Check the preview for sensitive content.
+- Current DSH clients include the displayed provider and model with manual reassessment, draft polishing and Quick chat requests. When the recipient has changed, the server stops before dispatch and leaves the quota untouched. Older clients may omit this check.
+- DSH session analysis sends a system prompt, a **compacted session digest** (≤1.5KB per session) and, only when there is a corresponding card, that card’s short title and status. It does not include neighboring cards or board task IDs. The digest can contain recent messages, todo and error summaries, and file paths.
+- The analysis path masks common credential patterns in excerpts, the bound title and malformed output reused for a correction. Examples include authorization and cookie headers, key assignments, common command-line token and password flags, signed URL parameters, connection strings and PEM private keys. This is a best-effort filter. Unrecognized secrets and private project information may remain. Keep network analysis off for sensitive work. Draft polishing and the attached Quick chat reference also mask common credentials. Explicit chat input, prior exchanges and the Mini App agent are outside this filter. Local source evidence stays intact.
+- Handoff generation is local. Choosing **Polish with AI** sends the current draft of up to 3,000 characters to the configured model, including any criteria, paths and source references present in the draft.
 - Project and task notes stay in board state and are included in local exports.
 - Quick chat sends its mode instruction and the submitted text (up to 4,000
   characters). Q&A can include up to four recent completed exchanges from the
   same provider and model. The one-shot modes (prompt writing, explain,
   summarize, polish, translation) send only the current passage. Switching
-  routes starts fresh context. When you choose **就此任务快聊**, the task's
+  routes starts fresh context. When you choose **Quick chat about this task**, the task's
   summary (goal, acceptance criteria, key facts, open issues, next steps,
   artifact paths and notes, up to 6,000 characters) is sent as reference with
   each Q&A request until you remove it. The transcript lives only in the
   memory of the current window. It survives closing the dialog, is never
   written to disk or to board state, and is cleared when you reload the
-  window or start a new chat. **存为任务** saves the selected question and
-  answer into a new task in local board state. **放入会话** fills the DSH
+  window or start a new chat. **Save as task** saves the selected question and
+  answer into a new task in local board state. **Place in session** fills the DSH
   input draft without sending it. The selected provider may account for quick
   chat separately from the board's analysis budget.
 - The plugin does **not** pass a `sessionId` (which would let DSH's official
@@ -95,7 +108,26 @@ does not collect telemetry.
   deployment (e.g. for attribution); that is part of the DSH/plugin trust
   boundary, not of this plugin.
 
+### Optional local records
+
+- Enabling scheduled briefs retains up to 14 snapshots of board metrics. Task titles are opt-in. Disabling the schedule does not erase prior reports. Clear history in Daily brief to remove them.
+- Full .skpack backups include archived bytes, even unlinked copies. Cross-host packages include only copies attached to transferred tasks and omit host links. Manual packages default to plaintext. JSON is always plaintext. File hashes detect corruption and do not establish trust. Selecting an import sends the package to the current board service for validation, then confirmation uploads it again. Use a trusted host and protect temporary storage. Scheduled reports and their preferences stay on the device.
+- Attaching a file transfers the selected bytes to the board service. On a remote DSH connection this is the DSH host. No path from chat is used for this operation. Keep the board storage private. Copies and scheduled briefs are outside JSON exports and survive board restores or task deletion. Remove copies explicitly in Maintenance & backup. Review file types and origins before opening downloaded copies.
+- Today’s local suggestions require no model. Optional AI prioritization sends the preview only after confirmation. The board sends up to 12 temporary codes with dates and fixed task signals, excluding the local key, titles, IDs, chat text, file paths and notes. Timing and status may still be sensitive. The MiniMax host can have its own workspace and tool permissions. The adapter requests cancellation on tool events and cannot guarantee that a tool has not already run. The board treats replies as plain text, validates codes and requires a separate action to set focus. A plan or continuation is a separate draft with different data.
+- AI memory refinement and optional review context include explicitly selected text. Review the displayed payload for sensitive content before confirming.
+
+- Scheduled backups require encryption. Manual packages can use it too. SKLOCK1 wraps the full file with AES-256-GCM, random 96-bit nonces and 128-bit tags. A fresh 16-byte salt and scrypt (N=131072, r=8, p=1) derive a key from a passphrase. The unattended writer uses RSA-3072 OAEP-SHA256 to wrap a fresh random content key per snapshot. Its public key and passphrase-encrypted PKCS8 private key are included for portability. Previously written packages still require the original passphrase.
+- The current board host sees the passphrase in request bodies. Use only a trusted service over a protected connection. Keep request bodies out of diagnostic logs. Package encryption covers the exported file. Protect the local board, archives, temporary space, restore points and scheduled settings separately. Package authentication does not identify a sender. Treat imports as private and review the source before merging.
+- The local sync ledger retains random peer and packet identifiers, record IDs, version markers and field digests, including references to previously seen records. This data may reveal patterns of activity. Neither the ledger nor the backup schedule travels with a board. No network sync service or OS job is installed automatically.
+- Background sync requires explicit consent on both hosts under the same local account. It operates on the whole portable board, including linked file copies. The code is a random 256-bit shared secret. Joining is single-use and expires after ten minutes. Protect the code even after joining. Each board retains the secret in `paired-sync.json` and a separate `paired-ledger.json` until disconnected. Both are excluded from exports. The exchange in `~/.super-kanban-exchange` contains encrypted control and data files, using separate HKDF-SHA256 keys and AES-256-GCM. The local account and board services must be trusted. Do not sync the directory to a cloud drive or expose the code in logs, screenshots or shared clipboard history. Disconnect both sides if exposed.
+- A conflict holds the whole packet for explicit review. Disconnecting discards that packet and keeps all imported data. If the shared directory is damaged, forgetting a local pairing cannot revoke a copy held elsewhere. Check the other host and protect any remaining files. Automatic transfers share the import checks and recovery points with manual transfers.
+- The optional macOS user LaunchAgent runs the installed backup script with the user's permissions. Only a direct, local CLI invocation can register or remove it. Only the DSH owner UI can request command previews containing local paths. The Mini App rejects that operation. Review paths, trust the board installation and Node runtime, and remove the job before moving or uninstalling the plugin. No passphrase goes into the job file.
+- AI memory updates send the original memory plus one chosen evidence excerpt on confirmation. Review suggestions become ordinary local child tasks only after confirmation. Their text and review tags may then be included in exports and paired transfers.
+
 ### API surface
+
+- Both hosts serve a private `/super-kanban/api` namespace. The Mini App limits routes and commands in `server/board-runtime.mjs`. It cannot invoke native DSH scanning, model configuration, `/chat`, or native DSH scheduling. DSH chat can stream sensitive text.
+- Treat `/state`, `/export`, `/backup`, `/backup/preview`, `/backup/restore`, `/package/export`, `/package/preview`, `/package/restore`, `/delivery-files`, `/paired-sync`, `/brief-schedule` and `/backup-schedule` as private. Even a preview may receive private files or passphrases. Keep request bodies, pairing codes, filenames and response data out of logs. Confirm the target board and revision before replacing or merging data.
 
 - The plugin's HTTP API (`/super-kanban/api/*`) is mounted on the local DSH web
   server and is restricted to the authenticated owner principal; non-owner

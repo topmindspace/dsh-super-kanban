@@ -1,22 +1,31 @@
 # Contributing to Super Kanban
 
-Thanks for your interest in Super Kanban, an AI task kanban plugin for
-[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). This guide
-covers the development environment, repository layout, local debugging, tests
-and the pull-request flow.
+Super Kanban has two host integrations. The [DSH](https://github.com/deepseek-ai/deepseek-harness) plugin and the [MiniMax Code Mini App](platform/minimax/README.md) install separately and keep separate data. Changes to the shared UI, server or translations need tests in both hosts.
 
 ## Development environment
 
-- **Plugin development and tests:** Node.js `>= 22.19.0` for the built-in `node:zlib` zstd APIs. DSH Desktop bundles its runtime. The standalone DSH CLI has its own Node requirement: [0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/apps/cli/package.json) declares `>=24.9.0`; [0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/apps/cli/package.json) declares `^24.22.3 || >=26.13.1`.
-- **DeepSeek Harness** desktop app, or the `dsh` CLI running `dsh web`.
-  The CLI is not always on `PATH` in a desktop install; on macOS the app bundle
-  ships it under `Contents/Resources/app.asar/dsh/`, and the maintainer scripts
-  in `dev/` show how to launch that bundled CLI. Use the app/plugin UI when the
-  CLI is unavailable.
-- Plugin runtime, build tools and Node unit tests need **no third-party packages**. Only the separate browser suite needs Playwright: use its lockfile and install instructions in [the development guide](docs/DEVELOPMENT.md).
+- Use Node.js `>=22.19.0` for development and tests. The root package uses the built-in `node:zlib` zstd APIs.
+- For DSH desktop testing, use the app's bundled runtime and plugin UI. For standalone `dsh web`, check the [CLI's Node requirements](docs/INSTALL.md#桌面版与独立-cli-的-node-版本) for your DSH version.
+- For MiniMax Code desktop testing, follow the [Mini App guide](platform/minimax/README.md). Use the built package in an isolated profile. The source template lacks the compiled UI and shared server.
+- The DSH package and its Node unit tests need no third-party packages. The browser suite uses Playwright. The Mini App build has its own lockfile and bundles React and React DOM with their licenses.
 - `bash` + `python3` for the source-install helpers (`install.sh` / `uninstall.sh`)
   — the plugin-page install path does not need them.
-- `git` and the `gh` CLI are convenient but optional for development.
+- Install Git for checkout and release checks. The `gh` CLI is optional for local development.
+
+For both builds, install the isolated dependencies and verify a local preview.
+
+```sh
+npm ci --prefix platform --ignore-scripts
+npm ci --prefix tests/browser --ignore-scripts
+npm run install:chromium --prefix tests/browser
+npm run check:preview
+node tests/browser/run.mjs --filter=FirstUse
+node platform/tests/browser.mjs
+node platform/tests/cross-host.mjs
+node platform/tests/upgrade-sync.mjs --reopen
+```
+
+Use `node tests/browser/run.mjs --list` for case names. Each host needs its own temporary data directory. Keep the Mini App loopback guard in the fixture. Use synthetic transcripts, local model doubles and throwaway profiles.
 
 ## Repository layout
 
@@ -29,19 +38,13 @@ and the pull-request flow.
 | `locale/` / `locales/` | Plugin listing metadata (`locale/zh.json`, `locale/en.json`) and the shared English UI/server message catalog (`locales/en.mjs`). |
 | `package.json` | npm package metadata, DSH plugin manifest (`dsh` field) and scripts. |
 | `icon.svg` | DSH plugin icon (36×36 SVG, transparent canvas). |
+| `platform/` | Mini App manifest, host entry, web adapter, deterministic ZIP build and host fixtures. |
 | `docs/` | Public docs (including `LOCALIZATION.md` and `plugin/` detail pages), screenshots, the GitHub Pages landing page (`index.html`) and the plugin-market index (`index.json`). |
-| `scripts/` | Zero-dependency i18n catalog sync, validators, docs/version checkers, market-index generator and release helper. |
-| `tests/` | `node --test` suites; no third-party runner. |
+| `scripts/` | Catalog sync, validators, market-index generator, preview packaging, demo recording and release checks. |
+| `tests/` | Node unit tests and a separately installed browser suite in `tests/browser/`. |
 | `install.sh` / `uninstall.sh` | Link a local checkout into a DSH profile / remove this plugin's dependency and bundle entries from it (the uninstaller edits the profile in place instead of restoring the pre-install file). |
 | `.github/` | CI, release workflow, Dependabot config and issue/PR templates. |
 | `CHANGELOG.md` | Keep a Changelog release notes; must match `package.json` on every release. |
-| `dev/` | Maintainer-local dev/screenshot/QA tooling — **git-ignored, not distributed**; see `dev/README.md`. |
-| `internal/docs-internal/` | Historical v1–v3 design/QA notes — **git-ignored**; see that directory's `README.md`. |
-
-> The two last directories are ignored by `.gitignore` so the published repository
-> and npm package stay free of local paths and machine-specific tooling. A fresh
-> clone will not contain them; public docs must not link into them. Their role,
-> prerequisites and history are documented in each directory's `README.md`.
 
 ## Local development
 
@@ -77,42 +80,41 @@ npm run build:demo            # build standalone dist/demo/ and sync docs/index.
 npm run check:version         # package.json / CHANGELOG / market index / compatibility ranges
 npm run check                 # client, Node tests, validate, privacy, docs and version (not Chromium/pack)
 node scripts/build-market-index.mjs --check # verify the current index metadata and icon; published pins stay immutable
-npm pack --dry-run            # inspect the published tarball contents
+npm pack --dry-run --ignore-scripts --json | node scripts/check-package.mjs
 ```
 
-To exercise the AI engine, configure a model in the isolated DSH under
-**Settings → Models** (the DSH default, or a third-party provider with its API
-key), then pick it in the board's model picker or keep "follow DSH default";
-otherwise the plugin simply falls back to the rules engine. No network access
-is required for the test suite.
+DSH scans use local rules by default. For a deliberate live test, configure a
+model in the isolated DSH under **Settings → Models**, check the recipient,
+and enable **Use AI to analyze chats** in board settings. Only use synthetic
+data. Automated tests use local fixtures and require no model credentials.
 
 ## Code conventions
 
-- **Zero third-party runtime dependencies.** Browser regression tooling lives in `tests/browser/`.
+- **Keep the DSH runtime free of third-party dependencies.** Keep browser and Mini App dependencies in their respective locked subprojects.
 - ES modules (`.mjs`), async/await and native JavaScript.
-- The browser bundle is generated from `client/` and loaded through DSH's
-  `__ModuleLoader__`; it may only depend on the modules DSH injects via
-  `dsh.client.inject`.
+- DSH loads the generated bundle through `__ModuleLoader__`. Use only the modules injected via `dsh.client.inject`. The Mini App uses the adapter in `platform/web/`.
 - Keep host and client boundaries as documented in `docs/ARCHITECTURE.md`; new
   API routes and task fields belong in the contract docs first.
 - Style: 2-space indentation, LF line endings, UTF-8 (see `.editorconfig`).
 - Comments and identifiers in English; user-facing source strings are Chinese keys with English translations in `locales/en.mjs` (run `npm run build:client` after editing translations; see [docs/LOCALIZATION.md](docs/LOCALIZATION.md)).
-- Never log tokens or credentials, and never write outside
-  `$DSH_HOME/storages/super-kanban/`.
+- Never log credentials, pairing codes or session contents. Keep board state under
+  `$DSH_HOME/storages/super-kanban/` in DSH and `context.dataDir/super-kanban/`
+  in MiniMax Code. Respect the separate [backup and sync permissions](SECURITY.md).
 - Keep public docs and tests free of real workspace names, session ids, user
   names, machine paths or credentials. Use synthetic fixtures.
 
 ## Tests
 
-The suite is `node --test`-based, zero-dependency and offline:
+Run the root Node tests offline with
 
 ```bash
 npm test
 ```
 
-Please add or update tests for any behaviour change. Tests must pass on the
-Node versions exercised by CI (22.19 and 24, on Linux and Windows) without DSH
-running. The source-install protection test invokes Bash with relative paths
+Add or update tests for behaviour changes. CI runs Node 22.19 and 24 on
+Linux and Windows, plus Node 22.19 on macOS. Browser jobs cover Chromium
+on Linux, WebKit on macOS and a Chromium first-use check on Windows.
+The source-install protection test invokes Bash with relative paths
 and an isolated fixture inside the checkout so native Windows paths do not
 cross into Bash. On Windows it uses the Bash bundled with Git for Windows
 (also present on GitHub-hosted Windows runners), rather than a WSL launcher
@@ -139,8 +141,8 @@ Public documentation is part of the product surface and is checked in CI:
 - **Compatibility claims and example versions** are checked by
   `npm run check:version` against `package.json` (`engines`, `version`), the
   `CHANGELOG.md` entry and the committed market index.
-- **Historical notes** in `internal/docs-internal/` are archival only; do not
-  treat them as current documentation or link to them from public docs.
+- Keep local tools and private notes in the ignored `dev/` and `internal/`
+  trees. Public instructions must work from a fresh clone without them.
 - The GitHub Pages landing page (`docs/index.html`) must not hard-code the
   package version; it reads `docs/index.json` at runtime.
 
@@ -165,11 +167,8 @@ change is not obvious.
 ## Pull requests
 
 1. Fork the repository and create a topic branch from `main`.
-2. Make the change, add tests, and run `npm run check` locally (tests,
-   manifest validation, privacy scan, documentation links and version
-   consistency).
-3. Regenerate `docs/index.json` only when you intentionally change package
-   metadata (`npm run market:index`); otherwise leave it alone.
+2. Add tests and run `npm run check` locally. For shared code, packaging or Mini App changes, run `npm run check:preview` and the affected host workflows listed above.
+3. Keep the public index on the verified npm release during previews. Follow the [release checklist](docs/RELEASE.md) for the candidate marker and the post-verification index update.
 4. Open a pull request using the template. CI must be green; a maintainer will
    review.
 5. By contributing you agree that your contribution is licensed under the
@@ -179,16 +178,19 @@ change is not obvious.
 
 `main` blocks force pushes and branch deletion. External pull requests require
 **one approving review** and the CI status checks (`Node 22.19` and `Node 24`).
-New pushes dismiss stale approvals. The maintainer can merge their own verified
-pull requests and push release commits and tags directly. Follow the release
-process in [docs/MARKET.md](./docs/MARKET.md) and tag the commit whose
-`package.json` version matches the tag.
+New pushes dismiss stale approvals. The owner can merge their own verified
+pull requests. Only the owner's push of a new version tag on a commit already
+on `main` starts automatic publication after CI. The tag must match the
+`package.json` version. See [docs/MARKET.md](./docs/MARKET.md).
 
 Release pages are retained by default. Setting the repository variable
-`PRUNE_OLD_RELEASE_PAGES` to `true` keeps the three newest pages. Historical
+`PRUNE_OLD_RELEASE_PAGES` to `true` keeps the three newest stable DSH release pages and preserves other channels. Historical
 tags and commits remain available for market pins and changelog links.
 
 ## Reporting bugs
 
-Use the issue templates. For security vulnerabilities, **do not open a public
-issue**; follow [SECURITY.md](./SECURITY.md).
+Use the bug report template. Include the host and Super Kanban versions for
+each affected installation. For a preview, copy the **Interface build** from
+**Maintenance & backup** if available. Use synthetic steps and redacted logs.
+Keep backups, sync packages and pairing codes private. For vulnerabilities,
+use the private reporting process in [SECURITY.md](./SECURITY.md).

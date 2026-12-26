@@ -1,17 +1,51 @@
 # 架构说明
 
-Super Kanban 是一个 **DSH 插件包**，由浏览器客户端与宿主服务组成：
+开发树共用任务逻辑和界面。两个应用分别安装、启动和存储。下图中的服务与数据目录在每端各有一份，跨端交换需要用户主动发起或配对。
 
 ```mermaid
 flowchart TD
-  UI["DSH 浏览器界面 · client.js"] -->|"Owner HTTP API · SSE"| Host["DSH Host · index.mjs"]
-  Host --> Service["看板服务 · service.mjs"]
-  Service --> Store["本机看板存储"]
-  Service --> Sources["DSH 会话与外部工具索引"]
-  Service --> LLM["DSH 原生模型服务"]
+  D["DSH 插件 · client.js"] -->|"Owner API / SSE"| H["index.mjs"]
+  M["MiniMax · 打包页面与桌面接口"] -->|"本机 HTTP"| W["miniapp/node/server.mjs"]
+  W --> R["board-runtime.mjs · 独立端能力清单"]
+  H --> S["service.mjs · 每端独立实例"]
+  R --> S
+  H --> T["DSH 会话、外部索引、模型"]
+  S --> B["store.mjs · 看板、回收站与恢复点"]
+  S --> F["delivery-files.mjs · 手选文件副本"]
+  S --> C["简报、备份调度与各端历史"]
+  S --> P["board-package.mjs · 预览与提交"]
+  P --> X["portable-state.mjs / sync-plan.mjs / sync-ledger.mjs"]
+  X --> E["手动文件或同账户配对交换"]
 ```
 
-浏览器注册全局看板、侧栏、会话页头入口和悬浮面板。Host 通过 `/super-kanban/api` 提供看板数据和命令。自动扫描读取 DSH 的工作区注册表、会话日志和投影缓存，外部工具连接通过各自的只读索引适配器读取。
+## 修改一项功能时需要一起检查的边界
+
+| 边界 | 约定 | 核对入口 |
+| --- | --- | --- |
+| 浏览器装配 | DSH 交付单文件，独立版复用共享区段。导航保留已保存的视图键，表单独立管理尚未提交的内容 | [装配](../scripts/build-client.mjs) · [导航](../client/board-navigation.js) · [新建](../client/new-task.js) |
+| 行动与结论 | 用户验收与版本决策分开。版本身份和可执行动作由服务和界面共享，提交再校验修订。筛选仅影响展示与引用范围 | [任务信号](../client/task-signal.js) · [版本](../server/delivery-versions.mjs) · [记忆](../client/project-memory.js) |
+| 草稿与权限 | 页面、会话、项目各自持有输入。隐藏面板暂停界面读取，服务端授权调度独立运行。客户端给出原因，服务端对命令再检查 | [看板读取](../client/board-data.js) · [建卡](../client/task-create.js) · [独立端](../server/board-runtime.mjs) |
+| 人工修改 | 普通编辑、拖动换列与合并同步使用共享的人工变更记录。会话新建、关联和更新均核对已审阅的回合。失败时保留旧状态和输入 | [存储](../server/store.mjs) · [会话](../server/session-capture.mjs) · [同步](../server/sync-plan.mjs) |
+| 交换和回退 | 看板与手选副本分开存放。回退看板保留新增副本。手动与自动快照分别保留，配对状态、简报及定时设置各归原应用 | [交换与校验](../server/board-package.mjs) · [后台同步](../server/paired-sync.mjs) · [跨端回归](../platform/tests/cross-host.mjs) |
+
+### 从会话证据到用户决定
+
+| 入口 | 本机和模型分别做什么 | 哪一步会改变数据 |
+| --- | --- | --- |
+| [会话收件箱](../client/session-inbox.js) | [共享规则](../server/session-insights.mjs)提取目标、进展、待办与引用。仅 MiniMax 原生会话支持手动 AI 提炼。前文粘贴和编辑不进入模型输入 | 确认创建、关联或更新时检查归属和版本。已关联的完成或归档任务直接回看原卡 |
+| [DSH 扫描](../server/analyzer-rules.mjs) | 和收件箱共用 `verificationState`。区分未执行、失败和零失败。独立决定是否提示验收。可选[模型分析](../server/analyzer-llm.mjs)校验结构、模板和拆分标题 | 扫描按策略合并。首次同名拆分退回规则结果，既有多卡需能确认对应关系。保留人工修改 |
+| [今日排序](../client/today-advisor.js) | 最多 12 项，只传编号、日期和限定的排序因素。标题对照留在本机。编号不唯一或理由无法核对时整组不采用 | 用户采用后改变今日重点，任务本身与优先级不变。起草计划和发出指令仍是独立操作 |
+| [项目复盘](../client/project-review-modal.js) | 以本地日历、当前范围和版本快照核对结果。只在单项目明确勾选时附上记忆原文。整段回显、连续重复内容回退到本机复盘 | [跨项目行动](../client/portfolio-review.js)逐条匹配，含糊建议不提供转任务操作。用户确认后才创建跟进任务 |
+
+DSH 的手动排序、复盘走看板快聊通道。MiniMax 的提炼、排序、复盘和记忆精简通过[宿主接口](../platform/web/sessions.js)请求。宿主不响应取消时，界面停止等待并忽略迟到事件。取消无法保证撤销已计费用量，也无法隔离宿主已有的工具权限。
+
+### 跨窗口操作的三个边界
+
+1. 确认框绑定打开时的任务、创建时间和更新时间。验收与删除在服务端重新核对，批量命令在写第一项前检查全部目标。回收站撤销另用该次删除的凭据。协议兼容范围见[命令说明](CONTRACT.md)。
+2. 只读、失权和临时断线分别处理。只读阻止修改，仍允许查看和取消。会话权限失效时清除受限内容。普通读取失败保留可重试输入。定时设置冲突时先比较两个版本，只有明确保存才写入。
+3. 收起侧栏暂停对应的界面轮询。简报收起时只读取摘要，展开内层设置才读取历史。不要把此生命周期传给已授权的服务端调度。页面恢复可见时重新核对当前来源。
+
+以下 DSH 专项说明适用于全局看板、侧栏、会话页头和悬浮面板。独立端的对话授权、分发与验证见[个人工作台](WORKSPACE.md)。
 
 设计原则：
 
@@ -21,6 +55,21 @@ flowchart TD
 - **模型由 DSH 提供**：AI 研判不直连任何模型端点，统一经 DSH 原生 LLM 服务（`ctx.llm`）发起；
   模型目录、默认模型、第三方 provider 与凭证全部由 DSH 管理，看板只做「目录消费者」。
 - **本机优先**：任务、项目、备注与快照保存在本机。模型调用按用途发送摘要、选中的润色草稿或快聊内容，接收方为 DSH 配置的模型服务。
+
+## 双端运行与数据交换
+
+MiniMax 的入口在 `platform/minimax/miniapp/node/server.mjs`。宿主负责每个进程的访问保护。轻应用在匿名探测被拒绝后才开放路由。`platform/web/build.mjs` 从共享客户端装配页面，`platform/web/minimax.js` 和 `platform/web/sessions.js` 适配授权与对话。`platform/scripts/` 生成和复核 ZIP，`platform/tests/` 验证打包后的服务及跨端行为。
+
+| 领域 | 服务端模块（server/） | 客户端模块（client/） |
+| --- | --- | --- |
+| 宿主与视图范围 | board-runtime.mjs、native-schedules.mjs、native-session-ownership.mjs | board-boundary.js、workbench-scope.js、native-schedules.js、native-session-review.js |
+| 会话证据与人工提取 | agent-log-index.mjs、agent-log-transcript.mjs、manual-transcript.mjs、session-plan.mjs、session-task-read.mjs | session-feed.js、session-history.js、session-insights.js、session-review.js、progress-update.js |
+| 计划与复盘 | project-plan.mjs、portfolio-actions.mjs、todo-progress.mjs、portable-handoff.mjs | today.js、personal-tasks.js、personal-workspace.js、project-planner.js、project-match.js、project-review.js、review-facts.js、memory-candidates.js |
+| 交付与验收 | acceptance.mjs、delivery-versions.mjs、delivery-files.mjs | deliveries.js、delivery-archive.js、markdown.js |
+| 备份、简报和独立调度 | brief-events.mjs、brief-once.mjs、brief-schedule.mjs、schedule-time.mjs、backup-agent.mjs、backup-once.mjs、backup-schedule.mjs | daily-brief.js、backup-agent.js |
+| 包与配对 | private-sidecar.mjs、package-lock.mjs、board-package.mjs、restore-policy.mjs、paired-relay.mjs、paired-sync.mjs、sync-plan.mjs、sync-ledger.mjs | board-package.js、paired-sync.js |
+
+两端各自持有服务和存储。接收整包前核对来源、序号、版本与文件绑定。存在需裁决的字段时整包等待，避免用户取消后留下半份更新。独立端不继承 DSH 连接、AI 设置或宿主权限。手动保留本机的普通字段需要在下一次交换中回传，受保护的验收和归档决定由两端分别保留。
 
 ## 仓库结构
 
@@ -42,6 +91,14 @@ flowchart TD
 | `server/scan-task-index.mjs` | 扫描期间按任务 ID、会话绑定和验收归属查找任务，命令提交后按需重建 |
 | `server/local-sources.mjs` | 只读来源调度、限时工作线程、授权时间窗口、查询与分页 |
 | `server/sqlite-adapters.mjs` | Codex、OpenCode、WorkBuddy 和 Antigravity 的索引定位、可见性条件、时间字段与目录解析 |
+| `server/minimax-source.mjs` | MiniMax 本地 SQLite 版本、可见性和项目归属校验。只在明确选择或已授权的连接中使用 |
+| `server/dsh-local-index.mjs` | 轻应用侧按工作区登记和投影查找 DSH 会话，验证日志身份，不加载事件正文 |
+| `server/external-turn.mjs` | 只接受服务端从本次列表解析的记录。工作线程前后校验目录、身份和可见性，输出经处理的提议和瞬时摘要 |
+| `server/dsh-transcript.mjs`、`server/minimax-transcript.mjs`、`server/tool-transcripts.mjs`、`server/workbuddy-transcript.mjs` | 按各自的会话身份、序列与完成标记复核单轮或完整问答。缺少归属、超限或失败时拒绝降级到旧回复 |
+| `server/antigravity-transcript.mjs` | 内嵌于客户端的纯函数。只对显式选择或粘贴的 JSONL 检查序号、角色、时间和成对文本，跳过系统上下文及内部字段。无文件定位与网络权限 |
+| `server/session-insights.mjs` | 工作线程和浏览器共用纯函数。按目标划分历史建议，追踪取消、重提和撤回，不把旧进度当作当前进度。粘贴的带角色问答及 Antigravity 选段只在浏览器解析 |
+| `server/transcript-review.mjs`、`client/transcript-review.js` | 同一弹窗内核对字段。短时凭据绑定来源和原卡版本。保存前重新验证，在同一事务中复用建卡与更新逻辑 |
+| `server/external-import.mjs` | 轻应用独立的三步选择与建卡。服务端签发短时选择标识，提交前重查并核对身份、时间和标题 |
 | `server/sessions.mjs` | 会话扫描与解析：发现、zstd 解压、事件解析、摘要 / 证据 / 子任务 / 产物提取 |
 | `server/session-sqlite.mjs` | 只读访问 DSH 第 3 版 SQLite 数据库，校验会话身份、分支、事件编码和版本 |
 | `server/session-goal.mjs` | 解析目标投影与日志变更，统一旧格式和 v4 的目标阶段 |
@@ -72,8 +129,6 @@ flowchart TD
 | `docs/` | 公开文档（含 `LOCALIZATION.md`、`plugin/` 详情页）、截图、GitHub Pages 落地页（`index.html`）与插件市场索引（`index.json`） |
 | `.github/` | CI、发布工作流、Dependabot、Issue/PR 模板 |
 | `CHANGELOG.md` | Keep a Changelog 格式的版本变更记录 |
-| `dev/` | 维护者本地开发/截图/验收工具（**已在 `.gitignore` 中忽略，不随仓库分发**；见 `dev/README.md`） |
-| `internal/docs-internal/` | 历史设计/QA 归档（**同样被 git 忽略**；见该目录 README） |
 
 > npm 发布包由 `package.json` 的 `files` 声明，包含 Host 与客户端、语言包、插件详情页 `docs/plugin/`、图标和更新日志。CI 校验打包结果，并在 `docs/` 下只允许插件详情页和同名市场图标。
 
@@ -127,7 +182,7 @@ sequenceDiagram
 - **会话锚点**：自动任务以来源会话为种子生成稳定 ID，显式关联优先。相似标题仅用于用户查询，扫描不自动合并任务。
 - **自动任务标题**：跟随主来源会话的最新标题。用户编辑过的标题（`lockedFields` 含 `title`，或旧数据中已不同于占位 / 上次会话标题的）和手动任务的标题不会被覆盖；多会话任务只跟主会话，辅助会话改名只更新 `sessions[].title`。旧版缓存若把占位标题写进了解析结果，升级后第一次增量扫描会重新解析一次（`meta.titleRev`），不触发额外的 AI 研判。
 - **插件后台维护会话过滤**：顶层会话若在首次助手回复前出现独占首行的委托标记（如 `[dsh-mnemon:delegated review]`），解析器记录 `delegatedTask` 并将其排除出 `users`，从而阻断自动建卡、证据归集与审阅条钉卡。旧缓存通过 `meta.delegatedRev` 触发一次重分类（含活跃旧卡超出 `initialDays` 的来源会话），扫描结束时对历史遗留的纯维护卡自动收尾（未编辑自动卡移入 `recovery` 并抑制会话，用户编辑过或被引用的自动卡归档保留，手动卡与用户显式恢复/取消归档的卡保持活跃），同时清除混合卡上指向维护会话的残留 `review`。
-- **增量门控**：仅在「用户消息数增加、上一轮 turn 已结束、首次分析、手动重新研判」时调用模型；活跃 turn 内不重复分析；同一会话有最小间隔。
+- **增量门控**：仅在「用户消息数增加、上一轮 turn 已结束、首次分析、手动重新分析」时调用模型；活跃 turn 内不重复分析；同一会话有最小间隔。
 - **AI 跳过结论**：有效的跳过结果与实际研判轮次一起保存。在新用户消息或新轮次结束前，正常重扫和重启继续尊重该结论。
 - **本轮结果待查看**（不是工具审批或任务验收）：`turn/end` 事件先把 `task.review` 写到该会话的主任务上（不依赖扫描是否开启或正忙），卡片立刻钉在悬浮入口上方；随后扫描用准确的 `seq` / `kind` 补齐。
   `state.reviewSeen` 记录每个会话已处理到的轮次序号：安装时只播种账本，历史会话不会一次性堆满未读结果条；此后每个新轮次只弹一次。验收、手动改状态和忽略会话都会清空 `review` 并记入账本。实时事件可能以 `seq` 为 0 先落，此时若用户已清除，`reviewDeferred` 记下清除时刻，结算扫描只对不晚于该时刻、且本会钉卡的观察补真实序号、不再钉卡（提前扫描到更早序号时保留标记）；其后的新轮次仍会钉一张新卡。
@@ -183,6 +238,11 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 
 ### 持久化（`store.mjs`）
 
+- `board-runtime.mjs` 将命令区分为直接处理、依赖会话读取、可取消请求和同步事务。新编辑默认使用完整草稿。单卡快速路径限于已审核命令，关系、恢复和批量操作共用整板提交边界。
+- 两端均在独占创建的临时文件中写入状态，刷新文件后原子替换。派生缓存允许重建。SQLite 写租约设置短等待，冲突时拒绝旧写入。大包在后台装配，提交前重查版本。
+- 首次导入大批附件时，后台线程在同一文件系统的私有临时目录建库，提交时通过硬链接独占安装。文件系统不支持时走 SQLite 事务。已有库原位追加，在同一写事务内分批让出主线程，提交前复查文件身份、看板和配对状态。WAL 库可由后台连接完成最后一次关闭时的日志回写。状态替换失败时仅撤销本批新增行，完成撤销前保留看板写锁。SQLite 与状态文件分开提交，进程被强制终止时仍应核对未关联副本。
+- 本机工具索引最多同时占用 3 个 Worker，最多排队 64 项，8 秒超时包含排队。空闲 15 秒回收。合并已存文件引用时不访问磁盘。
+
 - `state.json`：`version`、`savedAt`、`projects`、`tasks`、`ideas`、`localSources`、`externalImportExclusions`、`settings`、`usage`、`ignoredSessions`、`suppressedSessions`、`reviewSeen`、`reviewDeferred`、`deletedLog`、`recovery`、`workspaces`、`activity`、`scan`、`scanHistory`。旧 v2 数据加载时补齐项目和规划字段。
 - `sessions-cache.json`：`sessions[sessionId] = { sigKey, meta }`，用于跳过未变化会话与 AI 门控。 子代理只缓存交付次数和限长片段，供重启后增量刷新已有父卡的证据；只更新证据，不重跑父任务研判、不创建子卡。
 - 交互式搜索共享最近的完整会话索引。会话分页和未命中缓存的审批详情由后台线程读取。每条读取通道同时执行 1 个作业，最多排队 8 个，每项请求的 30 秒期限包含排队。取消或超时立即结束请求。正在解压的线程返回后才回收，结果会被丢弃。空闲线程在 15 秒后回收。
@@ -211,6 +271,11 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 | `GET /session/:id/tool-call` | 按 `callId` 查询单次工具调用的命令、工作目录与参数摘要（内存事件缓存优先，日志回退，供看板知情审批） |
 | `GET /export` | 导出完整看板 JSON（不含宿主内部账本与凭证） |
 | `GET /events` | SSE 推送：扫描进度与状态变更通知（由 `server/sse.mjs` 管理，浏览器订阅触发刷新） |
+| `GET /maintenance/ignored-sessions`、`GET /native-schedules` | DSH 分页读取忽略记录和宿主调度回执 |
+| `GET /brief-schedule`、`POST /brief-schedule` | 简报历史、已读和计划 |
+| `POST /backup-schedule`、`POST /delivery-files` | 加密快照和本机文件副本 |
+| `POST /package/export`、`POST /package/preview`、`POST /package/restore` | 完整恢复、迁移与手动传包 |
+| `POST /paired-sync` | 本机配对、冲突审阅、回执与停用 |
 | `GET /ping` | 开发脚本探测实例，返回本机 DSH 目录路径，分享前请脱敏 |
 
 ## 浏览器半边（`client.js`）
@@ -236,7 +301,7 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 - 设置弹窗的预算与用量：单次上限单下拉（自动（推荐）/ 20 / 40 / 80 / 150）、每日上限、今日用量行
   （已用 / 上限 / 剩余 / tokens / 上次扫描）；页头扫描运行中可显示 `· AI c/预算`。
 - 抽屉展示 `task.ai`（引擎 / 提供方与模型 / 置信度 / 时间 / 理由）；无 `provider` 的旧任务只显示模型；
-  来源会话在研判后又有新活动（`lastActivityAt > analyzedAt + 5 分钟`）才提示「可能已过期」；「重新研判」调用
+  来源会话在研判后又有新活动（`lastActivityAt > analyzedAt + 5 分钟`）才提示「可能已过期」；「重新分析」调用
   `task.analyze`；编辑中的草稿在后台更新后保留并显示提醒。
 - 抽屉、浮层、筛选等纯 UI 状态保存在本地（localStorage / 组件状态），不入库。跨形态共享的界面状态（显示偏好、悬浮面板是否展开、
   快聊记录、打开的对话框数量）放在模块内的小型 store 里，组件用 `useStore` 订阅。快聊记录只在内存中，不写 localStorage。
@@ -276,7 +341,7 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 
 ### 工作区注册表
 
-`$DSH_HOME/storages/workspace.json`：`tables.workspaces[workspaceId] = { path, title, sessionIds[], createdAt, updatedAt }`。插件用它的 `path` 与 `sessionIds` 把会话映射到工作区；路径按规范化后的真实路径匹配。
+读取 `$DSH_HOME/storages/workspace.json` 时优先采用工作区记录中的 `sessionIds`。旧记录从 `tables.workspaces[id].path` 取目录。[DSH 0.4.0-alpha.1 的 v3 记录](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.1/packages/workspace/workspace/src/spec.ts) 通过 `defaultEnvironmentId` 引用 `tables.environments`。第一个有效本机目录作为主目录，其他目录仅用于匹配会话，不能据此自动扩大本机工具的访问范围。若多个工作区共用同一目录且没有明确归属，不按表顺序猜测。
 
 ### 会话日志
 

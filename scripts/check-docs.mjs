@@ -55,6 +55,11 @@ const REQUIRED_DOCS = [
   "docs/MARKET.md",
   "docs/QUALITY-REVIEW.md",
   "docs/ROADMAP.md",
+  "docs/RELEASE.md",
+  "docs/REPLAY.md",
+  "docs/WORKSPACE.md",
+  "platform/minimax/README.md",
+  "platform/minimax/README.zh-CN.md",
   "docs/SCREENSHOTS.md",
   "docs/TROUBLESHOOTING.md",
   "docs/WORKFLOWS.md",
@@ -99,6 +104,12 @@ const REQUIRED_FILES = [
   "client/board.css",
   "scripts/build-client.mjs",
   "scripts/build-demo.mjs",
+  "scripts/record-demo.mjs",
+  "scripts/pack-preview.mjs",
+  "platform/scripts/check-minimax.mjs",
+  "platform/minimax/.minimax-plugin/plugin.json",
+  "server/service.mjs",
+  "server/board-runtime.mjs",
   "scripts/build-i18n.mjs",
   "scripts/validate.mjs",
   "scripts/check-privacy.mjs",
@@ -354,6 +365,7 @@ function checkReadmeParity(root, failures) {
       .join("\n");
     const images = [...markdown.matchAll(/!\[[^\]]*\]\(([^)\s]+)/gu)]
       .map((match) => match[1].split("/").pop())
+      .map((name) => name === "cover.en.png" ? "cover.png" : name)
       .filter(Boolean)
       .sort();
     const lines = outside.split("\n");
@@ -383,10 +395,15 @@ function checkReadmeParity(root, failures) {
   for (const [leftFile, rightFile] of [
     ["docs/WORKFLOWS.md", "docs/WORKFLOWS.en.md"],
     ["docs/plugin/zh.md", "docs/plugin/en.md"],
+    ["platform/minimax/README.zh-CN.md", "platform/minimax/README.md"],
   ]) {
     const leftPath = path.join(root, leftFile);
     const rightPath = path.join(root, rightFile);
     if (!fs.existsSync(leftPath) || !fs.existsSync(rightPath)) continue;
+    if (leftFile !== "docs/plugin/zh.md") {
+      const structure = file => [...readText(file).matchAll(/^(#{2,3}) /gm)].map(m => m[1]).join(",");
+      if (structure(leftPath) !== structure(rightPath)) fail(failures, "Section structure differs: " + leftFile + " and " + rightFile);
+    }
     const leftBase = path.basename(leftFile);
     const rightBase = path.basename(rightFile);
     if (!readText(leftPath).includes(rightBase)) fail(failures, `${leftFile} does not link to ${rightBase}`);
@@ -494,6 +511,7 @@ function checkLandingPage(root, failures) {
 function checkWorkflowYaml(root, failures) {
   const workflows = [
     ".github/workflows/ci.yml",
+    ".github/workflows/minimax.yml",
     ".github/workflows/release.yml",
     ".github/dependabot.yml",
     ".github/ISSUE_TEMPLATE/bug_report.yml",
@@ -544,6 +562,26 @@ function checkWorkflowReferences(root, failures) {
 /* Runner                                                              */
 /* ------------------------------------------------------------------ */
 
+// Check live literal routes in the service and capability lists. Dynamic
+// session subroutes use the named placeholders documented separately.
+function checkHostDocs(root, failures) {
+  const optional = file => fs.existsSync(path.join(root,file)) ? readText(path.join(root,file)) : "";
+  const contract = optional("docs/CONTRACT.md");
+  const declarations = optional("server/service.mjs") + "\n" + optional("server/board-runtime.mjs");
+  for (const route of new Set([...declarations.matchAll(/"(\/[a-z][a-z/-]*)"/g)].map(entry => entry[1]))) {
+    if (!new RegExp(route + "(?![a-z/-])").test(contract)) fail(failures,"docs/CONTRACT.md: missing route " + route);
+  }
+  const manifest = optional("platform/minimax/.minimax-plugin/plugin.json");
+  if (manifest) {
+    let version;
+    try { version = JSON.parse(manifest).version; } catch { /* fail below */ }
+    for (const file of ["README.md", "README.en.md", "platform/minimax/README.md", "platform/minimax/README.zh-CN.md"]) {
+      if (!version || !optional(file).includes("\x60" + version + "\x60")) fail(failures,file + ": Mini App version differs from its manifest");
+    }
+  }
+  if (/\p{Script=Han}/u.test(optional("SECURITY.md"))) fail(failures,"SECURITY.md: use English for all button names and descriptions");
+}
+
 /**
  * Run every documentation check.
  * @param {{root?: string}} [options]
@@ -569,6 +607,7 @@ export function runCheckDocs({ root = ROOT } = {}) {
   failures.push(...markdownFailures);
   if (markdownFailures.length === 0) note(`markdown links and anchors (${String(docs.length)} files)`);
 
+  const beforeSite = failures.length;
   checkReadmeParity(root, failures);
   checkScreenshots(root, failures, warnings, docs);
   checkStaleLayout(root, failures, docs);
@@ -576,7 +615,8 @@ export function runCheckDocs({ root = ROOT } = {}) {
   checkWorkflowYaml(root, failures);
   checkWorkflowReferences(root, failures);
   checkLocalTrees(root, failures, warnings);
-  note("landing page, screenshots, README parity and repository links");
+  checkHostDocs(root, failures);
+  if (failures.length === beforeSite) note("landing page, screenshots, bilingual guides, host versions and route coverage");
 
   return { ok: failures.length === 0, checks, warnings, failures };
 }

@@ -1,4 +1,6 @@
-Super Kanban is a lightweight, AI-powered personal workbench. It organizes DeepSeek Harness sessions into tasks so you can see what is running, review and approve pending requests right from the board, and track deliverables ready for review.
+Super Kanban is your personal AI project board for DeepSeek Harness. Check progress across projects, bring updates from multiple chats onto one task card, handle approval requests and review files before accepting the work.
+
+In **Today**, save a task, choose up to three priorities or break a goal into steps. Check off simple tasks. Use **Add update** to preview a note before appending it to an existing task. Manual work requires no model.
 
 After enabling the plugin, open **Task board** from the sidebar. Use the full-page board to plan across workspaces, or switch to the side or floating board while you work in a session, inspecting full commands or plans before deciding.
 
@@ -6,14 +8,16 @@ Hover over the icon by a task title to see which sessions are running, waiting f
 
 Add tags when you create or edit a task. Hide tags across projects and choose **Show hidden only** to check those tasks later. The floating board follows the full board’s hidden tags and still shows approvals and questions.
 
-When a reply says verification is incomplete, the card flags the gap even if every item is checked. Choose **Lock status** in task details or move the card to another column. Scans and reassessments preserve your choice. You can lock the percentage separately in **Field protection**.
+When a reply says verification is incomplete, the card flags the gap even if every item is checked. Choose **Keep my status** in task details or move the card to another column. Scans and reassessments preserve your choice. You can lock the percentage separately in **Field protection**.
 
-Open Projects to see DSH working folders, progress, and issues that need attention. Enable optional sources to see their recent activity inline. Pause a source at any time, or turn an activity item into a to-do or link it to an existing task.
+Open **Projects** to see progress and pending issues. When other tools have sessions in the same folder from the last seven days, check the names and link them together or choose individual tools. To find MiniMax Code, select **Include MiniMax Code** in **Import from a local tool**.
 
 Select the lightbulb or press `I` on the full board or session sidebar to open the idea pad. Press Enter to save. Pin an idea, mark it done, or turn it into a task with the original text in its notes.
 
-Tasks, project notes, and ideas are stored locally. New boards scan with local rules. To use a model for scans, enable **AI analysis** in Board Settings.
+Tasks, project notes and ideas stay local. In **Today → Session inbox**, choose a DSH chat and review the proposal before creating a card. Scans and reassessments use local rules by default. To involve a model, enable **Use AI to analyze chats** in **Board settings**.
 
-[Watch the 64-second bilingual demo](https://topmindspace.github.io/dsh-super-kanban/#demo)
+Open **Start here** to plan your day. With a model available, **Prioritize with AI** and **Project review** let you preview and confirm what to send, even with AI scanning off.
+
+[Your personal AI project board · Watch the 50-second demo in DeepSeek Harness and MiniMax Code](https://topmindspace.github.io/dsh-super-kanban/#demo)
 
 [User guide](https://github.com/topmindspace/dsh-super-kanban/blob/main/README.en.md) · [Daily workflows](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md) · [简体中文](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/plugin/zh.md)

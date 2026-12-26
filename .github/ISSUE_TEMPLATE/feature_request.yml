@@ -7,7 +7,19 @@ body:
     attributes:
       value: |
         Thanks for the suggestion. Please describe the problem first, then the
-        solution you have in mind. Keep examples free of private data.
+        solution you have in mind. Use synthetic examples without private chats, file paths or credentials.
+
+  - type: dropdown
+    id: host
+    attributes:
+      label: Where would you use this?
+      options:
+        - DeepSeek Harness (DSH)
+        - MiniMax Code
+        - Both hosts or cross-host transfer
+        - Host-independent
+    validations:
+      required: true
 
   - type: textarea
     id: problem
@@ -41,6 +53,8 @@ body:
         - Task board / cards
         - Task drawer
         - Session analysis (AI or rules)
+        - Session discovery and permissions
+        - Backup, migration or sync
         - Session hand-off ("continue this task")
         - Subtasks / artifacts / goals
         - Right-sidebar presentation
@@ -58,5 +72,5 @@ body:
       options:
         - label: I searched existing issues and did not find a duplicate.
           required: true
-        - label: This request works within the local-first, zero-third-party-dependency design of the plugin.
+        - label: I considered how this feature would keep data local and respect user permissions.
           required: false

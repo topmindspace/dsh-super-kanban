@@ -1,12 +1,12 @@
 <!--
 Thanks for contributing to Super Kanban! Please keep this pull request focused
-and remove any real session data, tokens or personal paths from screenshots,
-logs and fixtures before submitting.
+and use synthetic examples. Remove real chats, tokens, pairing codes and personal
+paths from screenshots, logs and fixtures. Never attach backups or sync packages.
 -->
 
 ## Summary
 
-<!-- What does this pull request change, and why? -->
+<!-- What changes for DSH, MiniMax Code or both? Why? -->
 
 ## Related issue
 
@@ -20,17 +20,16 @@ logs and fixtures before submitting.
 
 ## Test plan
 
-<!-- How did you verify the change? Commands, manual checks, screenshots. -->
+<!-- Record the commands, results and hosts or builds tested. Explain any skipped checks. -->
 
-- [ ] `npm test`
-- [ ] `npm run validate`
-- [ ] `npm run check:privacy`
-- [ ] `npm run check:docs` (docs, links, screenshots or workflows changed)
-- [ ] `npm run check:version` (version, CHANGELOG or compatibility claims changed)
+- [ ] `npm run check` (client, tests, manifest, privacy, docs and versions)
+- [ ] `npm run check:preview` for MiniMax Code, shared code or packaging changes (includes `npm run check`)
+- [ ] Tested the affected browser flows in each relevant host
+- [ ] `node platform/tests/cross-host.mjs` for transfer or sync changes
 - [ ] `node --check` passes for the JavaScript files I touched
-- [ ] `npm pack --dry-run` shows the expected package contents (when packaging changed)
+- [ ] `npm pack --dry-run --ignore-scripts --json | node scripts/check-package.mjs` for DSH packaging changes
 - [ ] Added or updated tests for the behaviour change
-- [ ] No third-party dependencies introduced
+- [ ] Kept DSH free of third-party runtime dependencies and explained any changes to isolated dependencies
 - [ ] Updated `CHANGELOG.md` / docs when user-visible behaviour changed
 
 ## Screenshots / recordings

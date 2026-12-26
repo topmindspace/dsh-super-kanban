@@ -5,14 +5,36 @@
 ## 1. 环境
 
 - **插件开发与测试**需要 Node.js `>= 22.19.0`（使用内置 `node:zlib` 的 zstd API）。独立运行 DSH CLI 还要满足[对应宿主发行版的 Node 要求](INSTALL.md#桌面版与独立-cli-的-node-版本)。
-- **DeepSeek Harness** 桌面版，或 `dsh` CLI（`dsh web`）。桌面版安装不保证 CLI 在 `PATH` 中；macOS 的 CLI 位于应用包的 `Contents/Resources/app.asar/dsh/`，`dev/` 下的本地脚本演示了如何从应用包启动；没有 CLI 时请用桌面版/插件页操作。
-- **零依赖**：DSH 直接加载已生成的 `client.js`。维护者修改 `client/` 或英文文案后运行 `npm run build:client`。演示页单独构建。
+- 测试 DSH 时使用桌面版或 `dsh web`。桌面版未必将 CLI 放入 `PATH`，可从插件页加载源码目录。
+- DSH 直接加载已生成的 `client.js`，没有外部运行时依赖。修改 `client/` 或英文文案后运行 `npm run build:client`。
+- 实测 MiniMax Code 轻应用需要桌面版 `>=3.1.20`。按[双端指南](INSTALL.md#minimax-code-轻应用)构建和校验，React 与 ReactDOM 随包提供。演示页单独构建。
+
+### 构建个人工作台
+
+DSH 仍在根目录构建。MiniMax Code 的构建依赖、包清单和测试独立放在 `platform/`，只改 DSH 无需安装它们。修改共享界面、服务或英文目录时，请同时核对[两种宿主的构建与验收](WORKSPACE.md)。
+
+双端预发布走查、版本和回滚见[发版清单](RELEASE.md)。四周多项目场景见[离线回放](REPLAY.md)。
 
 ### 编译演示页
 
 运行 `npm run build:demo`。构建从双语章节轨道生成时间导航，更新 Pages 入口 `docs/index.html`，并在 `dist/demo/` 生成可单独分发的页面，包含 MP4、封面、字幕、截图和市场索引。要预览字幕与任意章节跳转，请将 `dist/demo/` 设为静态站点根目录。服务器需支持 HTTP Range，收到视频字节范围请求时返回 206；仅返回 200 的服务器可能从头播放。直接打开 MP4 也能看到完整演示。
 
-更新影片时，一并更新 [中文字幕](media/super-kanban-demo.zh.vtt)、[英文字幕](media/super-kanban-demo.en.vtt) 和 [双语章节](media/super-kanban-demo.zh.chapters.vtt)。章节标题以「中文 / English」书写。核对 MP4 内嵌章节、可选字幕与网页轨道的时间点后，重新构建，再运行 `npm run check:docs` 检查章节时间连续性、字幕范围、已生成的导航及本地资源。影片随介绍页分发，插件安装包仅附带轻量的中英文说明。
+### 重录「你的个人 AI 项目看板」
+
+准备 platform 与 tests/browser 的锁定依赖、Playwright Chromium、含中文字符的字体和 PATH 下带 libx264 的 FFmpeg、ffprobe。定稿在 macOS 使用苹方、Helvetica Neue 和 Georgia。换字体后先复核换行与按钮位置。
+
+```sh
+npm run check:client
+npm run record:demo
+npm run check:docs
+```
+
+若客户端源码有更新，先运行 `npm run build:client`。重录会覆盖双端 MP4、封面、两份 README 横幅、示例截图、[中文字幕](media/super-kanban-dual.zh.vtt)、[英文字幕](media/super-kanban-dual.en.vtt)和[双语章节](media/super-kanban-dual.zh.chapters.vtt)，并重建演示页。旧的 DSH 专题片保留。插件安装包不含影片或配乐。
+
+- [场景与操作](../scripts/demo/scenes.mjs)在两套隔离看板中实际点击，保存两倍分辨率的界面状态及点击位置。DSH 会话、桌面宿主接口、模型回复和跨日时钟使用虚构数据或模拟响应。安装和入口镜头来自[本机取景](../scripts/demo/footage/README.md)，镜头移动和指针为后期合成。
+- [时间表](../scripts/demo/art.mjs)控制章节、文案和操作顺序校验。[镜头](../scripts/demo/workbench.mjs)按 872 × 856 的界面坐标取景，使用实际点击位置，左侧 DSH 跟进长文和图文，右侧 MiniMax Code 跟进短片。两端的数据独立保存。自动扫描由隔离服务的定时器实际触发，使用离线模型回复。拍摄时检查自动触发标记、模型调用和任务更新数。[卡片动效](../scripts/demo/motion.mjs)根据界面实测位置移动。检查公众号稿进入进行中、AI 建议需手动采纳、小红书图文由用户验收后进入已完成。
+- [片头、封面与双语横幅](../scripts/demo/studio.mjs)复用产品图标和两端的四列看板。片头从双窗展开，片尾从验收结果收回。演示时两边各占一半，操作时短暂向一侧倾斜，另一侧至少保留画宽的 38%。[配乐](../scripts/demo/river.m4a)为 Sound 生成的原创器乐，按 120 BPM 设计。合成时复用第 4 至 12 秒的四小节，保留原曲结尾，整体降低 1.5 dB。
+- [合成脚本](../scripts/demo/compose.mjs)检查 1080p、帧数、音视频与字幕时长、语言及章节数。发布前在桌面和窄屏抽查播放、跳转、遮挡和复制操作。用三行清单建卡后追加剪辑反馈，确认总数仍是三张。
 
 ## 2. 目录速览
 
@@ -24,22 +46,12 @@
 | `client/` → `client.js` | 浏览器源码与样式经零依赖 `scripts/build-client.mjs` 装配为宿主加载的单文件产物 |
 | `cordis.patch.yml` | 把 host 插件插入 DSH profile（无 `config:` 块，设置存看板 `state.json`） |
 | `install.sh` / `uninstall.sh` | 本地链接安装 / 定向卸载（移除依赖与 bundle 条目，不用安装前备份整体覆盖 profile） |
+| `platform/` | MiniMax Code 模板、Web 入口、独立构建与安装包测试 |
 | `scripts/` | i18n 同步检查、validate、文档检查、版本一致性、隐私扫描、市场索引、发布辅助 |
 | `tests/` | `node --test` 套件 |
 | `docs/` | 公开文档（含 `LOCALIZATION.md`、`plugin/` 详情页）、截图、GitHub Pages 落地页（`index.html`）与市场索引（`index.json`） |
 | `.github/` | CI / Release 工作流、Dependabot 配置、Issue/PR 模板 |
 | `CHANGELOG.md` | Keep a Changelog 格式的版本记录 |
-| `dev/` | 维护者本地工具：隔离实例、API/截图、design audit、demo、verify（**git 忽略，不随仓库分发**） |
-| `internal/docs-internal/` | 历史设计与 QA 归档（**git 忽略**；见该目录 `README.md`） |
-
-### 2.1 本地维护者目录（git 忽略）
-
-为了让公开仓库保持干净，`.gitignore` 忽略了两类只在维护者机器上存在的目录：
-
-- `dev/`：隔离实例脚本（`restart-test.sh`、`restart-ui.sh`）、`api.sh`、`shot.mjs`、`design-audit.js`、`demo/`、`probe/`、`verify/`。每个工具的用途、前置条件与当前状态记录在 `dev/README.md`。
-- `internal/docs-internal/`：v1–v3 开发期的设计/QA 历史记录，路径已按当前仓库布局更新，仅作追溯用途，其权威性让位于 `docs/`。
-
-这两类目录不会出现在 npm 包或新克隆的仓库里；修改它们不影响 CI。公开文档不应依赖它们（如需引用，用反引号路径而不是 Markdown 链接）。
 
 ## 3. 隔离开发实例
 
@@ -116,6 +128,17 @@ curl -s -b "<cookie>" http://127.0.0.1:56790/super-kanban/api/state | head -c 40
 
 ## 6. 测试与检查
 
+浏览器用独立的本机临时看板。可先列出名称，按不区分大小写的子串筛选，或用不同进程并发运行互不重叠的分片。每个分片单独返回结果，未命中场景会报错。
+
+```sh
+node tests/browser/run.mjs --list
+node tests/browser/run.mjs --filter=SessionInbox
+node tests/browser/run.mjs --shard=1/2
+node tests/browser/run.mjs --shard=2/2
+```
+
+隐私检查可从本机环境变量 `SK_PRIVACY_TERMS` 接收逐行列出的额外字面量。不要把个人词表写入仓库。扫描结果只输出相对路径、行号和规则。超过 4 MiB 的候选文本会阻止通过，请先拆分或移出发布内容。
+
 ```bash
 npm run build:client  # 将 client/ 源码、样式和共享英文文案组装为 client.js（检测孤儿文件与未展开 include）
 npm run check:client  # 检查工作树中的 client.js 与源码一致
@@ -161,7 +184,6 @@ npm test --prefix tests/browser
 - 打开浅色 / 深色两套主题、1680px 与 1280px 两档宽度、右侧栏 420/756 两档宽度自检。
 - 交互自检覆盖扫描按钮三态、完成卡样式、抽屉重新研判、草稿冲突处理及可展开内容。
 - 在最低支持版和当前桌面版的隔离 DSH 中验证两行页头、长列分页、完成列折叠、菜单键盘焦点、归档成功与失败，以及产物复制和预览。桌面文件操作可用测试替身记录系统打开参数。
-- 维护者本地有一套零依赖的 CDP 辅助脚本（`dev/shot.mjs` 截图、`dev/design-audit.js` 注入审计、`dev/demo/` 合成演示数据），前置条件见 `dev/README.md`；它们被 git 忽略，不会出现在公开仓库中。
 - 截图可以用任意 CDP 工具（Playwright、Puppeteer、Chrome DevTools Protocol 脚本）驱动：
 
 ```js
@@ -184,10 +206,10 @@ await page.screenshot({ path: "board-light.png" });
   node -p "require(require('os').homedir() + '/.dsh/profiles/desktop/node_modules/dsh-super-kanban/package.json').version"
   ```
 
-- **复现升级陷阱**（隔离环境）：把隔离 profile 的依赖写成 `^0.4.0` 再安装，可观察到 semver 不会跨 minor；改成精确版本 `dsh-super-kanban@0.12.11` 重装后界面才更新。完整命令见 [INSTALL.md 第 8 节](INSTALL.md#8-开发者隔离环境安装与升级验证)。
+- **复现升级陷阱**（隔离环境）：把隔离 profile 的依赖写成 `^0.4.0` 再安装，可观察到 semver 不会跨 minor；改成精确版本 `dsh-super-kanban@0.12.12` 重装后界面才更新。完整命令见 [INSTALL.md 第 8 节](INSTALL.md#8-开发者隔离环境安装与升级验证)。
 - **文档同步**：涉及安装/升级/UI 入口的改动，需同步更新 [INSTALL.md](INSTALL.md)、[TROUBLESHOOTING.md](TROUBLESHOOTING.md)、[MARKET.md](MARKET.md) 以及中英文 README 的截图与描述。
 - **文档检查（CI 强制）**：`npm run check:docs` 会校验公开文档的相对链接与锚点、README 中英结构（章节数 / 表格 / 代码块 / 截图集合）、截图引用、GitHub Pages 落地页与历史 `plugin/` 布局残留；`npm run check:version` 会校验 `package.json`、`CHANGELOG.md`、`docs/index.json`、`SECURITY.md` 与文档中兼容范围的一致性。改文档后必须跑这两项。
-- **发布包与文档版本**：README 的安装示例随发布更新；示例版本号（如 `0.12.11`）只用于演示精确安装，实际以 npm latest / 插件页为准。
+- **发布包与文档版本**：README 的安装示例随发布更新；示例版本号（如 `0.12.12`）只用于演示精确安装，实际以 npm latest / 插件页为准。
 
 ## 8. 代码风格
 
@@ -199,15 +221,13 @@ await page.screenshot({ path: "board-light.png" });
 
 ## 9. 发布流程
 
-`main` 分支已启用保护：PR 必须先通过 CI 状态检查（Node 22.19 / Node 24）并获得 **1 个 approving review** 才能合并，
-且新 push 会作废旧审批；禁止 force push 与删除分支。维护者发版时可按发布流程直接向 `main` 提交版本/索引 commit 并打 tag
-（tag 必须与 `package.json` 版本一致）。默认保留所有 GitHub Release 页面；仅在仓库变量 `PRUNE_OLD_RELEASE_PAGES` 明确为 `true` 时才清理到最近 3 个发布页面（tag/commit 保留）。
+MiniMax Code 轻应用独立构建。个人作者的[社区投稿与更新](RELEASE.md#minimax-code-投稿和更新)不使用 DSH 版本标签。
 
-维护者可运行 `node dev/demo/local-tools.mjs` 启动隔离 DSH，走通发现、多选导入、建卡、关联、文件凭据、模型选择、设置和工作区扫描，成功后更新截图。加 `--verify-only` 可只验证。演示在扫描前关闭 AI，模型执行和失败恢复由合成服务测试覆盖。随后用 `python3 dev/demo/make-gif.py` 合成演示。
+`main` 分支已启用保护：PR 必须先通过 CI 状态检查（Node 22.19 / Node 24）并获得 **1 个 approving review** 才能合并。新推送会作废旧审批。禁止强制推送与删除分支。仓主按[市场发布步骤](MARKET.md)为已合入 `main` 的提交推送新标签，标签须与 `package.json` 版本匹配。双端 CI 通过后自动发布，无需另行审批。默认保留所有 GitHub Release 页面。仅在仓库变量 `PRUNE_OLD_RELEASE_PAGES` 明确为 `true` 时才对稳定版 DSH 标签按创建时间保留最近 3 个发布页面，其他渠道及所有 tag 和 commit 保留。
 
 本地来源适配修改后，可先运行 `node --test tests/local-sources.test.mjs tests/service.test.mjs tests/client.test.mjs`。隐私检查包括已跟踪文件和 Git 未忽略的新源码。用临时目录、合成索引和生成的会话 ID 验证目录发现、项目建议、预览与按 ID 刷新，再在隔离 DSH 中试走导入、项目归属和宽窄屏切换。
 
-发布前在隔离 DSH 中检查 npm 打包产物。使用合成会话和本地测试模型覆盖项目编辑、日程、会话状态、三种形态的切换与互斥、悬浮入口的拖动和隐藏、共享模型切换、快聊各模式、追问、放入会话与取消。提交版本代码后运行 `npm run release`，生成索引并执行全量检查。提交索引后原子推送 main 和版本标签，再核对 npm 精确版本、GitHub Release 和线上市场索引。完整步骤见 [MARKET.md](MARKET.md)。
+发布前在隔离 DSH 中检查 npm 打包产物。使用合成会话和本地测试模型覆盖项目编辑、日程、会话状态、三种形态的切换与互斥、悬浮入口的拖动和隐藏、共享模型切换、快聊各模式、追问、放入会话与取消。发布前在已安装两套测试依赖的检出目录运行 `npm run release`。预览期由 `.github/market-preview.json` 明确当前候选与已发布版的对应关系。仅在稳定版通过 npm 公网验包后审阅索引更新补丁，再合入并核对 Pages。详见[发布清单](RELEASE.md)。
 
 提交 PR 前至少运行：
 
