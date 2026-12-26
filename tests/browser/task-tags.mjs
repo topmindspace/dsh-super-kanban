@@ -18,12 +18,23 @@ export async function verifyTaskTags(page, url, fixture, language) {
   await tags.press("Control+Enter");
   assert.equal(await tags.getAttribute("aria-invalid"), "true");
   await tags.fill(" 挂起 \n长期\n挂起");
+  // Send one Escape as soon as the saved editor disappears. A Playwright
+  // round trip can otherwise miss the window before React's passive effects.
+  await tags.evaluate(field => {
+    const observer = new MutationObserver(() => {
+      if (field.isConnected) return;
+      observer.disconnect();
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "Escape", bubbles: true, cancelable: true,
+      }));
+    });
+    observer.observe(field.closest(".sk-drawer"), { childList: true, subtree: true });
+  });
   await button(drawer, "保存").click();
   await tags.waitFor({ state: "hidden" });
   assert.deepEqual(read().tags, ["挂起", "长期"]);
   assert.ok(read().lockedFields.includes("tags"));
   assert.equal(read().status, before.status);
-  await page.keyboard.press("Escape");
   await drawer.waitFor({ state: "hidden" });
   await card.locator(".sk-card-tags").getByText("挂起", { exact: true }).waitFor();
   const panel = page.getByRole("group", { name: t("筛选条件") });

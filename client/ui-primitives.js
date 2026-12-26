@@ -386,7 +386,9 @@ function useDialogFocus(rootRef, onEscape, returnFocus) {
     if (node?.getAttribute?.("aria-modal") === "true" && node.closest?.(".sk-page.is-side")) node.setAttribute("aria-modal", "false");
   });
   const escapeRef = React.useRef(onEscape);
-  React.useEffect(() => {
+  // The document listener must use the visible dialog state even for the first
+  // Escape after a save, before passive effects run.
+  React.useLayoutEffect(() => {
     escapeRef.current = onEscape;
   }, [onEscape]);
   React.useEffect(() => {
