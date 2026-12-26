@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { unzipSync } from "fflate";
-import { buildMiniMax } from "./build-minimax.mjs";
+import { buildMiniMax, checkMiniMaxFolder } from "./build-minimax.mjs";
 
-const target = fileURLToPath(new URL("../../dist/minimax/super-kanban.zip", import.meta.url));
+const { values } = parseArgs({ options: { folder: { type: "string" }, market: { type: "boolean" } } });
+const folder = fileURLToPath(new URL("../../dist/minimax/super-kanban", import.meta.url));
+const target = folder + ".zip";
 const archive = await readFile(target);
 const digest = createHash("sha256").update(archive).digest("hex");
 assert.equal(await readFile(target + ".sha256", "utf8"), digest + "  super-kanban.zip\n", "ZIP checksum mismatch");
@@ -19,6 +22,8 @@ try {
 } finally { await rm(outDir, { recursive: true, force: true }); }
 
 const files = unzipSync(archive);
+await checkMiniMaxFolder(folder, files, { market: true });
+if (values.folder !== undefined) await checkMiniMaxFolder(resolve(values.folder), files, { market: values.market });
 const read = name => Buffer.from(files["super-kanban/" + name]).toString("utf8");
 const { version, name } = JSON.parse(read(".minimax-plugin/plugin.json"));
 const { engines } = JSON.parse(read("miniapp/miniapp.json"));
@@ -47,4 +52,4 @@ for (const [locale, guide] of [["en","README.md"], ["zh-CN","README.zh-CN.md"]])
     }
   }
 }
-console.log("Rebuilt MiniMax Code " + version + " (" + engines.mcode + ") · " + Object.keys(files).length + " files · SHA-256 " + digest);
+console.log("Verified MiniMax Code folder and ZIP " + version + " (" + engines.mcode + ") · " + Object.keys(files).length + " files · SHA-256 " + digest);

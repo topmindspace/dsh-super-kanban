@@ -92,6 +92,8 @@ import { verifyOverviewChoices } from "./round-thirty-two-overview.mjs";
 import { verifyDetailWorkFirst } from "./round-thirty-two-detail.mjs";
 
 import { verifyScheduledWork, verifyScheduleReadFocus } from "./native-schedules.mjs";
+import { verifyJobReceipts } from "./job-receipts.mjs";
+import { verifyInstallGuide } from "./install-guide.mjs";
 import { verifyWindowCaption } from "./windows-titlebar.mjs";
 import { verifyResponsiveTaskChoices } from "./responsive-task-choices.mjs";
 import { verifyFieldProtection, verifyQuietAiOutcome } from "./r41-assessment-control.mjs";
@@ -146,10 +148,12 @@ try {
         const page = await context.newPage();
         page.setDefaultTimeout(10000);
         try {
-          await verify(page, fixture.url, fixture);
-          // A polling request can still be reading a mocked response. Closing the
-          // context first disposes that body and rejects the handler in the next case.
-          if (!page.isClosed()) await page.unrouteAll({ behavior: "wait" });
+          try { await verify(page, fixture.url, fixture); }
+          finally {
+            // Even a failed assertion can leave a polling response in flight.
+            // Drain handlers before closing the context disposes their bodies.
+            if (!page.isClosed()) await page.unrouteAll({ behavior: "wait" });
+          }
         } catch (error) {
           if (!collect) throw new Error("Browser case failed: " + name, { cause: error });
           console.error("Browser case failed:", name, error);
@@ -158,6 +162,7 @@ try {
       } finally { await context.close(); }
     } finally { await fixture.close(); }
   };
+  await run("InstallGuide", { empty: true }, verifyInstallGuide);
   await run("Board", { linkedContinuation: true }, async (page, url) => {
     await page.goto(url);
     await verifyBoard(page);
@@ -169,6 +174,9 @@ try {
     await run("TodayAdvisor", { extraTasks: 2, overdueTasks: true, chatAnswer: "T2 先核实进度\nT1 随后确认时间" }, verifyTodayAdvisor);
     report("Passed anonymous AI prioritization, ordered focus and draft, and stale ranking protection.");
     for (const language of ["zh", "en"]) {
+      await run("JobReceipts-" + language, { extraTasks: 1, linkedContinuation: true,
+        prepareState(state) { state.tasks[0].createdAt = state.tasks[0].updatedAt; },
+      }, (page, _url, fixture) => verifyJobReceipts(page, fixture, language));
       await run("DeliveryDecisions", { empty: true }, (page, _url, fixture) => verifyDeliveryDecisions(page, fixture, language));
       await run("FilteredSources", { empty: true }, (page, _url, fixture) => verifyFilteredSources(page, fixture, language));
       await run("SessionInbox", { extraTasks: 0, linkedContinuation: true }, (page, url, fixture) => verifySessionInbox(page, url, fixture, language));

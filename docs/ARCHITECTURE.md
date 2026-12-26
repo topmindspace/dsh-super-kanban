@@ -329,8 +329,8 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 | 打开原会话 | `uiWorkspace.openSession(sessionId)` |
 | 新建会话并预置提示词 | `uiWorkspace.startSession(workspaceId, { prompt })` |
 | 把提示词放入输入框（不发送） | `sessions.binding(id)` + `conversation.input.requestDraftInitialization` |
-| 产物在 DSH 中预览 | `sidebarRight.openResource("dsh-resource://file/session/...")` |
-| 在桌面打开或定位文件 | `remote.workspaceFiles.stat` 解析来源会话路径。优先使用 `remote.desktopFiles.canOpen/open`，缺少该服务时使用旧版 `remote.session`。拒绝或服务切换后不重放操作 |
+| 产物在 DSH 中预览 | `sidebarRight.openResource("dsh-resource://file/session/...")`。新版远程会话在来源会话就绪后附带执行主机标识 |
+| 在桌面打开或定位文件 | 按宿主注册的 `workspaceFiles/stat` 签名选择旧版路径字符串或 [alpha.2 的绝对路径对象](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.2/docs/upgrade-guide/v0.4.0-alpha.2/explicit-hostid-workspace-files/guide.zh.md)。带远程主机标识的文件不能按本机路径打开。优先使用 `remote.desktopFiles.canOpen/open`，缺少该服务时使用旧版 `remote.session`。拒绝或服务切换后不重放操作 |
 | 会话运行、归档与审批 | 根组件的 `useSessionStatus` 按会话 ID 读取 `running` 和 `pendingInteraction`，`workspaces.list` 按归档集合签名去重推送归档变化，隐藏侧栏与折叠浮层暂停更新 |
 | 右栏终端 | `sidebarRight.openTab("terminal")` |
 | 右栏全屏 | `sidebarRight.focusedTarget(el)` + `toggleFullscreen(target)` |

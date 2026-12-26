@@ -43,7 +43,7 @@
     "url": "https://github.com/topmindspace/dsh-super-kanban/issues"
   },
   "engines": {
-    "dsh": ">=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1",
+    "dsh": ">=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2",
     "node": ">=22.19.0"
   },
   "scripts": {
@@ -56,7 +56,7 @@
     "check:privacy": "node scripts/check-privacy.mjs",
     "replay": "node scripts/replay.mjs",
     "record:demo": "node scripts/record-demo.mjs && npm run build:demo",
-    "pack:preview": "node scripts/pack-preview.mjs && npm --prefix platform run build:minimax && node platform/scripts/check-minimax.mjs && npm run build:demo",
+    "pack:preview": "node scripts/pack-preview.mjs && npm --prefix platform run build:minimax && node scripts/prepare-minimax-import.mjs --check && npm run build:demo",
     "check:preview": "npm run check && npm --prefix platform test && node scripts/build-market-index.mjs --check && npm run pack:preview",
     "build:demo": "node scripts/build-demo.mjs",
     "check:docs": "node scripts/check-docs.mjs && node scripts/build-demo.mjs --check",

@@ -112,6 +112,7 @@ test("portable MiniMax files round-trip manual content and inert capture receipt
   assert.equal(after.recovery.length, 2);
   assert.equal(after.settings.model, "");
   assert.equal(after.settings.autoScan, false);
+  assert.equal(after.settings.jobReceipts, undefined);
   const [point] = await f.run("backup.points");
   const restorePointId = point.id;
   const review = await f.run("backup.preview", { restorePointId });
@@ -234,6 +235,7 @@ test("only the untagged manual MiniMax envelope is accepted as a legacy backup",
     file => { file.sessions.push({ id: "not-imported" }); },
     file => { file.state.settings.autoScan = true; },
     file => { file.state.settings.aiEnabled = true; },
+    file => { file.state.settings.jobReceipts = true; },
     file => { file.state.settings.model = "deepseek-flash"; },
     file => { file.state.settings.aiProvider = "provider"; },
     file => { file.state.localSources.push({ directory: "/private" }); },

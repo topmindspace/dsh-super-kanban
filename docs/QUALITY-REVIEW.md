@@ -30,6 +30,15 @@ node platform/tests/cross-host.mjs
 | 会话和研判 | 截断日志、多帧边界、来源变化、预算与验收分离 | `tests/sessions.test.mjs`、[多日回放](REPLAY.md) |
 | 界面 | 两种语言、深浅色、320 像素窄屏、归档撤销和单侧缺失的同步预览 | `node tests/browser/run.mjs --list` 查看场景 |
 
+## 本轮预览已核实的范围
+
+| 对象 | 结果 | 尚待确认 |
+| --- | --- | --- |
+| DSH 0.4.0-alpha.2 | macOS arm64、Node.js 24.24.0、官方 CLI 隔离 Web 环境中安装、打开、保存、重启与卸载重装保留数据。文件接口已对照 [迁移说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.2/docs/upgrade-guide/v0.4.0-alpha.2/explicit-hostid-workspace-files/guide.zh.md)检查 | 原生桌面文件操作、真实远程主机和 Windows |
+| DSH 升级 | 兼容两版插件的 0.3.0-rc.4 中，从 0.12.11 升到预览，回退、再次升级、恢复三份备份及核对附件均通过 | 在目标桌面客户端复查实际安装来源和按钮 |
+| [后台作业回执](JOB-RECEIPTS.md) | 合成样例覆盖重跑、过期回执、错误绑定、关闭后停止读取，检查回执与人工验收分开 | 第三方工具导出和重跑联调 |
+| MiniMax Code | 在临时目录运行 beta.13 和 beta.14 的成品，模拟宿主鉴权，验证升级、回退、恢复与冲突。社区检查器校验通过 | 桌面端 Git 导入、作者市场更新和完整社区投稿检查 |
+
 ## 发布前另验
 
 真实 DSH 和 MiniMax Code 客户端各自安装、升级、重启与回退。用专用测试数据检查登录、授权撤回、跨日休眠、Windows 缩放、剪贴板和大文件空间不足。跨设备手动传包需核对两台设备的序号、重放拒绝和冲突选择。模拟模型不能衡量线上模型准确率，模拟回环保护不能证明特定桌面版本的运行时配置。公开分发前按发版清单单独记录这些结果。

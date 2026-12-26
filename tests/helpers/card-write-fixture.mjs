@@ -28,7 +28,8 @@ export async function request(service, route, data, headers = {}) {
     writeHead(status, headers) { this.status = status; this.headers = headers; },
     end(body) { this.body = body; },
   };
-  const result = service.handle(req, res, { route, url: new URL(route, "http://board.invalid"), method: data ? "POST" : "GET" });
+  const url = new URL(route, "http://board.invalid");
+  const result = service.handle(req, res, { route: url.pathname, url, method: data ? "POST" : "GET" });
   if (data) {
     req.emit("data", Buffer.from(JSON.stringify(data)));
     req.emit("end");
@@ -63,6 +64,7 @@ export function cardFixture({ createStore, createEmptyState, createKanbanService
       home, stateFile, dispose,
       command: (op, payload) => request(service, "/command", { op, payload }),
       board: () => request(service, "/state"),
+      get: path => request(service, path),
       disk: () => JSON.parse(fs.readFileSync(stateFile, "utf8")),
       restart() { service.stop(); service = createKanbanService({ ctx }); },
     };

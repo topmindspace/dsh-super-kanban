@@ -233,6 +233,7 @@ function settingsFormValues(settings) {
     return {
       aiEnabled: settings.aiEnabled === true,
       autoScan: settings.autoScan !== false,
+      jobReceipts: settings.jobReceipts === true,
       scanIntervalSeconds: settings.scanIntervalSeconds || 120,
       initialDays: settings.initialDays || DEFAULT_INITIAL_DAYS,
       // 新字段一律用 ?? 初始化（禁止 || 回退，否则 0 / "auto" 会被误判）。
@@ -330,7 +331,7 @@ function ExternalSourceScopes({ workspaces, projects, connections, initialScope,
         h("p", { className: "sk-settings-hint" }, t("立即生效，只提示本机候选工具，不会接入或建卡。")))));
 }
 
-function SettingsModal({ settings, writeBlock, onRetryWrite, route, initialAi = false, returnFocus, modelOpen, onModel, workspaces, projects = [], connections = [], initialSourceScope, prefs, usage, onPrefsChange, onClose, onSave, onRefresh, onMaintenance, onSources, pushToast }) {
+function SettingsModal({ standalone, settings, writeBlock, onRetryWrite, route, initialAi = false, returnFocus, modelOpen, onModel, workspaces, projects = [], connections = [], initialSourceScope, prefs, usage, onPrefsChange, onClose, onSave, onRefresh, onMaintenance, onSources, pushToast }) {
   const liveSettings = settingsFormValues(settings);
   const [draft, setDraft] = React.useState(() => liveSettings);
   const [saving, setSaving] = React.useState(false);
@@ -374,7 +375,7 @@ function SettingsModal({ settings, writeBlock, onRetryWrite, route, initialAi = 
   const conflicts = Object.keys(changes.patch).filter(key => originalSettings.current[key] !== liveSettings[key]);
   const fieldLabels = { initialDays: t("活跃周期"), scanIntervalSeconds: t("扫描间隔"),
     dailyAiCallLimit: t("每日 AI 调用上限"), maxAiCallsPerScan: t("单次扫描 AI 调用上限"),
-    aiBudgetMode: t("AI 预算模式"), autoScan: t("自动扫描"), aiEnabled: t("使用 AI 分析会话") };
+    aiBudgetMode: t("AI 预算模式"), autoScan: t("自动扫描"), aiEnabled: t("使用 AI 分析会话"), jobReceipts: t("后台作业") };
   const reviewHost = async () => {
     if (pendingRead.current) return;
     pendingRead.current = true; setReading(true);
@@ -513,7 +514,15 @@ function SettingsModal({ settings, writeBlock, onRetryWrite, route, initialAi = 
                     onClick: () => toggleWorkspace(workspace.id) },
                   draft.excludeWorkspaces.includes(workspace.id) ? t("已排除 · ") : "", workspace.title))))
                 : h("p", { className: "sk-settings-hint" }, t("没有可选择的工作区。")),
-              draft.autoScan ? h("p", { className: "sk-settings-hint" }, t("会话轮次结束时可提前更新，定时扫描补齐遗漏")) : null))),
+              draft.autoScan ? h("p", { className: "sk-settings-hint" }, t("会话轮次结束时可提前更新，定时扫描补齐遗漏")) : null)),
+          !standalone && typeof settings.jobReceipts === "boolean" && h("details", { className: "sk-settings-group" },
+            h("summary", null, t("后台作业")),
+            h("div", { className: "sk-settings-group-body" },
+              h("label", { className: "sk-settings-check" },
+                h("input", { type: "checkbox", checked: draft.jobReceipts, onChange: e => set({ jobReceipts: e.target.checked }) }),
+                t("在任务详情显示作业回执")),
+              h("p", { className: "sk-settings-hint" },
+                t("需要本地工具导出 job-receipts.json。开启后，在关联 DSH 会话的任务菜单复制作业关联信息。看板只读回执，不派发或重试。"))))),
         onSources ? h(ExternalSourceScopes, { workspaces, projects, connections, initialScope: initialSourceScope, onManage: requestExit }) : null,
         h("section", { className: "sk-settings-section", "aria-labelledby": titleId + "-ai" },
           h("h4", { id: titleId + "-ai", tabIndex:-1, "data-sk-ai-settings":"" }, t("AI 与数据")),

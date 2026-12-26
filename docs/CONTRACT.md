@@ -297,6 +297,10 @@ type Priority = "P0" | "P1" | "P2" | "P3";
 设置页用 `usage.budgetUsed` 显示今日研判预算。成功次数、尝试和 token 计入结算日；预算只占派发日本地日历的一份。尚未标记 `budgetBasis:"dispatch"` 的旧记录（包括占位零）用 `usage.calls` 作保守下限。只读看板响应在午夜后投影当天统计，不为此写盘。
 `usage.calls` 统计成功的研判与润色。`usage.tokens` 累加模型服务实际报告的 token，涵盖纠错重试及失败尝试。恢复旧备份时保留当日预算和用量的较高值。
 
+### GET `/job-receipts`（仅 DSH）
+
+请求参数为任务的 `id`、`createdAt`、`updatedAt`。沿用 DSH 所有者鉴权。仅当本机设置 `settings.jobReceipts` 为 `true` 时读取，默认关闭时返回 403，任务版本冲突返回 409。返回 `{ ok: true, jobs: [{ nodeId, runId, status, updatedAt }] }`，无匹配时数组为空。只读当前运行的状态。文件格式、限制和重跑规则见[后台作业回执](JOB-RECEIPTS.md)。不提供派发、重试或验收写入口。
+
 ### GET `/ai/models`
 
 目录来自 DSH 的 `listProviders()` 和 `listModels(provider)`。提供方并行读取，每个最多约 12 秒。Host 缓存 30 秒，

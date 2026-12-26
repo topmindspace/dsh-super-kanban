@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, parse } from "node:path";
 import { pathToFileURL } from "node:url";
 import { unzipSync } from "fflate";
-import { buildMiniMax } from "../scripts/build-minimax.mjs";
+import { buildMiniMax, checkMiniMaxFolder } from "../scripts/build-minimax.mjs";
 import { startGuarded } from "./packaged-host.mjs";
 
 async function hostPort() {
@@ -69,6 +69,65 @@ test("MiniMax build is deterministic and leaves unrelated directories alone", as
   assert.equal(await readFile(join(sibling, "keep.txt"), "utf8"), "untouched");
 });
 
+test("MiniMax Git import directory must match the ZIP including hidden files and regular file types", async t => {
+  const outDir = await mkdtemp(join(tmpdir(), "kanban-git-"));
+  t.after(() => rm(outDir, { recursive: true, force: true }));
+  const { folder, archive } = await buildMiniMax({ outDir });
+  const files = unzipSync(await readFile(archive));
+  const check = () => checkMiniMaxFolder(folder, files);
+  await check();
+  await assert.rejects(checkMiniMaxFolder(outDir, files), /directory name/);
+  const manifest = join(folder, ".minimax-plugin/plugin.json");
+  const bytes = await readFile(manifest);
+  await rm(manifest);
+  await assert.rejects(check(), /Missing.*plugin\.json/);
+  await writeFile(manifest, Buffer.alloc(bytes.length));
+  await assert.rejects(check(), /Mismatch.*plugin\.json/);
+  await writeFile(manifest, bytes);
+  const extra = join(folder, "miniapp/.DS_Store");
+  await writeFile(extra, "extra");
+  await assert.rejects(check(), /Unexpected.*DS_Store/);
+  await rm(extra);
+  await mkdir(extra);
+  await assert.rejects(check(), /Unexpected.*DS_Store/);
+  await rm(extra, { recursive: true });
+  await fs.link(manifest, join(outDir, "hardlink"));
+  await assert.rejects(check(), /regular file.*plugin\.json/);
+  if (process.platform !== "win32") {
+    await fs.rename(join(folder, ".minimax-plugin"), join(outDir, "elsewhere"));
+    await fs.symlink(join(outDir, "elsewhere"), join(folder, ".minimax-plugin"));
+    await assert.rejects(check(), /Unexpected.*minimax-plugin/);
+  }
+});
+
+test("MiniMax Git marketplace points at the verified sibling without changing the community ZIP", async t => {
+  const outDir = await mkdtemp(join(tmpdir(), "kanban-market-"));
+  t.after(() => rm(outDir, { recursive: true, force: true }));
+  const { folder, archive, market } = await buildMiniMax({ outDir });
+  const files = unzipSync(await readFile(archive));
+  const plugin = JSON.parse(await readFile(join(folder, ".minimax-plugin/plugin.json")));
+  const catalog = JSON.parse(await readFile(market));
+  assert.equal(market, join(outDir, ".agents/plugins/marketplace.json"));
+  assert.equal(catalog.name, "topmindspace-super-kanban");
+  assert.equal(catalog.plugins.length, 1);
+  const [entry] = catalog.plugins;
+  assert.equal(entry.name, plugin.name);
+  assert.equal(entry.version, plugin.version);
+  assert.deepEqual(entry.source, { source: "local", path: "./super-kanban" });
+  assert.ok(Object.keys(files).every(key => !key.includes("marketplace.json")));
+  await checkMiniMaxFolder(folder, files, { market: true });
+  await writeFile(market, '{"name":"other"}');
+  await assert.rejects(checkMiniMaxFolder(folder, files, { market: true }), /marketplace catalog/);
+  await checkMiniMaxFolder(folder, files);
+  await assert.rejects(buildMiniMax({ outDir }), /unrelated marketplace/);
+  assert.equal(await readFile(market, "utf8"), '{"name":"other"}');
+  if (process.platform !== "win32") {
+    await fs.rename(dirname(market), join(outDir, "external"));
+    await fs.symlink(join(outDir, "external"), dirname(market));
+    await assert.rejects(buildMiniMax({ outDir }), /Unsafe Mini App marketplace/);
+  }
+});
+
 test("MiniMax startup cannot signal readiness after cancellation or leak a listener on a failed data check", async t => {
   const home = await mkdtemp(join(tmpdir(), "kanban-start-"));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -112,15 +171,17 @@ test("MiniMax startup cannot signal readiness after cancellation or leak a liste
 test("MiniMax preserves the previous release across backup, publish and rollback failures", async t => {
   const outDir = await mkdtemp(join(tmpdir(), "kanban-rollback-"));
   t.after(() => rm(outDir, { recursive: true, force: true }));
-  const { folder, archive } = await buildMiniMax({ outDir });
+  const { folder, archive, market } = await buildMiniMax({ outDir });
   const checksum = archive + ".sha256";
+  const oldCatalog = '{"name":"topmindspace-super-kanban","plugins":[]}';
+  await writeFile(market, oldCatalog);
   const marker = join(folder, "old.txt");
   await writeFile(marker, "old folder");
   await writeFile(archive, "old archive");
   await writeFile(checksum, "old checksum");
   const entries = (await readdir(outDir)).sort();
   const rename = fs.rename;
-  for (let failAt = 1; failAt <= 6; failAt++) {
+  for (let failAt = 1; failAt <= 8; failAt++) {
     let step = 0;
     const mock = t.mock.method(fs, "rename", async (from, to) => {
       if (++step === failAt) throw new Error("simulated rename failure");
@@ -132,6 +193,7 @@ test("MiniMax preserves the previous release across backup, publish and rollback
     assert.equal(await readFile(marker, "utf8"), "old folder");
     assert.equal(await readFile(archive, "utf8"), "old archive");
     assert.equal(await readFile(checksum, "utf8"), "old checksum");
+    assert.equal(await readFile(market, "utf8"), oldCatalog);
   }
 
   // Refuse a directory at the checksum destination before moving anything.

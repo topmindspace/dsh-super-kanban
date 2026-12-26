@@ -71,7 +71,8 @@ export function testDsh(binary) {
   const home = folder("home"), board = folder("board"), cwd = folder("workspace"), temp = folder("tmp");
   const env = { PATH: process.env.PATH, HOME: home, CFFIXED_USER_HOME: home, DSH_HOME: board,
     USERPROFILE: home, TMPDIR: temp, TEMP: temp, TMP: temp, XDG_CONFIG_HOME: folder("config"), XDG_CACHE_HOME: folder("cache"),
-    LANG: "en_US.UTF-8", SHELL: "/bin/sh", npm_config_offline: "true", npm_config_ignore_scripts: "true" };
+    LANG: "en_US.UTF-8", SHELL: "/bin/sh", DSH_TELEMETRY_DISABLED: "1",
+    npm_config_offline: "true", npm_config_ignore_scripts: "true" };
   if (process.platform === "win32") Object.assign(env, { SystemRoot: process.env.SystemRoot, APPDATA: folder("roaming"), LOCALAPPDATA: folder("local") });
   const profile = path.join(board, "profiles", "web");
   function run(...args) {

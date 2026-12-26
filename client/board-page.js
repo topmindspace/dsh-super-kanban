@@ -2392,7 +2392,7 @@ function BoardPage(props) {
       onClose: () => { setChatOpen(false); setChatSeed(null); } }) : null,
     settingsOpen
       ? h(SettingsModal, {
-          settings, writeBlock, onRetryWrite,
+          standalone, settings, writeBlock, onRetryWrite,
           route: aiRoute, initialAi:settingsOpen === "ai", returnFocus: settingsTrigger,
           modelOpen,
           onModel: openModel,

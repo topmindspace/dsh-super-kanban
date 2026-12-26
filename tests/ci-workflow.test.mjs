@@ -12,6 +12,7 @@ test("MiniMax PR checks cover the shared inputs to cross-host and reopen tests",
   const shared = [
     "client.js", "tests/browser/fixture.mjs", "scripts/build-client.mjs", "scripts/validate.mjs",
     "scripts/dsh-test-host.mjs", "scripts/check-version.mjs",
+    "scripts/prepare-minimax-import.mjs", "scripts/release.mjs", "scripts/check-package.mjs",
   ];
   assert.deepEqual(shared.filter(file => !paths.some(pattern => path.posix.matchesGlob(file, pattern))), []);
 });

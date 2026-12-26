@@ -1998,10 +1998,12 @@ window.__ModuleLoader__.load({
           pushToast(action === "reveal" ? t("无法在文件管理器中定位该文件") : t("无法用默认应用打开该文件"), "error");
         }
       };
+      const showNative = anchor && desktopFiles && (fullPath || canPreview) &&
+        (!sessionId || host?.isLocalFileTarget?.(sessionId, location) !== false);
       const items = [
         { label: t("在 DSH 中预览"), icon: "file", disabled: !canPreview, run: preview },
-        desktopFiles && (fullPath || canPreview) && { label: t("用默认应用打开"), icon: "arrow", disabled: artifact.missing, run: () => native("open") },
-        desktopFiles && (fullPath || canPreview) && { label: t("在文件管理器中显示"), icon: "folder", disabled: artifact.missing, run: () => native("reveal") },
+        showNative && { label: t("用默认应用打开"), icon: "arrow", disabled: artifact.missing, run: () => native("open") },
+        showNative && { label: t("在文件管理器中显示"), icon: "folder", disabled: artifact.missing, run: () => native("reveal") },
         "divider",
         { label: t("复制文件名"), icon: "copy", run: copy(fileName, t("文件名")) },
         location && { label: fullPath ? t("复制完整路径") : t("复制相对路径"), icon: "copy", run: copy(location, t("路径")) },

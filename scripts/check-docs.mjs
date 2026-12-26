@@ -50,6 +50,7 @@ const REQUIRED_DOCS = [
   "docs/DESIGN.md",
   "docs/DEVELOPMENT.md",
   "docs/INSTALL.md",
+  "docs/JOB-RECEIPTS.md",
   "docs/LOCALIZATION.md",
   "docs/LOCAL-TOOLS.md",
   "docs/MARKET.md",

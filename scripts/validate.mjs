@@ -84,6 +84,7 @@ export const REQUIRED_FILES = [
   "scripts/check-version.mjs",
   "scripts/build-market-index.mjs",
   "scripts/release.mjs",
+  "scripts/prepare-minimax-import.mjs",
   "scripts/verify-npm-trust.mjs",
   "scripts/verify-registry-release.mjs",
   "tests/npm-trust.test.mjs",
@@ -216,6 +217,7 @@ export const REQUIRED_SERVER_FILES = [
   "server/analysis-text.mjs",
   "server/native-llm.mjs",
   "server/native-schedules.mjs",
+  "server/job-receipts.mjs",
   "server/native-session-ownership.mjs",
   "server/store.mjs",
   "server/auth.mjs",
@@ -260,7 +262,7 @@ export function dshReleaseRangeProblem(pkg) {
   // This is our tested host line, not a replacement for the SemVer parser.
   // A decision to support a new DSH minor should update this policy and its host tests together.
   const ceiling = "<0.3.0-0";
-  const verified = ["0.3.0-rc.1", "0.3.0-rc.2", "0.3.0-rc.3", "0.3.0-rc.4", "0.3.0-rc.5", "0.4.0-alpha.1"];
+  const verified = ["0.3.0-rc.1", "0.3.0-rc.2", "0.3.0-rc.3", "0.3.0-rc.4", "0.3.0-rc.5", "0.4.0-alpha.1", "0.4.0-alpha.2"];
   if (isSemverRange(range) && range.split("||").every((branch) =>
     verified.includes(branch.trim()) || branch.trim().split(/\s+/u).includes(ceiling))) return null;
   return `package.json: every engines.dsh range branch for a new release must include ${ceiling} or exactly pin ${verified.join(" or ")}; DSH includes prereleases`;

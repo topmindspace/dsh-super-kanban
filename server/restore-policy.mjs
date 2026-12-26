@@ -7,6 +7,7 @@ import { SOURCE_IGNORE_LIMIT, importStart, normalizeExternalExclusions, sameConn
 export function preserveRestoreConsent(current, restored) {
   const saved = restored.settings, local = current.settings;
   if (!local.autoScan) saved.autoScan = false;
+  saved.jobReceipts = local.jobReceipts === true && saved.jobReceipts === true;
   if (!local.aiEnabled || saved.aiProvider !== local.aiProvider || saved.aiModel !== local.aiModel) saved.aiEnabled = false;
   // Restoring board content is not approval to spend more on the same route.
   // Automatic mode has no per-scan ceiling besides the daily allowance.

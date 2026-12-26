@@ -1227,6 +1227,7 @@ test("rolling scans retain historical summaries and reactivate the same task aft
 
 test("AI receives only the bound card title and status, not neighboring cards or board identifiers", async (t) => {
   const prompts = [];
+  const stamp = new Date(T0 - 45 * 86_400_000).toISOString();
   const llm = {
     listProviders: () => [{ id: "fake" }],
     async *stream({ messages }) {
@@ -1247,16 +1248,29 @@ test("AI receives only the bound card title and status, not neighboring cards or
         card("history", "无关历史卡", T0 - 40 * 86_400_000),
         card("older", "较早候选", T0 - 2000),
         card("other", "其他工作区", T0, { workspaceId: "ws-other" }),
-        card("bound", "已关联任务", T0 - 45 * 86_400_000, { primarySessionId: "sess-alpha" }),
+        card("bound", "已关联任务", T0 - 45 * 86_400_000, { primarySessionId: "sess-alpha", createdAt: stamp, updatedAt: stamp }),
         card("recent", "最新候选", T0 - 1000),
       ];
-      createStore({ dshHome: home }).saveState(state);
+      const store = createStore({ dshHome: home });
+      store.saveState(state);
+      fs.writeFileSync(path.join(store.dir, "job-receipts.json"), JSON.stringify({ version: 1, jobs: [{
+        taskId: "bound", taskCreatedAt: stamp, sessionId: "sess-alpha", nodeId: "private-job", runId: "private-run", updatedAt: stamp,
+        receipts: [{ runId: "private-run", status: "passed", updatedAt: stamp }],
+      }] }));
     },
   });
-  await command(service, "settings.update", { patch: { aiEnabled: true } });
+  await command(service, "settings.update", { patch: { aiEnabled: true, jobReceipts: true } });
+  const jobs = await request(service, { route: "/job-receipts", search: "?" + new URLSearchParams({
+    id: "bound", createdAt: stamp, updatedAt: stamp,
+  }) });
+  assert.equal(jobs.json.jobs[0].status, "passed");
+  const draft = await command(service, "task.continuePrompt", { id: "bound", target: "newSession" });
+  assert.equal(draft.status, 200);
+  assert.doesNotMatch(draft.json.data.prompt, /private-job|private-run|job-receipts/);
   await command(service, "scan.start");
   await waitForScan(service);
   assert.equal(prompts.length, 1);
+  assert.doesNotMatch(prompts[0], /private-job|private-run|job-receipts/);
   assert.match(prompts[0], /"title":"已关联任务","status":"in_progress"/);
   assert.equal(prompts[0].split("已关联任务").length - 1, 1);
   assert.doesNotMatch(prompts[0], /无关历史卡|其他工作区|最新候选|较早候选|\bbound\b|\bolder\b|\brecent\b/);

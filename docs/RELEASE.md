@@ -1,6 +1,6 @@
 # Super Kanban 双端发版清单
 
-一个仓库，两份安装包。DSH 走 npm 和 DSH 市场，MiniMax Code 走独立轻应用 ZIP。用户任选一端。演示页单独部署，不会替用户安装插件。
+一个仓库，两份安装包。DSH 走 npm 和 DSH 市场，MiniMax Code 单独构建可导入的 Git 目录和轻应用 ZIP。用户任选一端。演示页单独部署，不会替用户安装插件。
 
 ## 现在可以做的本地演练
 
@@ -17,7 +17,8 @@ npm run check:preview
 | 用途 | 本地产物 | 如何确认 |
 | --- | --- | --- |
 | DSH 试装 | `dist/dsh/dsh-super-kanban-<版本>.tgz` 和同名 .sha256 | 检查 npm 文件清单和完整性。隔离环境中解包，加载 package 目录 |
-| MiniMax Code 试装 | `dist/minimax/super-kanban.zip` 和同名 .sha256 | 清单、权限、随包文档和最低版本匹配。另起临时目录构建一次，校验 ZIP 字节一致 |
+| MiniMax Code 试装 | `dist/minimax/super-kanban.zip` 和同名 .sha256 | 清单、权限、随包文档和最低版本匹配。独立重建并比对 ZIP、完整目录和暂存的 Git 内容 |
+| MiniMax Code 的 Git 分发 | `dist/minimax/super-kanban/` 和同级 `.agents/plugins/marketplace.json` | 仅暂存这两项，检出后比对清单和所有文件。普通导入只选插件目录 |
 | 产品演示 | `dist/demo/index.html` 及同目录资源 | 用支持 HTTP Range 的静态服务预览，核对中英文字幕、10 个章节跳转、夜市清单与剪辑反馈、网站改版示例、48 秒 DSH Web 实录和早期专题片 |
 
 在有浏览器环境的机器补跑下面三组交互测试和同版重启。双端交换测试会建立临时看板。录制脚本和所需字体见[开发指南](DEVELOPMENT.md#编译演示页)。
@@ -55,22 +56,61 @@ node platform/tests/http-transfer.mjs "$DSH_CLI" "$DSH_NEW" dist/minimax/super-k
 
 ## MiniMax Code 投稿和更新
 
-| 目的 | 需要的操作 | 是否需要本仓标签 |
-| --- | --- | --- |
-| 本地安装、升级或回退 | 使用完整的 `dist/minimax/super-kanban/` 或对应 ZIP，按[安装说明](INSTALL.md#minimax-code-轻应用)备份后替换 | 不需要 |
-| 个人作者分享 | 向 [MiniApps 社区](https://github.com/MiniMax-AI/MiniMax-Code-MiniApps) 提交独立 PR，由社区审核 | 不需要 |
-| 企业申请市场上架 | 按 [MiniMax 官方上架与分享说明](https://code.minimax.cn/docs/miniapp/authors/share)联系官方，另行确认资质和分发安排 | 不通过本仓标签办理 |
+### 先选分发方式
 
-[官方渠道说明](https://code.minimax.cn/docs/miniapp/overview)区分个人投稿和企业上架。社区收录并不保证出现在客户端市场。推送本仓 `main` 会跑双端 CI 并刷新预览站，不会投稿、更新已安装的轻应用或发布 ZIP。不要为轻应用推送 DSH 的 `v*` 标签。
+| 想让用户怎么装 | 发布者准备什么 | 怎样更新 |
+| --- | --- | --- |
+| 无需手动下载 | 独立 Git 分支的完整成品目录。用户在「插件市场 → 创建 → 轻应用 → 从 Git 仓库导入」预览链接 | 固定提交，不自动跟随分支。重名时不要重复导入，按[升级指南](../platform/minimax/README.zh-CN.md#升级和卸载)处理 |
+| 在客户端检查更新 | 同一成品分支附作者市场清单。仅在提供「添加插件市场」的客户端上试用 | 在「管理 → 市场」检查更新，核对自动同步开关。这个入口仍待真实客户端验证 |
+| 本地测试或离线回退 | 同次构建的 ZIP 和校验文件 | 退出客户端后替换整个插件目录，保留数据和旧包 |
+| 分享给社区 | 向 [MiniApps 社区](https://github.com/MiniMax-AI/MiniMax-Code-MiniApps) 提交独立 PR | 每次更新沿用 ID、递增版本并提交新 PR。收录不保证出现在官方市场 |
+| 企业申请上架 | 按[轻应用分享说明](https://code.minimax.cn/docs/miniapp/authors/share)联系官方，确认资质和分发安排 | 以双方约定为准 |
+
+[通用插件表单](https://code.minimax.cn/docs/code/agents/plugin-submission)受理的 App 指 Connector 管理的远程 MCP 服务。当前包只提供 Mini App，不应选 App、MCP 或 Skill 代投。所有轻应用渠道独立于 DSH 的 `v*` 标签。推送 `main` 会跑 CI、刷新演示页，不分发成品或自动投稿。
+
+### 准备 Git 导入和作者市场
+
+在已审阅的干净主分支检出运行。先核对版本、测试结果和 ZIP 校验值。第二次起必须取回上一版 `origin/minimax-dist`，保留发布历史。
+
+```sh
+git fetch origin
+npm ci --prefix platform --ignore-scripts
+npm run check:preview
+node scripts/prepare-minimax-import.mjs --prepare
+```
+
+- 常规检查只在临时仓库生成文件树。最后一条命令在本地生成一个独立的 Git 提交对象，记录来源提交和 ZIP 摘要，不切分支、不影响暂存区、不推送。已有分发分支时要求新版本更高。检查输出中的提交，不得带源码工作区、个人文件、缓存、ZIP 或多余的目录层级。
+- 只有决定公开分发时才执行脚本打印的单分支推送命令。如远端已前进，重新获取、核对并准备，禁止强推。发布后核对 `https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban` 可访问且包含隐藏清单，在干净客户端预览提交和权限，实测安装与更新成功后再把链接放到双语首页和演示页。
+- 作者市场使用同仓库、Git 版本 `minimax-dist`、空拉取目录。以首次安装、升一版、保留原任务和撤销授权为验收条件。不要让测试账号同时从 Git 导入和市场安装同名插件。公开前不要承诺自动升级。
+
+### 个人作者投稿
 
 1. 投稿前检查社区仓库所有作者目录中的插件 ID，按[最新贡献规则](https://github.com/MiniMax-AI/MiniMax-Code-MiniApps/blob/main/CONTRIBUTING.zh-CN.md)准备。首次提交先 fork，在 `plugins/topmindspace/super-kanban/` 放入完整可运行的成品目录内容，包含隐藏的 `.minimax-plugin/`、双语指南、`catalog.json`、许可证与第三方声明。不要嵌套第二层同名目录，不手改社区根目录生成的表格。
-2. 附与成品对应的源码和构建说明，保留可核验的来源提交号。禁止上传依赖缓存、个人会话、凭据和真实工作区。当前源码模板依赖仓库内的共享模块，直接导入 `platform/minimax/` 不能运行。
-3. 在社区仓库根目录用 Node.js 22 或更高版本运行 `npm run check`，逐条核对警告。再在真实客户端安装并打开成品，记录操作系统、宿主版本、测试结果、未验项和数据访问范围。确认内容和发布授权后才提 PR。
+2. 附与成品对应的源码和构建说明，保留可核验的来源提交号。禁止上传依赖缓存、个人会话、凭据和真实工作区。当前源码模板依赖仓库内的共享模块，直接导入 `platform/minimax/` 不能运行。下方提供一个只导出必要源码的例子。
+3. 在社区仓库根目录用 Node.js 22 或更高版本运行 `npm run check`，逐条核对警告。再在真实客户端安装并打开成品，记录操作系统、宿主版本、测试结果、未验项和数据访问范围。如用 AI 撰写 PR，请作者亲自写开头一到三句，保留测试结果、未验项可见，其余 AI 内容按社区规则折叠。核对发布授权后再投稿。
 4. 已收录应用沿用同一插件 ID 与目录，递增轻应用清单版本，更新实际文件、目录说明和测试记录，再提交社区 PR。更新前先备份并实测旧版升级和回退。已手动安装的用户需要自行安装新构建。
+
+仅在干净的临时社区检出中试装。将 `community` 设为该目录的绝对路径。下面的 Bash 示例适合首次投稿，先确认目标目录都不存在。
+
+```bash
+set -eu -o pipefail
+: "${community:?请设置社区仓库绝对路径}"
+app="$community/plugins/topmindspace/super-kanban"
+test -f "$community/CONTRIBUTING.zh-CN.md"
+test ! -e "$app"
+test ! -e "$community/sources/topmindspace/super-kanban"
+mkdir -p "$community/plugins/topmindspace"
+cp -R dist/minimax/super-kanban "$app"
+node platform/scripts/check-minimax.mjs --folder "$app"
+git archive --prefix=sources/topmindspace/super-kanban/ HEAD LICENSE .gitattributes client server locales/en.mjs scripts/build-client.mjs scripts/validate.mjs platform/minimax platform/web platform/scripts platform/package.json platform/package-lock.json | tar -xf - -C "$community"
+(cd "$community" && npm run check)
+```
+
+在导出的源码目录按[构建说明](../platform/minimax/README.zh-CN.md#从源码构建)重建，核对与投稿成品一致。提交前检查完整文件清单，尤其是隐藏文件。仅提交审核过的成品和对应源码，作者市场清单不属于社区插件目录。
 
 ## 正式发布前
 
-- [ ] 选定两个独立的新版本，查清远端版本是否已使用。当前源码的版本号可能与旧测试包相同。核对「维护与备份 → 界面版本」与目标包的 CLIENT_BUILD，并记录提交和整包校验值。较大的双端更新建议 DSH 进入新的次版本，MiniMax Code 先用新的预览版号。
+- [ ] 核对两个独立的候选版本和远端占用情况。核对「维护与备份 → 界面版本」与目标包的 CLIENT_BUILD，并记录提交和整包校验值。不同内容的公开轻应用构建必须递增版本，方便市场识别更新。
 - [ ] DSH 同步根清单、变更记录日期与比较链接、支持范围、安装示例和 `.github/market-preview.json`。公开索引保留已发布版本。MiniMax Code 同步插件清单、两份随包指南、目录说明和最低宿主要求。检查中英文首页、演示页的预览标识，按真实分发情况逐端更新。
 - [ ] 逐项检查待提交文件，纳入新增脚本、测试、平台文件、锁文件和演示资源。禁止混入个人会话、配置、模型凭据、用户备份和构建缓存。用干净检出重新执行演练。
 - [ ] 在隔离的真实 DSH 与 MiniMax Code 桌面端分别做新装和旧版升级。先导出备份，再测试拒绝权限、重新授权、模型中断、重开应用、跨日跟进和恢复。核对两端没有意外读取、重复建卡、自动发信或重复调用。

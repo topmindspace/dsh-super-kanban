@@ -1,5 +1,5 @@
-/* On-demand native schedules. No polling, dispatch, board writes or persisted records. */
-function useNativeSchedulePage(path) {
+/* On-demand native reads. No polling, dispatch, board writes or persisted records. */
+function useNativeSnapshot(path) {
   const [revision, setRevision] = React.useState(0);
   const [loaded, setLoaded] = React.useState(null);
   const key = path + ":" + revision;
@@ -40,7 +40,7 @@ function useScheduleFocus(result) {
   return [region, perform];
 }
 
-function scheduleMoment(value) {
+function snapshotMoment(value) {
   const date = new Date(value);
   return h("time", { dateTime:value, title:date.toLocaleString(displayLocale(), { timeZoneName:"short" }) },
     date.toLocaleString(displayLocale(), { dateStyle:"short", timeStyle:"short" }));
@@ -54,7 +54,7 @@ function scheduleStatusMessage(result, retry) {
     h("button", { className:"sk-btn sk-native-retry", type:"button", onClick:retry }, t("重试")));
 }
 function NativeScheduleReceipts({ id, openSession }) {
-  const [result, retry] = useNativeSchedulePage("/native-schedules?id=" + encodeURIComponent(id));
+  const [result, retry] = useNativeSnapshot("/native-schedules?id=" + encodeURIComponent(id));
   const [region, perform] = useScheduleFocus(result);
   const notice = scheduleStatusMessage(result,event => perform(event, retry, "button"));
   const props = { className:"sk-native-receipts", role:"group", "aria-label":t("近期投递"), ref:region, tabIndex:-1 };
@@ -62,14 +62,14 @@ function NativeScheduleReceipts({ id, openSession }) {
   return h("div", props,
     h("p", { className:"sk-note-tiny" }, t("投递表示消息已送入会话；完成情况请看该次会话。")),
     result.records.length ? h("ul", null, result.records.map(r => h("li", { key:r.messageId },
-      scheduleMoment(r.deliveredAt), openSession && h("button", { type:"button", className:"sk-text",
+      snapshotMoment(r.deliveredAt), openSession && h("button", { type:"button", className:"sk-text",
         title:t("打开此次投递的会话"), "aria-label":t("打开此次投递的会话"), onClick:() => openSession(r.sessionId) }, t("打开会话")))))
       : h("p", { className:"sk-note-tiny" }, t("没有可用的投递记录。")),
     result.limited && h("p", { className:"sk-note-tiny" }, t("这里只显示最近保留的记录。")));
 }
 function NativeScheduleList({ openSession }) {
   const [page, setPage] = React.useState(1), [selected, setSelected] = React.useState(null);
-  const [result, retry] = useNativeSchedulePage("/native-schedules?page=" + page);
+  const [result, retry] = useNativeSnapshot("/native-schedules?page=" + page);
   const id = React.useId();
   const [region, perform] = useScheduleFocus(result);
   const refresh = event => perform(event, retry, ".sk-native-refresh");
@@ -83,14 +83,14 @@ function NativeScheduleList({ openSession }) {
     result.entries.length ? h("ul", null, result.entries.map((row,index) => {
       const open = selected === row.id, bodyId = id + "-" + index;
       const state = row.status === "paused" ? t("已暂停") : row.status === "ended" ? t("已结束")
-        : row.nextAt ? h(React.Fragment, null, t("下次计划投递"), " ", scheduleMoment(row.nextAt)) : t("未提供下次投递时间");
+        : row.nextAt ? h(React.Fragment, null, t("下次计划投递"), " ", snapshotMoment(row.nextAt)) : t("未提供下次投递时间");
       const kind = row.repeat === true ? t("重复") : row.repeat === false ? t("单次") : "";
       return h("li", {key:row.id},
         h("button", { type:"button", className:cx("sk-native-series-toggle", index === 0 && "sk-native-result"), "aria-expanded":open,
           "aria-controls":open ? bodyId : undefined, title:t("查看近期投递"), onClick:() => setSelected(open ? null : row.id) },
           h("strong", null, row.title), h("span", null, [kind, t("近期投递")].filter(Boolean).join(" · "), open ? " ▴" : " ▾")),
         h("div", {className:"sk-native-series-meta"}, h("span",null,state),
-          row.lastAt && h("span",null,t("最近投递"), " ", scheduleMoment(row.lastAt)),
+          row.lastAt && h("span",null,t("最近投递"), " ", snapshotMoment(row.lastAt)),
           row.sessionBusy === true && h("span",null,t("投递会话尚未空闲"))),
         open && h("div", {id:bodyId}, h(NativeScheduleReceipts, {id:row.id,openSession})));
     })) : h("p", { className:"sk-note-tiny sk-native-result", tabIndex:-1 }, page === 1 ? t("DSH 中没有定时任务。") : t("本页没有定时任务。")),

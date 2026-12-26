@@ -1,106 +1,61 @@
 # Super Kanban · Your personal AI project board
 
-**Manage projects · Plan with AI · Track across tools · Review work**
+[简体中文](https://github.com/topmindspace/dsh-super-kanban/blob/main/README.md) · **English** · [Install and upgrade](#install-and-upgrade) · [50-second demo](https://topmindspace.github.io/dsh-super-kanban/#demo) · [Daily workflows](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md)
 
-[简体中文](https://github.com/topmindspace/dsh-super-kanban/blob/main/README.md) | **English** · [Install for DSH](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md) · [Install for MiniMax Code](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.md) · [Daily workflows](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md)
+Keep updates from several chats on one card. Pick your priorities in **Today**, spot blocked tasks in **Projects** and review deliveries in **Needs attention**. **Tasks, checklists and reviews work without a model.**
 
 [![Super Kanban · Your personal AI project board. Watch the 50-second demo of the DeepSeek Harness plugin and MiniMax Code Mini App side by side](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/cover.en.png)](https://topmindspace.github.io/dsh-super-kanban/#demo)
 
-Bring updates from chats in different tools onto one task card. Find blocked tasks in **Projects**, review deliverables under **Needs attention** and open **Today** to pick up where you left off.
+Riverside Night Market is a fictional example. A new installation starts without that project. The demo uses preview builds with simulated chats and AI responses. [Copy the sample list](https://topmindspace.github.io/dsh-super-kanban/#examples) · [Screenshots](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/SCREENSHOTS.md)
 
-Ask AI to break a goal into tasks, extract next steps or suggest what to tackle first. **You can manage projects and tasks manually without a model.**
+## Install and upgrade
 
-> **Development preview.** The DSH plugin `0.12.12` and MiniMax Code Mini App `0.2.0-beta.13` are unreleased. Either app works on its own. Boards stay separate by default. [Published DSH versions](https://github.com/topmindspace/dsh-super-kanban/releases) may differ in features and compatibility.
-
-**[Watch the 50-second demo](https://topmindspace.github.io/dsh-super-kanban/#demo)** with the DeepSeek Harness (DSH) plugin on the left and the MiniMax Code Mini App on the right. Follow three pieces for Riverside Night Market from planning and chat updates to final review. The demo uses real interfaces with a fictional project and simulated chats and AI replies.
-
-[Try the interactive examples](https://topmindspace.github.io/dsh-super-kanban/#examples) · [Two-app demo (MP4)](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/media/super-kanban-dual.mp4) · [48-second DSH Web walkthrough](https://topmindspace.github.io/dsh-super-kanban/#first-day) · [Screenshots](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/SCREENSHOTS.md)
-
-## Choose your app
-
-| What you want to do | DeepSeek Harness (DSH) plugin | MiniMax Code Mini App |
-| --- | --- | --- |
-| Open the board | Task board in the left sidebar, a side panel or a floating board | Standalone window or a tab beside an existing local chat |
-| Follow conversations | Review chats individually in the inbox or scan workspaces to create and update cards automatically | Choose a current or recent chat, optionally track replies, then review and save suggestions |
-| Use AI | Use a DSH model for optional scan analysis, Quick chat and polishing drafts | Confirm one host agent run to refine a reply, plan a project or review progress |
-| Continue work | Place drafts in a linked chat or a new one in the same workspace. Handle supported approvals in the board | Check the host confirmation to append a draft to the connected chat. Copy it from a standalone window |
-
-Both apps support projects, checklists, follow-up reminders, timelines, daily briefs and project memory. Track file versions and review them separately from the whole task. **You decide when to send a draft and accept the work.**
-
-**Which other chats can I use?** Each app can find local sessions from the other app and from **Codex, Claude Code, OpenCode, WorkBuddy and Antigravity**. Select **pi** and **Grok Build** explicitly. In DSH, also opt in to search MiniMax Code. For Grok Build 2.x, paste the reply to extract its contents. You can import older Cursor CLI logs manually. [Supported versions and access limits](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md)
-
-## Install
+Pick one app. Each has its own board by default. **Before upgrading, pause pairing and export a full backup.** If an older build only exports JSON, save the files separately too. Check the version and an existing task before resuming sync.
 
 ### DeepSeek Harness (DSH)
 
-- **Published version.** Add `https://topmindspace.github.io/dsh-super-kanban/index.json` under **Plugins → Discover** and select a compatible version. If **Discover** is unavailable, check host compatibility and enter `dsh-super-kanban` under **Plugins → Add plugin** to get the latest npm release.
-- **Try the features in the demo.** Under **Plugins → Add plugin**, select the root of the preview checkout containing `package.json`, `index.mjs` and `client.js`. The exact package spec `dsh-super-kanban@0.12.12` will work once published.
+Use the plugin for automatic workspace scans, approvals and file reviews.
 
-After installation, enable the plugin, reload the window and open **Task board** in the left sidebar. If upgrading, back up first and use the original installation method. [Verify, upgrade or roll back](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
+1. **Install a release.** In **Plugins → Add plugin**, enter `dsh-super-kanban`. Alternatively, add the index below in **Plugins → Discover** and choose a compatible release.
+2. **Open.** Enable the plugin, reload the window and select **Task board** in the sidebar.
+3. **Upgrade.** Check the target version and choose **Upgrade** or **Update** in plugin details. If neither appears, back up and reinstall a compatible build from the same source. For a local link, update the original directory and restart. [Upgrade and rollback](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#3-更新插件升级)
 
-### MiniMax Code
-
-The Mini App installs separately and runs without DSH. Verify a trusted `super-kanban.zip` test build against `super-kanban.zip.sha256` from the same build. If you only have the source, run the following commands from the repository root and use `dist/minimax/super-kanban.zip`. The `platform/minimax/` template lacks runtime files.
-
-```sh
-npm ci --prefix platform --ignore-scripts
-npm run build:minimax --prefix platform
+```text
+https://topmindspace.github.io/dsh-super-kanban/index.json
 ```
 
-Extract the entire `super-kanban/` folder under `plugins/` in the client’s data directory. The default manifest path is `~/.minimax/plugins/super-kanban/.minimax-plugin/plugin.json`. Sign in, enable the plugin and choose where to open it.
+> **On DSH 0.3.0-rc.5 or 0.4.0-alpha.1 / alpha.2?** Published plugin `0.12.11` does not declare support for those builds. For the preview, paste `https://github.com/topmindspace/dsh-super-kanban` in **Add plugin** and check the commit, or select a local checkout with the compatibility changes. [Install and verify a preview](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
 
-- **Connect a chat.** In the right panel of an existing local chat, choose **Add tab → Mini Apps → My Mini Apps → Super Kanban → Use**. Chat read permission covers all conversations.
-- **Open a standalone window.** Choose **Mini Apps → Installed → Super Kanban → Use**. Manual to-dos need no chat access.
+### MiniMax Code desktop
 
-[Mini App installation, permissions, upgrades and removal](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.md)
+Capture progress beside a local chat and review changes before saving. Requires desktop `>=3.1.20`. **Mini App `0.2.0-beta.14` is in testing and has no marketplace listing yet.**
 
-## Quick start
+1. **Install.** With a built folder link, use **Plugin market → Create → Mini App → Import from a Git repository** and check the permissions. For a test package, verify the checksum of a trusted `super-kanban.zip` and give the ZIP to the MiniMax Code agent for installation. Starting from source? [Build the app first](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.md). Neither the repository root nor the source template is importable.
+2. **Open.** Select **Mini Apps → Installed → Super Kanban → Use**. To bind a chat, choose **Add tab → Mini Apps → My Mini Apps** beside an existing local chat.
+3. **Upgrade.** Git imports pin a commit. Importing again can cause a name conflict. For a manual upgrade, quit the client and replace the complete plugin folder. Keep your backup. The author marketplace is experimental. Once available, check **Manage → Marketplaces** for updates. [Installation, upgrades and removal](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.md#upgrade-or-remove)
 
-The shoot at Riverside Night Market is over. A nine-photo Xiaohongshu guide awaits review, the WeChat article needs a fact check, and the 72-second Bilibili video has to fit into a minute. What should you tackle tomorrow?
+## First steps
 
-1. **Start with the project.** Create “Riverside Night Market” in **Projects** and choose **Plan tasks**. Enter “Prepare a WeChat introduction, a nine-photo Xiaohongshu guide and a Bilibili teaser for Riverside Night Market.” Select **Preview AI request**, check it before sending, then choose which tasks to save. To create cards manually, use **One task per line**.
-2. **Follow the work across chats.** In the demo, a DSH scan picks up new interview notes and moves the article card to **In progress**. In MiniMax Code, connect a chat and choose **Today → Session inbox → Extract current chat** to review the local result. For optional AI help, choose **Refine with AI**, check the request and select **Confirm refinement**. Under **Save to**, select the existing card, check “Trim the opening to three seconds” and save.
-3. **Decide what comes first tomorrow.** Choose **Remind me → Remind tomorrow**. The deadline stays put. The next day, pick up to three tasks in **Today** using the target icon. With a model and at least two candidates, you can first choose **Prioritize with AI**, confirm the request, review the reasoning and select **Use as today’s focus**.
-4. **Review each piece.** Check that the first photo shows the market lit up and the last marks the subway exit. Choose **Accept** on the Xiaohongshu card. After sending notes to the video editor, choose **Followed up**. The video stays in progress. Return to **Projects** to see what remains.
+- **Save a task.** Type “Confirm Friday’s venue” in **Today** and press Enter. When you hear back, open the card and choose **Add update**.
+- **Try a sample project.** Create “Riverside Night Market” in **Projects**, choose **Plan tasks**, paste the [three sample tasks](https://topmindspace.github.io/dsh-super-kanban/#examples) and select **One task per line**. Confirming adds real cards to your board.
+- **Preview without saving.** On an empty board, **Projects → Try a sample project review** uses three fictional tasks and leaves no cards behind. Requesting an AI review may use credits.
 
-| DSH · Photo guide accepted | MiniMax Code · Video edit in progress |
-| --- | --- |
-| ![Riverside Night Market board with the accepted Xiaohongshu photo guide in Done](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/dsh-projects.png) | ![Riverside Night Market board with the Bilibili video edit in progress](https://raw.githubusercontent.com/topmindspace/dsh-super-kanban/main/docs/screenshots/minimax-projects.png) |
+## What can the apps read?
 
-**Unsure where to start?** Clear search before picking a focus. In **Today → Start here**, check the reason and next action. Choose **Revisit tomorrow** on a routine suggestion to leave the task in the list with its date intact. Use **Restore suggestions** to bring it back.
+New DSH boards scan sessions with local rules by default. Turn this off in board settings. AI analysis of scans is a separate option. MiniMax tracking is off by default. Its read permission covers **all chats**. You can manage tasks without granting access. Review the content and destination before sending data to a model.
 
-**Only have a reply?** Go to **Today → Session inbox → Create from another tool → Create from pasted reply**. Extract locally, select the original project and task, then review and save. For a manual-only DSH board, turn off automatic scans in Board settings.
+[Other local tools](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md) · [Migration and sync](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#continue-in-another-app) · [Troubleshooting](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/TROUBLESHOOTING.md) · [Security and privacy](https://github.com/topmindspace/dsh-super-kanban/blob/main/SECURITY.md)
 
-[Follow a task across a week](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#follow-a-task-across-a-week) · [Import from other tools](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md) · [Correct a DSH assessment](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#correct-an-assessment)
+<details>
+<summary>Preview compatibility and contributor resources</summary>
 
-## AI and models
+The DSH plugin `0.12.12` is unreleased. Use `dsh-super-kanban@0.12.12` only after publication. The source requires Node.js `>=22.19.0`. Desktop bundles its runtime. Check the [standalone CLI requirements](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本) separately.
 
-**DSH** enables automatic scans on new boards and uses local rules by default. For AI analysis after a turn ends, check the recipient under **More board actions → Select model**, then enable **Use AI to analyze chats** in **Board settings**. Scans and manual reassessment can send a compact chat summary plus the corresponding card’s short title and status. You can still request prioritization, reviews, polishing and Quick chat with this setting off. [Models and usage](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/TROUBLESHOOTING.md#ai-预算与剩余会话)
+DSH range for this checkout is `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2`.
 
-**MiniMax Code** starts with tracking off. **Track this chat** and **Start auto-discovery** receive events while the Mini App runs, even after closing the inbox. Choose **Pause tracking** to stop. Chat access covers all conversations. Tracking never calls AI or edits cards on its own. Confirming **Refine with AI** sends the extracted title and up to 4,000 characters of the latest final answer. The host agent may use credits and have access to tools and the workspace.
+[Releases](https://github.com/topmindspace/dsh-super-kanban/releases) · [Changelog](https://github.com/topmindspace/dsh-super-kanban/blob/main/CHANGELOG.md) · [Contributing](https://github.com/topmindspace/dsh-super-kanban/blob/main/CONTRIBUTING.md) · [Development and tests](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/DEVELOPMENT.md) · [Submission and releases](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/RELEASE.md)
 
-## Data and transfers
-
-DSH defaults to `~/.dsh/storages/super-kanban/`. The Mini App uses the host’s `context.dataDir/super-kanban/`. Extraction from other tools runs on the computer hosting the board. Check the destination if you use remote DSH. Check for private text and file paths before sending content to a model, copying a draft or sharing a backup.
-
-Choose an action under **More board actions → Maintenance & backup**.
-
-| Goal | Choose | What happens |
-| --- | --- | --- |
-| Restore in the same app | Back up to a file | A full package includes saved copies. Restoring replaces the board. Records-only JSON is unencrypted and excludes files |
-| Transfer once | Copy to another app | A migration package adds projects, tasks, memories, notes and linked copies to the destination |
-| Keep both current | Keep both apps in sync | Pair on the same computer and OS account, or move files in order between devices. The first transfer covers the whole portable board. Review any conflicts |
-
-Chat links, settings and deletions stay local. You can encrypt manual `.skpack` exports with a passphrase. [Migration and sync instructions](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#continue-in-another-app) · [Security and privacy](https://github.com/topmindspace/dsh-super-kanban/blob/main/SECURITY.md)
-
-## Compatibility
-
-- **DSH** target range for this checkout is `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1`. The plugin requires Node.js `>=22.19.0`. The desktop app includes a runtime. See the [separate CLI requirements](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本).
-- **MiniMax Code** requires desktop client `>=3.1.20`. Building from source requires Node.js `>=22.19.0`. Desktop testing has focused on macOS. Full Windows desktop verification is pending. [Test coverage](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/QUALITY-REVIEW.md)
-
-## Documentation and contributing
-
-[Troubleshooting](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/TROUBLESHOOTING.md) · [Changelog](https://github.com/topmindspace/dsh-super-kanban/blob/main/CHANGELOG.md) · [Roadmap](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/ROADMAP.md) · [Contributing](https://github.com/topmindspace/dsh-super-kanban/blob/main/CONTRIBUTING.md) · [Developer guide](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/DEVELOPMENT.md) · [Architecture](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/ARCHITECTURE.md) · [API contract](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/CONTRACT.md) · [Localization](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCALIZATION.md)
+</details>
 
 [![DSH CI](https://github.com/topmindspace/dsh-super-kanban/actions/workflows/ci.yml/badge.svg)](https://github.com/topmindspace/dsh-super-kanban/actions/workflows/ci.yml)
 [![MiniMax Code CI](https://github.com/topmindspace/dsh-super-kanban/actions/workflows/minimax.yml/badge.svg)](https://github.com/topmindspace/dsh-super-kanban/actions/workflows/minimax.yml)

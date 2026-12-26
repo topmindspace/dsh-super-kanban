@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import fs, { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { realpathSync } from "node:fs";
 import { zipSync } from "fflate";
@@ -15,6 +15,71 @@ const PACKAGE_FILES = [
   "miniapp/miniapp.json", "miniapp/node/server.mjs", "README.md", "README.zh-CN.md",
 ];
 const WEB_FILES = ["board.js", "index.html", "react-dom.js", "react.js", "react-dom.LICENSE.txt", "react.LICENSE.txt"];
+const MARKET_PATH = ".agents/plugins/marketplace.json";
+const MARKET_NAME = "topmindspace-super-kanban";
+
+// Optional Git marketplace for clients that expose "Add plugin marketplace".
+// This lives beside the plugin. The community catalog.json stays inside it.
+function marketBytes({ name, version, displayName, description, category, author }) {
+  return Buffer.from(JSON.stringify({
+    name: MARKET_NAME,
+    plugins: [{ name, version, displayName, description, category, author, source: { source: "local", path: "./" + ID } }],
+  }, null, 2) + "\n");
+}
+
+async function marketTarget(root, create) {
+  // Only the catalog file belongs to this builder. Never replace a sibling
+  // directory or follow a .agents/plugins symlink to another checkout.
+  for (const directory of [join(root, ".agents"), join(root, ".agents/plugins")]) {
+    if (create) await mkdir(directory).catch(error => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    if (!(await lstat(directory)).isDirectory()) throw new Error("Unsafe Mini App marketplace directory");
+  }
+  return join(root, MARKET_PATH);
+}
+
+// Git import and community PRs distribute the unpacked directory. Compare
+// that exact tree to the verified archive before it leaves the build job.
+export async function checkMiniMaxFolder(folder, files, { market = false } = {}) {
+  if (basename(folder) !== ID || !(await lstat(folder)).isDirectory()) {
+    throw new Error("Expected Mini App directory name " + ID + " and no symlink");
+  }
+  const missing = new Set(Object.keys(files));
+  const directories = new Set();
+  for (const key of missing) {
+    for (let i = key.indexOf("/"); i !== -1; i = key.indexOf("/", i + 1)) {
+      directories.add(key.slice(0, i));
+    }
+  }
+  async function visit(path, prefix) {
+    for (const name of await readdir(path)) {
+      const key = prefix + "/" + name;
+      const target = join(path, name);
+      const info = await lstat(target);
+      if (info.isDirectory() && directories.has(key)) {
+        await visit(target, key);
+        continue;
+      }
+      if (!missing.delete(key)) throw new Error("Unexpected Mini App entry: " + key);
+      if (!info.isFile() || info.nlink !== 1) throw new Error("Expected an unlinked regular file: " + key);
+      if (info.size !== files[key].length || !(await readFile(target)).equals(files[key])) {
+        throw new Error("Mismatch between Mini App directory and ZIP: " + key);
+      }
+    }
+  }
+  await visit(folder, ID);
+  if (missing.size) throw new Error("Missing Mini App file: " + missing.values().next().value);
+  if (market) {
+    const entry = await marketTarget(dirname(folder), false);
+    const stat = await lstat(entry);
+    const manifest = JSON.parse(Buffer.from(files[ID + "/.minimax-plugin/plugin.json"]));
+    const expected = marketBytes(manifest);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size !== expected.length || !(await readFile(entry)).equals(expected)) {
+      throw new Error("Unexpected Mini App marketplace catalog: " + MARKET_PATH);
+    }
+  }
+}
 
 // Assemble in a new directory and archive only reviewed files.
 async function assemble(folder) {
@@ -57,7 +122,7 @@ async function assemble(folder) {
   if (manifest.name !== ID) throw new Error("Mini App directory and plugin name must match");
   // fflate encodes local calendar fields in both DOS headers. A fixed UTC
   // instant would shift those fields across machines in different zones.
-  return zipSync(entries, { level: 9, mtime: new Date(2000, 0, 1) });
+  return { bytes: zipSync(entries, { level: 9, mtime: new Date(2000, 0, 1) }), manifest };
 }
 
 export async function buildMiniMax({ outDir = OUTPUT } = {}) {
@@ -68,13 +133,17 @@ export async function buildMiniMax({ outDir = OUTPUT } = {}) {
   const outputs = [[ID, folder], ["package.zip", archive], ["package.sha256", archive + ".sha256"]];
   let preserveStage = false;
   try {
-    const bytes = await assemble(join(stage, ID));
+    const { bytes, manifest } = await assemble(join(stage, ID));
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     await writeFile(join(stage, "package.zip"), bytes);
     await writeFile(join(stage, "package.sha256"), sha256 + "  " + ID + ".zip\n");
-    // Validate all three destinations before touching any previous output.
+    const market = join(outDir, MARKET_PATH);
+    await writeFile(join(stage, "marketplace.json"), marketBytes(manifest));
+    outputs.push(["marketplace.json", market]);
+    // Validate every destination before touching any previous output.
     const backups = [];
     for (const [name, target] of outputs) {
+      if (target === market) await marketTarget(outDir, true);
       const previous = await lstat(target).catch(error => {
         if (error.code !== "ENOENT") throw error;
       });
@@ -84,7 +153,10 @@ export async function buildMiniMax({ outDir = OUTPUT } = {}) {
           .then(data => JSON.parse(data)?.name).catch(() => null);
         if (priorPlugin !== ID) throw new Error("Refusing to replace an unrelated directory");
       } else if (!previous.isFile()) {
-        throw new Error("Refusing to replace a non-file Mini App archive or checksum");
+        throw new Error("Refusing to replace a non-file Mini App archive, checksum or catalog");
+      } else if (target === market && (!previous.size || previous.size > 65536 ||
+          await readFile(target, "utf8").then(data => JSON.parse(data)?.name).catch(() => null) !== MARKET_NAME)) {
+        throw new Error("Refusing to replace an unrelated marketplace catalog");
       }
       backups.push([target, join(stage, "previous-" + name)]);
     }
@@ -109,7 +181,7 @@ export async function buildMiniMax({ outDir = OUTPUT } = {}) {
       }
       throw error;
     }
-    return { folder, archive, sha256 };
+    return { folder, archive, sha256, market };
   } finally {
     if (!preserveStage) await rm(stage, { recursive: true, force: true });
   }

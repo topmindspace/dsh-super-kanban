@@ -165,6 +165,28 @@ function FieldProtection({ task, panelRef, protection }) {
       pending ? t("保存中…") : reply?.text));
 }
 
+function JobReceipts({ task }) {
+  const params = new URLSearchParams({ id: task.id, createdAt: task.createdAt, updatedAt: task.updatedAt });
+  const [result, read] = useNativeSnapshot("/job-receipts?" + params);
+  const [requested, setRequested] = React.useState(false);
+  const jobs = result?.jobs;
+  if (!jobs?.length && (!requested || Array.isArray(jobs))) return null;
+  const status = { planned: t("待派发"), running: t("运行中"), passed: t("检查已通过"), failed: t("检查未通过") };
+  const list = rows => h("ul", null, rows.map(job => h("li", { key: job.nodeId },
+    h("strong", null, status[job.status] || t("未知")),
+    h("span", null, job.nodeId, " · ", t("运行 ID {0}", [job.runId])), snapshotMoment(job.updatedAt))));
+  return h("section", { className: "sk-drawer-sec sk-job-receipts", "aria-label": t("后台作业") },
+    h("div", { className: "sk-drawer-sec-head" },
+      h("h3", { className: "sk-drawer-sec-title sk-grow" }, t("后台作业")),
+      h("button", { type: "button", className: "sk-text", "aria-disabled": !result || undefined,
+        onClick: () => { if (result) { setRequested(true); read(); } } }, t("刷新回执"))),
+    h("div", { "aria-live": "polite", "aria-busy": !result },
+      !result ? t("正在读取回执…") : !jobs?.length ? t("未读到匹配的回执，请核对本地工具。") :
+        h(React.Fragment, null, list(jobs.slice(0, 3)),
+          jobs.length > 3 && h("details", null, h("summary", null, t("其他作业（{0}）", [jobs.length - 3])), list(jobs.slice(3))),
+          h("small", null, t("本地工具的回执不改变任务验收结果。")))));
+}
+
 function CaptureLinks({ task, feed, busy, reviewRemoval }) {
   const rows = captureLinks(task).map(({ key, stamp }, index) => {
     const title = feed?.items.find(item => item.key === key)?.title;
@@ -1114,10 +1136,15 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
     }));
   };
 
+  const jobSession = !standalone && settings?.jobReceipts === true && task.createdAt && task.updatedAt &&
+    (task.primarySessionId || task.sessions?.[0]?.id);
   const drawerMenuItems = [
     { label: task.pinned ? t("取消置顶") : t("置顶任务"), icon: "arrow", run: () => run(task.pinned ? t("取消置顶") : t("置顶任务"), () => command("task.pin", { id: task.id, pinned: !task.pinned, expectedUpdatedAt: task.updatedAt }), task.pinned ? t("已取消置顶") : t("已置顶")) },
     { label: t("编辑详情"), icon: "edit", run: () => editPlanning("title") },
     { label: t("复制任务标题"), icon: "copy", run: () => copyWithToast(task.title, t("任务标题"), pushToast) },
+    ...(jobSession ? [{ label: t("复制作业关联信息"), icon: "copy", run: () => copyWithToast(JSON.stringify({
+      taskId: task.id, taskCreatedAt: task.createdAt, sessionId: jobSession,
+    }), t("作业关联信息"), pushToast) }] : []),
     { label: analyzeBusy ? t("重新分析中…") : t("重新分析"), icon: "spark", disabled: Boolean(task.archived || protection.pending) || !hasAnalysisSource || analyzeBusy, run: analyzeNow },
     { label: t("查看字段保护"), icon: "lock", run: openProtection },
     "divider",
@@ -1415,6 +1442,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
         ),
         h(TaskIssues, { task, text: issueText, change: changeIssue, submit: submitIssue, busy: issueBusy, inputRef: issueInput,
           clear: () => { changeIssue(""); issueInput.current?.focus(); }, openSourceSession, onDraft: onContinue && !task.archived ? draftIssue : null, panelRef: issuePanel }),
+        jobSession && !editing ? h(JobReceipts, { task, key: JSON.stringify([task.id, task.createdAt, task.updatedAt, jobSession]) }) : null,
         files.length ? h("section", {className:"sk-drawer-sec sk-drawer-files", "aria-label":t("关联文件")},
           h("h3", {className:"sk-drawer-sec-title"}, t("关联文件"), h("small",{className:"sk-fold-count"},files.length)),
           files.slice(0,3).map(attachedFile), files.length > 3 ? h("details", {className:"sk-source-connection"},

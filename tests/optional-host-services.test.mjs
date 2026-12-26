@@ -95,6 +95,53 @@ test("DSH 0.3 desktopFiles takes priority without replaying denied or stale acti
   assert.equal(legacy, 1);
 });
 
+test("DSH alpha.2 resolves WorkspaceLocation on the source session, keeping remote files out of native apps", async () => {
+  const stats = [], opened = [], previews = [];
+  const workspaceFiles = { async stat(id, location, signal) {
+    assert.ok(signal instanceof AbortSignal);
+    stats.push([id, { ...location }]);
+    return { ok: id !== "denied", value: { absolutePath: "/verified/report.md" } };
+  } };
+  const desktopFiles = { canOpen: async () => ({ ok: true, value: true }),
+    open: async request => { opened.push({ ...request }); return { ok: true, value: { opened: true } }; } };
+  const byId = { local: { cwd: "/old", projectionValues: { workingDirectory: "/current" } },
+    windows: { cwd: "C:\\docs\\" }, other: { cwd: "/unrelated" } };
+  let mounted = "local";
+  const remote = { id: "host/a #1", cwd: "/remote" };
+  const f = fixture({
+    typert: { remotes: { get: key => key === "workspaceFiles/stat" ? { parameters: [{}, { name: "location" }] } : undefined } },
+    remote: { desktopFiles, workspaceFiles }, "remote.desktopFiles": desktopFiles, "remote.workspaceFiles": workspaceFiles,
+    sessions: { list: { getSnapshot: () => ({ byId }) }, binding: id => id === "remote" && mounted === id
+      ? { session: { projections: { faceOf: key => ({ getSnapshot: () => key === "workingDirectoryHost" ? remote : null }) } } }
+      : undefined },
+    uiWorkspace: { openSession(id) { mounted = id; } },
+    sidebarRight: { mounted: { getSnapshot: () => mounted }, openResource: address => previews.push(address) },
+    layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }) } },
+  });
+  assert.equal(await f.host.openNativeFile("./report.md", "reveal", "local"), true);
+  assert.equal(await f.host.openNativeFile("file.txt", "open", "windows"), true);
+  assert.equal(await f.host.openNativeFile("/archived/x.txt", "open", "denied"), false);
+  assert.equal(await f.host.openNativeFile("report.md", "open", "unknown"), false);
+  assert.equal(await f.host.openNativeFile("../report.md", "open", "local"), false);
+  assert.equal(await f.host.openResource("local", "./sheet #1.md"), true);
+  assert.equal(f.host.isLocalFileTarget("local", "report.md"), true);
+  assert.equal(await f.host.openResource("remote", "report.md"), true);
+  assert.equal(f.host.isLocalFileTarget("remote", "/remote/report.md"), false);
+  assert.equal(await f.host.openNativeFile("/remote/report.md", "open", "remote"), false);
+  assert.deepEqual(stats, [["local", { path: "/current/report.md" }], ["windows", { path: "C:\\docs\\file.txt" }],
+    ["denied", { path: "/archived/x.txt" }]]);
+  assert.deepEqual(opened, [{ path: "/verified/report.md", action: "reveal" }, { path: "/verified/report.md" }]);
+  assert.deepEqual(previews, ["dsh-resource://file/session/local//current/sheet%20%231.md",
+    "dsh-resource://file/session/remote//remote/report.md?host=host%2Fa%20%231"]);
+  const late = Promise.withResolvers();
+  workspaceFiles.stat = () => late.promise;
+  const pending = f.host.openNativeFile("report.md", "open", "local");
+  byId.local.projectionValues.workingDirectory = "/moved";
+  late.resolve({ ok: true, value: { absolutePath: "/current/report.md" } });
+  assert.equal(await pending, false);
+  assert.equal(opened.length, 2, "a changed workspace invalidates a pending relative target");
+});
+
 test("task terminal reveals only the card's mounted source; no terminals for unlinked cards, missing kinds or superseding selection",async()=>{
   const opened=[],moves=[];let mounted, selected=null, registered=true, supersede=false;
   const mountedView={getSnapshot:()=>mounted};

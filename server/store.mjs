@@ -712,6 +712,7 @@ export function normalizeSettingsPatch(patch) {
   const hasNumber = (value) => (typeof value === "number" || (typeof value === "string" && value.trim())) &&
     Number.isFinite(Number(value));
   if (typeof patch.autoScan === "boolean") result.autoScan = patch.autoScan;
+  if (typeof patch.jobReceipts === "boolean") result.jobReceipts = patch.jobReceipts;
   if (hasNumber(patch.scanIntervalSeconds)) {
     result.scanIntervalSeconds = Math.min(3600, Math.max(30, Math.round(Number(patch.scanIntervalSeconds))));
   }

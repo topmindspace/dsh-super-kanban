@@ -92,6 +92,27 @@ function apply(ctx) {
     if (typeof api?.[check] !== "function" || typeof api[open] !== "function") return null;
     return { route, files: remote.workspaceFiles, check: () => api[check](), open: (request, signal) => api[open](request, signal) };
   }
+  // DSH 0.4.0-alpha.2 changed stat's second argument from a string to
+  // WorkspaceLocation. Read the mounted RPC signature before any request.
+  // Never retry a refused call with another signature or execution host.
+  function workspaceFileTarget(id, path) {
+    const stat = ctx.get("typert")?.remotes?.get?.("workspaceFiles/stat");
+    if (stat?.parameters?.[1]?.name !== "location") return path;
+    const sessions = ctx.get("sessions"), session = sessions?.binding?.(id)?.session;
+    // Only retained sessions expose the execution host. DSH checks the
+    // requested local or remote root against the source session on every RPC.
+    const host = session?.projections?.faceOf?.("workingDirectoryHost")?.getSnapshot?.();
+    if (host != null && (typeof host.id !== "string" || !host.id || host.id.includes("\0"))) return null;
+    if (!isHostAbsolutePath(path)) {
+      const rows = sessions?.list?.getSnapshot?.()?.byId;
+      const row = rows && Object.hasOwn(rows, id) ? rows[id] : null;
+      const root = host ? host.cwd : session?.workingDirectory?.() ?? row?.projectionValues?.workingDirectory ?? row?.cwd;
+      if (typeof root !== "string" || !isHostAbsolutePath(root) || root.includes("\0")) return null;
+      const sep = root.startsWith("/") || !root.includes("\\") ? "/" : "\\";
+      path = root.replace(/[/\\]+$/, "") + sep + path.replace(/^(?:\.?[/\\])+/, "");
+    }
+    return host ? { path, hostId: host.id } : { path };
+  }
   // Native DSH archives are global to the host profile, separate from card
   // archives. Never infer them from a card, a filtered session list or a disk file.
   const changingArchive = new Set();
@@ -562,15 +583,28 @@ function apply(ctx) {
       if (!raw.replace(/^\/+/, "") || raw.split("/").includes("..")) return false;
       // Match DSH sessionFileAddress. Reject invalid UTF-16 before navigation.
       const encode = segment => encodeURIComponent(segment).replace(/%3A/gi, ":");
-      let address;
-      try { address = "dsh-resource://file/session/" + encode(sessionId) + "/" + raw.split("/").map(encode).join("/"); }
+      let prefix;
+      try { prefix = "dsh-resource://file/session/" + encode(sessionId) + "/"; encodeURIComponent(raw); }
       catch { return false; }
       return (await withSourceSession(sessionId, () => sidebarSurface("openResource"),
-        ({ sidebar }, deadline) => sidebarReceipt(sidebar.openResource(address), deadline))) === true;
+        ({ sidebar }, deadline) => {
+          // Resolve after navigation so the source's execution host is available.
+          const target = workspaceFileTarget(sessionId, raw);
+          if (!target) return false;
+          const normalized = (target.path || raw).replace(/\\/g, "/");
+          const query = target.hostId ? "?host=" + encodeURIComponent(target.hostId) : "";
+          return sidebarReceipt(sidebar.openResource(prefix + normalized.split("/").map(encode).join("/") + query), deadline);
+        })) === true;
     },
     watchNativeFiles(listener) {
       fileListeners.add(listener);
       return () => fileListeners.delete(listener);
+    },
+    isLocalFileTarget(sessionId, path) {
+      try {
+        const target = workspaceFileTarget(sessionId, path);
+        return Boolean(target && !target.hostId);
+      } catch { return false; }
     },
     async canOpenNativeFile() {
       try {
@@ -583,7 +617,8 @@ function apply(ctx) {
       }
     },
     async openNativeFile(path, action, sessionId) {
-      if (!path || !["open", "reveal"].includes(action)) return false;
+      if (typeof path !== "string" || !path || path.includes("\0") || path.split(/[/\\]/).includes("..") ||
+          !["open", "reveal"].includes(action)) return false;
       try {
         const handled = nativeFiles();
         if (!handled || (sessionId && typeof handled.files?.stat !== "function")) return false;
@@ -591,8 +626,14 @@ function apply(ctx) {
           // DSH requires the canonical Host path. Resolve symlink aliases using the exact source Session.
           let resolved = path;
           if (sessionId) {
-            const file = await handled.files.stat(sessionId, path, signal);
+            const target = workspaceFileTarget(sessionId, path);
+            if (!target || target.hostId) return false;
+            const file = await handled.files.stat(sessionId, target, signal);
             if (!file?.ok) return false;
+            if (typeof target === "object") {
+              const current = workspaceFileTarget(sessionId, path);
+              if (current?.hostId || current?.path !== target.path) return false;
+            }
             resolved = file.value?.absolutePath;
           }
           if (!isHostAbsolutePath(resolved) || handled.route !== activeFiles() || signal.aborted) return false;

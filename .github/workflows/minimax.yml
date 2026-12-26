@@ -14,6 +14,9 @@ on:
       - 'scripts/build-client.mjs'
       - 'scripts/check-version.mjs'
       - 'scripts/dsh-test-host.mjs'
+      - 'scripts/prepare-minimax-import.mjs'
+      - 'scripts/release.mjs'
+      - 'scripts/check-package.mjs'
       - 'scripts/validate.mjs'
       - 'tests/browser/**'
       - '.github/workflows/minimax.yml'
@@ -42,7 +45,7 @@ jobs:
       - run: node platform/tests/browser.mjs
       - run: node platform/tests/cross-host.mjs
       - run: npm run build:minimax --prefix platform
-      - run: node platform/scripts/check-minimax.mjs
+      - run: node scripts/prepare-minimax-import.mjs --check
       - run: node platform/tests/upgrade-sync.mjs --reopen
       - run: sha256sum -c super-kanban.zip.sha256
         working-directory: dist/minimax

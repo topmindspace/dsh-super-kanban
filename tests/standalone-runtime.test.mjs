@@ -86,7 +86,7 @@ test("standalone never opens DSH, providers, timers, session lanes or local sour
   assert.equal(state.aiRoute.ok, false);
   assert.deepEqual([state.tasks, state.workspaces, state.localSources], [[], [], []]);
   for (const route of ["/ping", "/sessions", "/session/id", "/session/id/tool-call", "/ai/models",
-    "/native-schedules", "/maintenance/ignored-sessions", "/future-endpoint"]) {
+    "/native-schedules", "/job-receipts", "/maintenance/ignored-sessions", "/future-endpoint"]) {
     assert.equal((await request(f.service, route)).status, 403, route);
   }
   for (const route of ["/backup", "/chat", "/export", "/state"]) {
@@ -120,15 +120,20 @@ test("DSH and standalone coexist without sharing state or consuming standalone s
   const { root, dshHome, open } = fixture(t);
   const board = path.join(root, "private", "super-kanban");
   fs.mkdirSync(board, { recursive: true });
-  const ignored = ["sessions-cache.json", "ai-budget.json", "translations.en.json"].map(name => path.join(board, name));
+  const ignored = ["sessions-cache.json", "ai-budget.json", "translations.en.json", "job-receipts.json"].map(name => path.join(board, name));
   for (const file of ignored) fs.writeFileSync(file, "untouched");
   const initial = createEmptyState();
   initial.settings.autoScan = false;
+  initial.settings.jobReceipts = true;
+  createStore({ dataDir: path.join(root, "private") }).saveState(initial);
   createStore({ dshHome }).saveState(initial);
   const dsh = createKanbanService({ ctx: { logger: { info() {}, warn() {} } } });
   try {
     const reads = ["openSync", "readFileSync", "lstatSync", "statSync"].map(method => t.mock.method(fs, method));
     const local = open();
+    assert.equal((await local.state()).settings.jobReceipts, undefined);
+    assert.equal((await request(local.service, "/job-receipts")).status, 403);
+    assert.equal((await request(dsh, "/state")).data.settings.jobReceipts, true);
     const native = await request(dsh, "/command", { op: "task.create", payload: { title: "DSH task" } });
     assert.equal(native.status, 200);
     await local.run("task.create", { title: "Standalone task" });

@@ -571,6 +571,12 @@ test("artifact menus preserve the file name and complete host path even when a f
     host: { openResource(...args) { previews.push(args); return true; } } });
   await available.children[0].props.onClick();
   assert.deepEqual(previews, [["origin", path]], "a moved workspace must not redirect the preview to a same-named file");
+  seedNextState({ trigger: { isConnected: false } });
+  const remote = entry.type({ ...entry.props, desktopFiles: true, artifact: { ...entry.props.artifact, missing: false },
+    host: { isLocalFileTarget: (id, file) => { assert.equal(id, "origin"); assert.equal(file, path); return false; } } });
+  const menu = remote.children.find(node => node?.type?.name === "QuickMenu");
+  assert.deepEqual(Array.from(menu.props.items.filter(item => item?.run), item => item.label),
+    ["在 DSH 中预览", "复制文件名", "复制完整路径"]);
 });
 
 test("the main toolbar keeps views and filters in one row and scan details in the scan tooltip", () => {

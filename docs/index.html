@@ -42,6 +42,7 @@
     code,pre{font:14px/1.65 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
     pre{margin:16px 0;background:var(--bg);border-radius:11px;padding:18px;color:var(--ink)}
     button:hover{background:var(--soft)}.row{gap:8px}.row span{font-size:14px;color:var(--muted)}
+    [data-copy]{justify-content:flex-start;margin:12px 0;gap:12px}[data-copy] code{min-width:0;overflow-wrap:anywhere}[data-copy] button{font-size:14px;padding:6px 12px}
     .subtitle{font-size:14px;margin:12px 0}.screens a{display:block;font-weight:550;text-decoration:none}.screens img{display:block;width:100%;height:auto;border-radius:12px;border:1px solid var(--line);margin-bottom:10px}
     footer{padding:24px 0 40px;border-top:1px solid var(--line)}footer p{margin-top:12px}
     @media(max-width:1210px){.chapters{grid-template-columns:repeat(3,minmax(0,1fr))}.chapters a{gap:8px;font-size:15px}}
@@ -75,7 +76,7 @@
     <header class="hero">
       <h1>你的个人 <span style="white-space:nowrap">AI 项目看板</span></h1>
       <p>在 DeepSeek Harness 或 MiniMax Code 里管理项目。用 AI 拆分目标、跟进会话、安排今天的重点，最后由你验收交付。</p>
-      <div class="actions"><a class="button primary" href="#install">选择安装方式</a><a class="button" href="#examples">试试片中的夜市项目</a></div>
+      <div class="actions"><a class="button primary" href="#install">选择安装方式</a><a class="button" href="#examples">复制示例清单</a></div>
     </header>
     <section class="watch" id="demo" aria-label="双端演示">
       <figure>
@@ -88,7 +89,7 @@
         </video>
         <figcaption>
           <p class="step-caption"></p>
-          <div class="meta"><span>左侧 <span class="host-name">DeepSeek Harness（DSH）</span>，右侧 <span class="host-name">MiniMax Code</span>。实机入口与隔离看板经剪辑合成。会话、AI 回复与日期变化为模拟。</span><a href="./media/super-kanban-dual.mp4" download>下载 MP4</a></div>
+          <div class="meta"><span>左侧 <span class="host-name">DeepSeek Harness（DSH）</span>，右侧 <span class="host-name">MiniMax Code</span>。「河畔夜市」是虚构示例。实机入口与隔离看板经剪辑合成，会话、AI 回复与日期变化为模拟。</span><a href="./media/super-kanban-dual.mp4" download>下载 MP4</a></div>
         </figcaption>
       </figure>
       <nav class="chapters" aria-label="按章节播放">
@@ -109,21 +110,34 @@
     </section>
     <section id="install">
       <h2>你平时在哪里和 AI 工作？</h2>
-      <p class="intro">选常用的一端就好。当前页面介绍开发预览。两端默认分别保存数据，跨端迁移前先备份。</p>
+      <p class="intro">两端任选其一，数据默认分开保存。视频展示开发预览。升级前请暂停配对并导出备份，升级后核对旧卡再恢复同步。</p>
       <div class="grid">
         <article>
           <h3 class="host"><img src="./media/deepseek-harness.png" width="36" height="36" alt="">DeepSeek Harness</h3>
-          <p>适合从多个会话整理项目、跟进审批和验收。</p>
-          <ol><li>打开「插件 → 添加插件」。试用片中的预览版，输入已解压的插件目录或源码仓库根目录的绝对路径。安装已发布版则输入 <code>dsh-super-kanban</code>。</li><li>安装、启用并刷新窗口。点左侧「任务看板」，打开「今日 → 会话收件箱」。</li></ol>
-          <a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md">查看 DSH 安装与升级指南 →</a>
+          <p>跟进多个会话，在看板处理审批和验收。</p>
+          <ol>
+            <li>打开「插件 → 添加插件」，粘贴下方包名。先核对<a href="#dsh-market">兼容范围</a>。试用预览版可用<a href="https://github.com/topmindspace/dsh-super-kanban">仓库地址</a>或本地源码根目录。</li>
+            <li>安装、启用并刷新窗口，点左侧「任务看板」。</li>
+            <li>升级时在插件详情核对目标版本。没有更新入口时按原来源重装，本地链接更新原目录即可。</li>
+          </ol>
+          <div class="row" data-copy="复制包名"><code>dsh-super-kanban</code><span role="status"></span></div>
+          <a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md">安装、升级与回退 →</a>
         </article>
         <article>
           <h3 class="host"><img src="./media/minimax-code.png" width="36" height="36" alt="">MiniMax Code · 实验版</h3>
-          <p>适合在当前对话旁边提取任务、核对回复、起草下一步。</p>
-          <ol><li>使用桌面端 3.1.20 或更高版本。核对测试包校验值，解压后将完整的 <code>super-kanban/</code> 放进客户端数据目录的 <code>plugins/</code>，保留隐藏的 <code>.minimax-plugin/</code>。</li><li>登录并启用后，在本地对话右侧点「添加标签页 → 轻应用 → 我的轻应用 → Super Kanban → 使用」。读取授权覆盖所有对话。</li><li>单独打开可选「轻应用 → 已安装 → Super Kanban → 使用」。</li></ol>
-          <a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md">查看测试包构建和安装指南 →</a>
+          <p>在本地对话旁提取任务，核对后再保存。尚未上架。</p>
+          <ol>
+            <li>使用桌面端 3.1.20 或更高版本。核对测试包校验值后，可把 ZIP 交给智能体安装。源码需先构建。</li>
+            <li>在「轻应用 → 已安装」打开。绑定对话时从对话右侧添加轻应用标签页。读取权限覆盖全部对话。</li>
+            <li>Git 导入固定在当前提交。手动升级请退出客户端后替换完整插件目录。作者市场仍在试验，开放后可从市场检查更新。</li>
+          </ol>
+          <a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md">安装、权限与升级 →</a>
         </article>
       </div>
+      <details id="dsh-market"><summary>DSH 已发布版 · <span id="index-version">版本见索引</span> · 查看兼容范围和市场地址</summary>
+        <p>支持的宿主范围为 <code id="dsh-range">详见安装指南</code>。<a href="./index.json">市场索引</a>只收录<a href="https://github.com/topmindspace/dsh-super-kanban/releases">已发布版本</a>。在「插件 → 发现」添加下方索引源后，选择与宿主兼容的版本。</p>
+        <div class="row" data-copy="复制索引地址"><code>https://topmindspace.github.io/dsh-super-kanban/index.json</code><span role="status"></span></div>
+      </details>
       <details><summary>打开自动扫描后，AI 会自动替我选重点吗？</summary>
         <p>在 DeepSeek Harness 中，新看板默认用本机规则自动扫描。核对接收模型后，可在「看板设置」开启「使用 AI 分析会话」。片中用「查看明细」确认公众号稿更新到了原卡。</p>
         <p>MiniMax Code 的会话跟踪默认关闭。片中从当前会话提取剪辑意见，核对后保存。</p>
@@ -133,14 +147,10 @@
         <p>两端都能从本机查找 Codex、OpenCode、Claude Code、WorkBuddy 和 Antigravity 的会话。DSH 也可选 MiniMax Code，轻应用也可查 DSH。打开「今日 → 会话收件箱 → 从其他工具建卡」，先选来源和目录，再选要读取的会话。</p>
         <p>pi 和 Grok Build 需手动勾选。Grok Build 2.x 只能列出会话信息，正文需另行粘贴。部分来源处于实验阶段。<a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md">查看各工具的读取范围</a></p>
       </details>
-      <details><summary>DSH 插件市场与兼容范围</summary>
-        <p>索引源 <code>https://topmindspace.github.io/dsh-super-kanban/index.json</code></p>
-        <p>本页所附 <a href="./index.json">DSH 索引</a> · <span id="index-version">版本见索引</span> · 适配 <code id="dsh-range">详见安装指南</code>。索引只收录已发布版本，预览源码可能更新，实际可安装版本见 <a href="https://github.com/topmindspace/dsh-super-kanban/releases">发布记录</a>。</p>
-      </details>
     </section>
     <section id="examples">
-      <h2>用「河畔夜市」试一次</h2>
-      <p class="intro">一次外拍留下三份稿。先按清单建卡，再把剪辑反馈放回短片那张卡。两步都能在本机完成，无需调用 AI。</p>
+      <h2>示例项目 · 河畔夜市</h2>
+      <p class="intro">「河畔夜市」和「网站改版」都是虚构示例，安装后不会自动出现。这里的按钮只复制文字。粘贴到看板并确认后，会创建项目任务或更新已有卡片。下面两步无需调用 AI。</p>
       <div class="grid">
         <article><h3>01　建三张任务卡</h3><p>新建项目「河畔夜市」，点「拆分项目」。把清单粘到「项目目标或任务清单」，点「逐行列任务 → 确认添加 3 项任务」。</p><pre>核对公众号长文
 验收小红书图文
@@ -150,7 +160,7 @@
 下一步：把开场压到 3 秒</pre><div class="row"><span>选回「精剪 B 站短片」</span></div></article>
       </div>
       <details><summary>换个场景试试网站改版</summary>
-        <article><h3>网站改版</h3><p>按屏幕宽度逐项复测，记录验证结果。</p><pre>核对手机首页导航
+        <article><h3>示例项目 · 网站改版</h3><p>按屏幕宽度逐项复测，记录验证结果。</p><pre>核对手机首页导航
 检查报名按钮在窄屏下是否完整
 整理复测记录并提交验收</pre><div class="row"><span>验收时核对 320 像素宽的界面</span></div></article>
       </details>
@@ -265,27 +275,41 @@
         else link.removeAttribute("aria-current");
       }
     });
-    for (const article of document.querySelectorAll("#examples article")) {
-      const button = document.createElement("button"), status = article.querySelector("span");
-      const reply = article.hasAttribute("data-reply");
-      button.textContent = reply ? "复制剪辑反馈" : "复制三项任务";
-      button.setAttribute("aria-label", reply ? "复制剪辑反馈" : "复制" + (article.closest("details") ? "网站改版" : "河畔夜市") + "的三项任务");
-      status.setAttribute("role","status");
+    function addCopyButton(row, sample, text, label, success) {
+      const button = document.createElement("button"), status = row.querySelector("span");
+      button.type = "button";
+      button.textContent = text;
+      button.setAttribute("aria-label", label);
+      status.setAttribute("role", "status");
       button.onclick = async () => {
-        const sample = article.querySelector("pre");
-        try { await navigator.clipboard.writeText(sample.textContent); status.textContent = reply ? "已复制，可本地提取" : "已复制，可粘贴到项目中"; }
+        try { await navigator.clipboard.writeText(sample.textContent); status.textContent = success; }
         catch { window.getSelection().selectAllChildren(sample); status.textContent = "已选中，请手动复制"; }
       };
-      article.querySelector(".row").prepend(button);
+      row.insertBefore(button, status);
     }
-    const tours = Array.from(document.querySelectorAll("#first-day, #dsh-tour"));
-    if (tours.length) {
-      const revealTour = () => {
-        const selected = tours.find(section => location.hash === "#" + section.id);
+    for (const row of document.querySelectorAll("[data-copy]")) {
+      addCopyButton(row, row.querySelector("code"), row.dataset.copy, row.dataset.copy, "已复制");
+    }
+    for (const article of document.querySelectorAll("#examples article")) {
+      const reply = article.hasAttribute("data-reply");
+      const label = reply ? "复制剪辑反馈" : "复制" + (article.closest("details") ? "网站改版" : "河畔夜市") + "的三项任务";
+      addCopyButton(article.querySelector(".row"), article.querySelector("pre"),
+        reply ? label : "复制三项任务", label, reply ? "已复制，可本地提取" : "已复制，可粘贴到项目中");
+    }
+    const sections = Array.from(document.querySelectorAll("details[id]"));
+    if (sections.length) {
+      const revealSection = () => {
+        const selected = sections.find(section => location.hash === "#" + section.id);
         if (selected) selected.open = true;
       };
-      revealTour();
-      window.addEventListener("hashchange", revealTour);
+      revealSection();
+      window.addEventListener("hashchange", revealSection);
+      // Repeating the current fragment does not fire hashchange.
+      for (const section of sections) {
+        for (const link of document.querySelectorAll('a[href="#' + section.id + '"]')) {
+          link.addEventListener("click", () => { section.open = true; });
+        }
+      }
       for (const active of document.querySelectorAll("video")) active.addEventListener("play", () => {
         for (const other of document.querySelectorAll("video")) if (other !== active) other.pause();
       });

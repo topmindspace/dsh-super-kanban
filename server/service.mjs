@@ -102,6 +102,7 @@ import { preserveRestoreConsent } from "./restore-policy.mjs";
 import { changeProjectMemories, dateOnly, notesText, NOTES_LIMIT, PROJECT_NAME_LIMIT } from "./projects.mjs";
 import { createQuickChat } from "./quick-chat.mjs";
 import { readNativeSchedules } from "./native-schedules.mjs";
+import { readJobReceipts } from "./job-receipts.mjs";
 import {
   ACCEPTANCE_TEXT_LIMIT,
   AI_CALLS_PER_SCAN_MAX,
@@ -277,7 +278,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   let state = loaded.state;
   if (standalone) {
     Object.assign(state.settings, { autoScan: false, aiEnabled: false, model: "", aiProvider: "", aiModel: "" });
-  }
+    delete state.settings.jobReceipts;
+  } else state.settings.jobReceipts ??= false; // DSH only. Keep the legacy Mini App settings shape unchanged.
   const priorManualScan = state.scanHistory.find((entry) => entry.scan.manual)?.scan;
   let lastManualScan = priorManualScan || (state.scan.manual && state.scan.finishedAt ? state.scan : null);
   lastManualScan = lastManualScan ? { scan: lastManualScan, messages: null } : null;
@@ -5152,6 +5154,18 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       }
       if (route === "/native-schedules" && method === "GET") {
         json(res, 200, await readNativeSchedules(ctx, url?.searchParams));
+        return;
+      }
+      if (route === "/job-receipts" && method === "GET") {
+        if (state.settings.jobReceipts !== true) {
+          json(res, 403, { ok: false, error: "capability-unavailable", message: t("该请求不支持此操作") });
+          return;
+        }
+        const params = url?.searchParams;
+        const task = requireTask({ id: params?.get("id") });
+        if (!task.createdAt || !task.updatedAt || task.createdAt !== params.get("createdAt") || task.updatedAt !== params.get("updatedAt"))
+          throw conflict(t("任务已更新，请查看最新状态后再确认。"));
+        json(res, 200, { ok: true, jobs: readJobReceipts(store.dir, task) });
         return;
       }
       if (route === "/sessions" && method === "GET") {

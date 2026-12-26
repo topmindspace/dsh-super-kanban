@@ -4,6 +4,8 @@
 
 ## 双端预览 / Side by side
 
+**示例项目 · Sample project**　「河畔夜市」仅用于演示，新安装的看板不会预置这些卡片。Riverside Night Market is fictional and is not included in a fresh install. [复制清单试做 / Try the sample](https://topmindspace.github.io/dsh-super-kanban/#examples)
+
 [你的个人 AI 项目看板 · 50 秒双端演示](https://topmindspace.github.io/dsh-super-kanban/#demo) · [MP4](media/super-kanban-dual.mp4) · [封面](media/super-kanban-dual.jpg) · [中文字幕](media/super-kanban-dual.zh.vtt) · [English subtitles](media/super-kanban-dual.en.vtt) · [章节](media/super-kanban-dual.zh.chapters.vtt)
 
 | DeepSeek Harness · 小红书图文已验收 / Guide accepted | MiniMax Code · B 站短片仍在剪辑 / Video in progress |
@@ -16,7 +18,7 @@
 
 **Your personal AI project board.** The 50-second demo shows the DeepSeek Harness (DSH) plugin on the left and the MiniMax Code Mini App on the right. Install the DSH plugin from a local folder, enable it and open **Task board** from the sidebar. The MiniMax Code sequence combines an isolated extraction of the verified package with captures of the desktop app. To connect a local chat, choose **+ → Mini Apps → My Mini Apps → Super Kanban → Use** beside that chat.
 
-Open Riverside Night Market from **Projects** and see how AI breaks the goal into tasks. With AI analysis enabled, DSH automatically scans the chat and updates the article card. In MiniMax Code, capture the next video edit, “Trim the opening to three seconds.” The next day, review the suggested priorities, accept the photo guide and return to the full board. Each board runs its own interface and local service with separate data. The project is fictional. Chats, AI replies and the day change are simulated.
+In the demo, AI turns the sample project goal into tasks. With AI analysis enabled, DSH automatically scans the chat and updates the article card. In MiniMax Code, capture the next video edit, “Trim the opening to three seconds.” The next day, review the suggested priorities, accept the photo guide and return to the full board. Each board runs its own interface and local service with separate data. The project is fictional. Chats, AI replies and the day change are simulated.
 
 | DeepSeek Harness · 自动扫描 / Automatic scan | MiniMax Code · 今日排序 / Prioritize with AI |
 | --- | --- |

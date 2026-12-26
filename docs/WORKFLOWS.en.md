@@ -4,11 +4,15 @@
 
 [Your personal AI project board · 50-second demo](media/super-kanban-dual.mp4)
 
-The DeepSeek Harness (DSH) plugin is on the left and the MiniMax Code Mini App on the right. Install either one, open Riverside Night Market and plan tasks with AI. An automatic scan updates the article card in DSH with AI analysis enabled. MiniMax Code extracts the next video edit. The next day, review the AI ranking, pick a focus and accept the finished photo guide. The video still needs editing. The interfaces are real. The project, chats, AI replies and day change are simulated.
+**Riverside Night Market is a fictional demo project.** A fresh install does not contain it. To follow along, create it in **Projects**, choose **Plan tasks**, paste the [three sample tasks](https://topmindspace.github.io/dsh-super-kanban/#examples) and choose **One task per line**. Confirming saves them to your board. You can also just watch.
+
+In the video, DSH on the left updates the article card during a scan. MiniMax Code on the right extracts feedback on a video edit. Both interfaces are real. The chats, AI replies and day change are simulated.
 
 This guide covers the unreleased preview. Earlier builds may lack **Today** or **Session inbox**. [Install or upgrade](INSTALL.md) · [Follow conversations](#let-the-board-follow-conversations) · [Transfer work](#continue-in-another-app) · [DSH features](#dsh-sessions-and-workspaces) · [Back up and restore](#export-restore-points-and-recovery)
 
 ## Open the board for the first time
+
+**Want to explore without saving?** On an empty board, **Projects → Try a sample project review** uses three fictional tasks. It leaves no projects or tasks behind. Confirming an AI review sends a real request and may use credits. The reading club below is a separate exercise. Saving it creates a task.
 
 On a first visit to an empty board, type a task in **Today** and press Enter. A previously selected view stays in place. Use the check mark to complete a simple personal task, and **Undo** in the notice to reopen it. Manual completion does not record an acceptance.
 
@@ -132,6 +136,8 @@ For decisions across projects, use **Portfolio review**. The outline covers up t
 - **The original DSH Quick chat project was deleted?** Choose another project or **Unassigned** below the reply before saving it as a task. You can reuse the answer.
 
 ## DSH sessions and workspaces
+
+**Is the job still running after the chat ended?** If a trusted local tool can write [job receipts](JOB-RECEIPTS.md), enable **Background jobs** in board settings. Open a task linked to a DSH session and select **Copy job link details** in its menu. Give those identifiers only to that tool. Reopen the task after it writes a matching record. A missing receipt for the current run shows as unknown. Even a passed check leaves acceptance to you.
 
 The following sections cover DSH panels, approvals, workspace scans and model settings. MiniMax Code users can refer to the [Mini App guide](../platform/minimax/README.md) or go straight to [backups and recovery](#export-restore-points-and-recovery) for both apps.
 

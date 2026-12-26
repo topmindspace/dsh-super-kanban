@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.12.12] - 2026-12-24
 
-**开发预览，未发布。** 日期为候选记录日期。支持 DSH 0.3.0-rc.5 和 0.4.0-alpha.1。升级前建议导出完整备份。旧版看板和来源绑定留在原宿主。
+**开发预览，未发布。** 日期为候选记录日期。新增对 DSH 0.3.0-rc.5、0.4.0-alpha.1 和 0.4.0-alpha.2 的支持。升级前建议导出完整备份。旧版看板和来源绑定留在原宿主。
 
 ### 任务与项目
 
@@ -25,17 +25,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 会话与模型
 
+- 采纳 [#37](https://github.com/topmindspace/dsh-super-kanban/issues/37) 的只读方案。可在 DSH 开启[后台作业回执](docs/JOB-RECEIPTS.md)，查看本地工具报告的本次运行状态。默认关闭，仍由用户验收。
 - DSH 与 MiniMax Code 可按需提取当前或已选会话，核对变更、追溯原文、追加进度和复制交接稿。支持本机工具和手动粘贴。手动粘贴不会建立原生会话绑定。
 - 改进多轮目标变化、未完成验证、拆分任务、取消与重试的判断。模型建议需与来源核对，验收由用户决定。发送前可检查模型、任务范围和资料。
 - 增加外部索引并发限制，修复多帧日志中间截断，缩短第三方索引的读事务。增强研判、润色和快聊任务参考资料的常见凭据遮盖。
 
 ### 数据与兼容性
 
+- 适配 DSH 0.4.0-alpha.2 的工作区文件接口，保留旧版读取方式。MiniMax Code 轻应用预览升到 `0.2.0-beta.14`，逐项核对可导入目录与 ZIP 内的内容。
 - 支持同端完整恢复、跨端追加、手动同步、同账户显式配对、交付文件副本和定时加密备份。设置、删除和会话绑定保留在原端。备份口令请另行妥善保管。
 - 修复同步预览单侧缺失、保留本机后的回传和便签对照。大包导出在后台处理。存储检查文件链接，备份恢复入口共用互斥，旧回执及过期版本停止写入。
 - 轻应用启动检查宿主回环保护。修正暗色前景、中文标点和英文提示，增加窄屏与键盘操作检查。更新双语指南、横幅和 50 秒双端演示，展示安装、项目总览、AI 拆分、自动扫描与 AI 研判、今日排序和交付验收。
 
-**English preview notes.** Plan daily work, follow up across sessions and review individual delivery versions. DSH and MiniMax Code keep separate local boards. Review changes before importing, pairing or restoring. Encrypted backups, conflict review and revision-checked undo protect local decisions. This build also limits index workers, checks Mini App loopback protection, fixes multi-frame log parsing and improves dark themes and localization.
+**English preview notes.** DSH 0.4.0-alpha.2 file access is supported. Optional read-only job receipts separate run status from task acceptance. The MiniMax Code preview checks its import folder against the ZIP. Plan daily work, follow up across sessions and review individual delivery versions. DSH and MiniMax Code keep separate local boards. Review changes before importing, pairing or restoring. Encrypted backups, conflict review and revision-checked undo protect local decisions. This build also limits index workers, checks Mini App loopback protection, fixes multi-frame log parsing and improves dark themes and localization.
 
 ## [0.12.11] - 2026-12-23
 

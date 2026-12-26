@@ -187,7 +187,8 @@ test("future releases must exclude next-minor prereleases in the builder and the
   const unsafe = ">=0.2.1-rc.5 <0.3.0";
   const safe = ">=0.2.1-rc.5 <0.3.0-0";
   for (const range of [unsafe, `${safe} || >=0.3.0-alpha.1`, `${safe} || >=0.3.0-rc.1`,
-    `${safe} || >=0.3.0-rc.2`, `${safe} || 0.3.0-rc.6`, `${safe} || 0.4.0-alpha.2`, `${safe} || 0.3.0`]) {
+    `${safe} || >=0.3.0-rc.2`, `${safe} || 0.3.0-rc.6`, `${safe} || >=0.4.0-alpha.2`,
+    `${safe} || 0.4.0-alpha.3`, `${safe} || 0.3.0`]) {
     next.engines = { ...pkg.engines, dsh: range };
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(next));
     assert.throws(() => buildMarketIndex({ pkg: next, commit: COMMIT_B, previous: index }), /0\.3\.0-0/);
@@ -204,7 +205,7 @@ test("future releases must exclude next-minor prereleases in the builder and the
     assert.ok(runCheckVersion({ root }).failures.some((failure) => failure.includes("<0.3.0-0")));
     fs.writeFileSync(output, raw);
   }
-  const verified = `${safe} || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1`;
+  const verified = pkg.engines.dsh;
   next.engines = { ...pkg.engines, dsh: verified };
   fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(next));
   const valid = run(`--commit=${COMMIT_B}`);
