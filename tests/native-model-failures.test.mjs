@@ -175,7 +175,10 @@ test("an unexpected tool block invalidates a text-only DSH answer even if the pr
   }
 });
 
-test("cancelled model streams get time for cooperative cleanup without waiting indefinitely", { timeout: 3000 }, async () => {
+test("cancelled model streams get time for cooperative cleanup without waiting indefinitely", { timeout: 3000 }, async t => {
+  // Keep the provider's asynchronous cleanup real. Under load a single event
+  // loop turn can otherwise outlast the entire 100 ms cleanup grace period.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   for (const hung of [false, true]) {
     const outer = new AbortController(), started = Promise.withResolvers();
     let released = false;
@@ -193,6 +196,11 @@ test("cancelled model streams get time for cooperative cleanup without waiting i
     const response = native.streamOnce({ ...options, llm: { stream }, signal: outer.signal });
     await started.promise;
     outer.abort();
+    if (hung) {
+      // Let the cancellation race arm its deadline before advancing the clock.
+      await new Promise(resolve => setImmediate(resolve));
+      t.mock.timers.tick(100);
+    }
     assert.equal((await response).code, "aborted");
     assert.equal(released, !hung);
   }

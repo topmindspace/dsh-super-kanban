@@ -118,6 +118,9 @@ export async function verifyFilteredSources(page, fixture, lang) {
   await button(review, "登记版本").click();
   await review.locator('[data-version="2"]').waitFor();
   await review.locator('[data-version="1"]').getByText("Adjust margins").waitFor();
+  // The dialog renders the command result before the board list refreshes.
+  // Exercise fallback focus only once the original trigger is actually gone.
+  await reference.waitFor({ state: "detached" });
   await button(review, "关闭").click();
   await review.waitFor({state:"hidden"});
   await page.waitForFunction(() => document.activeElement?.matches(".sk-delivery-controls input[type=search]"));
