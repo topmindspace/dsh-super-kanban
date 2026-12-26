@@ -24,7 +24,9 @@ export async function verifyInstallGuide(page, url) {
     await page.getByRole("button", { name, exact: true }).click();
     assert.equal(await page.evaluate(() => window.copied), expected);
   };
-  await copy("复制包名", plugin.name);
+  const pinned = plugin.name + "@" + plugin.versions[0].version;
+  await page.locator("#install [data-copy='复制包名'] code").filter({ hasText: pinned }).waitFor({ timeout: 3000 });
+  await copy("复制包名", pinned);
   const repository = "https://github.com/topmindspace/dsh-super-kanban";
   const mini = JSON.parse(readFileSync(new URL("../platform/minimax/.minimax-plugin/plugin.json", docs)));
   const source = repository + "/tree/minimax-dist/" + mini.name;

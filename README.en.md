@@ -12,9 +12,9 @@ Riverside Night Market is a fictional example. Installation leaves your board em
 
 ### DeepSeek Harness (DSH)
 
-📦 **Install**　Plugins → Add plugin → enter **dsh-super-kanban**. Install and enable it.<br>
+📦 **Install**　Plugins → Add plugin → enter `dsh-super-kanban@0.13.0`. Install and enable it.<br>
 🚀 **Open**　Refresh the window and select **Task board** in the sidebar.<br>
-🔄 **Upgrade**　Choose **Upgrade** or **Update** in plugin management. [More installation options](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
+🔄 **Upgrade**　Back up your board. Choose **Update** if available. Otherwise, uninstall the old plugin and install it again as shown above. [Upgrade guide](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
 
 ### MiniMax Code desktop
 
@@ -52,7 +52,7 @@ New DSH boards scan sessions with local rules by default. Turn this off in board
 <details>
 <summary>Versions, compatibility and contributing</summary>
 
-If DSH shows an older version, try again later or enter `dsh-super-kanban@0.13.0`. The MiniMax Code Mini App `0.2.1` updates separately. Development requires Node.js `>=22.19.0`. [Standalone CLI requirements](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)
+Entering only `dsh-super-kanban` can install an older version. Copy the full package name above. The MiniMax Code Mini App `0.2.1` updates separately. Development requires Node.js `>=22.19.0`. [Standalone CLI requirements](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)
 
 Supported DSH versions are `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2`.
 

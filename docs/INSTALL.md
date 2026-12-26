@@ -4,9 +4,9 @@
 
 ## DeepSeek Harness（DSH）
 
-📦 **安装**　插件 → 添加插件，输入 `dsh-super-kanban`，安装后点「立即启用」。<br>
+📦 **安装**　插件 → 添加插件，输入 `dsh-super-kanban@0.13.0`，安装后点「立即启用」。<br>
 🚀 **打开**　刷新窗口，点左侧「任务看板」。<br>
-🔄 **升级**　在插件管理里找到 Super Kanban，点「升级」或「更新」。[没看到按钮？](#按安装来源升级)
+🔄 **升级**　先备份。有「更新」就点它，没有就卸载旧插件，再按上面的方法安装。[旧版被禁用？](#按安装来源升级)
 
 ## MiniMax Code 轻应用
 
@@ -39,7 +39,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 
 ## 1. 安装 DSH 插件
 
-**方式 A · 输入包名**　新版本刚发布时，输入包名有时仍会装到旧版。可稍后重试，或核对来源后指定 `dsh-super-kanban@0.13.0`。[查看已发布的版本](https://github.com/topmindspace/dsh-super-kanban/releases)
+**方式 A · 输入包名**　只填 `dsh-super-kanban` 有时会装到旧版。请复制完整包名  `dsh-super-kanban@0.13.0`。[查看已发布的版本](https://github.com/topmindspace/dsh-super-kanban/releases)
 
 <details>
 <summary>其他方式 · 发现页、Git 仓库或本地目录</summary>
@@ -96,15 +96,15 @@ console.log('Source:', fs.realpathSync(pkg));"
 
 ## 3. 更新插件（升级）
 
-在「插件 → 已安装」打开 Super Kanban，核对版本后点「升级」或「更新」。按提示刷新或重启 DSH。
+先暂停同步并备份。打开「插件」找到 Super Kanban，有「升级」或「更新」就点它。完成后刷新窗口，检查旧卡和交付文件。
 
 ### 按安装来源升级
 
-没看到升级按钮时，先确认有兼容的新版本，再按原安装方式处理。
+**旧插件被禁用，打不开看板？** 先完全退出 DSH，复制一份[看板数据目录](#6-数据位置)作为备份。重开 DSH，只卸载旧插件，保留数据目录。点「添加插件」，输入 `dsh-super-kanban@0.13.0`，安装后点「立即启用」。
 
 | 最初如何安装 | 如何更新 |
 | --- | --- |
-| 包名或发现页 | 刷新已安装列表或原来的索引源，打开插件详情检查更新 |
+| 包名或发现页 | 没有更新按钮时，备份后卸载旧插件，再按上面的完整包名安装 |
 | 直接粘贴 Git 地址 | 备份后卸载插件，重新添加仓库并确认新提交 |
 | 链接本地源码 | 保留本地改动，退出 DSH，更新原目录的代码和构建，再启动 DSH |
 

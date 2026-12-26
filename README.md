@@ -12,9 +12,9 @@
 
 ### DeepSeek Harness（DSH）
 
-📦 **安装**　插件 → 添加插件 → 输入 **dsh-super-kanban**，安装后点「立即启用」。<br>
+📦 **安装**　插件 → 添加插件 → 输入 `dsh-super-kanban@0.13.0`，安装后点「立即启用」。<br>
 🚀 **打开**　刷新窗口，点左侧「任务看板」。<br>
-🔄 **升级**　在插件管理里点「升级」或「更新」。[其他安装方式](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
+🔄 **升级**　先备份。有「更新」就点它，没有就卸载旧插件，再按上面的方法安装。[升级指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
 
 ### MiniMax Code 桌面端
 
@@ -52,7 +52,7 @@ DSH 新看板默认用本机规则扫描会话，可在「看板设置」关闭�
 <details>
 <summary>版本、兼容性与贡献</summary>
 
-DSH 如果只显示旧版，可稍后重试，或在「添加插件」输入 `dsh-super-kanban@0.13.0`。MiniMax Code 轻应用 `0.2.1` 独立更新。源码开发需要 Node.js `>=22.19.0`。[独立 CLI 要求](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)
+只输入 `dsh-super-kanban` 有时会装到旧版，建议复制上面的完整包名。MiniMax Code 轻应用 `0.2.1` 独立更新。源码开发需要 Node.js `>=22.19.0`。[独立 CLI 要求](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)
 
 支持的 DSH 版本为 `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2`。
 
