@@ -57,7 +57,7 @@ function AiModelBlock({ draft, set, catalog, saving }) {
         "div",
         { className: "label" },
         h("label", { className: "sk-sr-only", htmlFor: selectId }, t("模型")),
-        h("span", null, t("用于之后的扫描、重新研判、润色和快聊。")),
+        h("span", null, t("用于之后的扫描、重新分析、润色和快聊。")),
       ),
       catalog.status === "unavailable"
         ? null
@@ -129,7 +129,7 @@ function AiModelBlock({ draft, set, catalog, saving }) {
   );
 }
 
-function ModelModal({ settings, onClose, onSave, onRefresh, returnFocus }) {
+function ModelModal({ settings, writeBlock, onRetryWrite, onClose, onSave, onRefresh, returnFocus }) {
   const current = aiModelValue(aiModelRef(settings));
   // A pristine picker follows the live route. A deliberate edit owns both
   // halves and remembers only the route the user actually reviewed.
@@ -182,7 +182,7 @@ function ModelModal({ settings, onClose, onSave, onRefresh, returnFocus }) {
   };
   const save = async (event) => {
     event.preventDefault();
-    if (!changed || conflict || stale || pending.current || live.current.current !== current ||
+    if (writeBlock || !changed || conflict || stale || pending.current || live.current.current !== current ||
         live.current.edit !== edit || live.current.stale) return;
     pending.current = true; setSaving(true); setError("");
     try {
@@ -198,6 +198,7 @@ function ModelModal({ settings, onClose, onSave, onRefresh, returnFocus }) {
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "", onMouseDown: (event) => event.target === event.currentTarget && close() },
     h("form", { className: "sk-modal sk-model-modal", ref: dialogRef, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, onSubmit: save },
       h("h3", { id: titleId }, h(Icon, { name: "spark", size: 15 }), t("选择模型")),
+      writeBlock && h(WriteNotice, { reason: writeBlock, retry: onRetryWrite }),
       h("div", { className: "sk-modal-body" },
         h(AiModelBlock, { draft: { aiProvider: chosen.provider, aiModel: chosen.model }, set: pick, catalog, saving }),
         stale ? h("div", { className: "sk-edit-conflict", role: "status" },
@@ -212,7 +213,7 @@ function ModelModal({ settings, onClose, onSave, onRefresh, returnFocus }) {
         error ? h("p", { role: "alert", className: "sk-error-detail" }, error) : null),
       h("div", { className: "sk-modal-foot" },
         h("button", { className: "sk-btn ghost", type: "button", disabled: saving, onClick: close }, t("取消")),
-        h("button", { className: "sk-btn primary", type: "submit", disabled: !changed || conflict || stale || saving }, saving ? t("保存中…") : t("应用模型")))));
+        h("button", { className: "sk-btn primary", type: "submit", disabled: !!writeBlock || !changed || conflict || stale || saving }, saving ? t("保存中…") : t("应用模型")))));
 }
 
 function settingsChanges(baseline, next, latest = baseline) {
@@ -284,9 +285,9 @@ function ExternalSourceScopes({ workspaces, projects, connections, initialScope,
   const [discovery, setDiscovery] = useProjectDiscovery();
   const options = [
     ...projects.filter(p => !p.archived).map(p => ({ scope: "project:" + p.id, name: p.name,
-      type: t("自建项目"), directory: workspaces.find(w => w.id === p.workspaceId && w.included !== false)?.path || "" })),
+      type: t("项目"), directory: workspaces.find(w => w.id === p.workspaceId && w.included !== false)?.path || "" })),
     ...workspaces.filter(w => w.included !== false && w.path).map(w => ({ scope: "ws:" + w.id, name: w.title,
-      type: t("DSH 工作区"), directory: w.path })),
+      type: t("工作目录"), directory: w.path })),
   ];
   const byScope = new Map(options.map(o => [o.scope, []]));
   for (const connection of connections) byScope.get(connection.scope)?.push(connection);
@@ -304,7 +305,7 @@ function ExternalSourceScopes({ workspaces, projects, connections, initialScope,
   return h("details", { className: "sk-settings-group sk-source-scopes", open: initialScope ? true : undefined },
     h("summary", null, t("外部工具连接")),
     h("div", { className: "sk-settings-group-body" },
-      h("p", { className: "sk-settings-hint" }, t("按项目和目录保存。选择项目只查看设置，不会扫描或更改连接。")),
+      h("p", { className: "sk-settings-hint" }, t("工作目录是会话的来源。项目可以归集不同目录的任务。选择范围只查看设置。")),
       options.length ? h("label", { className: "sk-setting-choice" },
         h("span", null, t("管理范围")), h("select", { className: "sk-select", value: selected?.scope || "", onChange: e => choose(e.target.value) },
           !selected ? h("option", { value: "", disabled: true }, t("请选择归入的项目")) : null,
@@ -329,7 +330,7 @@ function ExternalSourceScopes({ workspaces, projects, connections, initialScope,
         h("p", { className: "sk-settings-hint" }, t("立即生效，只提示本机候选工具，不会接入或建卡。")))));
 }
 
-function SettingsModal({ settings, route, initialAi = false, returnFocus, modelOpen, onModel, workspaces, projects = [], connections = [], initialSourceScope, prefs, usage, onPrefsChange, onClose, onSave, onRefresh, onMaintenance, onSources, pushToast }) {
+function SettingsModal({ settings, writeBlock, onRetryWrite, route, initialAi = false, returnFocus, modelOpen, onModel, workspaces, projects = [], connections = [], initialSourceScope, prefs, usage, onPrefsChange, onClose, onSave, onRefresh, onMaintenance, onSources, pushToast }) {
   const liveSettings = settingsFormValues(settings);
   const [draft, setDraft] = React.useState(() => liveSettings);
   const [saving, setSaving] = React.useState(false);
@@ -368,11 +369,12 @@ function SettingsModal({ settings, route, initialAi = false, returnFocus, modelO
   const changes = settingsChanges(originalSettings.current, draft, liveSettings);
   const changedPrefs = settingsPrefChanges(originalPrefs.current, entryDraft, prefs);
   const writeSettings = Object.keys(changes.patch).length > 0 || changes.workspaceChanges.length > 0;
+  const cannotWriteSettings = writeSettings && !!writeBlock;
   const writePrefs = Object.keys(changedPrefs).length > 0;
   const conflicts = Object.keys(changes.patch).filter(key => originalSettings.current[key] !== liveSettings[key]);
   const fieldLabels = { initialDays: t("活跃周期"), scanIntervalSeconds: t("扫描间隔"),
     dailyAiCallLimit: t("每日 AI 调用上限"), maxAiCallsPerScan: t("单次扫描 AI 调用上限"),
-    aiBudgetMode: t("AI 预算模式"), autoScan: t("自动扫描"), aiEnabled: t("AI 联网研判") };
+    aiBudgetMode: t("AI 预算模式"), autoScan: t("自动扫描"), aiEnabled: t("使用 AI 分析会话") };
   const reviewHost = async () => {
     if (pendingRead.current) return;
     pendingRead.current = true; setReading(true);
@@ -440,7 +442,7 @@ function SettingsModal({ settings, route, initialAi = false, returnFocus, modelO
     });
   };
   const save = async (destination = null) => {
-    if (pendingSave.current || needsRead || conflicts.length || exitRef.current !== destination) return;
+    if (cannotWriteSettings || pendingSave.current || needsRead || conflicts.length || exitRef.current !== destination) return;
     pendingSave.current = true;
     setSaving(true); setSaveError("");
     try {
@@ -478,14 +480,17 @@ function SettingsModal({ settings, route, initialAi = false, returnFocus, modelO
         "aria-labelledby": titleId,
       },
       h("h3", { id: titleId }, h(Icon, { name: "settings", size: 15 }), exitTo ? t("有未保存的设置") : t("看板设置")),
+      cannotWriteSettings && h(WriteNotice, { reason: writeBlock, retry: onRetryWrite }),
       !exitTo && (conflictBox || saveError) ? h("div", { className: "sk-settings-feedback" },
         conflictBox, saveError ? h("p", { role: "alert", className: "sk-error-detail" }, saveError) : null) : null,
       h(
         "div",
         { className: "sk-modal-body", inert: inertProp(saving || Boolean(exitTo)), style: exitTo ? { display: "none" } : undefined },
         h("section", { className: "sk-settings-section", "aria-labelledby": titleId + "-scan" },
-          h("h4", { id: titleId + "-scan" }, t("更新看板")),
-          h("div", { className: "sk-setting-line" }, h("b", null, t("自动扫描")),
+          h("h4", { id: titleId + "-scan" }, t("任务更新方式")),
+          h("p", { className: "sk-settings-hint" }, t("保存设置后，自动扫描和 AI 分析对整个看板生效。")),
+          h("div", { className: "sk-setting-line" }, h("div", null, h("b", null, t("自动扫描")),
+            h("p", null, draft.autoScan ? t("在运行 DSH 的设备上读取近期会话，可能自动创建或更新任务。") : t("可手动创建任务，也可以随时从近期会话整理。"))),
             h("button", { type: "button", className: cx("sk-switch", draft.autoScan && "on"), role: "switch",
               "aria-label": t("自动扫描"), "aria-checked": draft.autoScan, onClick: () => set({ autoScan: !draft.autoScan }) }, h("i"))),
           draft.autoScan ? settingsChoice(t("扫描间隔"), draft.scanIntervalSeconds,
@@ -511,26 +516,27 @@ function SettingsModal({ settings, route, initialAi = false, returnFocus, modelO
               draft.autoScan ? h("p", { className: "sk-settings-hint" }, t("会话轮次结束时可提前更新，定时扫描补齐遗漏")) : null))),
         onSources ? h(ExternalSourceScopes, { workspaces, projects, connections, initialScope: initialSourceScope, onManage: requestExit }) : null,
         h("section", { className: "sk-settings-section", "aria-labelledby": titleId + "-ai" },
-          h("h4", { id: titleId + "-ai", tabIndex:-1, "data-sk-ai-settings":"" }, t("AI 与模型")),
+          h("h4", { id: titleId + "-ai", tabIndex:-1, "data-sk-ai-settings":"" }, t("AI 与数据")),
           h("div", { className: "sk-setting-line" },
-            h("div", null, h("b", null, t("AI 联网研判")), h("p", { id: titleId + "-privacy" },
+            h("div", null, h("b", null, t("使用 AI 分析会话")), h("p", { id: titleId + "-privacy" },
               t("开启后，所选模型会收到会话摘要，以及当前关联卡片的标题和状态（如有）。"),
               draft.aiEnabled ? " " + (draft.autoScan ? t("自动扫描也可调用模型；验收由你确认。") :
-                t("仅在你发起扫描或重判时可调用；验收由你确认。")) : "")),
+                t("仅在你发起扫描或重新分析时可调用；验收由你确认。")) : " " + t("关闭后，扫描只在运行 DSH 的设备上整理，不调用模型。快聊和润色仍会使用模型。"))),
             h("button", { type: "button", className: cx("sk-switch", draft.aiEnabled && "on"), role: "switch",
-              "aria-checked": draft.aiEnabled, "aria-label": t("AI 联网研判"), "aria-describedby": titleId + "-privacy",
+              "aria-checked": draft.aiEnabled, "aria-label": t("使用 AI 分析会话"), "aria-describedby": titleId + "-privacy",
               onClick: () => set({ aiEnabled: !draft.aiEnabled }) }, h("i"))),
           h("div", { className: "sk-setting-line" },
-            h("div", null, h("b", null, t("模型")), h("p", { className: route?.ok === false && draft.aiEnabled ? "sk-setting-warn" : undefined }, settingsModelState(route))),
+            h("div", null, h("b", null, t("模型")), h("p", { className: route?.ok === false && draft.aiEnabled ? "sk-setting-warn" : undefined }, settingsModelState(route)),
+              h("p", null, t("在模型窗口中确认后立即生效。"))),
             h("button", { className: "sk-btn", type: "button", onClick: event => { if (!frozen()) onModel(event); } }, t("切换模型"))),
-          settingsHelp(t("数据与隐私"), t("关闭 AI 研判时，扫描只使用本地规则。看板数据留在本机，模型和凭证由 DSH 管理。"),
+          settingsHelp(t("数据与隐私"), t("关闭 AI 分析时，扫描只使用本地规则。看板数据留在本机，模型和凭证由 DSH 管理。"),
             t("点击「AI 润色」会把当前草稿发给所选模型。")),
           draft.aiEnabled ? h("details", { className: "sk-settings-group" },
             h("summary", null,
-              h("span", null, usage && dailyRemaining === 0 ? t("今日研判额度已用完") : t("研判额度和用量")),
-              h("small", null, !usage ? t("暂时无法读取研判用量") : dailyRemaining === 0 ? t("本机午夜重置") : t("今日剩余 {0} 次", [dailyRemaining]))),
+              h("span", null, usage && dailyRemaining === 0 ? t("今日分析额度已用完") : t("分析额度和用量")),
+              h("small", null, !usage ? t("暂时无法读取分析用量") : dailyRemaining === 0 ? t("本机午夜重置") : t("今日剩余 {0} 次", [dailyRemaining]))),
             h("div", { className: "sk-settings-group-body" },
-              settingsChoice(t("每日研判额度"), draft.dailyAiCallLimit, withDailyAiCallOptions(draft.dailyAiCallLimit)
+              settingsChoice(t("每日分析额度"), draft.dailyAiCallLimit, withDailyAiCallOptions(draft.dailyAiCallLimit)
                 .map(value => ({ value, label: DAILY_AI_CALL_OPTIONS.includes(value) ? t("{0} 次", [value]) : t("{0} 次（当前值）", [value]) })),
                 value => set({ dailyAiCallLimit: Number(value) })),
               settingsChoice(t("单次扫描 AI 调用上限"), isAutoBudgetMode(draft.aiBudgetMode) ? "auto" : String(draft.maxAiCallsPerScan),
@@ -544,8 +550,8 @@ function SettingsModal({ settings, route, initialAi = false, returnFocus, modelO
                   h(
                     "div",
                     { className: "sk-usage-row" },
-                    h("span", null, t("今日研判预算 "), h("b", null, usage.budgetUsed), " / ", h("b", null, dailyLimit), t(" 次")),
-                    h("span", { className: "sk-usage-rest" }, t("剩余 "), h("b", null, dailyRemaining), t(" 次")),
+                    h("span", null, t("今日分析预算 "), h("b", null, usage.budgetUsed), " / ", h("b", null, dailyLimit), t(" 次")),
+                    h("span", { className: "sk-usage-rest" }, dailyRemaining === 1 ? t("剩余 1 次") : t("剩余 {0} 次", [dailyRemaining])),
                   ),
                   draft.dailyAiCallLimit !== dailyLimit ? h("div", { className: "sk-usage-note", role: "status" },
                     t("保存后，本地每日上限为 {0} 次；按今天的用量，还剩 {1} 次。", [draft.dailyAiCallLimit, Math.max(0, draft.dailyAiCallLimit - usage.budgetUsed)])) : null,
@@ -553,20 +559,21 @@ function SettingsModal({ settings, route, initialAi = false, returnFocus, modelO
                   dailyRemaining === 0
                     ? h("div", { className: "sk-usage-warn" }, t("看板的本地额度已用完。可调高并保存上限，或在本机午夜重置后再扫描；服务商额度另计。"))
                     : !isAutoBudgetMode(liveSettings.aiBudgetMode) && dailyRemaining < fixedLimit
-                        ? h("div", { className: "sk-usage-warn" }, t("今日剩余仅 {0} 次，本次最多 {1} 次", [dailyRemaining, dailyRemaining]))
+                        ? h("div", { className: "sk-usage-warn" }, dailyRemaining === 1 ? t("今日剩余仅 1 次，本次最多 1 次") : t("今日剩余仅 {0} 次，本次最多 {1} 次", [dailyRemaining, dailyRemaining]))
                         : null,
                   settingsHelp(t("用量明细"),
-                    [t("成功研判 {0} 次", [usage.calls]), t("模型尝试 {0} 次", [usage.attempts]), fmtTokens(usage.tokens) + " tokens"].join(" · "),
-                    t("上次扫描 {0} 次调用", [usage.lastScan.calls]) + " · " + fmtTokens(usage.lastScan.tokens) + " tokens · " + fmtDuration(usage.lastScan.durationMs)),
+                    [usage.calls === 1 ? t("成功分析 1 次") : t("成功分析 {0} 次", [usage.calls]), usage.attempts === 1 ? t("模型尝试 1 次") : t("模型尝试 {0} 次", [usage.attempts]), fmtTokens(usage.tokens) + " tokens"].join(" · "),
+                    (usage.lastScan.calls === 1 ? t("上次扫描 1 次调用") : t("上次扫描 {0} 次调用", [usage.lastScan.calls])) + " · " + fmtTokens(usage.lastScan.tokens) + " tokens · " + fmtDuration(usage.lastScan.durationMs)),
                 )
               : null,
-              settingsHelp(t("额度说明"), t("每次研判占 1 个额度，失败也计入。模型重试可能产生多个请求，快聊由提供方另行计量。"),
+              settingsHelp(t("额度说明"), t("每次分析占 1 个额度，失败也计入。模型重试可能产生多个请求，快聊由提供方另行计量。"),
                 isAutoBudgetMode(draft.aiBudgetMode)
                   ? t("自动使用当日剩余额度，单次最多约 10 分钟；超出后剩余会话下次扫描继续")
-                  : t("超出后本次其余会话用规则卡，下次扫描继续研判"),
+                  : t("超出后本次其余会话用规则卡，下次扫描继续分析"),
                 t("每日上限按本机日历日 0 点重置（今日 {0}）。首次全量扫描会话较多时可能需要几分钟；可随时取消，已完成部分会保留。", [usage?.date || t("今天")])))) : null),
-        h("details", { className: "sk-settings-group" }, h("summary", null, t("显示与入口")),
+        h("details", { className: "sk-settings-group" }, h("summary", null, t("提醒与外观")),
           h("div", { className: "sk-settings-group-body" },
+            h("p", { className: "sk-settings-hint" }, t("保存设置后，仅更改此设备的显示方式。")),
             h("div", { className: "sk-settings-row is-stack" },
               h("div", { className: "label" }, h("b", null, t("会话页头默认打开方式"))),
               h(SurfacePicker, { value: entryDraft.surface, label: t("会话页头默认打开方式"),
@@ -625,9 +632,9 @@ function SettingsModal({ settings, route, initialAi = false, returnFocus, modelO
       h(
         "div",
         { className: "sk-modal-foot", style: exitTo ? { display: "none" } : undefined },
-        onMaintenance ? h("button", { type: "button", className: "sk-text", disabled: saving, onClick: () => requestExit("maintenance") }, t("查看维护")) : null,
+        onMaintenance ? h("button", { type: "button", className: "sk-text", disabled: saving, onClick: () => requestExit("maintenance") }, t("备份与迁移")) : null,
         h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: close }, t("取消")),
-        h("button", { type: "button", className: "sk-btn primary", onClick: () => save(), disabled: saving || needsRead || Boolean(conflicts.length) }, saving ? t("保存中…") : t("保存设置")),
+        h("button", { type: "button", className: "sk-btn primary", onClick: () => save(), disabled: cannotWriteSettings || saving || needsRead || Boolean(conflicts.length) }, saving ? t("保存中…") : t("保存设置")),
       ),
       exitTo ? h(React.Fragment, null,
         h("div", { className: "sk-modal-body" },
@@ -638,7 +645,7 @@ function SettingsModal({ settings, route, initialAi = false, returnFocus, modelO
           h("button", { type: "button", className: "sk-btn ghost", disabled: saving, onClick: () => {
             if (!pendingSave.current && exitRef.current === exitTo) leave(exitTo);
           } }, exitTo?.fromSettings ? t("放弃修改并管理连接") : exitTo === "maintenance" ? t("放弃修改并前往维护") : t("放弃修改并关闭")),
-          h("button", { type: "button", className: "sk-btn primary", disabled: saving || needsRead || Boolean(conflicts.length), onClick: () => save(exitTo) },
+          h("button", { type: "button", className: "sk-btn primary", disabled: cannotWriteSettings || saving || needsRead || Boolean(conflicts.length), onClick: () => save(exitTo) },
             saving ? t("保存中…") : exitTo?.fromSettings ? t("保存并管理连接") : exitTo === "maintenance" ? t("保存并前往维护") : t("保存并关闭")))) : null,
     ),
   );

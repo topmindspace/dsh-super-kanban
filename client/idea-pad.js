@@ -29,7 +29,7 @@ async function saveIdeaDraft(slot, text, board) {
   }
 }
 
-function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reload, onPromote, onClose, pushToast, blocked = false }) {
+function IdeaPad({ ideas, draft, setDraft, createSlot, board, writeBlock, onRetryWrite, returnFocus, reload, onPromote, onClose, pushToast, blocked = false }) {
   const [showDone, setShowDone] = React.useState(false);
   const [editing, setEditing] = React.useState(null);
   const [discardTarget, setDiscardTarget] = React.useState(null);
@@ -114,7 +114,7 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
     if (confirmClear && !clearCurrent) { cancelBulk(); setDeleteChanged(true); }
   }, [confirmClear, clearCurrent]);
   const mutate = async (op, payload, onSuccess) => {
-    if (pending.current) return;
+    if (pending.current || writeBlock) return;
     pending.current = true;
     setBusy(true);
     try {
@@ -174,7 +174,7 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
           onClick: () => resolveEdit(false) }, t("采用最新文本"))))
       : !currentEdit ? h("p", { className: "sub", role: "status" }, t("原便签已删除。可以把草稿存为新便签。")) : null,
     h("div", { className: "sk-inline-actions" },
-      h("button", { className: "sk-btn primary", type: "submit", disabled: busy || Boolean(editConflict) || !editing.text.trim() },
+      h("button", { className: "sk-btn primary", type: "submit", disabled: !!writeBlock || busy || Boolean(editConflict) || !editing.text.trim() },
         currentEdit ? t("保存") : t("存为新便签")),
       h("button", { className: "sk-btn ghost", type: "button", disabled: busy, onClick: () => leave("editor") }, t("取消")))) : null;
   const renderRow = (idea) => {
@@ -201,7 +201,7 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
       void mutate("idea.delete", deleteReview, () => inputRef.current?.focus());
     };
     return h("div", { key: idea.id, className: cx("sk-idea-row", idea.done && "is-done", idea.pinned && !idea.done && "is-pinned", freshIdeaId === idea.id && "is-fresh-idea") },
-      h("button", { type: "button", className: "sk-iconbtn-v3", disabled: busy || Boolean(editing), "aria-pressed": idea.done,
+      h("button", { type: "button", className: "sk-iconbtn-v3", disabled: !!writeBlock || busy || Boolean(editing), "aria-pressed": idea.done,
         title: checkLabel, "aria-label": checkLabel, onClick: () => { clearDelete(); void update({ done: !idea.done }); } },
       h("span", { className: "sk-idea-check-mark", "aria-hidden": "true" }, idea.done && h(Icon, { name: "check", size: 11 }))),
       h("div", { className: "sk-idea-content" },
@@ -211,12 +211,12 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
           setEditing({ id: idea.id, createdAt: idea.createdAt, text: idea.text, originalText: idea.text });
         } }, idea.text)),
       !editing && !confirmingDelete && !idea.done ? action(idea.pinned ? t("取消置顶") : t("置顶灵感"), "pin",
-        () => update({ pinned: !idea.pinned }), { "aria-pressed": idea.pinned }) : null,
+        () => update({ pinned: !idea.pinned }), { "aria-pressed": idea.pinned, disabled: busy || !!writeBlock }) : null,
       !editing && !confirmingDelete && !idea.done && onPromote ? action(t("将灵感转为任务"), "plus", () => { clearDelete(); onPromote(idea); }) : null,
       !editing ? h("span", { className: "sk-inline-actions sk-idea-delete-confirm" },
         // The same button keeps keyboard focus when its label changes in either direction.
         h("button", { type: "button", className: confirmingDelete ? "sk-btn danger" : "sk-iconbtn-v3",
-          disabled: busy || !idea.updatedAt, title: deleteLabel, "aria-label": deleteLabel,
+          disabled: !!writeBlock || busy || !idea.updatedAt, title: deleteLabel, "aria-label": deleteLabel,
           onKeyDown: (event) => {
             if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
           }, onClick: reviewOrDelete },
@@ -239,13 +239,14 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
         h("h3", { id: labelId }, h(Icon, { name: "bulb", size: 16 }), t("灵感便签")),
         h("span", { className: "sk-note-tiny" }, t("{0} 条待处理", [active.length])),
         action(t("关闭"), "close", close)),
+      writeBlock ? h(WriteNotice, { reason: writeBlock, retry: onRetryWrite }) : null,
       deleteChanged ? h("p", { className: "sk-note-tiny", role: "status" },
         t("便签已变化，删除确认已取消。请核对最新内容。")) : null,
       h("form", { className: "sk-idea-compose", onSubmit: add },
         h("textarea", { ref: inputRef, className: "sk-textarea", "data-sk-initial-focus": true, autoFocus: !editing, "aria-label": t("记一条灵感"),
           placeholder: t("记下灵感，回车保存…"), rows: 1, maxLength: IDEA_TEXT_LIMIT, value: draft, readOnly: busy,
           onKeyDown: submitOnEnter, onChange: (event) => setDraft(event.target.value) }),
-        h("button", { type: "submit", className: "sk-btn primary", disabled: busy || !draft.trim() }, t("记下"))),
+        h("button", { type: "submit", className: "sk-btn primary", disabled: !!writeBlock || busy || !draft.trim() }, t("记下"))),
       h("div", { className: "sk-idea-list" },
         editor,
         active.length ? active.map(renderRow) : h("p", { className: "sk-idea-empty" }, t("还没有待处理的灵感")),
@@ -257,7 +258,7 @@ function IdeaPad({ ideas, draft, setDraft, createSlot, board, returnFocus, reloa
           cancelBulk(false);
           clearDelete();
         } }, showDone ? t("隐藏已完成") : t("查看已完成（{0}）", [completed.length])),
-        showDone ? h("button", { type: "button", ref: clearTrigger, className: cx("sk-btn", clearCurrent && "danger"), disabled: busy || Boolean(editing),
+        showDone ? h("button", { type: "button", ref: clearTrigger, className: cx("sk-btn", clearCurrent && "danger"), disabled: !!writeBlock || busy || Boolean(editing),
           onKeyDown: event => { if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault(); },
           onClick: event => {
             if (pending.current || event.detail > 1) return;

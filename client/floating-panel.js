@@ -18,7 +18,8 @@ function FloatingLayoutTools({ anchor, setAnchor, isLarge, switchSurface }) {
 }
 
 function FloatingPanel({ host, prefs, open, sessionStatuses }) {
-  const { data, loading, error, reload } = useBoardData();
+  const { data, loading, error, reload, connectionExpired } = useBoardData();
+  const writeBlock = boardWriteBlock(data, connectionExpired, error);
   const [category, setCategory] = React.useState("");
   const autoLanding = React.useRef(false);
   const [limit, setLimit] = React.useState(0);
@@ -32,6 +33,7 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
   const searchRef = React.useRef(null);
   const [query, setQuery] = React.useState("");
   const [quickTitle, setQuickTitle] = React.useState("");
+  const quickComposing = React.useRef(false);
   const [menuAnchor, setMenuAnchor] = React.useState(false);
   const [panelMenuAnchor, setPanelMenuAnchor] = React.useState(null);
   const [deliveryMenu, setDeliveryMenu] = React.useState(null);
@@ -52,17 +54,10 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
   const activePanel = useActivePanel(host);
   const dialogs = useStore(dialogCountStore);
   const sideBoards = useStore(sideCountStore);
-  const [now, setNow] = React.useState(Date.now);
+  const now = useBoardTime(data?.tasks, 60_000);
   useNativeArchiveWatch(host, open);
-  React.useEffect(() => {
-    const timer = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      setNow(Date.now());
-    }, 60_000);
-    return () => clearInterval(timer);
-  }, []);
   const tasks = React.useMemo(() => {
-    const names = new Map((data?.projects || []).map((project) => [project.id, project.name]));
+    const names = new Map(labeledProjects(data?.projects || []).map(project => [project.id, project.displayName || project.name]));
     return (data?.tasks || []).map((task) => names.has(task.projectId) ? { ...task, projectName: names.get(task.projectId) } : task);
   }, [data?.tasks, data?.projects]);
   const hidden = useStore(floatingHiddenTags);
@@ -223,7 +218,7 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
   }, [showPanel, prefs.floatPinned]);
   const accept = async (task, acknowledge = false) => {
     if (busy.current || (acknowledge ? !task.review || !canAcceptReview(task)
-      : !canAcceptTask(task) || isAccepted(task) || unfinishedSubtasks(task))) return;
+      : !canAcceptTask(task) || isAccepted(task) || unfinishedSubtasks(task) || deliveryActions(task).length)) return;
     busy.current = true;
     heading.current?.focus({ preventScroll: true });
     setBusyId(task.id);
@@ -281,17 +276,21 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
   const quickAdd = async (event) => {
     event.preventDefault();
     const title = quickTitle.trim();
-    if (!title || busy.current) return;
+    if (quickComposing.current || writeBlock || !title || busy.current) return;
     busy.current = true;
     setQuickAddBusy(true);
     setMessage("");
     try {
-      await createManualCard(createIntent, quickCapturePayload(title, data?.tasks || [], host.currentSession?.()), data);
+      const { data: task } = await createManualCard(createIntent, quickCapturePayload(title, data?.tasks || [], host.currentSession?.()), data);
       setQuickTitle((current) => current.trim() === title ? "" : current);
       setQuery("");
       selectCategory("recent");
-      await reload(true);
-      setMessage(t("已记入待办「{0}」", [clip(title, 24)]));
+      const workspace = data?.workspaces?.find(row => row.id === task.workspaceId);
+      const destination = task.projectName || workspace?.title || STATUS_META.backlog.label;
+      setNotice({ text: t("已添加到「{0}」", [destination]),
+        receipt: { id: task.id, createdAt: task.createdAt } });
+      // A read failure cannot undo an acknowledged write. The panel owns read errors.
+      void reload(true).catch(() => {});
     } catch (cause) {
       setMessage(t("保存失败：{0}", [cause.message]));
     } finally {
@@ -302,7 +301,7 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
   const hideEntry = () => {
     setFloatingOpen(false);
     updatePrefs({ floatEnabled: false });
-    setNotice({ text: t("已隐藏悬浮入口。可在会话页头的看板菜单或「看板设置 → 显示与入口」重新显示。"), undo: () => updatePrefs({ floatEnabled: true }) });
+    setNotice({ text: t("已隐藏悬浮入口。可在会话页头的看板菜单或「看板设置 → 提醒与外观」重新显示。"), undo: () => updatePrefs({ floatEnabled: true }) });
   };
   const entryMenu = [
     { label: t("展开悬浮看板"), icon: SURFACE_ICONS.float, run: () => switchSurface("float", false) },
@@ -374,10 +373,13 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
   const iconButton = (icon, label, onClick, extra) => h("button", { type: "button", className: "sk-float-icon", "data-sk-tip": label, "aria-label": label, onClick, ...extra },
     h(Icon, { name: icon, size: 15 }));
   const noticeNode = notice ? h("div", { className: "sk-float-notice", "data-window-drag-exclude": "", role: "status" }, h("span", null, notice.text),
+    notice.receipt ? h("button", { type: "button", className: "sk-text", onClick: () => {
+      if (navigate(host.openTask, notice.receipt.id, null, notice.receipt)) setNotice(null);
+    } }, t("打开任务")) : null,
     notice.undo ? h("button", { type: "button", className: "sk-text", onClick: () => { notice.undo(); setNotice(null); } }, t("撤销")) : null,
     h("button", { type: "button", className: "sk-text", "aria-label": t("关闭提示"), onClick: () => setNotice(null) }, t("知道了"))) : null;
   const panel = showPanel ? h("section", { id: panelId, className: cx("sk-float-panel", "is-" + prefs.floatSize),
-    "data-window-drag-exclude": "", role: "dialog", "aria-labelledby": titleId, inert: inertProp(Boolean(continueSource || approvalModalOpen)) },
+    "data-window-drag-exclude": "", role: "dialog", "aria-modal": "false", "aria-labelledby": titleId, inert: inertProp(Boolean(continueSource || approvalModalOpen)) },
     h("header", null,
       h("h2", { ref: heading, tabIndex: -1, id: titleId }, t("任务看板")),
       h("span", { className: "sk-float-tools" },
@@ -418,6 +420,7 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
         const mainSession = task.primarySessionId || sessionContextOf(task).sessionId;
         const pending = task.pendingSessions || [];
         const ready = awaitsAcceptance(task, signal, artifact);
+        const version = !pending.length && signal?.versions?.[0];
         const deliverable = artifact?.kind === "deliverable" ? artifact : ready
           ? artifactsOf(task).filter((item) => item.kind === "deliverable" && item.missing).sort((a, b) => b.time - a.time)[0]
           : null;
@@ -443,7 +446,7 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
         // Keep the running count even when the badge prioritizes the request.
         const detail = selected === "running" ? [running]
           : selected === "recent" ? [STATUS_META[status].label, running || signal?.label, progressLabel === t("进度未知") ? "" : progressLabel, relTime(taskActivityAt(task))]
-          : [signal?.label, deliverable?.name || signal?.text, at ? relTime(at) : ""];
+          : [signal?.label, version ? deliveryActionText(version) : deliverable?.name || signal?.text, at ? relTime(at) : ""];
         return h("article", { key: task.id, className: "sk-float-row" },
           h("div", { className: "sk-float-row-head" },
             h("span", { className: cx("sk-dot", "is-" + status), title: STATUS_META[status].label }),
@@ -453,6 +456,8 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
           h("p", null, [taskScopeLabel(task), ...detail].filter(Boolean).join(" · ")),
           ready && task.acceptanceCriteria ? h("p", { className: "sk-float-criteria", title: task.acceptanceCriteria }, t("验收条件 · "), task.acceptanceCriteria) : null,
           h("div", { className: "sk-inline-actions" },
+            version ? h("button", { type: "button", className: "sk-btn primary", title: deliveryActionText(version),
+              onClick: () => navigate(host.openTask, task.id, "versions") }, deliveryActionLabel(version)) : null,
             canPreview
               ? h("button", { type: "button", className: cx("sk-btn", !remaining && "primary"), onClick: async () => {
                   if (await host.openResource(artifactSession, artifactHostPath(deliverable))) setFloatingOpen(false);
@@ -473,7 +478,7 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
               onOpen: (anchor) => setDeliveryMenu(anchor ? { id: task.id, anchor } : null) }) : null,
             menu ? h(QuickMenu, { anchor: menu, label: deliveryMenuLabel, onClose: () => setDeliveryMenu(null), items: [
               canPreview && sourceVisible && { label: t("打开来源"), icon: "link", run: () => openFloatingSource(source, task) },
-              { label: t("生成核验草稿"), icon: "spark", disabled: Boolean(busyId || error), run: () => draft(menu.trigger) },
+              { label: t("起草检查清单"), icon: "spark", disabled: Boolean(busyId || error), run: () => draft(menu.trigger) },
             ] }) : null),
           renderPendingInteractions(pending, {
             openSession: (id) => openFloatingSource(id, task),
@@ -487,8 +492,15 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
     h("form", { className: "sk-float-add", onSubmit: quickAdd },
       h(Icon, { name: "plus", size: 14 }),
       h("input", { value: quickTitle, maxLength: 120, readOnly: quickAddBusy, placeholder: t("新建待办，回车保存"), "aria-label": t("随手记一条待办任务"),
+        onCompositionStart: () => { quickComposing.current = true; },
+        onCompositionEnd: () => { quickComposing.current = false; },
+        onBlur: () => { quickComposing.current = false; },
+        onKeyDown: event => {
+          if (event.key === "Enter" && (isComposingKey(event) || event.repeat)) event.preventDefault();
+        },
         onChange: (event) => setQuickTitle(event.target.value) }),
-      quickTitle.trim() ? h("button", { type: "submit", className: "sk-btn", disabled: quickAddBusy }, quickAddBusy ? t("处理中…") : t("建待办")) : null),
+      quickTitle.trim() ? h("button", { type: "submit", className: "sk-btn", disabled: !!writeBlock || quickAddBusy }, quickAddBusy ? t("处理中…") : t("建待办")) : null),
+    data && writeBlock ? h(WriteNotice, { reason: writeBlock, retry: !connectionExpired && (() => reload(true)) }) : null,
     noticeNode,
     message ? h("footer", null, h("span", { role: "status" }, message)) : h("span", { className: "sk-sr-only", role: "status" })) : null;
   const approvalStrip = showTrigger && dialogs === 0 && floatingApprovals.length
@@ -542,7 +554,7 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
     ? h("p", { className: "sk-pin-status is-floating", role: "status" }, message)
     : null;
   return h("div", { ref: root, className: cx("sk-floating", "is-" + side, showPanel && "is-open", showPanel && isLarge && "is-large"), popover: topLayer ? "manual" : undefined,
-    style: { "--sk-float-offset": `${offset}px` } },
+    onClickCapture: focusClickedButton, style: { "--sk-float-offset": `${offset}px` } },
     panel,
     approvalStrip,
     strip,

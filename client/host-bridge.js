@@ -1,47 +1,3 @@
-/* ============================= error boundary ========================= */
-
-/**
- * 极简错误边界：插件面板任一 render 抛错时只坏这一块，不白屏整个 DSH。
- * fallback 复用页面 token / 空态样式；「重新加载」走整页刷新（无额外依赖）。
- */
-class BoardErrorBoundary extends React.Component {
-  constructor(props) {
-    super(props);
-    this.state = { error: null };
-  }
-
-  static getDerivedStateFromError(error) {
-    return { error };
-  }
-
-  render() {
-    if (!this.state.error) return this.props.children;
-    // 浮层出错时静默退出，避免错误页盖住整个 DSH 窗口。
-    if (this.props.quiet) return null;
-    const message = String((this.state.error && this.state.error.message) || this.state.error || t("未知错误"));
-    return h(
-      "div",
-      { className: "sk-page", role: "alert", "data-super-kanban": "error" },
-      h(
-        "div",
-        { className: "sk-empty-v3", style: { marginTop: "18vh" } },
-        h("p", { className: "sk-error-title" }, h(Icon, { name: "alert", size: 14 }), t("看板加载出错")),
-        h("p", { className: "sk-error-detail" }, message),
-        h(
-          "div",
-          { className: "sk-inline-actions" },
-          h(
-            "button",
-            { type: "button", className: "sk-btn", onClick: () => window.location.reload() },
-            h(Icon, { name: "refresh", size: 12 }),
-            t("重新加载"),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /* ================================ apply =============================== */
 
 let retireHost = null;
@@ -92,6 +48,7 @@ function apply(ctx) {
     for (const stop of foregroundWatchers.keys()) stop();
     releaseHints?.(); releaseHints = null;
     retireBoardLifetime(lifetime);
+    clearHostChats();
     cancelSide();
     resourceRequest += 1;
     pendingHandoff = null;
@@ -248,6 +205,7 @@ function apply(ctx) {
     return { id: sidebar.mounted.getSnapshot(), sidebar };
   }
   const hostApi = {
+    conversations: dshConversations(),
     nativeArchiveState,
     nativeArchiveRevision,
     watchNativeArchive(listener) {
@@ -409,10 +367,10 @@ function apply(ctx) {
       }
       return false;
     },
-    openTask(id, section = null) {
+    openTask(id, section = null, receipt = null) {
       if (!hostApi.openPage()) return false;
       setFloatingOpen(false);
-      requestedPageTask = { id, section };
+      requestedPageTask = { id, section, receipt };
       for (const listener of pageTaskListeners) listener();
       return true;
     },
@@ -568,6 +526,7 @@ function apply(ctx) {
       cancelSide();
       const attempt = openAttempt, current = () => lifetime.active && attempt === openAttempt && (!mayPlace || mayPlace());
       let placement = null;
+      const occupied = new Error("preserved workspace draft");
       try {
         const receipt = await ui.openWorkspace(workspaceId, (sessionId) => {
           // rc.5 releases its temporary reference if this callback throws before selection.
@@ -575,7 +534,13 @@ function apply(ctx) {
           const binding = sessions.binding(sessionId);
           if (!binding) throw new Error(t("新会话输入框尚未就绪"));
           const result = input.requestDraftInitialization(binding, { prompt, whenDraftExists: "keep" });
-          if (result === "blocked") throw new Error(t("新会话输入框暂不可写"));
+          // DSH may reuse a blank conversation with an unsent draft. Abort
+          // before selection so both the old text and this review stay visible.
+          if (result === "preserved") {
+            placement = { sessionId, result };
+            throw occupied;
+          }
+          if (result !== "applied") throw new Error(t("新会话输入框暂不可写"));
           placement = { sessionId, result };
         });
         if (!current()) return superseded;
@@ -584,6 +549,7 @@ function apply(ctx) {
         return placement || superseded;
       } catch (error) {
         if (!current()) return superseded;
+        if (error === occupied) return placement;
         throw error;
       }
     },
@@ -621,18 +587,19 @@ function apply(ctx) {
       try {
         const handled = nativeFiles();
         if (!handled || (sessionId && typeof handled.files?.stat !== "function")) return false;
-        const signal = AbortSignal.timeout(10_000);
-        // DSH requires the canonical Host path. Resolve symlink aliases using the exact source Session.
-        let resolved = path;
-        if (sessionId) {
-          const file = await handled.files.stat(sessionId, path, signal);
-          if (!file?.ok) return false;
-          resolved = file.value?.absolutePath;
-        }
-        if (!isHostAbsolutePath(resolved) || handled.route !== activeFiles() || signal.aborted) return false;
-        const request = action === "reveal" ? { path: resolved, action } : { path: resolved };
-        const result = await handled.open(request, signal);
-        return result?.ok === true && result.value?.opened === true;
+        return await inboxRequest(async signal => {
+          // DSH requires the canonical Host path. Resolve symlink aliases using the exact source Session.
+          let resolved = path;
+          if (sessionId) {
+            const file = await handled.files.stat(sessionId, path, signal);
+            if (!file?.ok) return false;
+            resolved = file.value?.absolutePath;
+          }
+          if (!isHostAbsolutePath(resolved) || handled.route !== activeFiles() || signal.aborted) return false;
+          const request = action === "reveal" ? { path: resolved, action } : { path: resolved };
+          const result = await handled.open(request, signal);
+          return result?.ok === true && result.value?.opened === true;
+        }, null, 10_000);
       } catch {
         return false;
       }
@@ -750,7 +717,48 @@ function apply(ctx) {
   }
   ctx.slots.inject("shell.overlay", () =>
     ctx.slots.register({ name: "shell.overlay", id: "super-kanban-summary" },
-      (props) => h(LocaleBoundary, { render: () => h(BoardErrorBoundary, { quiet: true },
-        h(FloatingEntry, { ...props, host: hostApi }),
-        h(OverlayChat, { host: hostApi })) })));
+      (props) => h(LocaleBoundary, { render: () => h(React.Fragment, null,
+        h(BoardErrorBoundary, { quiet: true }, h(FloatingEntry, { ...props, host: hostApi })),
+        h(BoardErrorBoundary, { quiet: true }, h(OverlayChat, { host: hostApi }))) })));
+}
+
+// The DSH scanner owns background indexing. The inbox takes one bounded snapshot
+// from that index on demand, without launching a second scanner or AI route.
+function dshConversations() {
+  function turnText(events, range) {
+    if (!range) return "";
+    const rows = events.filter(event => event.seq > range.after && event.seq < range.before);
+    const last = kind => rows.findLast(event => event.kind === kind)?.text;
+    return [last("assistant"), last("todo"), ...rows.filter(event => event.kind === "deliverable").map(event => event.text)]
+      .filter(Boolean).join("\n");
+  }
+  async function lookup(query, signal) {
+    const { sessions } = await apiRequest("/sessions?q=" + encodeURIComponent(query), { signal });
+    return sessions.filter(item => !item.ignored && !item.parentId).map(item => ({
+      id: item.id, title: item.title, status: item.isLive ? "running" : item.lastTurnEnd,
+      workspaceTitle: item.workspaceTitle, updatedAt: item.lastActivityAt,
+    }));
+  }
+  return {
+    list: signal => lookup("", signal),
+    searchMetadata: lookup,
+    async read(id, signal) {
+      const { session, events } = await apiRequest("/session/" + encodeURIComponent(id) + "?limit=180", { signal });
+      if (!session?.id || session.id !== id || session.parentSession || session.delegationDepth > 0 || session.reviewTurns?.unavailable) {
+        throw { code: "SESSION_NOT_FOUND" };
+      }
+      const { current, previous } = session.reviewTurns || {};
+      // An older service can supply a single completed reply. It cannot
+      // disambiguate multiple turns, so don't guess at a preceding checklist.
+      const legacy = !session.reviewTurns && session.turns === 1 && session.status === "completed";
+      const last = legacy && events.findLast(event => event.kind === "assistant" || event.kind === "user");
+      const body = legacy ? (last?.kind === "assistant" ? last.text : "") : turnText(events, current);
+      const status = session.isLive ? "running" : current?.status || (legacy ? "completed" : "pending");
+      const priorText = turnText(events, previous);
+      return { id, title: session.title, workspaceTitle: session.workspaceTitle, updatedAt: session.lastActivityAt, version: session.reviewVersion,
+        status: !body && status === "completed" ? "pending" : status,
+        text: !body || session.isLive ? "" : [session.goalText && t("目标：") + session.goalText, body].filter(Boolean).join("\n"),
+        ...(priorText && { previous: { status: previous.status, updatedAt: previous.updatedAt, text: priorText } }) };
+    },
+  };
 }

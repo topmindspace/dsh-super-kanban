@@ -71,18 +71,53 @@ function timelineEvents(tasks, range, cutoff, tools = []) {
 }
 
 function TimelineView({ tasks, range, cutoff, tools, title, onOpen, onSession, onAllTime, onClearFilters }) {
-  const [limit, setLimit] = React.useState(40);
+  const pageSize = 40;
+  const [page, setPage] = React.useState(0);
+  const [query, setQuery] = React.useState("");
+  const [searchPage, setSearchPage] = React.useState(0);
+  const root = React.useRef(null);
+  const search = React.useRef(null);
   const events = React.useMemo(() => timelineEvents(tasks, range, cutoff, tools), [tasks, range, cutoff, tools]);
+  const needle = query.trim().toLowerCase();
+  const matches = React.useMemo(() => needle ? events.filter(item =>
+    [item.detail, item.label, item.actor, item.sessionTitle, item.task.title, item.task.projectName, item.task.workspaceTitle]
+      .some(value => value && String(value).toLowerCase().includes(needle)) ||
+      (/^[0-9-]+$/.test(needle) && localDateKey(item.at).includes(needle))) : events, [events, needle]);
+  const pages = Math.ceil(matches.length / pageSize);
+  const current = Math.min(needle ? searchPage : page, Math.max(0, pages - 1));
+  const changePage = needle ? setSearchPage : setPage;
+  React.useEffect(() => {
+    if (current !== (needle ? searchPage : page)) changePage(current);
+  }, [current, needle, page, searchPage]);
+  const go = index => {
+    changePage(index);
+    root.current.scrollTop = 0;
+    root.current.querySelector("h2")?.focus({ preventScroll: true });
+  };
+  const pager = () => pages > 1 && h("div", { className: "sk-timeline-pages" },
+    h("button", { type: "button", className: "sk-btn", disabled: !current, onClick: () => go(current - 1) }, t("上一页")),
+    h("span", null, t("第 {0} / {1} 页", [current + 1, pages])),
+    h("button", { type: "button", className: "sk-btn", disabled: current + 1 >= pages, onClick: () => go(current + 1) }, t("下一页")));
   const days = new Map(), taskTrail = new Map();
-  for (const item of events.slice(0, limit)) {
+  for (const item of matches.slice(current * pageSize, (current + 1) * pageSize)) {
     // First visible event wins. Keep only this rendered window, not the whole timeline.
     if (!taskTrail.has(item.task.id)) taskTrail.set(item.task.id, item.task.createdAt);
     const day = localDateKey(item.at);
     if (!days.has(day)) days.set(day, []);
     days.get(day).push(item);
   }
-  return h("section", { className: "sk-collection sk-timeline", "aria-label": t("项目时间线") },
-    h("h2", null, title ? t("{0} · 时间线", [title]) : t("项目时间线")),
+  return h("section", { ref: root, className: "sk-collection sk-timeline", "aria-label": t("项目时间线") },
+    h("h2", { tabIndex: -1 }, title ? t("{0} · 时间线", [title]) : t("项目时间线")),
+    (events.length > 1 || query) && h("div", { className: "sk-timeline-tools" },
+      h("input", { ref: search, type: "search", className: "sk-input", value: query, maxLength: 200,
+        placeholder: t("查找记录内容或日期"), "aria-label": t("查找记录内容或日期"),
+        onChange: event => { setQuery(event.target.value); setSearchPage(0); } }),
+      query && h("button", { type: "button", className: "sk-text", onClick: () => {
+        setQuery(""); setSearchPage(0); search.current?.focus();
+      } }, t("清除搜索")),
+      h("span", { role: "status" }, t("共 {0} 条记录", [matches.length])),
+      pager()),
+    events.length > 0 && !matches.length && h("div", { className: "sk-empty-v3" }, t("换个关键词，或清除搜索后再试。")),
     !events.length ? h("div", { className: "sk-empty-v3" }, t("这个范围内还没有可展示的进展。"),
       onAllTime ? h("button", { type: "button", className: "sk-text", onClick: onAllTime }, t("查看全部时间")) : null,
       onClearFilters ? h("button", { type: "button", className: "sk-text", onClick: onClearFilters }, t("清空筛选")) : null) : null,
@@ -91,12 +126,15 @@ function TimelineView({ tasks, range, cutoff, tools, title, onOpen, onSession, o
       h("ol", null, entries.map((item) => h("li", { key: item.key },
         h("div", { className: "sk-timeline-meta" },
           h("time", { dateTime: new Date(item.at).toISOString() }, new Date(item.at).toLocaleTimeString(displayLocale(), { hour: "2-digit", minute: "2-digit" })),
-          h("span", null, item.label), item.actor ? h("span", null, item.actor) : null, item.task.workspaceTitle ? h("span", null, item.task.workspaceTitle) : null),
+          h("span", null, item.label), item.actor ? h("span", null, item.actor) : null,
+          item.task.projectName && item.task.projectName !== title ? h("span", { className: "sk-timeline-project" }, item.task.projectName) : null,
+          item.task.workspaceTitle && item.task.workspaceTitle !== item.task.projectName && item.task.workspaceTitle !== title ?
+            h("span", null, item.task.workspaceTitle) : null),
         h("div", { className: "sk-timeline-links" },
           h("button", { type: "button", className: "sk-text sk-timeline-task", "data-task-id": item.task.id, onClick: () => onOpen(item.task.id, taskTrail, item.section) }, item.task.title),
           item.sessionId ? h("button", { type: "button", className: "sk-text",
             title: item.sessionTitle || undefined, "aria-label": item.sessionTitle ? t("打开来源会话：{0}", [item.sessionTitle]) : undefined,
             onClick: () => onSession(item.sessionId) }, t("打开来源会话")) : null),
         item.detail ? h("p", null, item.detail) : null))))),
-    events.length > limit ? h("button", { type: "button", className: "sk-btn", onClick: () => setLimit((current) => current + 40) }, t("显示更多记录")) : null);
+    pager());
 }

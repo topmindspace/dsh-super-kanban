@@ -1,3 +1,19 @@
+// Never show provider diagnostics in a board action. A server on another
+// version may supply an unknown kind; only these local messages are trusted.
+function chatFailureAdvice(kind) {
+  switch (kind) {
+    case "credential": return t("模型凭证缺失、无效或权限不足，请在 DSH 设置 → 模型中检查凭证。");
+    case "sign-in": return t("请在 DSH 重新登录 DeepSeek 账号。");
+    case "quota": return t("模型提供方的额度或余额不足。请检查提供方账户，或选择其他模型。");
+    case "rate-limit": return t("模型请求过多，请稍后再试或切换模型。");
+    case "context": return t("内容过长，请缩短文字或减少选中的内容。");
+    case "model": return t("当前提供方无法使用所选模型，请在看板中重新选择模型。");
+    case "upgrade": return t("所选模型需要更高版本的 DSH，请升级 DSH 或选择其他模型。");
+    case "timeout": return t("模型请求超时，请先核对结果。");
+    default: return null;
+  }
+}
+
 async function readChatReply({ mode, input, context, reference, expectedRoute, signal, onEvent }) {
   const response = await fetch(new URL(`${API}/chat`, document.baseURI), {
     method: "POST", credentials: "same-origin", headers: localeHeaders({ "Content-Type": "application/json" }),
@@ -30,7 +46,12 @@ async function readChatReply({ mode, input, context, reference, expectedRoute, s
         } catch {
           throw new Error(t("快聊响应格式无效，请重试"));
         }
-        if (event?.type === "error" && typeof event.message === "string") throw new Error(event.message);
+        if (event?.type === "error" && typeof event.message === "string") {
+          const advice = started && chatFailureAdvice(event.failureKind);
+          if (advice) throw Object.assign(new Error(advice), { code: "DSH_MODEL_FAILURE", failureKind: event.failureKind });
+          if (event.failureKind !== undefined) throw new Error(t("快聊响应格式无效，请重试"));
+          throw new Error(event.message);
+        }
         if (event?.type === "done" && started && hasAnswer) return;
         if (event?.type === "start" && !started && typeof event.model === "string" && event.model.trim()) {
           started = true; onEvent(event);
@@ -73,6 +94,14 @@ const CHAT_MODES = {
 const CHAT_INPUT_LIMIT = 4000;
 const CHAT_REFERENCE_LIMIT = 6000;
 const CHAT_TURN_LIMIT = 30;
+const CHAT_TURN_PAGE = 6;
+
+// Typing a follow-up or receiving a stream delta must not parse old answers again.
+function ChatSavedAnswer({ text, onCopyCode }) {
+  const copy = React.useRef(onCopyCode);
+  React.useLayoutEffect(() => { copy.current = onCopyCode; }, [onCopyCode]);
+  return React.useMemo(() => h(MarkdownLite, { text, onCopyCode: code => copy.current(code) }), [text, displayLocale()]);
+}
 
 // A replay must not borrow the composer's current attachment or silently send
 // a detached snapshot. Keep only the originally transmitted, bounded fields
@@ -120,13 +149,35 @@ function chatTaskNote(answer) {
 // receipt across the overlay and board so reopening cannot duplicate a save.
 const chatTaskSaves = new WeakMap();
 const chatTaskIntents = new WeakMap();
+const chatTaskReceipts = new WeakMap();
+const chatTaskDestinations = new WeakMap();
 
-/** 快聊记录只放在当前窗口的内存里：关闭弹窗不丢，刷新窗口或点「新对话」即清空，不写入磁盘。 */
-const chatStore = createStore({ turns: [], mode: "ask", input: "", reference: null });
-let chatGeneration = 0; // "New chat" also invalidates unfinished work from another mounted surface.
+// Each project, workspace and the global entry have separate in-memory
+// composers, attachments, history and cancellation across the window's panels.
+const chatThreads = new Map();
+function chatThreadFor(scope = {}) {
+  const key = scope.projectId ? "project:" + scope.projectId : scope.workspaceId ? "workspace:" + scope.workspaceId : "global";
+  if (!chatThreads.has(key)) {
+    const store = createStore({ turns: [], mode: "ask", input: "", reference: null });
+    chatThreads.set(key, { key, scope, generation: 0, store });
+  }
+  return chatThreads.get(key);
+}
+const chatStore = chatThreadFor().store;
 
-function patchChat(patch) {
-  chatStore.set((current) => ({ ...current, ...(typeof patch === "function" ? patch(current) : patch) }));
+function clearHostChats() {
+  overlayChatStore.set(null);
+  for (const thread of chatThreads.values()) {
+    thread.generation++;
+    thread.store.set(() => ({ turns: [], mode: "ask", input: "", reference: null }));
+    if (thread.key !== "global") chatThreads.delete(thread.key);
+  }
+}
+
+function chatScopeName(scope, board) {
+  if (scope.projectId) return board?.projects?.find(p => p.id === scope.projectId)?.name || scope.projectName || t("原项目");
+  if (scope.workspaceId) return board?.workspaces?.find(w => w.id === scope.workspaceId)?.title || scope.workspaceTitle || t("工作区");
+  return t("全局快聊");
 }
 
 /** 把任务整理成快聊的参考资料（只在用户主动选择「就此任务快聊」时生成）。 */
@@ -152,102 +203,9 @@ function taskChatReference(task) {
   return { taskId: task.id, title: clip(task.title, 80), text: text.slice(0, CHAT_REFERENCE_LIMIT) };
 }
 
-/* --------------------------- Markdown（精简） --------------------------- */
-
-/** 行内标记：`code`、**加粗**、*强调* 与 http(s) 链接。只生成 React 节点，不拼接 HTML。 */
-function renderInline(text, keyPrefix) {
-  const nodes = [];
-  const pattern = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[[^\]\n]+\]\((https?:\/\/[^\s)]+)\))|(\*[^*\s][^*\n]*\*)/g;
-  let last = 0;
-  let index = 0;
-  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
-    if (match.index > last) nodes.push(text.slice(last, match.index));
-    const token = match[0];
-    const key = `${keyPrefix}:${index++}`;
-    if (match[1]) nodes.push(h("code", { key }, token.slice(1, -1)));
-    else if (match[2]) nodes.push(h("strong", { key }, token.slice(2, -2)));
-    else if (match[3]) nodes.push(h("a", { key, href: match[4], target: "_blank", rel: "noopener noreferrer" }, token.slice(1, token.indexOf("](") )));
-    else nodes.push(h("em", { key }, token.slice(1, -1)));
-    last = match.index + token.length;
-  }
-  if (last < text.length) nodes.push(text.slice(last));
-  return nodes;
-}
-
-const MD_FENCE = /^\s*```+\s*([\w+#.-]*)\s*$/;
-const MD_HEADING = /^\s{0,3}(#{1,6})\s+(.*)$/;
-const MD_QUOTE = /^\s{0,3}>\s?/;
-const MD_LIST = /^(\s*)(?:([-*+])|(\d+)[.)])\s+(.*)$/;
-
-/** 模型回答的块级渲染：代码块、标题、引用、列表和段落；流式输出中未闭合的代码块同样可读。 */
-function markdownBlocks(source) {
-  const lines = String(source || "").replace(/\r\n?/g, "\n").split("\n");
-  const blocks = [];
-  let index = 0;
-  while (index < lines.length) {
-    const line = lines[index];
-    const fence = line.match(MD_FENCE);
-    if (fence) {
-      const code = [];
-      index += 1;
-      while (index < lines.length && !/^\s*```+\s*$/.test(lines[index])) code.push(lines[index++]);
-      index += 1;
-      blocks.push({ type: "code", lang: fence[1], text: code.join("\n") });
-    } else if (!line.trim()) {
-      index += 1;
-    } else if (MD_HEADING.test(line)) {
-      const heading = line.match(MD_HEADING);
-      blocks.push({ type: "heading", level: heading[1].length, text: heading[2] });
-      index += 1;
-    } else if (MD_QUOTE.test(line)) {
-      const quote = [];
-      while (index < lines.length && MD_QUOTE.test(lines[index])) quote.push(lines[index++].replace(MD_QUOTE, ""));
-      blocks.push({ type: "quote", text: quote.join("\n") });
-    } else if (MD_LIST.test(line)) {
-      const items = [];
-      while (index < lines.length) {
-        const item = lines[index].match(MD_LIST);
-        if (item) items.push({ marker: item[3] ? `${item[3]}.` : "•", depth: Math.min(3, Math.floor(item[1].length / 2)), text: item[4] });
-        else if (items.length && /^\s{2,}\S/.test(lines[index]) && !MD_FENCE.test(lines[index])) items.at(-1).text += "\n" + lines[index].trim();
-        else break;
-        index += 1;
-      }
-      blocks.push({ type: "list", items });
-    } else {
-      const paragraph = [];
-      while (index < lines.length && lines[index].trim() && ![MD_FENCE, MD_HEADING, MD_QUOTE, MD_LIST].some((rule) => rule.test(lines[index]))) {
-        paragraph.push(lines[index++]);
-      }
-      blocks.push({ type: "paragraph", text: paragraph.join("\n") });
-    }
-  }
-  return blocks;
-}
-
-function MarkdownLite({ text, onCopyCode }) {
-  return h("div", { className: "sk-md" }, markdownBlocks(text).map((block, key) => {
-    if (block.type === "code") {
-      return h("div", { key, className: "sk-md-code" },
-        h("div", { className: "sk-md-code-head" }, h("span", null, block.lang || t("代码")),
-          onCopyCode ? h("button", { type: "button", className: "sk-text", onClick: () => onCopyCode(block.text) }, t("复制代码")) : null),
-        h("pre", { tabIndex: 0 }, h("code", null, block.text)));
-    }
-    if (block.type === "heading") {
-      return h("p", { key, className: "sk-md-heading", role: "heading", "aria-level": Math.min(6, block.level + 3) }, renderInline(block.text, key));
-    }
-    if (block.type === "quote") return h("blockquote", { key }, renderInline(block.text, key));
-    if (block.type === "list") {
-      return h("ul", { key, className: "sk-md-list" }, block.items.map((item, index) =>
-        h("li", { key: index, style: item.depth ? { marginInlineStart: item.depth * 16 } : undefined },
-          h("span", { className: "sk-md-marker", "aria-hidden": "true" }, item.marker), h("span", null, renderInline(item.text, `${key}:${index}`)))));
-    }
-    return h("p", { key }, renderInline(block.text, key));
-  }));
-}
-
 /* ------------------------------- 快聊弹窗 ------------------------------- */
 
-function ChatTaskSavePreview({ notes, answer, pending, onConfirm, onCancel, pushToast }) {
+function ChatTaskSavePreview({ notes, answer, pending, blocked, onConfirm, onCancel, pushToast }) {
   const noteRef = React.useRef(null);
   const fullRef = React.useRef(null);
   const [manual, setManual] = React.useState(false);
@@ -271,14 +229,22 @@ function ChatTaskSavePreview({ notes, answer, pending, onConfirm, onCancel, push
     h("div", { className: "sk-chat-starters" },
       h("button", { className: "sk-btn", type: "button", onClick: copyFull }, t("复制完整回答")),
       h("button", { className: "sk-btn", type: "button", disabled: pending, onClick: onCancel }, t("取消")),
-      h("button", { className: "sk-btn primary", type: "button", disabled: pending || !notes, onClick: onConfirm }, t("仅保存这段摘录"))),
+      h("button", { className: "sk-btn primary", type: "button", disabled: blocked || pending || !notes, onClick: onConfirm }, t("仅保存这段摘录"))),
     manual ? h("label", { className: "sk-field" }, t("完整回答（可手动复制）"),
       h("textarea", { className: "sk-textarea", rows: 4, readOnly: true, ref: fullRef, value: answer })) : null);
 }
 
-function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, routeLoading = false, onRefreshRoute, onClose, pushToast, host, sessionId, workspaceId, seed }) {
-  const session = useStore(chatStore);
-  const { turns, mode, input, reference } = session;
+function QuickChat({ board, projectOptions = board?.projects, route, modelOpen, onModel, canChooseModel = true, routeLoading = false, onRefreshRoute, onClose, pushToast, host, sessionId, workspaceId, seed, expired, readError }) {
+  const initialThread = chatThreadFor(seed?.scope);
+  const [thread, setThread] = React.useState(initialThread);
+  const store = thread.store;
+  const origin = seed?.scope && thread === initialThread ? seed.scope : thread.scope;
+  useStore(store);
+  // Read synchronously on switch, before useStore subscribes to the new thread.
+  const { turns, mode, input, reference } = store.get();
+  const patchChat = patch => store.set(current => ({ ...current, ...(typeof patch === "function" ? patch(current) : patch) }));
+  const writeBlock = boardWriteBlock(board, expired, readError);
+  const canSave = !writeBlock;
   const [attempt, setAttempt] = React.useState(() => null);
   const [replayWarning, setReplayWarning] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -299,6 +265,17 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
   const inputRef = React.useRef(null);
   const outputRef = React.useRef(null);
   const followOutput = React.useRef(true);
+  const [turnLimit, setTurnLimit] = React.useState(CHAT_TURN_PAGE);
+  const hiddenTurns = Math.max(0, turns.length - turnLimit);
+  const reveal = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (!reveal.current) return;
+    reveal.current = false;
+    const node = outputRef.current;
+    const first = node?.querySelector(".sk-chat-turn");
+    first?.focus({ preventScroll: true });
+    if (node) node.scrollTop = 0;
+  }, [turnLimit]);
   const titleId = React.useId();
   const meta = CHAT_MODES[mode] || CHAT_MODES.ask;
   const close = () => { handoff.current = null; onClose(); };
@@ -339,7 +316,7 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
   const reset = () => {
     // 先解除当前请求的归属，迟到的回调才不会把已清空的记录写回来。
     const active = request.current;
-    ++chatGeneration;
+    ++thread.generation;
     if (handoff.current) { handoff.current = null; setSaving(""); }
     retainPartial.current = null;
     request.current = null;
@@ -347,6 +324,7 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
     setBusy(false);
     setTaskPreview(null);
     setReplayWarning("");
+    setTurnLimit(CHAT_TURN_PAGE);
     patchChat({ turns: [], reference: null });
     setAttempt(null);
     focusInput();
@@ -356,7 +334,7 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
     const text = (retry ? retry.input : input).trim();
     const useMode = retry ? retry.mode || "ask" : mode;
     if (request.current || !text) return;
-    const liveReference = useMode === "ask" ? chatStore.get().reference : null;
+    const liveReference = useMode === "ask" ? store.get().reference : null;
     if (retry) {
       if (!sameChatRoute(retry.scope?.route, selectedRoute)) {
         setReplayWarning(t("无法确认仍是原模型，未发送。请切回原模型，或作为新问题发送。"));
@@ -370,7 +348,7 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
     if (!selectedRoute || routeBlocked) return;
     setReplayWarning("");
     const controller = new AbortController();
-    const generation = chatGeneration;
+    const generation = thread.generation;
     request.current = controller;
     followOutput.current = true;
     // 重新生成：旧回答不进入上下文，但要等新回答成功后才被替换，失败或停止时原回答保留。
@@ -380,6 +358,7 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
     let scope = retry ? retry.scope : {
       reference: chatReferenceSnapshot(liveReference), route: selectedRoute,
       context: useMode === "ask" ? chatContext(turns, route) : undefined,
+      destination: thread.key === "global" && workspaceId ? { workspaceId } : origin,
     };
     const attached = retry ? scope.reference : liveReference;
     const again = () => ({ input: text, mode: useMode, index: replaces, scope });
@@ -390,12 +369,15 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
       setAttempt(current);
     };
     const record = (extra, mounted = true) => {
-      if (recorded || generation !== chatGeneration) return;
+      if (recorded || generation !== thread.generation) return;
       recorded = true;
       if (retainPartial.current === keepPartial) retainPartial.current = null;
       const { status: _status, error: _error, retry: _retry, replaces: _replaces, ...turn } = current;
       patchChat((state) => {
         const next = { ...turn, ...extra, replayScope: scope };
+        // Preserve the chosen project locally. The model replays the original conversation.
+        const chosen = chatTaskDestinations.get(state.turns[replaces]);
+        if (chosen) chatTaskDestinations.set(next, chosen);
         const list = replaces === undefined || replaces >= state.turns.length ? [...state.turns, next]
           : [...state.turns.slice(0, replaces), next, ...state.turns.slice(replaces + 1)];
         // 输入框里仍是刚发出的这段文字时清空，其余情况保留用户正在写的草稿。
@@ -420,7 +402,7 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
     try {
       await readChatReply({ mode: useMode, input: text, context: scope.context, reference: attached || undefined,
         expectedRoute: scope.route, signal: controller.signal, onEvent: (chunk) => {
-        if (request.current !== controller || controller.signal.aborted || generation !== chatGeneration) return;
+        if (request.current !== controller || controller.signal.aborted || generation !== thread.generation) return;
         if (chunk.type === "start") {
           // Keep the actually observed provider on the receipt (older hosts may not echo the selection).
           const actual = chatRouteSnapshot(chunk);
@@ -459,9 +441,9 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
       pushToast(t("请先打开一个会话，再把内容放入输入框"), "error");
       return;
     }
-    const intent = {}, gen = chatGeneration;
+    const intent = {}, gen = thread.generation;
     handoff.current = intent;
-    const current = () => handoff.current === intent && gen === chatGeneration;
+    const current = () => handoff.current === intent && gen === thread.generation;
     setSaving("draft");
     try {
       const result = await host.placeDraft(target, text, current);
@@ -481,20 +463,46 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
       if (handoff.current === intent) { handoff.current = null; setSaving(""); }
     }
   };
+  const projects = projectOptions?.filter(p => !p.archived) || [];
+  const destination = turn => chatTaskIntents.get(turn)?.target || chatTaskDestinations.get(turn) ||
+    turn.replayScope?.destination || (workspaceId ? { workspaceId } : thread.scope);
+  const missingTarget = turn => {
+    if (!board || chatTaskIntents.has(turn) || chatTaskSaves.has(turn)) return false;
+    const target = destination(turn);
+    return (target.projectId && !projects.some(p => p.id === target.projectId)) ||
+      (target.workspaceId && board.workspaces && !board.workspaces.some(w => w.id === target.workspaceId));
+  };
+  const targetName = turn => {
+    const target = destination(turn);
+    return target.projectId || target.workspaceId ? chatScopeName(target, board) : t("未归属项目");
+  };
   const saveTask = async (turn, plan) => {
-    if (chatTaskSaves.has(turn) || !chatStore.get().turns.includes(turn) || (plan.truncated && !plan.notes)) return;
+    if (!canSave || missingTarget(turn) || chatTaskSaves.has(turn) || !store.get().turns.includes(turn) || (plan.truncated && !plan.notes)) return;
     chatTaskSaves.set(turn, "pending");
     patchChat({});
     setSaving("task");
     try {
       const title = clip(turn.input.split("\n").find((line) => line.trim())?.trim() || t("快聊记录"), 80);
-      // A retry on a different open surface must keep the initial workspace.
+      // Uncertain retries must use the identical destination and request ID,
+      // even when the original project is no longer selectable.
       let entry = chatTaskIntents.get(turn);
       if (!entry) {
-        entry = { slot: { current: null }, draft: { title, status: "backlog", notes: plan.notes, ...(workspaceId ? { workspaceId } : {}) } };
+        const target = destination(turn);
+        entry = { slot: { current: null }, target, draft: { title, status: "backlog", notes: plan.notes,
+          ...(target.projectId ? { projectId: target.projectId } : {}), ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}) } };
         chatTaskIntents.set(turn, entry);
       }
-      await createManualCard(entry.slot, entry.draft, board);
+      const { data: task } = await createManualCard(entry.slot, entry.draft, board);
+      // Pin the confirmed destination, including an explicit reassignment.
+      // Older hosts may omit these fields. A returned null means unassigned.
+      const projectId = task.projectId === undefined ? entry.target.projectId : task.projectId;
+      const workspaceId = task.workspaceId === undefined ? entry.target.workspaceId : task.workspaceId;
+      const projectName = task.projectName || board.projects?.find(p => p.id === projectId)?.name ||
+        (projectId === entry.target.projectId && entry.target.projectName);
+      const workspaceTitle = task.workspaceTitle || board.workspaces?.find(w => w.id === workspaceId)?.title ||
+        (workspaceId === entry.target.workspaceId && entry.target.workspaceTitle);
+      chatTaskReceipts.set(turn, { id: task.id, createdAt: task.createdAt,
+        destination: projectId ? projectName || t("原项目") : workspaceId ? workspaceTitle || t("工作区") : t("未归属项目") });
       chatTaskIntents.delete(turn);
       chatTaskSaves.set(turn, "saved");
       setTaskPreview(null);
@@ -502,6 +510,8 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
       pushToast(plan.truncated ? t("摘录已存为待办任务「{0}」", [title]) : t("已存为待办任务「{0}」", [title]), "info");
     } catch (cause) {
       chatTaskSaves.delete(turn);
+      if (!chatTaskIntents.get(turn)?.slot.current?.uncertain) chatTaskIntents.delete(turn);
+      if (cause.code === "invalid-input") void refreshRoute();
       pushToast(t("保存失败：{0}", [cause.message]), "error");
     } finally {
       setSaving("");
@@ -509,11 +519,31 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
     }
   };
   const toTask = (turn, trigger) => {
-    if (chatTaskSaves.has(turn)) return;
+    if (!canSave || missingTarget(turn) || chatTaskSaves.has(turn)) return;
     const plan = chatTaskNote(turn.answer);
     if (!plan.truncated) return saveTask(turn, plan);
     taskTrigger.current = trigger;
     setTaskPreview({ turn, plan });
+  };
+  const openSaved = async (turn) => {
+    const receipt = chatTaskReceipts.get(turn);
+    const ticket = {};
+    handoff.current = ticket;
+    setSaving("open");
+    try {
+      const current = await onRefreshRoute();
+      if (handoff.current !== ticket) return;
+      if (!current?.tasks?.some(task => sameTaskChoice(receipt, task)) ||
+          !(seed?.onOpenTask ? seed.onOpenTask(receipt) : host?.openTask?.(receipt.id, null, receipt))) {
+        pushToast(t("未能打开刚保存的任务，请刷新看板后核对。"), "error");
+        return;
+      }
+      close();
+    } catch {
+      if (handoff.current === ticket) pushToast(t("未能打开刚保存的任务，请刷新看板后核对。"), "error");
+    } finally {
+      if (handoff.current === ticket) { handoff.current = null; setSaving(""); }
+    }
   };
   const cancelPreview = () => {
     setTaskPreview(null);
@@ -529,25 +559,48 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
     turn.mode && turn.mode !== "ask" ? h("span", { className: "sk-chat-tag" }, CHAT_MODES[turn.mode]?.label) : null,
     turn.reference ? h("span", { className: "sk-chat-tag", title: t("参考：{0}", [turn.reference]) }, t("带参考")) : null,
     h("p", { className: "sk-preserve-lines" }, turn.input));
-  const turnNode = (turn, index) => busy && attempt?.replaces === index ? null : h("article", { className: "sk-chat-turn", key: index },
+  const turnNode = (turn, index) => busy && attempt?.replaces === index ? null : h("article", { className: "sk-chat-turn", tabIndex: -1, key: index },
     question(turn),
-    h("div", { className: "sk-chat-answer", "aria-label": t("模型回答") }, h(MarkdownLite, { text: turn.answer, onCopyCode: copyCode })),
+    h("div", { className: "sk-chat-answer", "aria-label": t("模型回答") }, h(ChatSavedAnswer, { text: turn.answer, onCopyCode: copyCode })),
     h("div", { className: "sk-chat-turn-meta" },
       h("span", { title: modelLabel(turn.provider, turn.model) }, [modelNameOf(turn.provider, turn.model), turn.stopped ? t("已停止") : ""].filter(Boolean).join(" · ")),
       h("span", { className: "sk-chat-actions" },
         h("button", { className: "sk-text", type: "button", onClick: () => copyWithToast(turn.answer, t("回答"), pushToast) }, t("复制")),
         host?.placeDraft ? h("button", { className: "sk-text", type: "button", disabled: Boolean(saving),
           title: t("把这段内容放入当前会话的输入框，由你确认后发送"), onClick: () => toSession(turn.answer) }, t("放入会话")) : null,
-        h("button", { className: "sk-text", type: "button", disabled: Boolean(saving) || chatTaskSaves.has(turn), title: t("新建一张待办任务，问题作标题，回答存入备注"),
+        h("button", { className: "sk-text", type: "button", disabled: !canSave || !!missingTarget(turn) || Boolean(saving) || chatTaskSaves.has(turn), title: t("新建一张待办任务，问题作标题，回答存入备注"),
           "aria-expanded": turn.answer.length > CHAT_TASK_NOTE_LIMIT ? taskPreview?.turn === turn && chatTaskSaves.get(turn) !== "saved" : undefined,
           onClick: (event) => toTask(turn, event.currentTarget) }, chatTaskSaves.get(turn) === "saved" ? t("已保存") : t("存为任务")),
+        chatTaskReceipts.has(turn) ? h("button", { className: "sk-text", type: "button", disabled: Boolean(saving) || expired,
+          onClick: () => openSaved(turn) }, t("打开任务")) : null,
         index === turns.length - 1 && !busy ? h("button", { className: "sk-text", type: "button",
+          disabled: taskPreview?.turn === turn || chatTaskSaves.get(turn) === "pending",
           onClick: () => send(null, { input: turn.input, mode: turn.mode, index, scope: turn.replayScope }) }, t("重新生成")) : null)),
+    (missingTarget(turn) || (chatTaskDestinations.has(turn) && !chatTaskIntents.has(turn) && !chatTaskSaves.has(turn))) ?
+      h("label", { className: "sk-field" }, missingTarget(turn) ? t("原项目已不可用。请选择其他项目，或选择“未归属”。") : t("保存到项目"),
+      h("select", { className: "sk-select", "aria-label": t("保存到项目"), disabled: !canSave,
+        value: missingTarget(turn) ? "" : destination(turn).projectId || "none", onChange: event => {
+        if (!canSave || chatTaskIntents.has(turn) || chatTaskSaves.has(turn)) return;
+        const project = projects.find(p => p.id === event.target.value);
+        if (!project && event.target.value !== "none") return;
+        chatTaskDestinations.set(turn, project ? { projectId: project.id, projectName: project.name, workspaceId: project.workspaceId } : {});
+        patchChat({});
+      } }, h("option", { value: "", disabled: true }, t("请选择项目")), h("option", { value: "none" }, t("未归属")),
+      projects.map(p => h("option", { key: p.id, value: p.id }, p.displayName || p.name)))) :
+      chatTaskReceipts.has(turn) ? h("div", { className: "sk-chat-destination", role: "status" },
+        t("已添加到「{0}」", [chatTaskReceipts.get(turn).destination])) :
+      board ? h("div", { className: "sk-chat-destination" }, t("保存到：{0}", [targetName(turn)])) : null,
     taskPreview?.turn === turn && chatTaskSaves.get(turn) !== "saved" ? h(ChatTaskSavePreview, {
-      notes: taskPreview.plan.notes, answer: turn.answer, pending: Boolean(saving) || chatTaskSaves.has(turn), pushToast,
+      notes: taskPreview.plan.notes, answer: turn.answer, pending: Boolean(saving) || chatTaskSaves.has(turn),
+      blocked: !canSave || !!missingTarget(turn), pushToast,
       onConfirm: () => saveTask(turn, taskPreview.plan), onCancel: cancelPreview,
     }) : null);
   const empty = !turns.length && !attempt;
+  const available = [...chatThreads.values()].filter(item => {
+    const state = item.store.get();
+    return item === thread || item === initialThread || item.key === "global" || state.input || state.reference || state.turns.length;
+  });
+  const rounds = mode === "ask" ? chatContext(turns, route)?.turns.length || 0 : 0;
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "", inert: inertProp(modelOpen), onMouseDown: (event) => event.target === event.currentTarget && close() },
     h("form", { className: "sk-modal sk-chat-modal", ref: dialogRef, role: "dialog", "aria-modal": modelOpen ? undefined : "true", "aria-labelledby": titleId, onSubmit: send },
       h("header", { className: "sk-chat-head" },
@@ -558,6 +611,20 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
         turns.length || attempt ? h("button", { className: "sk-btn ghost", type: "button", onClick: reset, title: t("清空当前记录，开始新对话") }, t("新对话")) : null,
         h("button", { className: "sk-btn ghost icon", type: "button", "aria-label": t("关闭快聊"), title: t("关闭（Esc）· 记录保留到刷新窗口"), onClick: close },
           h(Icon, { name: "close", size: 14 }))),
+      h("div", { className: "sk-chat-scope" },
+        available.length > 1 ? h("select", { className: "sk-select", "aria-label": t("切换快聊"), value: thread.key,
+          disabled: busy || !!saving || !!taskPreview, onChange: event => {
+            const next = available.find(item => item.key === event.target.value);
+            if (!next || next === thread || busy || saving || taskPreview) return;
+            setTurnLimit(CHAT_TURN_PAGE);
+            followOutput.current = true;
+            setAttempt(null);
+            setReplayWarning("");
+            setThread(next);
+          } }, available.map(item => h("option", { key: item.key, value: item.key }, chatScopeName(item.scope, board)))) :
+          h("span", null, chatScopeName(thread.scope, board)),
+        h("span", { role: "status" }, rounds ? t("会带入 {0} 轮问答", [rounds]) : t("不带入之前的问答")),
+        board && !canSave ? h(WriteNotice, { reason: writeBlock, retry: !expired && refreshRoute }) : null),
       h("div", { className: "sk-chat-modes", role: "group", "aria-label": t("快聊模式") },
         Object.entries(CHAT_MODES).map(([id, item]) => h("button", { key: id, type: "button", className: "sk-chip", "aria-pressed": mode === id,
           disabled: busy, title: item.hint, onClick: () => changeMode(id) }, item.label))),
@@ -577,7 +644,12 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
             h("button", { type: "button", className: "sk-chip", onClick: () => changeMode("explain") }, t("解释一段报错")),
             h("button", { type: "button", className: "sk-chip", onClick: () => changeMode("summarize") }, t("总结一段内容")),
             h("button", { type: "button", className: "sk-chip", onClick: () => changeMode("translate-zh") }, t("翻译成中文")))) : null,
-        turns.map(turnNode),
+        hiddenTurns > 0 && h("button", { type: "button", className: "sk-btn sk-chat-earlier", onClick: () => {
+          followOutput.current = false;
+          reveal.current = true;
+          setTurnLimit(limit => limit + CHAT_TURN_PAGE);
+        } }, t("查看更早的 {0} 轮（还有 {1} 轮）", [Math.min(CHAT_TURN_PAGE, hiddenTurns), hiddenTurns])),
+        turns.slice(hiddenTurns).map((turn, i) => turnNode(turn, hiddenTurns + i)),
         attempt ? h("article", { className: "sk-chat-turn is-live" },
           question(attempt),
           attempt.answer ? h("div", { className: "sk-chat-answer", "aria-label": t("模型回答") }, h(MarkdownLite, { text: attempt.answer, onCopyCode: copyCode })) : null,
@@ -595,7 +667,7 @@ function QuickChat({ board, route, modelOpen, onModel, canChooseModel = true, ro
         mode === "ask" ? h("span", { className: "sk-chat-reference-note" }, t("随问题发送给模型")) : h("span", { className: "sk-chat-reference-note" }, t("仅问答模式使用")),
         h("button", { type: "button", className: "sk-text", "aria-label": t("移除参考任务"), onClick: () => patchChat({ reference: null }) }, t("移除"))) : null,
       h("div", { className: "sk-chat-composer" },
-        h("textarea", { className: "sk-textarea", ref: inputRef, "data-sk-initial-focus": true, "aria-label": meta.label + t("输入"),
+        h("textarea", { className: "sk-textarea", ref: inputRef, "data-sk-initial-focus": true, "aria-label": t("{0}输入", [meta.label]),
           rows: Math.min(8, Math.max(2, input.split("\n").length)), maxLength: CHAT_INPUT_LIMIT,
           placeholder: mode === "ask" && turns.length ? t("继续追问…（Enter 发送）") : meta.placeholder, value: input, readOnly: busy,
           onChange: (event) => patchChat({ input: event.target.value }),
@@ -622,20 +694,21 @@ function OverlayChat({ host }) {
 }
 
 function OverlayChatHost({ host, request }) {
-  const { data, reload, setData, loading } = useBoardData();
+  const { data, reload, setData, loading, connectionExpired, error } = useBoardData();
   const [toasts, pushToast] = useToasts();
   const [modelOpen, setModelOpen] = React.useState(false);
   const modelTrigger = React.useRef(null);
   const root = React.useRef(null);
   const topLayer = useTopLayerPopover(root, true);
   const sessionId = request.sessionId || host.currentSession?.() || null;
-  return h("div", { ref: root, className: "sk-overlay-host", popover: topLayer ? "manual" : undefined },
-    h(QuickChat, { board: data, route: data?.aiRoute, modelOpen: modelOpen && Boolean(data), canChooseModel: Boolean(data), routeLoading: loading,
-      onRefreshRoute: () => reload(true), host, sessionId, seed: request, pushToast,
+  return h("div", { ref: root, className: "sk-overlay-host", onClickCapture: focusClickedButton, popover: topLayer ? "manual" : undefined },
+    h(QuickChat, { board: data, projectOptions: labeledProjects(data?.projects || []), route: data?.aiRoute, modelOpen: modelOpen && Boolean(data), canChooseModel: Boolean(data), routeLoading: loading,
+      onRefreshRoute: () => reload(true), host, sessionId, seed: request, pushToast, expired: connectionExpired, readError: error,
       workspaceId: quickCapturePayload("", data?.tasks || [], sessionId).workspaceId,
       onModel: (event) => { modelTrigger.current = event.currentTarget; setModelOpen(true); },
       onClose: () => overlayChatStore.set(null) }),
-    modelOpen && data ? h(ModelModal, { settings: data.settings || {}, returnFocus: modelTrigger, onRefresh: () => reload(true), onClose: () => setModelOpen(false),
+    modelOpen && data ? h(ModelModal, { settings: data.settings || {}, writeBlock: boardWriteBlock(data, connectionExpired, error),
+      onRetryWrite: connectionExpired ? null : () => reload(true), returnFocus: modelTrigger, onRefresh: () => reload(true), onClose: () => setModelOpen(false),
       onSave: ({ settings, aiRoute }) => {
         setData((current) => current ? { ...current, settings, aiRoute } : current);
         setModelOpen(false);
@@ -643,5 +716,5 @@ function OverlayChatHost({ host, request }) {
         void reload(true);
       } }) : null,
     h("div", { className: "sk-toasts", role: "status", "aria-live": "polite", "aria-atomic": "false" },
-      toasts.map((toast) => h("div", { key: toast.id, className: cx("sk-toast", toast.tone === "error" && "error") }, toast.text))));
+      toasts.map(toast => h(ToastNotice, { key: toast.id, toast }))));
 }

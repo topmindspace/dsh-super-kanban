@@ -366,6 +366,16 @@ function focusableIn(node) {
   );
 }
 
+// WebKit leaves focus on the document when a pointer opens a button's
+// dialog. Capture the actual trigger before React mounts or replaces it.
+function focusClickedButton(event) {
+  if (event.detail < 1) return;
+  const button = event.target.closest?.("button:enabled");
+  if (button && button.ownerDocument.activeElement === button.ownerDocument.body) {
+    button.focus({ preventScroll: true });
+  }
+}
+
 /** 对话框：初始焦点 + Tab 焦点陷阱 + 关闭后焦点归还；Esc 交给最上层对话框。 */
 function useDialogFocus(rootRef, onEscape, returnFocus) {
   const lifetime = React.useRef(boardLifetime).current;
@@ -373,12 +383,12 @@ function useDialogFocus(rootRef, onEscape, returnFocus) {
   // also reapplies the accessibility scope when a nested modal reveals its parent.
   React.useLayoutEffect(() => {
     const node = rootRef.current;
-    if (node?.closest?.(".sk-page.is-side") && node.getAttribute("aria-modal") === "true") node.setAttribute("aria-modal", "false");
+    if (node?.getAttribute?.("aria-modal") === "true" && node.closest?.(".sk-page.is-side")) node.setAttribute("aria-modal", "false");
   });
   const escapeRef = React.useRef(onEscape);
   React.useEffect(() => {
     escapeRef.current = onEscape;
-  });
+  }, [onEscape]);
   React.useEffect(() => {
     if (!lifetime.active) return;
     const node = rootRef.current;
@@ -487,33 +497,33 @@ function useBodyScrollLock(dialogRef) {
 // delete. A rerender, stale callback, or rapid second activation cannot borrow
 // a newer revision. This state belongs to each open menu, not to the board.
 function useTaskDeleteReview(task, pushToast) {
-  const id = task?.id, revision = task?.updatedAt;
+  const id = task?.id, revision = task?.updatedAt, createdAt = task?.createdAt ?? null;
   const [review, setReview] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
-  const gate = React.useRef({ id, revision, armed: null, sending: false });
-  const confirmed = Boolean(review && review.id === id && review.expectedUpdatedAt === revision);
+  const gate = React.useRef({ id, createdAt, revision, armed: null, sending: false });
+  const confirmed = Boolean(review && review.id === id && review.expectedCreatedAt === createdAt && review.expectedUpdatedAt === revision);
   const clear = () => { gate.current.armed = null; setReview(null); };
   React.useLayoutEffect(() => {
     gate.current.id = id;
+    gate.current.createdAt = createdAt;
     gate.current.revision = revision;
     if (review && !confirmed) {
       clear();
       if (review.id === id) pushToast(t("任务已更新，请查看最新状态后再确认。"), "info");
     }
-  }, [id, revision, review, confirmed, pushToast]);
+  }, [id, createdAt, revision, review, confirmed, pushToast]);
 
-  const begin = (prompt) => {
+  const begin = () => {
     const live = gate.current;
-    if (live.sending || !id || id !== live.id || revision !== live.revision) return null;
+    if (live.sending || !id || id !== live.id || createdAt !== live.createdAt || revision !== live.revision) return null;
     if (typeof revision !== "string" || !revision) {
       pushToast(t("部分任务缺少可核对的版本。请刷新列表；若仍无法删除，请先打开并保存这些任务。"), "error");
       return null;
     }
     if (!confirmed) {
-      const next = { id, expectedUpdatedAt: revision };
+      const next = { id, expectedCreatedAt: createdAt, expectedUpdatedAt: revision };
       live.armed = next;
       setReview(next);
-      pushToast(prompt, "info");
       return null;
     }
     if (live.armed !== review) return null;
@@ -523,27 +533,72 @@ function useTaskDeleteReview(task, pushToast) {
     return review;
   };
   const finish = () => { gate.current.sending = false; setBusy(false); };
-  return { confirmed, busy, clear, begin, finish };
+  const item = run => ({
+    id: "delete-task", icon: "trash", danger: true, keepOpen: true, disabled: busy, run,
+    label: busy ? t("处理中…") : confirmed ? t("确认删除任务") : t("删除任务"),
+    review: confirmed ? { title: t("将「{0}」移入回收站？", [task.title]), cancel: clear } : null,
+  });
+  return { confirmed, busy, clear, begin, finish, item };
+}
+
+// Undo is tied to the exact trash row. An older host without a receipt
+// still exposes recovery through Maintenance, never an ID-only undo.
+function notifyTaskDeleted(result, pushToast, refresh, title) {
+  const message = t("任务已移到回收站");
+  const entry = result?.data;
+  if (!entry?.receipt) return pushToast(message, "info");
+  let pending = false;
+  const undo = async event => {
+    if (pending) return;
+    pending = true;
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const { data } = await command("task.restoreReviewed", { id: entry.id, receipt: entry.receipt });
+      pushToast(data?.skippedRelations ? t("已恢复任务，{0} 条关系因冲突或目标不存在而跳过。", [data.skippedRelations]) : t("任务已恢复"), "info");
+    } catch (cause) {
+      pushToast(cause.message, "error");
+    } finally { await refresh(); }
+  };
+  pushToast(h(React.Fragment, null, h("span", null, h("span", null, message), " · ", clip(title, 48)),
+    h("button", { type: "button", className: "sk-toast-undo", onClick: undo }, t("撤销"))), "info", 9000);
+}
+
+// Actionable notices must not disappear under the pointer or keyboard focus.
+// The lifetime follows the rendered notice, including early removal/replacement.
+function ToastNotice({ toast }) {
+  const [hover, setHover] = React.useState(false);
+  const [focus, setFocus] = React.useState(false);
+  const interactive = typeof toast.text !== "string";
+  React.useEffect(() => {
+    if (interactive && (hover || focus)) return;
+    const timeout = setTimeout(toast.dismiss, toast.duration);
+    return () => clearTimeout(timeout);
+  }, [toast, interactive, hover, focus]);
+  return h("div", { className: cx("sk-toast", toast.tone === "error" && "error"),
+    ...(interactive ? {
+      onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false),
+      onFocus: () => setFocus(true), onBlur: () => setFocus(false),
+      onClick: event => { if (event.target.closest("button")) toast.dismiss(); },
+    } : {}),
+  }, toast.text);
 }
 
 function useToasts() {
   const [toasts, setToasts] = React.useState([]);
-  const timers = React.useRef(new Set());
-  React.useEffect(
-    () => () => {
-      for (const timer of timers.current) clearTimeout(timer);
-      timers.current.clear();
-    },
-    [],
-  );
-  const push = React.useCallback((text, tone) => {
-    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((list) => [...list.slice(-3), { id, text, tone: tone || "info" }]);
-    const timer = setTimeout(() => {
-      timers.current.delete(timer);
-      setToasts((list) => list.filter((item) => item.id !== id));
-    }, tone === "error" ? 5200 : 3200);
-    timers.current.add(timer);
+  const clearGroup = React.useCallback(group => {
+    setToasts(list => list.some(item => item.group === group) ? list.filter(item => item.group !== group) : list);
   }, []);
-  return [toasts, push];
+  const push = React.useCallback((text, tone, duration, group, stillCurrent) => {
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const level = tone || "info";
+    const dismiss = () => setToasts(list => list.filter(item => item.id !== id));
+    const notice = { id, text, tone: level, dismiss, group, stillCurrent, duration: duration || (level === "error" ? 5200 : 3200) };
+    setToasts(list => {
+      const keep = typeof text === "string"
+        ? list.filter(item => item.tone !== level || item.text !== text) : list;
+      return [...keep.slice(-3), notice];
+    });
+  }, []);
+  return [toasts, push, clearGroup];
 }

@@ -9,9 +9,12 @@ window.__ModuleLoader__.load({
   id: "dsh-super-kanban",
   factory: (require) => {
     const React = require("react");
+    /* board:start */
+    /* client:build */
     /* include:locale */
     /* include:acceptance */
     /* include:todo-progress */
+    /* include:session-steps */
     const h = React.createElement;
 
     const PANEL_ID = "super-kanban";
@@ -89,9 +92,10 @@ window.__ModuleLoader__.load({
     const STATUS_ORDER = ["backlog", "in_progress", "blocked", "done"];
     const COLUMN_PAGE_SIZE = 30;
     const TASK_DRAG_TYPE = "application/x-dsh-super-kanban-task";
-    const VIEW_MODES = { get attention() { return t("待处理"); }, get board() { return t("看板"); }, get projects() { return displayLocale() === "zh-CN" ? t("项目") : t("项目总览"); }, get timeline() { return t("时间线"); }, get schedule() { return t("日程"); }, get list() { return t("列表"); }, get hierarchy() { return t("层级"); }, get artifacts() { return t("产出"); }, get maintenance() { return t("维护"); } };
-    const PRIMARY_VIEW_KEYS = ["board", "attention", "projects", "list", "timeline", "artifacts"];
-    const LIST_GROUP_LABELS = { get flat() { return t("平铺"); }, get hierarchy() { return t("按工作区"); }, get schedule() { return t("按到期日"); } };
+    const VIEW_MODES = { get today() { return t("今日"); }, get attention() { return t("等我处理"); }, get board() { return t("看板"); }, get projects() { return displayLocale() === "zh-CN" ? t("项目") : t("项目总览"); }, get timeline() { return t("时间线"); }, get schedule() { return t("日程"); }, get list() { return t("列表"); }, get hierarchy() { return t("层级"); }, get artifacts() { return t("交付文件"); }, get maintenance() { return t("维护"); } };
+    /* include:board-navigation.js */
+    /* include:workbench-scope.js */
+    const LIST_GROUP_LABELS = { get flat() { return t("平铺"); }, get project() { return t("按项目"); }, get hierarchy() { return t("按工作区"); }, get schedule() { return t("按到期日"); } };
     const RELATION_LABELS = { get parent() { return t("父任务"); }, get depends_on() { return t("依赖任务"); }, get related() { return t("相关任务"); } };
     const ATTENTION_LABELS = { get waiting_user() { return t("待你确认"); }, get review() { return t("待确认进度"); }, get acceptance() { return t("待验收"); }, get interrupted() { return t("执行中断"); } };
     const INTERACTION_LABELS = { get approval() { return t("待审批"); }, get question() { return t("待回答"); }, get "plan-review"() { return t("待审阅方案"); } };
@@ -102,6 +106,23 @@ window.__ModuleLoader__.load({
     function localDateKey(now) {
       const date = new Date(now);
       return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+    }
+
+    function boardTime(value, timeZone) {
+      if (value == null || value === "") return "—";
+      const date = new Date(value);
+      if (!Number.isFinite(date.getTime())) return "—";
+      const options = { year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "shortOffset" };
+      try { return date.toLocaleString(displayLocale(), { ...options, timeZone }); }
+      catch { return date.toLocaleString(displayLocale(), { ...options, timeZone: "UTC", timeZoneName: "short" }); }
+    }
+
+    function scheduleTimeLabel(clock) {
+      if (!clock?.zone) return t("按看板服务所在设备的时间运行。");
+      const zone = t("服务时区 {0}", [clock.zone]);
+      if (clock.dueNow) return zone + " · " + t("已到时间，等待服务补执行");
+      return clock.nextAt ? zone + " · " + t("下次计划 {0}", [boardTime(clock.nextAt, clock.zone)]) : zone;
     }
 
     function deadlineKind(task, today) {
@@ -226,21 +247,39 @@ window.__ModuleLoader__.load({
       return task.needsAcceptanceReview === true ? t("重新验收") : t("确认验收");
     }
 
+    // Disambiguate workspace and project links across the board. Preserve raw
+    // names for editing, matching and outgoing model requests.
+    function labeledWorkspaces(workspaces, projects) {
+      const names = new Set(projects.flatMap(p => [p.name, p.displayName || p.name]));
+      const labels = briefProjectLabels(workspaces.map(ws => ({ id: ws.id, name: ws.title })));
+      return workspaces.map((ws, i) => {
+        const displayTitle = names.has(ws.title) || names.has(labels[i])
+          ? t("工作区：{0}", [labels[i]]) : labels[i];
+        return displayTitle === ws.title ? ws : { ...ws, displayTitle };
+      });
+    }
+
+    function labeledProjects(projects) {
+      const labels = briefProjectLabels(projects);
+      return projects.map((project, i) => labels[i] === project.name ? project :
+        { ...project, displayName: labels[i] });
+    }
+
     /** 任务归属：工作区 › 自建项目。两者都有时一起显示，避免只见项目、不见工作区。 */
     function taskScopeLabel(task, context) {
       // Only omit a dimension already named by this board. Same names, unbound
       // tasks, and workspaces inside a cross-workspace project remain distinct.
       return [context?.workspace && task.workspaceId === context.workspace ? "" : task.workspaceTitle,
-        context?.project && task.projectId === context.project ? "" : task.projectName].filter(Boolean).join(" › ");
+        context?.project && task.projectId === context.project ? "" : task.projectDisplayName || task.projectName].filter(Boolean).join(" › ");
     }
 
     function canAcceptTask(task, artifact = primaryArtifactOf(artifactsOf(task))) {
       return !task.archived && (isAccepted(task) || (!task.pendingSessions?.length && !taskRunningLabel(task) &&
-        Boolean(task.needsAcceptanceReview === true || task.acceptanceCriteria || artifact?.kind === "deliverable" || task.status === "done" || task.review?.sessionId)));
+        Boolean((task.captureKey && task.attention === "acceptance") || task.needsAcceptanceReview === true || task.acceptanceCriteria || artifact?.kind === "deliverable" || task.status === "done" || task.review?.sessionId)));
     }
 
     function awaitsAcceptance(task, signal, artifact) {
-      return signal?.kind === "acceptance" && !isAccepted(task) && canAcceptTask(task, artifact);
+      return signal?.kind === "acceptance" && !signal.versions?.length && !signal.hasHiddenVersions && !isAccepted(task) && canAcceptTask(task, artifact);
     }
 
     function unfinishedSubtasks(task) {
@@ -261,20 +300,69 @@ window.__ModuleLoader__.load({
       return !(task.pendingSessions || []).some((item) => item.id === reviewSession);
     }
 
-    function taskActivityAt(task) {
-      const sessionActivity = timeValue(task.lastActivityAt) || timeValue(task.createdAt);
-      return Math.max(sessionActivity,
-        ...(task.history || []).filter((entry) => entry?.by === "user").map((entry) => timeValue(entry.at)));
+    // Hidden windows may sleep across midnight. Re-evaluate both views on
+    // return, without changing settings or running a scan or a model call.
+    function watchBoardTime(update, interval) {
+      let timer;
+      const tick = () => {
+        clearTimeout(timer);
+        if (typeof document !== "undefined" && document.hidden) return;
+        const now = Date.now(), next = new Date(now);
+        next.setHours(24, 0, 0, 0);
+        update(now);
+        timer = setTimeout(tick, Math.max(1, Math.min(interval, next.getTime() - now)));
+      };
+      const doc = typeof document === "undefined" ? null : document;
+      const win = typeof window === "undefined" ? null : window;
+      doc?.addEventListener?.("visibilitychange", tick);
+      win?.addEventListener?.("focus", tick);
+      win?.addEventListener?.("pageshow", tick);
+      tick();
+      return () => {
+        clearTimeout(timer);
+        doc?.removeEventListener?.("visibilitychange", tick);
+        win?.removeEventListener?.("focus", tick);
+        win?.removeEventListener?.("pageshow", tick);
+      };
+    }
+
+    function useBoardTime(tasks, interval, active = true) {
+      const [tick, setTick] = React.useState(Date.now);
+      React.useEffect(() => active ? watchBoardTime(setTick, interval) : undefined, [active, interval]);
+      // An update between ticks is already valid. Compare it to receipt time,
+      // so it won't look like a future event until the next periodic refresh.
+      return React.useMemo(() => Date.now(), [tick, tasks]);
+    }
+
+    function taskActivityAt(task, now = Date.now()) {
+      // A passive scan can change updatedAt. Only actual activity keeps a
+      // quiet task recent. A bad timestamp must not hide the last valid one.
+      let at = 0;
+      const include = value => {
+        const stamp = timeValue(value);
+        if (stamp > at && stamp <= now) at = stamp;
+      };
+      include(task.lastActivityAt);
+      // A scan may discover an older conversation for the first time.
+      // Its local card creation time is only a fallback.
+      if (!at) include(task.createdAt);
+      include(task.captureStamp);
+      for (const link of task.captureLinks || []) include(link.stamp);
+      for (const ref of task.externalRefs || []) include(ref.at);
+      for (const link of task.sessions || []) include(link.inboxStamp);
+      for (const entry of task.history || []) if (entry?.by === "user") include(entry.at);
+      return at;
     }
 
     function activityCutoff(days, now = Date.now()) {
       return now - (Number(days) || DEFAULT_INITIAL_DAYS) * 86_400_000;
     }
 
-    function isHistoricalTask(task, cutoff) {
-      const at = taskActivityAt(task);
+    function isHistoricalTask(task, cutoff, now = Date.now()) {
+      const at = taskActivityAt(task, now);
       return at > 0 && at < cutoff && task.origin !== "manual" && !task.pinned &&
-        !(task.dueDate && task.status !== "done" && !task.archived) &&
+        !((task.dueDate || task.followUpDate) && task.status !== "done" && !task.archived) &&
+        !(task.deliverySeries?.length && !task.archived && deliveryActions(task).length) &&
         !taskRunningLabel(task) && !task.pendingSessions?.length;
     }
     /** 用户可锁定、避免被 AI 研判覆盖的任务字段（与 Host task.update 的 lockFields 对齐）。 */
@@ -309,6 +397,8 @@ window.__ModuleLoader__.load({
       P3: { label: "P3", tone: "var(--dsw-alias-label-tertiary)" },
     };
     const PRIORITY_ORDER = ["P0", "P1", "P2", "P3"];
+    const priorityName = value => ({ P0: t("紧急"), P1: t("高"), P2: t("普通"), P3: t("低") })[value];
+    const priorityOption = value => priorityName(value) + " " + value;
 
     const KIND_META = {
       user: { get label() { return t("用户"); }, icon: "user" },
@@ -337,13 +427,30 @@ window.__ModuleLoader__.load({
     }
 
     async function apiRequest(path, options = {}, cached = null) {
+      const lifetime = boardLifetime;
+      const expired = () => Object.assign(new Error(lifetime.transport.expiredMessage()), { status: 401, code: "connection-expired" });
+      if (lifetime.connectionExpired) throw expired();
       const url = new URL(`${API}${path}`, document.baseURI);
-      const { responseType, ...requestOptions } = options;
+      const { responseType, onSyncExport, ...requestOptions } = options;
       const response = await fetch(url, {
         credentials: "same-origin",
         ...requestOptions,
         headers: localeHeaders(options.headers),
       });
+      if (response.status === 401 && lifetime.transport?.expiredMessage) {
+        expireBoardConnection(lifetime);
+        throw expired();
+      }
+      if (response.ok && responseType === "package") {
+        if (response.status === 200 && response.headers.get("content-type") === "application/octet-stream") {
+          const blob = await response.blob();
+          if (blob.size >= 48 && ["SKPACK1\n", "SKLOCK1\n"].includes(await blob.slice(0, 8).text())) {
+            onSyncExport?.(response.headers.get("x-super-kanban-sync"));
+            return blob;
+          }
+        }
+        throw new Error(t("未收到有效的看板备份，未下载文件。请刷新看板后重试。"));
+      }
       if (response.ok && responseType === "backup") {
         // An unmatched plugin route may serve the host HTML shell with HTTP 200.
         // Check the response and a bounded prefix; never parse a whole export on the UI thread.
@@ -388,13 +495,19 @@ window.__ModuleLoader__.load({
 
     async function command(op, payload, signal) {
       try {
+        // Authentication failures belong to apiRequest, even if the last
+        // response was also read-only. It stops locally with the host's 401.
+        if (!boardLifetime.connectionExpired && previousBoardResponse && writesBoardRecords(op)) {
+          const reason = boardWriteBlock(previousBoardResponse.payload);
+          if (reason) throw Object.assign(new Error(reason), { code: "storage-unavailable", status: 503 });
+        }
         const result = await apiRequest(op.startsWith("backup.") ? "/backup" : "/command", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ op, payload: payload || {} }),
           signal,
         });
-        if (!["backup.preview", "backup.points", "board.resetPreview", "scan.history", "scan.details", "source.activity", "source.list", "source.matches", "source.suggest", "source.directories", "task.continuePrompt", "task.nativeArchivePreview"].includes(op)) invalidateBoardState();
+        if (!["backup.preview", "backup.points", "board.resetPreview", "scan.history", "scan.details", "source.activity", "source.list", "source.matches", "source.suggest", "source.directories", "external.folders", "external.sessions", "transcript.preview", "task.continuePrompt", "task.nativeArchivePreview"].includes(op)) invalidateBoardState();
         return result;
       } catch (error) {
         if (error.code === "revision-conflict") invalidateBoardState();
@@ -421,7 +534,7 @@ window.__ModuleLoader__.load({
     };
 
     const lockedFieldLabel = (field) => EDIT_FIELD_LABELS[field] || String(field || "");
-    const listSeparator = () => (activeLanguage() === "zh" ? "、" : ", ");
+    const listSeparator = () => (displayLocale() === "zh-CN" ? "、" : ", ");
     const inertProp = (flag) => (flag ? "" : undefined);
     const toolNameOf = (tool) => (Object.hasOwn(TOOL_NAMES, tool) ? TOOL_NAMES[tool] : String(tool || ""));
 
@@ -456,7 +569,7 @@ window.__ModuleLoader__.load({
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `super-kanban-${new Date().toISOString().slice(0, 10)}.json`;
+      link.download = `super-kanban-${localDateKey(Date.now())}.json`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
     }
@@ -826,6 +939,7 @@ window.__ModuleLoader__.load({
 
     /* include:board-data.js */
     /* include:task-create.js */
+    /* include:personal-tasks.js */
 
     /* include:board-columns.js */
 
@@ -913,7 +1027,7 @@ window.__ModuleLoader__.load({
       const [opened, setOpened] = React.useState(false);
       return h("details", { className: "sk-drawer-sec sk-relation-editor", ref: props.panelRef,
         onToggle: (event) => { if (event.currentTarget.open) setOpened(true); } },
-        h("summary", null, t("会话与任务关系")),
+        h("summary", null, props.host?.standalone ? t("任务关系") : t("会话与任务关系")),
         opened ? h(TaskLinksBody, { ...props, key: props.task.id }) : null);
     }
 
@@ -1088,7 +1202,7 @@ window.__ModuleLoader__.load({
             onClick: () => call("task.linkSession", { sessionId: entry.id, primary: true, expectedUpdatedAt: task.updatedAt }, t("主会话已更新")) }, t("设为主会话")) : null,
           h("button", { className: "sk-btn", type: "button", disabled: busy,
             onClick: () => call("task.linkSession", { sessionId: entry.id, remove: true, expectedUpdatedAt: task.updatedAt }, t("已解除关联")) }, t("解绑")))),
-        h("form", { className: "sk-batchbar", onSubmit: (event) => { event.preventDefault(); lookup(query); } },
+        !host?.standalone && h("form", { className: "sk-batchbar", onSubmit: (event) => { event.preventDefault(); lookup(query); } },
           h("input", { className: "sk-input", value: query, placeholder: t("搜索会话名称、工作区或 ID"), maxLength: 100,
             "aria-label": t("搜索会话"), onChange: (event) => setQuery(event.target.value) }),
           h("button", { className: "sk-btn", type: "submit", disabled: busy }, t("查找会话")),
@@ -1123,7 +1237,7 @@ window.__ModuleLoader__.load({
           h("select", { className: "sk-select", "aria-label": t("任务关系类型"), value: type, onChange: (event) => setType(event.target.value) },
             Object.entries(RELATION_LABELS).map(([value, label]) => h("option", { key: value, value }, label))),
           h("input", { className: "sk-input", value: relationQuery, maxLength: 100, "aria-label": t("搜索关系目标"),
-            placeholder: t("搜索任务、会话或工作区"), onChange: (event) => setRelationQuery(event.target.value) }),
+            placeholder: host?.standalone ? t("搜索任务") : t("搜索任务、会话或工作区"), onChange: (event) => setRelationQuery(event.target.value) }),
           h("select", { className: "sk-select", "aria-label": t("关系目标任务"), value: other, onChange: (event) => setOther(event.target.value) },
             h("option", { value: "" }, t("选择任务")),
             relationOptions.options.map((item) => h("option", { key: item.id, value: item.id }, item.title))),
@@ -1135,7 +1249,7 @@ window.__ModuleLoader__.load({
           h("h3", null, t("合并到当前任务")),
           h("div", { className: "sk-batchbar" },
             h("input", { className: "sk-input", value: mergeQuery, maxLength: 100,
-              "aria-label": t("搜索合并来源"), placeholder: t("搜索任务、会话或工作区"),
+              "aria-label": t("搜索合并来源"), placeholder: host?.standalone ? t("搜索任务") : t("搜索任务、会话或工作区"),
               onChange: (event) => setMergeQuery(event.target.value) }),
             h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: suggest }, t("查找相似任务"))),
           h("label", { className: "sk-field" }, t("合并来源"),
@@ -1181,21 +1295,32 @@ window.__ModuleLoader__.load({
           t("每行一个标签，最多 {0} 个，每个不超过 {1} 个字符", [TEXT_LIMITS.tags, TEXT_LIMITS.tagText])));
     }
 
-    function TaskPlanningFields({ values, update, projects }) {
+    function TaskPlanningFields({ values, update, projects, datesOnly = false }) {
+      const showProject = !datesOnly || !!values.projectId || projects.some(project => !project.archived);
       return h(React.Fragment, null,
-        h("div", { className: "sk-planning-fields" },
-          h("label", { className: "sk-field" }, t("项目"),
+        h("div", { className: cx("sk-planning-fields", !showProject && "is-date-only") },
+          showProject && h("label", { className: "sk-field" }, t("项目"),
             h("select", { className: "sk-select", "aria-label": t("项目"), value: values.projectId, onChange: (event) => update({ projectId: event.target.value }) },
               h("option", { value: "" }, t("未归属")),
               values.projectId && !projects.some((project) => project.id === values.projectId)
                 ? h("option", { value: values.projectId, disabled: true }, t("原项目（不可用）")) : null,
               projects.filter((project) => !project.archived || project.id === values.projectId)
-                .map((project) => h("option", { key: project.id, value: project.id }, project.name + (project.archived ? t("（已归档）") : ""))))),
-          h("label", { className: "sk-field" }, t("到期日"),
-            h("input", { type: "date", className: "sk-input", "data-planning-field": "dueDate", value: values.dueDate, onChange: (event) => update({ dueDate: event.target.value }) }))),
-        h("label", { className: "sk-field" }, t("备注"),
-          h("textarea", { className: "sk-textarea", "data-planning-field": "notes", rows: 3, maxLength: TEXT_LIMITS.notes, value: values.notes,
-            placeholder: t("记录决策、背景或提醒"), onChange: (event) => update({ notes: event.target.value }) })));
+                .map((project) => h("option", { key: project.id, value: project.id }, (project.displayName || project.name) + (project.archived ? t("（已归档）") : ""))))),
+          h("div", { className: "sk-field" },
+            h("label", { className: "sk-field" }, t("到期日"),
+              h("input", { type: "date", className: "sk-input", "data-planning-field": "dueDate", value: values.dueDate, onChange: (event) => update({ dueDate: event.target.value }) })),
+            h("div", { className: "sk-date-shortcuts", role: "group", "aria-label": t("快捷设置到期日") },
+              h("button", { type: "button", className: "sk-text", "aria-pressed": values.dueDate === relativeDueDate(0), onClick: () => update({ dueDate: relativeDueDate(0) }) }, t("今天")),
+              h("button", { type: "button", className: "sk-text", "aria-pressed": values.dueDate === relativeDueDate(1), onClick: () => update({ dueDate: relativeDueDate(1) }) }, t("明天")),
+              values.dueDate && h("button", { type: "button", className: "sk-text", onClick: () => update({ dueDate: "" }) }, t("清除日期"))))),
+        !datesOnly && taskNotesField(values.notes, update));
+    }
+
+    function taskNotesField(notes, update) {
+      return h("label", { className: "sk-field" }, t("备注"),
+        h("textarea", { className: "sk-textarea", "data-planning-field": "notes", rows: 3, maxLength: TEXT_LIMITS.notes, value: notes,
+          placeholder: t("记录决策、背景或提醒"), onChange: (event) => update({ notes: event.target.value }) }));
+
     }
 
     function analyzeErrorToast(cause) {
@@ -1208,10 +1333,10 @@ window.__ModuleLoader__.load({
 
     function FileSnapshot({ file, onRemove }) {
       return h("details", { className: "sk-file-snapshot" },
-        h("summary", null, h("strong", null, file.name), h("small", null, toolNameOf(file.tool), " · ", t("{0} 字节", [file.size]))),
+        h("summary", null, h("strong", null, file.name), h("small", null, file.excerpt ? t("文件信息和摘录") : t("仅文件信息"), " · ", toolNameOf(file.tool), " · ", t("{0} 字节", [file.size]))),
         h("small", null, file.sessionTitle, " · ", file.nativeId),
         file.excerpt ? h("pre", null, file.excerpt) : h("p", { className: "sub" }, t("仅保存文件信息")),
-        onRemove ? h("button", { type: "button", className: "sk-text", onClick: onRemove }, t("移除凭据")) : null);
+        onRemove ? h("button", { type: "button", className: "sk-text", onClick: onRemove }, t("移除文件信息")) : null);
     }
 
     function AttachLocalFile({ task, source, onChanged, pushToast }) {
@@ -1240,344 +1365,30 @@ window.__ModuleLoader__.load({
         try {
           await command("source.attachFile", { id: task.id, tool: source.tool, nativeId: source.nativeId,
             name: file.name, size: file.size, modified: file.lastModified, excerpt: include ? excerpt : "", expectedUpdatedAt: task.updatedAt });
-          setFile(null); await onChanged(); pushToast(t("已保存文件凭据"), "info");
+          setFile(null); await onChanged(); pushToast(t("已保存文件信息"), "info");
         } catch (cause) { pushToast(cause.message, "error"); if (cause.status === 409) await onChanged(); }
         finally { setBusy(false); }
       };
-      return h("details", { className: "sk-source-attach" }, h("summary", null, t("添加文件凭据")),
-        h("p", { className: "sub" }, t("选择文件后保存名称和大小。文本摘录可预览并单独勾选。")),
+      return h("details", { className: "sk-source-attach" }, h("summary", null, t("添加文件信息")),
+        h("p", { className: "sub" }, t("只记录名称和大小，不保存文件副本。可另选一段文字摘录。")),
         h("input", { type: "file", "aria-label": t("选择交付文件"), disabled: busy, onChange: choose }),
         file ? h("div", { className: "sk-file-draft" }, h("strong", null, file.name), h("small", null, t("{0} 字节", [file.size])),
           excerpt ? h("label", null, h("input", { type: "checkbox", checked: include, disabled: busy,
             onChange: (e) => setInclude(e.target.checked) }), t("保存开头摘录（最多 1200 字符）")) : null,
           include ? h("pre", null, excerpt) : null,
-          h("div", { className: "sk-inline-actions" }, h("button", { type: "button", className: "sk-btn primary", disabled: busy, onClick: save }, t("保存凭据")),
+          h("div", { className: "sk-inline-actions" }, h("button", { type: "button", className: "sk-btn primary", disabled: busy, onClick: save }, t("保存文件信息")),
             h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => { sequence.current++; setFile(null); } }, t("取消")))) : null);
     }
 
     /* include:native-session-review.js */
+    /* include:progress-update.js */
     /* include:task-drawer.js */
 
     /* ============================== overlays ============================== */
 
     /* include:idea-pad.js */
 
-    function NewTaskModal({ board, createSlot, defaultStatus, defaultTitle = "", workspaces, projects, defaultProjectId, defaultWorkspaceId, sessionId, sessionTitle, onClose, onCreate, pushToast, idea, latestIdea = idea, onIdeaRefresh }) {
-      const [title, setTitle] = React.useState(() => idea ? idea.text.split(/\r?\n/, 1)[0].slice(0, TEXT_LIMITS.title) : defaultTitle);
-      const [goal, setGoal] = React.useState("");
-      const [acceptanceCriteria, setAcceptanceCriteria] = React.useState("");
-      const [tagText, setTagText] = React.useState("");
-      const { tags, invalid: invalidTags } = parseTaskTags(tagText);
-      const [status, setStatus] = React.useState(defaultStatus || "backlog");
-      const [priority, setPriority] = React.useState("P2");
-      const [workspaceId, setWorkspaceId] = React.useState(defaultWorkspaceId);
-      const [planning, setPlanning] = React.useState({ projectId: defaultProjectId, dueDate: "", notes: idea?.text || "" });
-      // DSH can reuse the right pane when switching conversations. This form owns its opening source.
-      const source = React.useRef({ id:sessionId || "", label:sessionTitle || sessionId || "" }).current;
-      const [linkSource, setLinkSource] = React.useState(Boolean(source.id));
-      const draftSessionId = linkSource ? source.id : "";
-      const linkedCard = React.useMemo(() => source.id && board?.tasks?.some(task => reviewedNativeLink(task, source.id)),
-        [board?.tasks, source]);
-      const [saving, setSaving] = React.useState(false);
-      const [reviewedText, setReviewedText] = React.useState(() => idea?.text || "");
-      const [blocked, setBlocked] = React.useState(null);
-      const [refreshing, setRefreshing] = React.useState(false);
-      const [confirmDiscard, setConfirmDiscard] = React.useState(false);
-      // Compare with what actually opened (column, quick-capture title, project, idea),
-      // not empty defaults. Reverting every edit should restore normal one-step dismissal.
-      const draftFields = [title, goal, acceptanceCriteria, tagText, status, priority, workspaceId,
-        planning.projectId, planning.dueDate, planning.notes, linkSource];
-      const openingFields = React.useRef(draftFields);
-      const dirty = draftFields.some((value, index) => value !== openingFields.current[index]);
-      const confirming = React.useRef(false);
-      const keepButton = React.useRef(null);
-      const lastField = React.useRef(null);
-      const restoreFocus = React.useRef(false);
-      const checking = React.useRef(false);
-      const confirmedWrite = React.useRef(false);
-      const formSlot = React.useRef(null);
-      const createIntent = createSlot || formSlot;
-      const liveRef = React.useRef(latestIdea);
-      const inheritedText = React.useRef(idea?.text || "");
-      const recoveryRef = React.useRef(null);
-      React.useLayoutEffect(() => { liveRef.current = latestIdea; }, [latestIdea]);
-      const unavailable = Boolean(idea && (!latestIdea || latestIdea.done ||
-        (idea.createdAt && latestIdea.createdAt && idea.createdAt !== latestIdea.createdAt) ||
-        (blocked?.missing && blocked.revision === latestIdea.updatedAt)));
-      const stale = Boolean(idea && !unavailable && blocked && blocked.revision === latestIdea?.updatedAt);
-      // Pin changes advance the revision without changing the reviewed content. A revert to
-      // the opening text, on the other hand, is a real edit after a different version was accepted.
-      const needsReview = Boolean(idea && !unavailable && latestIdea.text !== reviewedText);
-      const cannotPromote = unavailable || stale || needsReview;
-      const titleFrom = (text) => text.split(/\r?\n/, 1)[0].slice(0, TEXT_LIMITS.title);
-      const review = (adopt) => {
-        if (!needsReview || stale || savingRef.current || liveRef.current !== latestIdea) return;
-        if (adopt) {
-          const previous = inheritedText.current, text = latestIdea.text;
-          setTitle((value) => value === titleFrom(previous) ? titleFrom(text) : value);
-          setPlanning((value) => value.notes === previous ? { ...value, notes: text } : value);
-          inheritedText.current = text;
-        }
-        setReviewedText(latestIdea.text);
-      };
-      const refreshIdea = async () => {
-        if (!onIdeaRefresh || checking.current) return;
-        checking.current = true; setRefreshing(true);
-        try { await onIdeaRefresh(); }
-        catch (cause) { pushToast(cause.message, "error"); }
-        finally { checking.current = false; setRefreshing(false); }
-      };
-      const fullDraft = unavailable ? taskDraftText({ title, goal, acceptanceCriteria, tags: tagText, status, priority, workspaceId,
-        ...planning, ...(draftSessionId ? { [t("来源会话")]: draftSessionId } : {}) }) : "";
-      const copy = async () => {
-        const ok = await copyToClipboard(fullDraft);
-        if (!ok) { recoveryRef.current?.focus(); recoveryRef.current?.select(); }
-        pushToast(ok ? t("{0}已复制", [t("未保存的任务草稿")]) : t("浏览器拦截了剪贴板，请手动复制"), ok ? "info" : "error");
-      };
-      const inputRef = React.useRef(null);
-      const dialogRef = React.useRef(null);
-      const savingRef = React.useRef(false);
-      const idPrefix = React.useId();
-      const titleId = `${idPrefix}-title`;
-      const titleInputId = `${idPrefix}-title-input`;
-      const goalInputId = `${idPrefix}-goal-input`;
-      const criteriaInputId = `${idPrefix}-criteria-input`;
-      const statusLabelId = `${idPrefix}-status-label`;
-      const priorityLabelId = `${idPrefix}-priority-label`;
-      const workspaceInputId = `${idPrefix}-workspace`;
-      const missingWorkspace = Boolean(workspaceId && !(workspaces || []).some((item) => item.id === workspaceId));
-      const missingProject = Boolean(planning.projectId && !(projects || []).some((item) => item.id === planning.projectId && !item.archived));
-      const useWorkspacePills = !missingWorkspace && (workspaces || []).length > 0 && workspaces.length <= 6;
-      const askToDiscard = () => {
-        if (savingRef.current || confirming.current) return;
-        confirming.current = true;
-        setConfirmDiscard(true);
-      };
-      const keepEditing = () => {
-        if (!confirming.current) return;
-        confirming.current = false;
-        restoreFocus.current = true;
-        setConfirmDiscard(false);
-      };
-      React.useLayoutEffect(() => {
-        if (confirmDiscard) keepButton.current?.focus();
-        else if (restoreFocus.current) {
-          restoreFocus.current = false;
-          const field = lastField.current;
-          (unavailable ? recoveryRef.current :
-            field?.isConnected && field.getClientRects().length ? field : inputRef.current)?.focus({ preventScroll: true });
-        }
-      }, [confirmDiscard, unavailable]);
-      const close = () => {
-        if (savingRef.current) return;
-        if (confirming.current) { keepEditing(); return; }
-        if (unavailable) { recoveryRef.current?.focus(); return; }
-        if (dirty) { askToDiscard(); return; }
-        onClose();
-      };
-      useDialogFocus(dialogRef, close);
-      useBodyScrollLock(dialogRef);
-
-      const manualDraft = { title: title.trim(), goal: goal.trim(), acceptanceCriteria: acceptanceCriteria.trim(), status, priority,
-        workspaceId: workspaceId || undefined, sessionId: draftSessionId || undefined, ...(tags.length ? { tags } : {}), ...planning };
-      const receipt = !idea && createIntent.current?.key === manualCardKey(manualDraft) ? createIntent.current : null;
-      // A task already written after a lost response must still be allowed to replay its exact receipt.
-      const sourceTaken = linkSource && linkedCard && !receipt?.uncertain;
-      const invalidDestination = !receipt?.uncertain && (missingWorkspace || missingProject);
-      const create = async () => {
-        if (invalidTags || receipt?.blocked || sourceTaken || invalidDestination || !title.trim() || savingRef.current || confirmedWrite.current || confirming.current || cannotPromote ||
-          (idea && liveRef.current !== latestIdea)) return;
-        savingRef.current = true;
-        setSaving(true);
-        try {
-          const { data: task } = idea
-            ? await command("idea.promote", { ...manualDraft, id: idea.id, expectedUpdatedAt: latestIdea.updatedAt, expectedCreatedAt: idea.createdAt })
-            : await createManualCard(createIntent, manualDraft, board);
-          confirmedWrite.current = true;
-          pushToast(t("任务已创建"), "info");
-          await onCreate(task);
-        } catch (cause) {
-          if (confirmedWrite.current) { pushToast(cause.message, "error"); }
-          else if (idea && (cause.status === 409 || cause.status === 404)) {
-            const missing = cause.code === "not-found" && cause.message === t("找不到该灵感便签");
-            const done = cause.code === "busy" && cause.message === t("请先将便签标为未完成");
-            // A temporarily busy service is retryable even if the idea's revision hasn't changed.
-            if (missing || done || cause.code === "revision-conflict") {
-              setBlocked({ revision: latestIdea.updatedAt, missing: missing || done });
-            } else { pushToast(t("创建失败：{0}", [cause.message]), "error"); }
-            await refreshIdea(); // Never repeat the write automatically.
-          } else { pushToast(t("创建失败：{0}", [cause.message]), "error"); }
-        } finally {
-          savingRef.current = false;
-          setSaving(false);
-        }
-      };
-
-      return h(
-        "div",
-        { className: "sk-modal-mask", "data-window-drag-exclude": "", onMouseDown: (event) => {
-          if (event.target !== event.currentTarget) return;
-          event.preventDefault();
-          if (!confirming.current) close();
-        } },
-        h(
-          "div",
-          {
-            className: "sk-modal",
-            ref: dialogRef,
-            role: "dialog",
-            "aria-modal": "true",
-            "aria-labelledby": titleId,
-            onKeyDown: (event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !isComposingKey(event)) {
-                event.preventDefault();
-                create();
-              }
-            },
-          },
-          h("h3", { id: titleId }, h(Icon, { name: "plus", size: 15 }), idea ? t("将灵感转为任务") : t("新建任务")),
-          // A fieldset's anonymous content box is not a reliable scrollport in Chromium.
-          // Let a normal element scroll while the fieldset still natively locks every control.
-          h("div", { className: "sk-modal-body", style: confirmDiscard ? { display: "none" } : undefined }, h(
-            "fieldset",
-            { disabled: saving || confirmDiscard, "aria-busy": saving || undefined,
-              inert: inertProp(confirmDiscard), onFocusCapture: (event) => { lastField.current = event.target; },
-              style: { border: 0, minWidth: 0, margin: 0, padding: 0, display: "flex", flex: "none", flexDirection: "column", gap: "inherit" } },
-            h("p", { className: "sub" }, source.id && linkSource ? t("关联后，扫描可补充会话待办和交付物；验收由你确认。") : t("独立任务不会随 DSH 会话自动更新。")),
-            source.id ? h("div", { className: "sk-field" },
-              h("label", { className: "sk-inline-actions", title: source.id },
-                h("input", { type:"checkbox", checked:linkSource, disabled:saving || Boolean(receipt?.uncertain), "aria-describedby":idPrefix+"-source",
-                  onChange:event => setLinkSource(event.target.checked) }),
-                t("关联会话：{0}", [source.label])),
-              h("span", { id:idPrefix+"-source", className:"sk-note-tiny" },
-                sourceTaken ? t("这条会话已有任务卡。取消勾选即可把这份草稿建为独立任务。") :
-                  !linkSource ? t("这张卡不会关联任何会话。") :
-                  source.id !== sessionId ? t("当前会话已切换，草稿仍关联上面这条会话。") :
-                  t("取消勾选可创建独立任务。"))) : null,
-            receipt?.uncertain ? h("p", { role: "alert", className: "sk-error-detail" }, receipt.blocked
-              ? t("无法确认原创建请求，请先返回看板核对。") : t("未收到创建确认。请用原草稿重试，不会重复建卡。")) : null,
-            unavailable ? h("div", { className: "sk-edit-conflict" },
-              h("p", { role: "alert" }, t("原便签已删除或已完成。草稿仍在，不会再创建任务。")),
-              h("textarea", { className: "sk-textarea", ref: recoveryRef, readOnly: true, rows: 4,
-                "aria-label": t("未保存的任务草稿"), value: fullDraft }),
-              h("button", { type: "button", className: "sk-btn", onClick: copy }, t("复制完整草稿"))) :
-            stale ? h("div", { className: "sk-edit-conflict" },
-              h("p", { role: "alert" }, t("便签版本已变化，请刷新后再创建任务。")),
-              h("button", { type: "button", className: "sk-btn", disabled: refreshing, onClick: refreshIdea }, t("刷新便签"))) :
-            needsReview ? h("div", { className: "sk-edit-conflict" },
-              h("p", { role: "alert" }, t("便签正文已更新，请核对新版后再创建任务。")),
-              h("blockquote", null, latestIdea.text),
-              h("div", { className: "sk-inline-actions" },
-                h("button", { type: "button", className: "sk-btn", onClick: () => review(true) }, t("采用新版便签")),
-                h("button", { type: "button", className: "sk-btn ghost", onClick: () => review(false) }, t("保留当前任务草稿")))) : null,
-            h(
-              "div",
-              { className: "sk-field" },
-              h("label", { htmlFor: titleInputId }, t("标题")),
-              h("input", { ref: inputRef, id: titleInputId, className: "sk-input", "data-sk-initial-focus": true,
-                value: title, maxLength: TEXT_LIMITS.title, placeholder: t("要做什么？"), onChange: (event) => setTitle(event.target.value),
-                onKeyDown: (event) => event.key === "Enter" && !event.metaKey && !event.ctrlKey && !isComposingKey(event) && create() }),
-            ),
-            h(
-              "div",
-              { className: "sk-field" },
-              h("span", { className: "sk-field-label", id: statusLabelId }, t("状态")),
-              h(
-                "div",
-                { className: "sk-seg", role: "group", "aria-labelledby": statusLabelId },
-                STATUS_ORDER.map((item) =>
-                  h(
-                    "button",
-                    { key: item, type: "button", "aria-pressed": status === item, className: status === item ? "on" : "", style: { "--tone": STATUS_META[item].tone }, onClick: () => setStatus(item) },
-                    STATUS_META[item].label,
-                  ),
-                ),
-              ),
-            ),
-            h(
-              "div",
-              { className: "sk-row2" },
-              h(
-                "div",
-                { className: "sk-field" },
-                h("span", { className: "sk-field-label", id: priorityLabelId }, t("优先级")),
-                h(
-                  "div",
-                  { className: "sk-seg", role: "group", "aria-labelledby": priorityLabelId },
-                  PRIORITY_ORDER.map((item) =>
-                    h(
-                      "button",
-                      { key: item, type: "button", "aria-pressed": priority === item, className: priority === item ? "on" : "", style: { "--tone": PRIORITY_META[item].tone }, onClick: () => setPriority(item) },
-                      item,
-                    ),
-                  ),
-                ),
-              ),
-              h(
-                "div",
-                { className: "sk-field" },
-                useWorkspacePills
-                  ? h("span", { className: "sk-field-label" }, t("工作区（可选）"))
-                  : h("label", { htmlFor: workspaceInputId }, t("工作区（可选）")),
-                useWorkspacePills
-                  ? h(OptionPills, {
-                      label: t("工作区（可选）"),
-                      value: workspaceId,
-                      compact: true,
-                      onChange: setWorkspaceId,
-                      options: [
-                        { value: "", label: t("不指定") },
-                        ...(workspaces || []).map((workspace) => ({ value: workspace.id, label: workspace.title })),
-                      ],
-                    })
-                  : h(
-                      "select",
-                      { id: workspaceInputId, className: "sk-select sk-select-full", value: workspaceId, onChange: (event) => setWorkspaceId(event.target.value) },
-                      h("option", { value: "" }, t("不指定")),
-                      missingWorkspace ? h("option", { value: workspaceId, disabled: true }, t("原工作区（不可用）")) : null,
-                      (workspaces || []).map((workspace) => h("option", { key: workspace.id, value: workspace.id }, workspace.title)),
-                    ),
-                invalidDestination && missingWorkspace ? h("span", { role: "alert", className: "sk-error-detail" },
-                  t("原工作区已不可用。请选择其他工作区，或选择“不指定”。")) : null,
-              ),
-            ),
-            h(TaskTagField, { value: tagText, invalid: invalidTags, onChange: setTagText }),
-            h("details", { className: "sk-new-planning" },
-              h("summary", null, t("目标与验收条件")),
-              h(
-                "div",
-                { className: "sk-field" },
-                h("label", { htmlFor: goalInputId }, t("目标 / 说明（可选）")),
-                h("textarea", { id: goalInputId, className: "sk-textarea", value: goal, maxLength: TEXT_LIMITS.goal, rows: 2, placeholder: t("这项任务要实现什么？"), onChange: (event) => setGoal(event.target.value) }),
-              ),
-              h("div", { className: "sk-field" },
-                h("label", { htmlFor: criteriaInputId }, t("验收条件（可选）")),
-                h("textarea", { id: criteriaInputId, className: "sk-textarea", value: acceptanceCriteria, maxLength: TEXT_LIMITS.acceptanceCriteria, rows: 2,
-                  placeholder: t("写下可检查的结果或验证步骤"), onChange: (event) => setAcceptanceCriteria(event.target.value) }))),
-            h("details", { className: "sk-new-planning", open: Boolean(idea || defaultProjectId || missingProject) || undefined },
-              h("summary", null, t("项目、到期日与备注")),
-              invalidDestination && missingProject ? h("p", { role: "alert", className: "sk-error-detail" },
-                t("原项目已不可用。请选择其他项目，或选择“未归属”。")) : null,
-              h(TaskPlanningFields, { values: planning, update: (patch) => setPlanning((value) => ({ ...value, ...patch })), projects })),
-          )),
-          h(
-            "div",
-            { className: "sk-modal-foot" },
-            confirmDiscard ? h("div", { className: "sk-inline-actions", role: "group", "aria-label": t("放弃草稿并关闭") },
-              h("span", { className: "sk-note-tiny", role: "status" }, t("未保存的任务草稿")),
-              h("button", { ref: keepButton, type: "button", className: "sk-btn primary", onClick: keepEditing }, t("继续编辑")),
-              h("button", { type: "button", className: "sk-btn danger", onClick: () => {
-                if (!confirming.current || savingRef.current) return;
-                confirming.current = false; onClose();
-              } }, t("确认放弃草稿"))) : h(React.Fragment, null,
-              unavailable ? h("button", { type: "button", className: "sk-btn ghost", onClick: askToDiscard }, t("放弃草稿并关闭"))
-                : h("button", { type: "button", className: "sk-btn ghost", onClick: close, disabled: saving }, t("取消")),
-              h("button", { type: "button", className: "sk-btn primary", onClick: create,
-                disabled: !title.trim() || invalidTags || receipt?.blocked || sourceTaken || invalidDestination || saving || confirmedWrite.current || cannotPromote }, saving ? t("创建中…") : receipt?.uncertain && !receipt.blocked ? t("核对并重试创建") : t("创建任务"))),
-          ),
-        ),
-      );
-    }
+    /* include:new-task.js */
 
     /* include:settings-modal.js */
 
@@ -1586,24 +1397,28 @@ window.__ModuleLoader__.load({
     const FILTERS_KEY = "dsh-super-kanban:filters";
     const EMPTY_FILTERS = { workspace: "", project: "", activity: "recent", running: false, priority: "", source: "", tools: [], tag: "", hiddenTags: [], query: "", showArchived: false };
 
+    function filterKey(surface) {
+      return surface === "web" ? "super-kanban:web:filters" : surface === "side" ? FILTERS_KEY + ":side" : FILTERS_KEY;
+    }
     function readFilters(surface) {
       try {
-        const raw = localStorage.getItem(surface === "side" ? FILTERS_KEY + ":side" : FILTERS_KEY);
+        const raw = localStorage.getItem(filterKey(surface));
         if (!raw) return { ...EMPTY_FILTERS };
         const parsed = JSON.parse(raw);
         return {
-          workspace: String(parsed.workspace || ""),
+          workspace: surface === "web" ? "" : String(parsed.workspace || ""),
           project: String(parsed.project || ""),
           activity: Object.hasOwn(ACTIVITY_RANGES, parsed.activity) ? parsed.activity : "recent",
-          running: parsed.running === true,
+          running: surface !== "web" && parsed.running === true,
           priority: ["P0", "P1", "P2", "P3"].includes(parsed.priority) ? parsed.priority : "",
-          tools: Object.keys(TOOL_NAMES).filter((id) => (Array.isArray(parsed.tools) ? parsed.tools : [parsed.tool]).includes(id)),
-          source: ["ai", "manual"].includes(parsed.source) ? parsed.source : "",
+          tools: surface === "web" ? [] : Object.keys(TOOL_NAMES).filter((id) => (Array.isArray(parsed.tools) ? parsed.tools : [parsed.tool]).includes(id)),
+          source: surface !== "web" && ["ai", "manual"].includes(parsed.source) ? parsed.source : "",
           tag: String(parsed.tag || ""),
           hiddenTags: Array.isArray(parsed.hiddenTags)
             ? [...new Set(parsed.hiddenTags.filter(tag => typeof tag === "string" && tag && tag !== parsed.tag))] : [],
           query: String(parsed.query || ""),
           showArchived: parsed.showArchived === true,
+          onlyArchived: parsed.showArchived === true && parsed.onlyArchived === true,
         };
       } catch {
         return { ...EMPTY_FILTERS };
@@ -1613,9 +1428,9 @@ window.__ModuleLoader__.load({
     // The side pane has its own filters. Peeking at hidden cards on the full
     // board must not turn their reminders back on or persist across reloads.
     function writeFilters({ onlyHidden, ...filters }, surface) {
-      if (surface !== "side") floatingHiddenTags.set(filters.hiddenTags);
+      if (surface === "page") floatingHiddenTags.set(filters.hiddenTags);
       try {
-        localStorage.setItem(surface === "side" ? FILTERS_KEY + ":side" : FILTERS_KEY, JSON.stringify(filters));
+        localStorage.setItem(filterKey(surface), JSON.stringify(filters));
       } catch {
         /* storage unavailable */
       }
@@ -1656,6 +1471,16 @@ window.__ModuleLoader__.load({
 
     function QuickMenu({ anchor, items, label, onClose }) {
       const menuRef = React.useRef(null), placedAt = React.useRef(null);
+      const reviewDescription = React.useId();
+      const review = items.find(item => item?.review);
+      const reviewId = review?.id;
+      const previousReview = React.useRef(null);
+      // Reuse the original target for Cancel. Confirmation is a distinct
+      // control so a repeated activation cannot turn into a second decision.
+      const actions = review ? items.flatMap(item => item !== review ? [item] : [
+        { id: item.id, label: t("取消删除"), keepOpen: true, run: item.review.cancel, cancel: true },
+        { ...item, id: item.id + "-confirm" },
+      ]) : items;
       const dismiss = (returnFocus = false) => {
         if (returnFocus && anchor.trigger.isConnected) anchor.trigger.focus({ preventScroll: true });
         onClose();
@@ -1691,14 +1516,19 @@ window.__ModuleLoader__.load({
         place();
         const observer = pane && typeof ResizeObserver === "function" ? new ResizeObserver(place) : null;
         if (observer) observer.observe(pane);
-        node.querySelector("button:not([disabled])")?.focus({ preventScroll: true });
+        const target = node.querySelector("[data-sk-cancel]") ||
+          (previousReview.current && node.querySelector("[data-sk-review-trigger]")) ||
+          node.querySelector("button:not([disabled])");
+        target?.focus({ preventScroll: true });
+        if (reviewId || previousReview.current) node.scrollTop = node.scrollHeight;
+        previousReview.current = reviewId;
         return () => {
           observer?.disconnect();
           try {
             if (typeof node.hidePopover === "function" && node.matches?.(":popover-open")) node.hidePopover();
           } catch { /* already closed */ }
         };
-      }, [anchor]);
+      }, [anchor, reviewId]);
       React.useEffect(() => {
         const outside = (event) => {
           if (!menuRef.current?.contains(event.target) && !anchor.trigger.contains(event.target)) dismiss();
@@ -1761,14 +1591,23 @@ window.__ModuleLoader__.load({
       return h("div", { ref: menuRef, popover: "manual", className: "sk-menu sk-quick-menu", "data-window-drag-exclude": "",
         role: "menu", "aria-label": label, onKeyDown,
         onContextMenu: (event) => { event.preventDefault(); event.stopPropagation(); } },
-        items.filter(Boolean).map((item, index) => item === "divider"
+        actions.filter(Boolean).map((item, index) => item === "divider"
           ? h("div", { key: `divider${index}`, className: "sk-menu-sep", role: "separator" })
           : h("button", { key: item.id || item.label, type: "button", role: "menuitem", tabIndex: -1, disabled: item.disabled,
-              className: cx("sk-menu-item", item.danger && "is-danger"), onClick: () => {
+              "data-sk-review-trigger": item.review !== undefined ? item.id : undefined,
+              "data-sk-cancel": item.cancel ? "" : undefined,
+              "aria-label": item.review ? item.label : undefined,
+              "aria-describedby": item.review || item.cancel ? reviewDescription : undefined,
+              onKeyDown: event => {
+                if (item.danger && event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+              },
+              className: cx("sk-menu-item", item.danger && "is-danger", item.review && "sk-menu-confirm"), onClick: event => {
+                if ((item.danger || item.cancel) && event.detail > 1) return;
                 if (!item.keepOpen) dismiss(true);
                 item.run();
               } },
-              item.icon ? h(Icon, { name: item.icon, size: 14 }) : null, item.label)));
+              item.icon ? h(Icon, { name: item.icon, size: 14 }) : null, item.review
+                ? h("span", null, h("small", { id: reviewDescription, title: item.review.title }, item.review.title), item.label) : item.label)));
     }
 
     /* include:native-schedules.js */
@@ -1777,6 +1616,13 @@ window.__ModuleLoader__.load({
     // readFilters needs the tool catalog initialized by task-views.
     const floatingHiddenTags = createStore(readFilters("page").hiddenTags);
 
+    /* include:review-facts.js */
+    /* include:project-review.js */
+    /* include:project-review-modal.js */
+    /* include:project-planner.js */
+    /* include:memory-candidates.js */
+    /* include:project-memory.js */
+    /* include:project-match.js */
     /* include:projects.js */
 
     /* include:timeline.js */
@@ -1792,14 +1638,15 @@ window.__ModuleLoader__.load({
       const cutoff = activityCutoff(days, now);
       // Dependencies need the complete index. Live requests stay in Attention
       // even while ordinary updates and review pins are muted.
-      const rows = projected.filter(task => !isHistoricalTask(task, cutoff) &&
+      const rows = projected.filter(task => !isHistoricalTask(task, cutoff, now) &&
         (task.pendingSessions?.length || !taskHasHiddenTag(task, hiddenTags))).map((task) => ({
         task, signal: taskSignal(task, index, now), artifact: primaryArtifactOf(artifactsOf(task)),
       }));
-      rows.sort((a, b) => taskActivityAt(b.task) - taskActivityAt(a.task) || a.task.id.localeCompare(b.task.id));
+      rows.sort((a, b) => taskActivityAt(b.task, now) - taskActivityAt(a.task, now) || a.task.id.localeCompare(b.task.id));
       const recent = hiddenTags?.size ? rows.filter(({ task }) => !taskHasHiddenTag(task, hiddenTags)) : rows;
       return {
-        acceptance: recent.filter(({ task, signal, artifact }) => awaitsAcceptance(task, signal, artifact))
+        acceptance: recent.filter(({ task, signal, artifact }) =>
+          signal?.kind === "acceptance" && !isAccepted(task) && canAcceptTask(task, artifact))
           .sort((a, b) => acceptanceEvidenceAt(b) - acceptanceEvidenceAt(a)),
         attention: rows.filter(({ signal }) => signal),
         running: recent.filter(({ task }) => taskRunningLabel(task)),
@@ -1954,7 +1801,7 @@ window.__ModuleLoader__.load({
       return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
     }
 
-    function ProjectModal({ project: liveProject, editingId = liveProject?.id, workspaces, supportsCreateReceipt = false, guardedCreateAt, onClose, onSave, onChanged }) {
+    function ProjectModal({ standalone, project: liveProject, editingId = liveProject?.id, workspaces, supportsCreateReceipt = false, guardedCreateAt, onClose, onSave, onChanged }) {
       // A restore may remove an open editor's target, or later reuse its ID.
       // Keep the human draft, but never turn that editor into Create or silently reattach it.
       const lastKnown = React.useRef(liveProject);
@@ -2027,6 +1874,7 @@ window.__ModuleLoader__.load({
         if (missing || pending.current || confirming.current || committed.current || outcomeRef.current === "collision" || changes.conflicts.length || !draft.name.trim()) return;
         pending.current = true; setBusy(true); setError("");
         try {
+          let savedId = project?.id;
           if (!project) {
             intent.current ||= { payload: { ...draft, ...(supportsCreateReceipt ? { requestId: newCreationIntentId() } : {}) },
               baseline: guardedCreateAt };
@@ -2042,11 +1890,12 @@ window.__ModuleLoader__.load({
               outcomeRef.current = "collision"; setOutcome("collision");
               return;
             }
+            savedId = data.id;
           } else if (Object.keys(changes.patch).length) await command("project.update", {
             id: project.id, patch: changes.patch, expectedUpdatedAt: project.updatedAt,
           });
           committed.current = true;
-          await onSave();
+          await onSave(savedId);
         } catch (cause) {
           if (!project && intent.current && !committed.current) {
             const rejected = ["invalid-input", "storage-conflict", "storage-busy"].includes(cause.code) || (cause.status === 409 && cause.code === "busy");
@@ -2075,7 +1924,7 @@ window.__ModuleLoader__.load({
             h("label", { className: "sk-field" }, t("项目名称"), h("input", { className: "sk-input", required: true,
               value: draft.name, maxLength: TEXT_LIMITS.projectName, onChange: set("name") })),
             h("label", { className: "sk-field" }, t("到期日"), h("input", { className: "sk-input", type: "date", value: draft.dueDate, onChange: set("dueDate") })),
-            workspaces.length > 0 && workspaces.length <= 5 && (!draft.workspaceId || workspaces.some((workspace) => workspace.id === draft.workspaceId))
+            standalone ? null : workspaces.length > 0 && workspaces.length <= 5 && (!draft.workspaceId || workspaces.some((workspace) => workspace.id === draft.workspaceId))
               ? h("div", { className: "sk-field" }, h("span", null, t("自动归入来源（可选）")),
                   h(OptionPills, {
                     label: t("自动归入来源（可选）"),
@@ -2093,7 +1942,7 @@ window.__ModuleLoader__.load({
                     draft.workspaceId && !workspaces.some((workspace) => workspace.id === draft.workspaceId)
                       ? h("option", { value: draft.workspaceId }, t("原工作区（不可用）")) : null,
                     workspaces.map((workspace) => h("option", { key: workspace.id, value: workspace.id }, workspace.title)))),
-            h("p", { className: "sub" }, t("自建项目可以组织不同工作区的任务。选定来源后，该工作区未来自动建卡时也会归入此项目。")),
+            !standalone && h("p", { className: "sub" }, t("自建项目可以组织不同工作区的任务。选定来源后，该工作区未来自动建卡时也会归入此项目。")),
             h("label", { className: "sk-field" }, t("项目备注"), h("textarea", { className: "sk-textarea", "aria-label": t("项目备注"), rows: 4,
               maxLength: TEXT_LIMITS.notes, value: draft.notes, onChange: set("notes") })),
             project ? h("label", { className: "sk-inline-actions" }, h("input", { type: "checkbox", checked: draft.archived,
@@ -2120,6 +1969,7 @@ window.__ModuleLoader__.load({
               busy ? t("保存中…") : outcome ? t("核对并重试创建") : t("保存项目")))));
     }
 
+    /* include:markdown.js */
     /* include:quick-chat.js */
 
     function ArtifactEntry({ artifact, task, host, desktopFiles, pushToast, beforePreview, onPreview, details }) {
@@ -2154,7 +2004,7 @@ window.__ModuleLoader__.load({
         location && { label: fullPath ? t("复制完整路径") : t("复制相对路径"), icon: "copy", run: copy(location, t("路径")) },
       ];
       const pathLabel = artifact.path !== fileName ? artifact.path : "";
-      const type = artifact.kind === "deliverable" ? t("交付物") : artifact.kind === "modified" ? t("修改文件") : t("文件");
+      const type = artifact.kind === "deliverable" ? t("来源文件") : artifact.kind === "modified" ? t("修改文件") : t("文件");
       return h("div", { className: "sk-artifact-entry", title: tooltip,
         ...quickMenuHandlers(setAnchor, (event) => event.target.closest?.("button:not([disabled])") || triggerRef.current.querySelector(".sk-quick-trigger")),
         ref: triggerRef },
@@ -2168,66 +2018,8 @@ window.__ModuleLoader__.load({
         anchor ? h(QuickMenu, { anchor, items, label: t("文件操作：{0}", [artifact.name]), onClose: () => setAnchor(null) }) : null);
     }
 
-    function artifactCatalog(tasks, tools) {
-      const items = tasks.flatMap((task) => {
-        const artifacts = !tools.length || tools.includes("dsh") ? artifactsOf(task) : [];
-        const snapshots = (task.localFiles || []).filter((file) => !tools.length || tools.includes(file.tool))
-          .map((file) => ({ ...file, kind: "snapshot", time: file.modified }));
-        return [...artifacts, ...snapshots].map((artifact) => ({
-          task, artifact, type: artifactExtension(artifact) || "none",
-        }));
-      }).sort((a, b) => Number(b.artifact.kind === "deliverable") - Number(a.artifact.kind === "deliverable") ||
-        b.artifact.time - a.artifact.time);
-      const counts = new Map();
-      for (const { type } of items) counts.set(type, (counts.get(type) || 0) + 1);
-      return { items, counts };
-    }
-
-    function artifactRowsForType(catalog, fileType) {
-      return fileType ? catalog.items.filter(({ type }) => type === fileType) : catalog.items;
-    }
-
-    function ArtifactsView({ catalog, visible, fileType, setFileType, host, desktopFiles, pushToast, onOpen, emptyAction, pageKey = "" }) {
-      const scope = JSON.stringify([pageKey, fileType]);
-      const [requested, setRequested] = React.useState(() => ({ scope, page: 0 }));
-      const scroller = React.useRef(null);
-      const { items, counts } = catalog;
-      const types = [...counts.keys()];
-      if (fileType && !counts.has(fileType)) types.push(fileType);
-      const page = taskCollectionPage(visible.length, null, requested.scope === scope ? requested.page : 0);
-      React.useEffect(() => {
-        if (requested.scope !== scope || requested.page !== page.page) setRequested({ scope, page: page.page });
-      }, [requested, scope, page.page]);
-      React.useLayoutEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [scope, page.page]);
-      return h("div", { ref: scroller, className: "sk-collection" },
-        types.length ? h("div", { className: "sk-batchbar" },
-          h("span", { className: "sk-batch-label" }, t("文件类型")),
-          h(OptionPills, {
-            label: t("文件类型"),
-            value: fileType,
-            compact: true,
-            onChange: setFileType,
-            options: [
-              { value: "", label: t("全部类型（{0}）", [items.length]) },
-              ...types.sort().map((type) => ({
-                value: type,
-                label: t("{0}（{1}）", [type === "none" ? t("无扩展名") : type, counts.get(type) || 0]),
-              })),
-            ],
-          })) : null,
-        taskCollectionPager(t("产出"), page, visible.length, n => setRequested({ scope, page: n })),
-        visible.length ? h("ul", { className: "sk-task-list" }, visible.slice(page.start, page.end).map(({ task, artifact }) => {
-          const scopeLabel = taskScopeLabel(task);
-          return h("li", { className: "sk-task-row sk-artifact-row", key: `${task.id}:${artifact.id}` },
-            artifact.kind === "snapshot" ? h(FileSnapshot, { file: artifact }) : h(ArtifactEntry, { artifact, task, host, desktopFiles, pushToast, details: true }),
-            h("span", { className: "sk-artifact-task-ref", title: [task.title, scopeLabel].filter(Boolean).join(" · ") },
-              [task.title, scopeLabel].filter(Boolean).join(" · ")),
-            h("button", { className: "sk-btn", type: "button", onClick: () => onOpen(task.id) }, t("来源任务")));
-        }))
-          : h("div", { className: "sk-empty-v3" }, fileType ? t("当前范围没有此类型的产出") : t("当前范围没有产出"),
-              fileType ? h("button", { type: "button", className: "sk-text", onClick: () => setFileType("") }, t("全部类型（{0}）", [items.length]))
-                : emptyAction ? h("button", { type: "button", className: "sk-text", onClick: emptyAction.run }, emptyAction.label) : null));
-    }
+    /* include:delivery-archive.js */
+    /* include:deliveries.js */
 
     function scanProgressInfo(scan, usage, settings) {
       if (scan.cancelling) return { label: t("正在取消扫描…") };
@@ -2320,7 +2112,7 @@ window.__ModuleLoader__.load({
               detail.scan.workspaceTitle || t("全部工作区"), scanModelReceipt(detail.scan)].filter(Boolean).join(" · ")),
             h("p", null, detail.scan.message),
             scanAiIssue(detail.scan) && onAiSettings ? h("button", {type:"button", className:"sk-text",
-              onClick:onAiSettings}, t("查看研判设置")) : null,
+              onClick:onAiSettings}, t("查看分析设置")) : null,
             detail.failures.length ? h("section", null, h("h4", null, t("{0} 个失败会话", [detail.failures.length])),
               detail.failures.slice(0, limit).map((failure) => h("div", { className: "sk-management-row", key: failure.id },
                 h("span", null, failure.title, h("small", { className: "sk-note-tiny" }, " · ", reasons[failure.reason] || reasons.unreadable)),
@@ -2351,11 +2143,27 @@ window.__ModuleLoader__.load({
             h("button", { className: "sk-btn", type: "button", onClick: onClose }, t("关闭")))));
     }
 
+    /* include:backup-agent.js */
+    /* include:paired-sync.js */
+    /* include:board-package.js */
     /* include:maintenance.js */
 
     /* include:task-search.js */
+    /* include:portfolio-review.js */
+    /* include:daily-brief.js */
+    /* include:today-advisor.js */
+    /* include:today.js */
+    /* include:personal-workspace.js */
+    /* include:session-insights.js */
+    /* include:session-history.js */
+    /* include:session-feed.js */
+    /* include:session-review.js */
+    /* include:transcript-review.js */
+    /* include:session-inbox.js */
     /* include:board-page.js */
 
+    /* include:board-boundary.js */
+    /* board:end */
     /* include:host-bridge.js */
 
     return { apply, inject: [

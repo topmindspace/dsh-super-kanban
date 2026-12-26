@@ -89,9 +89,13 @@ function requestBoardState() {
 let boardLifetime = { active: true };
 let boardRefresh = null;
 
-function retireBoardLifetime(lifetime) {
-  if (lifetime !== boardLifetime || !lifetime.active) return;
-  lifetime.active = false;
+function subscribePanelVisibility(notify) {
+  document.addEventListener("visibilitychange", notify);
+  return () => document.removeEventListener("visibilitychange", notify);
+}
+const panelVisible = () => !document.hidden;
+
+function stopBoardRequests() {
   stateGeneration += 1;
   abortBoardRequest();
   previousBoardResponse = null;
@@ -100,9 +104,30 @@ function retireBoardLifetime(lifetime) {
   controller?.dispose();
 }
 
-function createBoardRefresh() {
+function retireBoardLifetime(lifetime) {
+  if (lifetime !== boardLifetime || !lifetime.active) return;
+  lifetime.active = false;
+  stopBoardRequests();
+}
+
+// Some hosts bind credentials to a single app run. Keep the UI and drafts
+// mounted, but retire this page's readers and event stream on expiry.
+function expireBoardConnection(lifetime) {
+  if (lifetime !== boardLifetime || !lifetime.active || lifetime.connectionExpired) return;
+  lifetime.connectionExpired = true;
+  const tokens = [...(boardRefresh?.subscribers.values() || [])];
+  stopBoardRequests();
+  for (const token of tokens) token.onExpired?.(true);
+}
+
+function createBoardRefresh(lifetime) {
+  const connectedPollMs = lifetime.transport?.connectedPollMs;
   const subscribers = new Map();
+  // Patches live only for the duration of their write. An unchanged ETag is
+  // authoritative again as soon as the write settles, including on failure.
+  const pending = new Set();
   let retired = false, timer = null, eventTimer = null, stream = null, reconnectTimer = null, reconnectDelay = 3000;
+  let receivingEvents = false, missedEvents = false, readFailed = false;
   const live = () => !retired && subscribers.size > 0;
   const refresh = () => {
     if (!live() || document.hidden) return;
@@ -115,7 +140,8 @@ function createBoardRefresh() {
   const schedule = () => {
     clearTimeout(timer);
     if (!live() || document.hidden) return;
-    const delay = [...subscribers.values()].some(token => token.scanning) ? POLL_SCAN_MS : POLL_MS;
+    const idleDelay = connectedPollMs && receivingEvents && !readFailed ? connectedPollMs : POLL_MS;
+    const delay = [...subscribers.values()].some(token => token.scanning) ? POLL_SCAN_MS : idleDelay;
     timer = setTimeout(() => { refresh(); schedule(); }, delay);
   };
   const notify = () => {
@@ -124,6 +150,7 @@ function createBoardRefresh() {
   };
   const closeStream = () => {
     const old = stream; stream = null;
+    receivingEvents = false;
     try { old?.close(); } catch { /* Already detached from this controller. */ }
   };
   const scheduleReconnect = () => {
@@ -138,10 +165,26 @@ function createBoardRefresh() {
     try {
       const source = stream = new EventSource(new URL(`${API}/events`, document.baseURI));
       const current = () => live() && stream === source;
-      source.addEventListener("open", () => { if (current()) reconnectDelay = 3000; });
+      source.addEventListener("open", () => {
+        if (!current()) return;
+        reconnectDelay = 3000;
+        if (!connectedPollMs || receivingEvents) return;
+        receivingEvents = true;
+        // A reconnect can complete before the next fallback poll.
+        if (missedEvents) notify();
+        missedEvents = false;
+        schedule();
+      });
       source.addEventListener("changed", () => { if (current()) invalidateBoardState(); });
       source.addEventListener("scan", () => { if (current()) notify(); });
-      source.addEventListener("error", () => { if (current() && source.readyState === EventSource.CLOSED) scheduleReconnect(); });
+      source.addEventListener("error", () => {
+        if (!current()) return;
+        if (connectedPollMs) {
+          missedEvents = true;
+          if (receivingEvents) { receivingEvents = false; schedule(); }
+        }
+        if (source.readyState === EventSource.CLOSED) scheduleReconnect();
+      });
     } catch { closeStream(); }
   };
   const visible = () => {
@@ -156,11 +199,30 @@ function createBoardRefresh() {
   };
   return {
     subscribers, notify, schedule,
+    patch(update, hold) {
+      if (hold) pending.add(update);
+      for (const token of subscribers.values()) token.patch?.(update);
+      return () => pending.delete(update);
+    },
+    publish(entry, payload) {
+      if (entry.published === this) return;
+      entry.published = this;
+      for (const apply of pending) payload = apply(payload);
+      const stamp = pending.size ? "" : entry.language + ":" + (entry.etag || stateSignature(payload));
+      for (const token of subscribers.values()) token.receive?.(payload, stamp);
+    },
+    setReadFailed(failed) {
+      // SSE may still be healthy while /state is temporarily unavailable.
+      if (!connectedPollMs || readFailed === failed) return;
+      readFailed = failed;
+      schedule();
+    },
     start() { document.addEventListener("visibilitychange", visible); connectStream(); },
     dispose() {
       if (retired) return;
       retired = true;
       subscribers.clear(); // Retire tokens before any close / removal can dispatch a final event.
+      pending.clear();
       clearTimeout(timer); clearTimeout(eventTimer); clearTimeout(reconnectTimer);
       closeStream();
       document.removeEventListener("visibilitychange", visible);
@@ -168,11 +230,12 @@ function createBoardRefresh() {
   };
 }
 
-function subscribeBoardRefresh(load, lifetime = boardLifetime) {
+function subscribeBoardRefresh(load, lifetime = boardLifetime, onExpired, patch, receive) {
   if (!lifetime.active || lifetime !== boardLifetime) return () => {};
+  if (lifetime.connectionExpired) { onExpired?.(true); return () => {}; }
   const first = !boardRefresh;
-  const controller = boardRefresh ||= createBoardRefresh();
-  const token = { scanning: false };
+  const controller = boardRefresh ||= createBoardRefresh(lifetime);
+  const token = { scanning: false, onExpired, patch, receive };
   controller.subscribers.set(load, token);
   if (first) controller.start();
   controller.schedule();
@@ -197,10 +260,10 @@ function useBoardData(active = true) {
   const [data, setData] = React.useState(null);
   const [error, setError] = React.useState(null);
   const [loading, setLoading] = React.useState(true);
+  const [connectionExpired, setConnectionExpired] = React.useState(() => Boolean(boardLifetime.connectionExpired));
   const inflight = React.useRef(null);
   const mounted = React.useRef(true);
   const signature = React.useRef("");
-  const localOptimistic = React.useRef(false);
   const participating = React.useRef(active);
   const lifetime = React.useRef(boardLifetime).current;
   const subscription = React.useRef(null);
@@ -219,8 +282,16 @@ function useBoardData(active = true) {
     };
   }, []);
 
+  const receive = React.useCallback((payload, stamp) => {
+    if (!participating.current || !mounted.current || !lifetime.active) return;
+    if (!stamp || stamp !== signature.current) {
+      signature.current = stamp;
+      setData(payload);
+    }
+  }, [lifetime]);
+
   const load = React.useCallback(async (silent) => {
-    if (!lifetime.active || !participating.current) return null;
+    if (!lifetime.active || lifetime.connectionExpired || !participating.current) return null;
     const entry = requestBoardState();
     if (inflight.current?.entry === entry) return inflight.current.task;
     if (!silent) setLoading(true);
@@ -229,24 +300,18 @@ function useBoardData(active = true) {
     const task = entry.promise
       .then((payload) => {
         if (!isCurrent()) return null;
-        if (entry.notModified && localOptimistic.current) {
-          setError(null);
-          setLoading(false);
-          return payload;
-        }
-        // Localized projections can change without a task revision.
-        const next = entry.language + ":" + (entry.etag || stateSignature(payload));
-        if (next !== signature.current) {
-          signature.current = next;
-          localOptimistic.current = false;
-          setData(payload);
-        }
+        boardRefresh?.setReadFailed(false);
+        // Reconcile every visible reader, even when only one requested a
+        // refresh. A newly mounted surface can load before its subscription.
+        if (boardRefresh?.subscribers.has(load)) boardRefresh.publish(entry, payload);
+        else receive(payload, entry.language + ":" + (entry.etag || stateSignature(payload)));
         setError(null);
         setLoading(false);
         return payload;
       })
       .catch((cause) => {
         if (!isCurrent()) return null;
+        boardRefresh?.setReadFailed(true);
         setError(String(cause?.message || cause));
         setLoading(false);
         return null;
@@ -265,20 +330,21 @@ function useBoardData(active = true) {
   const scanning = data?.scan?.state === "running";
   React.useEffect(() => {
     if (!active) return;
-    const release = subscription.current = subscribeBoardRefresh(load, lifetime);
+    const release = subscription.current = subscribeBoardRefresh(load, lifetime, setConnectionExpired,
+      update => receive(update, ""), receive);
     return () => {
       if (subscription.current === release) subscription.current = null;
       release();
     };
-  }, [active, load, lifetime]);
+  }, [active, load, lifetime, receive]);
   React.useEffect(() => { if (active) subscription.current?.setScanning?.(scanning); }, [active, load, scanning]);
 
-  const applyLocalState = React.useCallback((update) => {
-    // The next non-304 server snapshot reconciles any local change, while an
-    // unchanged 304 response never snaps an optimistic move back.
-    localOptimistic.current = true;
-    signature.current = "";
-    setData(update);
-  }, []);
-  return { data, error, loading, reload: load, setData: applyLocalState };
+  const applyLocalState = React.useCallback((update, hold = false) => {
+    if (!lifetime.active || lifetime !== boardLifetime || lifetime.connectionExpired) return () => {};
+    if (boardRefresh) return boardRefresh.patch(update, hold);
+    receive(update, "");
+    return () => {};
+  }, [lifetime, receive]);
+  return { data, error: connectionExpired ? lifetime.transport.expiredMessage() : error,
+    loading: loading && !connectionExpired, connectionExpired, reload: load, setData: applyLocalState };
 }

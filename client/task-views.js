@@ -6,6 +6,13 @@ function sameTaskChoice(choice, task) {
   return Boolean(choice && task && choice.id === task.id && (choice.createdAt ?? null) === (task.createdAt ?? null));
 }
 
+// Resolve on activation, including across midnight and DST changes.
+function relativeDueDate(offset) {
+  const date = new Date(Date.now());
+  date.setDate(date.getDate() + offset);
+  return localDateKey(date);
+}
+
 async function copyWithToast(value, label, pushToast) {
   const ok = await copyToClipboard(value);
   pushToast(ok ? t("{0}已复制", [label]) : t("浏览器拦截了剪贴板，请手动复制"), ok ? "info" : "error");
@@ -51,11 +58,12 @@ function isReviewCard(task) {
 function attentionSection(signal) {
   if (signal.rank === 0 || signal.kind === "waiting_user") return "reply";
   if (signal.rank === 1 || signal.kind === "interrupted") return "unblock";
+  if (signal.kind === "version") return "versions";
   if (signal.kind === "review" || signal.kind === "acceptance") return "review";
   return "follow";
 }
 
-const ATTENTION_ORDER = { reply: 0, unblock: 1, review: 2, follow: 3 };
+const ATTENTION_ORDER = { reply: 0, unblock: 1, review: 2, versions: 3, follow: 4 };
 function compareAttentionTasks(a, first, b, second) {
   return ATTENTION_ORDER[attentionSection(first)] - ATTENTION_ORDER[attentionSection(second)] ||
     first.rank - second.rank || compareTasks(a, b);
@@ -65,6 +73,7 @@ function attentionSectionTitle(key) {
   if (key === "reply") return t("等你回应");
   if (key === "unblock") return t("问题与阻碍");
   if (key === "review") return t("待核对的结果");
+  if (key === "versions") return t("待处理版本");
   return t("其他跟进");
 }
 
@@ -90,6 +99,17 @@ function taskCollectionRows(tasks, mode, preset, signals, now) {
     return { rows: Object.values(schedule).flat(), schedule };
   }
   const sorted = matches.slice().sort(compareTasks);
+  if (mode === "project") {
+    // A task can have a parent from a different project. Always use the
+    // task's own project ID, never the parent's workspace or display name.
+    const hierarchy = new Map();
+    for (const task of sorted) {
+      const key = "project:" + (task.projectId || "");
+      if (!hierarchy.has(key)) hierarchy.set(key, { title: task.projectDisplayName || task.projectName || t("未归属"), rows: [] });
+      hierarchy.get(key).rows.push({ task, depth: 0 });
+    }
+    return { rows: [...hierarchy.values()].flatMap(group => group.rows.map(({ task }) => task)), hierarchy };
+  }
   if (mode === "hierarchy") {
     const hierarchy = taskHierarchy(sorted);
     return { rows: [...hierarchy.values()].flatMap((group) => group.rows.map(({ task }) => task)), hierarchy };
@@ -164,7 +184,87 @@ function TaskEmptyState({ title, help, onAction, label, children }) {
     onAction && label ? h("button", { className: "sk-btn", type: "button", onClick: onAction }, label) : null);
 }
 
-function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "flat", onListGroup, tasks, projects = [], signals, unlinkedPending = [], onOpen, onAccept, onContinue, onPreviewArtifact, onSetDueDate, taskActions, openSession, reload, pushToast, emptyText, emptyHelp, onClear, clearLabel, preset = "", onPreset, onOrganizeReview,
+const LIST_SELECTION_LIMIT = 200;
+
+function batchArchiveUndoPayload(targets, data) {
+  const receipt = data?.archivedTasks;
+  if (!Array.isArray(receipt) || !targets.length || targets.length !== receipt.length || data.count !== targets.length) return null;
+  const revisions = Object.fromEntries(targets.map(task => [task.id, task]));
+  for (const row of receipt) {
+    const original = row && Object.hasOwn(revisions, row.id) && revisions[row.id];
+    if (!original || original.archived || !sameTaskChoice(original, row) || !Object.hasOwn(row, "createdAt") ||
+        typeof row.updatedAt !== "string" || !row.updatedAt.trim() || row.updatedAt === original.updatedAt) return null;
+    delete revisions[row.id];
+  }
+  return reviewedBatchPayload(receipt, { ids: receipt.map(row => row.id), archived: false,
+    revisions: Object.fromEntries(receipt.map(row => [row.id, row.updatedAt])) });
+}
+
+function notifyTaskArchive(task, saved, standalone, pushToast, reload) {
+  const label = standalone ? (task.archived ? t("已恢复任务") : t("已归档任务"))
+    : task.archived ? t("仅恢复任务卡，DSH 会话未改动。") : t("仅归档任务卡，DSH 会话未改动。");
+  if (task.archived || saved?.archived !== true) return pushToast(label, "info");
+  // A single archive returns the updated task. Reuse the batch path to
+  // enforce the same revision and creation stamp checks on undo.
+  notifyBatchArchive([task], { count: 1, archivedTasks: [taskChoiceWithRevision(saved)] }, standalone, pushToast, reload, label);
+}
+
+function taskChoiceWithRevision(task) {
+  return { ...taskChoice(task), updatedAt: task.updatedAt };
+}
+
+function notifyBatchArchive(targets, data, standalone, pushToast, reload, message) {
+  const label = message || t("已归档 {0} 项任务", [data.count]) + (standalone ? "" : t("，DSH 会话未改动。"));
+  const payload = batchArchiveUndoPayload(targets, data);
+  if (!payload) return pushToast(label, "info");
+  let submitted = false;
+  const undo = async () => {
+    if (submitted) return;
+    submitted = true;
+    try {
+      const { data } = await command("task.batch", payload);
+      pushToast(t("已恢复 {0} 项任务", [data.count]), "info");
+    } catch (cause) {
+      pushToast(cause.status === 409 || cause.status === 404 ?
+        t("任务已变化，未撤销归档。请在归档列表核对。") : cause.message, "error");
+    } finally { await reload(true); }
+  };
+  // The board can still show the pre-write objects until the first reload.
+  // Once replaced, only the exact archived revisions can still be undone.
+  const pending = new Set(targets);
+  const stillCurrent = index => data.archivedTasks.every(row => {
+    const current = index.get(row.id);
+    return pending.has(current) || (current?.archived && sameTaskChoice(row, current) && current.updatedAt === row.updatedAt);
+  });
+  pushToast(h(React.Fragment, null, h("span", null, h("span", null, label), " · ", targets[0].title.slice(0, 32)),
+    h("button", { type: "button", className: "sk-toast-undo", onClick: undo }, t("撤销归档"))), "info", 9000, undefined, stillCurrent);
+}
+
+function notifyBatchDelete(targets, data, pushToast, reload) {
+  const label = t("已将 {0} 项任务移入回收站", [data.count]);
+  const ids = new Set(targets.map(task => task.id));
+  const { deletedTasks } = data;
+  // Legacy hosts have no batch receipts. Never convert a partial receipt
+  // into multiple unguarded restores.
+  if (!Array.isArray(deletedTasks) || !deletedTasks.length || deletedTasks.length !== targets.length ||
+      data.count !== targets.length || !deletedTasks.every(row => row && typeof row.receipt === "string" &&
+        row.receipt.length && ids.delete(row.id))) return pushToast(label, "info");
+  let submitted = false;
+  const undo = async () => {
+    if (submitted) return;
+    submitted = true;
+    try {
+      const result = await command("task.restoreBatchReviewed", { deletedTasks });
+      pushToast(t("已恢复 {0} 项任务", [result.data.count]), "info");
+    } catch (cause) {
+      pushToast(cause.message, "error");
+    } finally { await reload(true); }
+  };
+  pushToast(h(React.Fragment, null, h("span", null, label),
+    h("button", { type: "button", className: "sk-toast-undo", onClick: undo }, t("撤销删除"))), "info", 9000);
+}
+
+function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", listGroup = "flat", onListGroup, tasks, projects = [], signals, allSignals = signals, unlinkedPending = [], onOpen, onAccept, onContinue, onPreviewArtifact, onSetDueDate, taskActions, openSession, reload, pushToast, emptyText, emptyHelp, onClear, clearLabel, preset = "", onPreset, onOrganizeReview,
   collection = taskCollectionRows(tasks, mode === "list" ? listGroup : mode, preset, signals, Date.now()) }) {
   const [checked, setChecked] = React.useState([]);
   const [busy, setBusy] = React.useState(false);
@@ -184,7 +284,7 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
   const scope = JSON.stringify([pageKey, mode, listGroup, preset]);
   const groups = React.useMemo(() => {
     if (effectiveMode === "attention") return collection.attention;
-    if (effectiveMode === "hierarchy") return [...collection.hierarchy].map(([key, group]) => ({
+    if (effectiveMode === "hierarchy" || effectiveMode === "project") return [...collection.hierarchy].map(([key, group]) => ({
       key, title: group.title, items: group.rows, open: disclosures.get("workspace:" + key) ?? true,
     }));
     if (effectiveMode !== "schedule") return null;
@@ -241,6 +341,33 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
   const selected = choices.size ? sorted.filter(task => sameTaskChoice(choices.get(task.id), task)) : [];
   const active = selected.map((task) => task.id), checkedIds = new Set(active);
   const retained = () => active.map(id => choices.get(id));
+  const currentPage = effectiveMode === "list" ? sorted.slice(window.start, window.end) : [];
+  const availableRows = currentPage.filter(item => !checkedIds.has(item.id));
+  const otherPages = active.length - currentPage.length + availableRows.length;
+  const spare = LIST_SELECTION_LIMIT - active.length;
+  const changeSelection = next => {
+    rangeAnchor.current = null;
+    setDeleteReview(null);
+    setChecked(next);
+  };
+  const togglePage = () => {
+    if (availableRows.length) changeSelection([...retained(), ...availableRows.slice(0, spare).map(taskChoice)]);
+    else {
+      const pageIds = new Set(currentPage.map(task => task.id));
+      changeSelection(retained().filter(choice => !pageIds.has(choice.id)));
+    }
+  };
+  // Selection can start near the end of a long page. Keep a compact route
+  // to the actions in reach without permanently covering rows on phones.
+  const actionBar = React.useRef(null), jump = React.useRef(null);
+  React.useLayoutEffect(() => {
+    const root = scroller.current, bar = actionBar.current, link = jump.current;
+    if (!root || !bar || !link) return;
+    const sync = () => { link.hidden = bar.getBoundingClientRect().top >= root.getBoundingClientRect().top - 2; };
+    sync();
+    root.addEventListener("scroll", sync, { passive: true });
+    return () => root.removeEventListener("scroll", sync);
+  }, [scope, active.length, window.page, sorted]);
   // Keep all pages in the current result, but never reselect a card that left the result on a previous filter.
   React.useLayoutEffect(() => {
     if (checked.length !== active.length) setChecked(retained());
@@ -260,8 +387,9 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
   const hasIncompleteSelection = selected.some((task) => unfinishedSubtasks(task) > 0);
   const unaccepted = selected.filter((task) => !isAccepted(task));
   const needsIndividualReview = unaccepted.some(task => pendingProgressReview(task));
+  const versionReview = unaccepted.find(task => allSignals.get(task.id)?.versions?.length);
   const canBatchAccept = unaccepted.length > 0 && !hasIncompleteSelection &&
-    !needsIndividualReview && selected.every(task => canAcceptTask(task));
+    !needsIndividualReview && !versionReview && selected.every(task => canAcceptTask(task));
   const activeProjects = projects.filter((item) => !item.archived);
   const toggleRowCheck = (task, isChecked, shiftKey) => {
     setDeleteReview(null);
@@ -273,8 +401,12 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
         const slice = sorted.slice(start, end + 1);
         const within = new Set(slice.map(item => item.id));
         const next = isChecked
-          ? [...retained(), ...slice.filter(item => !checkedIds.has(item.id)).map(taskChoice)].slice(0, 200)
+          ? [...retained(), ...slice.filter(item => !checkedIds.has(item.id)).map(taskChoice)]
           : retained().filter(choice => !within.has(choice.id));
+        if (next.length > LIST_SELECTION_LIMIT) {
+          pushToast(t("每批最多 200 项，请缩小选择范围。"), "info");
+          return;
+        }
         setChecked(next);
         rangeAnchor.current = taskChoice(task);
         return;
@@ -295,7 +427,9 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
     // Ordinary actions act on the rows as rendered at activation. Deletion
     // uses the earlier review. The host checks all revisions before any edit.
     // Re-accepting an already accepted card would also acknowledge its newer, unread session result.
-    const targets = patch.accept ? unaccepted : selected;
+    const targets = patch.accept ? unaccepted : typeof patch.archived === "boolean"
+      ? selected.filter(item => !!item.archived !== patch.archived) : selected;
+    if (!targets.length) return;
     const ids = patch.delete ? deleteReview.ids : targets.map((task) => task.id);
     const revisions = patch.delete ? deleteReview.revisions : selectedRevisions(targets);
     if (!revisions) {
@@ -306,11 +440,14 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
     setBusy(true);
     setDeleteReview(null);
     try {
-      const payload = { ...patch, ids, revisions };
-      const result = patch.accept ? await submitAcceptance(targets, payload) : await command("task.batch", payload);
-      pushToast(patch.delete ? t("已将 {0} 项任务移入回收站", [result.data.count]) :
-        typeof patch.archived === "boolean" ? t("已更新 {0} 张任务卡，DSH 会话未改动。", [result.data.count]) : t("已更新 {0} 项任务", [result.data.count]), "info");
-      setChecked([]);
+      const payload = { ...patch, ids, revisions, ...(patch.archived === true ? { includeArchiveReceipt: true } : {}),
+        ...(patch.delete ? { includeDeleteReceipt: true } : {}) };
+      const result = patch.accept ? await submitAcceptance(targets, payload) : await command("task.batch", reviewedBatchPayload(targets, payload));
+      if (patch.archived === true) notifyBatchArchive(targets, result.data, host?.standalone, pushToast, reload);
+      else if (patch.delete) notifyBatchDelete(targets, result.data, pushToast, reload);
+      else pushToast(patch.archived === false ? t("已恢复 {0} 项任务", [result.data.count]) + (host?.standalone ? "" : t("，DSH 会话未改动。")) :
+          t("已更新 {0} 项任务", [result.data.count]), "info");
+      changeSelection([]);
       await reload(true);
     } catch (cause) {
       const staleSelection = cause.code === "revision-conflict" || cause.status === 404;
@@ -349,9 +486,7 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
   }, [scope, sorted, window.page, tasks, preset]);
   // Resolve local calendar days on activation: an open board can cross midnight or a DST change.
   const setRelativeDueDate = async (task, offset, trigger) => {
-    const date = new Date(Date.now());
-    date.setDate(date.getDate() + offset);
-    const due = localDateKey(date);
+    const due = relativeDueDate(offset);
     const pending = trigger && trigger.ownerDocument.activeElement === trigger
       ? { scope, page: window.page, choice: taskChoice(task), date: due, trigger } : null;
     dateFocus.current = pending;
@@ -371,27 +506,38 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
           if (preset === "due" && next !== "schedule") onPreset("");
           onListGroup(next);
         },
-        options: Object.entries(LIST_GROUP_LABELS).map(([value, label]) => ({ value, label })),
+        options: Object.entries(LIST_GROUP_LABELS).filter(([value]) => !host?.standalone || value !== "hierarchy").map(([value, label]) => ({ value, label })),
       })) : null,
     h("div", { className: "sk-batchbar", style: { margin: 0 } },
       dueFilter,
       reviewFilter,
       openFilter,
       casualFilter,
-      effectiveMode === "list" && sorted.length > 0 ? h("button", { className: "sk-btn", type: "button", disabled: busy || active.length >= Math.min(sorted.length, 200),
-        onClick: () => { setDeleteReview(null); setChecked(sorted.slice(0, 200).map(taskChoice)); } },
-        sorted.length > 200 ? t("选择前 200 项") : t("全选")) : null)) : null;
+      effectiveMode === "list" && window.count > 1 && h("button", { className: "sk-btn", type: "button",
+        disabled: busy || (!spare && !!availableRows.length), onClick: togglePage },
+        !availableRows.length ? t("取消本页选择") : spare && availableRows.length > spare ? t("再选本页 {0} 项", [spare]) : t("选择本页")),
+      effectiveMode === "list" && sorted.length > 0 && (sorted.length <= LIST_SELECTION_LIMIT ||
+        (window.page === 0 && !sorted.slice(LIST_SELECTION_LIMIT).some(task => checkedIds.has(task.id)))) ?
+        h("button", { className: "sk-btn", type: "button", disabled: busy || active.length >= Math.min(sorted.length, LIST_SELECTION_LIMIT),
+          onClick: () => changeSelection(sorted.slice(0, LIST_SELECTION_LIMIT).map(taskChoice)) },
+        sorted.length > LIST_SELECTION_LIMIT ? t("选择前 200 项") : t("全选")) : null)) : null;
 
   const statusLockedByArchive = selected.some((task) => task.archived);
-  const batchActionBar = isListMode && effectiveMode === "list" && active.length > 0 ? h("div", { className: "sk-batchbar is-active", role: "region", "aria-label": t("批量操作"),
+  const archivedCount = selected.filter(task => task.archived).length;
+  const mixedArchive = archivedCount > 0 && archivedCount < selected.length;
+  const batchActionBar = isListMode && effectiveMode === "list" && active.length > 0 ? h("div", { className: "sk-batchbar is-active", role: "region", "aria-label": t("批量操作"), ref: actionBar, tabIndex: -1,
     onKeyDown: event => {
       if (confirmBatchDelete && event.key === "Escape" && !isComposingKey(event)) {
         event.preventDefault(); event.stopPropagation(); cancelDelete();
       }
     } },
-    h("button", { className: "sk-text", type: "button", disabled: busy, onClick: () => { setChecked([]); setDeleteReview(null); } },
+    h("button", { className: "sk-text", type: "button", disabled: busy, onClick: () => changeSelection([]) },
       active.length === 1 ? t("取消选择 1 项") : t("取消选择 {0} 项", [active.length])),
+    (otherPages > 0 || !spare) && h("span", { className: "sk-note-tiny", role: "status" },
+      [otherPages > 0 && t("其中 {0} 项在其他页", [otherPages]), !spare && t("已到 200 项上限")].filter(Boolean).join(" · ")),
     canBatchAccept ? h("button", { className: "sk-btn primary", type: "button", disabled: busy, onClick: () => batch({ accept: true }) }, t("批量验收")) : null,
+    versionReview ? h("button", { className: "sk-text sk-link-text", type: "button", disabled: busy,
+      onClick: () => onOpen(versionReview.id, "versions") }, t("有版本待处理，请逐项验收")) : null,
     hasIncompleteSelection ? h("span", { className: "sk-note-tiny" }, t("所选任务还有未完成的子任务")) : null,
     needsIndividualReview ? h("span", { className: "sk-note-tiny", role:"status" },
       t("有任务尚待核实，请打开详情逐项验收。")) : null,
@@ -414,7 +560,7 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
         compact: true,
         disabled: busy,
         onChange: (nextPrio) => { if (nextPrio) void batch({ priority: nextPrio }); },
-        options: PRIORITY_ORDER.map((value) => ({ value, label: value })),
+        options: PRIORITY_ORDER.map((value) => ({ value, label: priorityOption(value) })),
       })),
     activeProjects.length > 0 ? h("div", { className: "sk-batch-group" },
       h("span", { className: "sk-batch-label" }, t("项目")),
@@ -426,7 +572,7 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
             disabled: busy,
             onChange: (nextProj) => { if (nextProj) void batch({ projectId: nextProj === "__none" ? null : nextProj }); },
             options: [
-              ...activeProjects.map((item) => ({ value: item.id, label: item.name })),
+              ...activeProjects.map((item) => ({ value: item.id, label: item.displayName || item.name })),
               { value: "__none", label: t("移出项目") },
             ],
           })
@@ -436,9 +582,11 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
           },
             h("option", { value: "" }, t("归属项目…")),
             h("option", { value: "__none" }, t("移出项目")),
-            activeProjects.map((item) => h("option", { key: item.id, value: item.id }, item.name)))) : null,
-    selected.some((task) => !task.archived) ? h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => batch({ archived: true }) }, t("归档")) : null,
-    selected.some((task) => task.archived) ? h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => batch({ archived: false }) }, t("恢复")) : null,
+            activeProjects.map((item) => h("option", { key: item.id, value: item.id }, item.displayName || item.name)))) : null,
+    selected.length > archivedCount ? h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => batch({ archived: true }) },
+      mixedArchive ? t("归档 {0} 项", [selected.length - archivedCount]) : t("归档")) : null,
+    archivedCount ? h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => batch({ archived: false }) },
+      mixedArchive ? t("恢复 {0} 项", [archivedCount]) : t("恢复")) : null,
     h("button", {
       className: cx("sk-btn", !confirmBatchDelete && "danger-ghost"),
       type: "button", ref: deleteTrigger, "aria-expanded": confirmBatchDelete,
@@ -465,28 +613,30 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
   const row = (task, depth = 0, { allowQuickDate = false, offPageParent } = {}) => {
     const signal = signals.get(task.id);
     const pending = mode === "attention" ? task.pendingSessions || [] : [];
-    const artifacts = artifactsOf(task), primaryArtifact = primaryArtifactOf(artifacts);
+    const artifacts = scopeContext?.tools?.length && !scopeContext.tools.includes("dsh") ? [] : artifactsOf(task), primaryArtifact = primaryArtifactOf(artifacts);
     const sessionState = sessionLiveState(task, host), status = STATUS_META[statusOf(task)].label;
     const progress = task.status === "done"
       ? (task.completionBasis === "user" ? manualCompletionInfo(task)?.label : taskProgressLabel(task))
       : taskOverviewProgress(task)?.label;
     const summary = pending.length ? null : signal
-      ? [signal.label !== progress && signal.label, signal.text].filter(Boolean).join(" · ")
-      : task.nextSteps?.[0] || goalInfoOf(task)?.text;
+      ? [signal.label !== progress && signal.label, signal.versions?.length && signal.kind === "acceptance"
+          ? deliveryActionText(signal.versions[0]) : signal.text].filter(Boolean).join(" · ")
+      : task.status === "done" ? null : task.nextSteps?.[0] || goalInfoOf(task)?.text;
     const rowMeta = [offPageParent ? t("父任务") + ": " + offPageParent.title : "",
-      effectiveMode === "hierarchy" ? (scopeContext?.project && scopeContext.project === task.projectId ? "" : task.projectName)
+      effectiveMode === "project" ? (scopeContext?.workspace === task.workspaceId ? "" : task.workspaceTitle) :
+      effectiveMode === "hierarchy" ? (scopeContext?.project && scopeContext.project === task.projectId ? "" : task.projectDisplayName || task.projectName)
         : taskScopeLabel(task, scopeContext), task.archived ? t("已归档") : status,
-      task.lockedFields?.includes("status") ? t("状态已固定") : "",
+      !host?.standalone && task.lockedFields?.includes("status") ? t("状态已固定") : "",
       progress && progress !== t("进度未知") && progress !== status ? progress : "",
-      task.priority !== "P2" || task.lockedFields?.includes("priority") ? task.priority : "",
-      signal?.kind === "due" ? "" : dueLabel(task), artifacts.length === 1 ? t("1 项产出") : artifacts.length ? t("{0} 项产出", [artifacts.length]) : ""];
+      task.priority && (task.priority !== "P2" || task.lockedFields?.includes("priority")) ? priorityOption(task.priority) : "",
+      signal?.kind === "due" ? "" : dueLabel(task), artifacts.length === 1 ? t("1 个来源文件") : artifacts.length ? t("{0} 个来源文件", [artifacts.length]) : ""];
     const actions = [];
     if (mode === "attention" && !pending.length) {
       const ready = awaitsAcceptance(task, signal, primaryArtifact);
       const remaining = ready ? unfinishedSubtasks(task) : 0;
-      const failedId = task.sessionContext?.lastTurnEnd === "error" ? signal?.sessionId : null;
+      const failedId = signal?.kind === "failed" ? signal.sessionId : null;
       const source = failedId || signal?.sessionId || primaryArtifact?.sessionId || task.primarySessionId || sessionContextOf(task).sessionId;
-      const reviewDelivery = ready && primaryArtifact?.kind === "deliverable" && onOpen;
+      const reviewDelivery = ready && (primaryArtifact?.kind === "deliverable" || (!scopeContext?.tools?.length && task.reportedFiles?.length)) && onOpen;
       // Each row leads with a single useful next step. Reviewing evidence and
       // jumping to an unchecked item never write to the card or send a message.
       const checklist = remaining && onOpen ? ["checklist", t("查看剩余 {0} 项子任务", [remaining]), () => onOpen(task.id, "remaining")] : null;
@@ -494,14 +644,18 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
       const dependency = signal?.kind === "dependency" && signal.taskId && onOpen
         ? ["dependency", t("查看前置任务"), () => onOpen(signal.taskId)] : null;
       const details = onOpen ? ["details", t("查看任务详情"), () => onOpen(task.id)] : null;
-      const receipt = reviewDelivery ? ["delivery", t("查看交付物"), () => onOpen(task.id, "delivery")] : null;
+      const receipt = reviewDelivery ? ["delivery", primaryArtifact?.kind === "deliverable" ? t("查看交付物") :
+        t("查看文件引用"), () => onOpen(task.id, "delivery")] : null;
       const preview = !receipt && primaryArtifact?.path && onPreviewArtifact
         ? ["preview", primaryArtifact.kind === "deliverable" ? t("查看交付物") : t("查看文件"), () => onPreviewArtifact(task, primaryArtifact)] : null;
       const session = source && openSession ? ["source", failedId ? t("打开失败会话") : t("打开来源"), () => openSession(source, task)] : null;
       const resume = onContinue && statusOf(task) !== "done"
         ? ["continue", t("继续"), () => onContinue(task, ready ? "verify" : statusOf(task) === "blocked" ? "unblock" : "continue")] : null;
       const accept = ready && !remaining && onAccept ? ["accept", acceptanceActionLabel(task), () => onAccept(task)] : null;
-      const lead = checklist || (failedId && session) || dependency || issue || receipt || accept ||
+      const version = signal?.versions?.[0];
+      const reviewVersion = version && ["version", "acceptance", "review", "due"].includes(signal.kind)
+        ? ["version", deliveryActionLabel(version), () => taskActions.version(task, version)] : null;
+      const lead = reviewVersion || checklist || (failedId && session) || dependency || issue || receipt || accept ||
         (signal?.kind === "waiting_user" && session) || details || resume || session || preview;
       if (lead) actions.push(lead, ...[issue, receipt || preview, session, resume, accept].filter(a => a && a !== lead));
     }
@@ -509,7 +663,7 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
       style: { "--sk-depth": Math.min(depth, 5) }, ...taskActions.handlers(task) },
       effectiveMode === "list" ? h("input", {
         type: "checkbox", "aria-label": t("选择 {0}", [task.title]), checked: checkedIds.has(task.id),
-        disabled: busy || (active.length >= 200 && !checkedIds.has(task.id)),
+        disabled: busy || (!spare && !checkedIds.has(task.id)),
         onChange: (event) => toggleRowCheck(task, event.target.checked, Boolean(event.nativeEvent?.shiftKey || event.shiftKey)),
       }) : null,
       h("button", { className: "sk-task-row-main", type: "button", "data-sk-date-row": effectiveMode === "schedule" ? task.id : undefined,
@@ -525,7 +679,9 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
           task.dueDate ? t("改到今天") : t("设今天")),
         h("button", { type: "button", className: "sk-text", onClick: event => setRelativeDueDate(task, 1, event?.currentTarget) },
           task.dueDate ? t("改到明天") : t("设明天"))) : null,
-      taskActions.button(task),
+      h("div", { className: "sk-row-tools" },
+        !busy && taskActions.complete && h(SimpleDone, { task, onComplete: taskActions.complete }),
+        taskActions.button(task)),
       actions.length ? h("div", { className: "sk-attention-actions" },
         actions.map(([key, label, invoke], index) => h("button", {
           key, className: cx("sk-btn", index === 0 ? "primary" : "ghost"), type:"button", onClick: (event) => {
@@ -537,7 +693,7 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
   };
 
   if (effectiveMode === "schedule") {
-    const schedules = h(NativeSchedules, { openSession });
+    const schedules = !host?.standalone && h(NativeSchedules, { openSession });
     if (!groups.length) return h("div", { ref: scroller, className: "sk-collection" }, listHeaderBar, schedules,
       h(TaskEmptyState, { title: preset === "due" ? t("没有逾期或今天到期的任务") :
         preset === "review" ? t("当前范围没有待确认任务") : preset === "casual" ? t("当前范围没有闲聊任务") :
@@ -557,6 +713,7 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
 
   const attentionUnlinked = mode === "attention" ? unlinkedPending : [];
   if (!sorted.length && !attentionUnlinked.length) {
+    if (otherMatches) return h("div", { className: "sk-collection" }, otherMatches);
     const title = preset === "casual" ? t("当前范围没有闲聊任务") :
       preset === "review" ? t("当前范围没有待确认任务") :
       mode === "attention" && tasks.length ? t("当前没有待处理事项") : emptyText;
@@ -565,7 +722,7 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
         onAction: !preset ? onClear : null, label: clearLabel },
         !isListMode ? h(React.Fragment, null, reviewFilter, openFilter, casualFilter) : null));
   }
-  if (effectiveMode === "hierarchy") {
+  if (effectiveMode === "hierarchy" || effectiveMode === "project") {
     const pageIds = new Set(window.sections.flatMap(({ visible }) => visible.map(({ task }) => task.id)));
     return h("div", { ref: scroller, className: "sk-collection" }, listHeaderBar, pager, window.sections.map(({ key, title, items, visible, open }) =>
       h("details", { key, className: "sk-workspace-group", open,
@@ -584,16 +741,36 @@ function TaskCollection({ mode, host, scopeContext, pageKey = "", listGroup = "f
       taskList(visible));
   }) : taskList(sorted.slice(window.start, window.end));
   return h("div", { ref: scroller, className: "sk-collection" },
+    otherMatches,
     attentionUnlinked.length > 0 ? h("div", { className: "sk-attention-unlinked" },
       h("div", { className: "sk-attention-unlinked-head" }, t("活跃会话待处理（{0}）", [attentionUnlinked.length])),
       h(AttentionSessionPage, { key: scope, sessions: attentionUnlinked, openSession, pushToast })) : null,
     listHeaderBar,
     batchActionBar,
     mode === "attention" ? h("div", { ref: attentionStart }, pager, rows) : pager,
-    mode === "attention" ? null : rows);
+    mode === "attention" ? null : rows,
+    batchActionBar && h("button", { ref: jump, type: "button", className: "sk-btn primary sk-batch-jump", hidden: true,
+      onClick: () => {
+        actionBar.current?.scrollIntoView({ block: "start" });
+        actionBar.current?.focus({ preventScroll: true });
+      } }, t("批量操作（{0}）", [active.length])));
 }
 
-const TOOL_NAMES = { dsh: "DSH", codex: "Codex", opencode: "OpenCode", claude: "Claude Code", workbuddy: "WorkBuddy", antigravity: "Antigravity" };
+// Both hosts share the same picker. Native conversations have their own
+// permission flow. Never probe the MiniMax multi-account index implicitly.
+function availableLocalTools(native, automatic = false) {
+  return Object.keys(TOOL_NAMES).filter(key => key !== native && !(automatic && ["minimax", "pi", "grok"].includes(key)));
+}
+
+const TOOL_NAMES = { dsh: "DSH", codex: "Codex", opencode: "OpenCode", claude: "Claude Code", workbuddy: "WorkBuddy", antigravity: "Antigravity", minimax: "MiniMax Code", pi: "pi", grok: "Grok Build" };
+function SourceReadNotice({ tools }) {
+  return h(React.Fragment, null,
+    tools.includes("pi") && h("p", { className: "sk-note-tiny", role: "status" },
+      t("查找和刷新 pi 时会在本机读取日志首尾，提取目录、标题和时间。选中会话后才分析回复。")),
+    tools.includes("grok") && h("p", { className: "sk-note-tiny", role: "status" },
+      t("Grok Build 2.x 只列出会话信息。要提取进展，请粘贴回复。")));
+}
+
 function taskTools(task) {
   const ids = new Set([...(task.externalRefs || []), ...(task.localFiles || [])].map((ref) => ref.tool));
   if (!ids.size || task.hasDshSource === true || task.sessions?.length || task.primarySessionId) return ["dsh", ...ids];

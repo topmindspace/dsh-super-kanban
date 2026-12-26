@@ -289,7 +289,7 @@ function catalogNote(catalog, current) {
   const failures = (data && data.failures) || [];
   const defaultRef = (data && data.default) || null;
   const failText = failures.length
-    ? t(" {0} 个提供方读取失败，仅显示可用模型（{1}{2}）。", [failures.length, failures[0].name || failures[0].provider, failures[0].message ? (activeLanguage() === "zh" ? "：" : ": ") + failures[0].message : ""])
+    ? t(" {0} 个提供方读取失败，仅显示可用模型（{1}{2}）。", [failures.length, failures[0].name || failures[0].provider, failures[0].message ? (displayLocale() === "zh-CN" ? "：" : ": ") + failures[0].message : ""])
     : "";
   const savedFound = current
     ? models.some((item) => item.provider === current.provider && item.id === current.model)

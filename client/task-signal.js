@@ -8,7 +8,34 @@ function pendingProgressReview(task) {
   return null;
 }
 
+function deliveryActionLabel(version) {
+  return version.state === "revise" ? t("查看修改意见") : t("查看版本");
+}
+
+function deliveryActionText(version) {
+  const values = [version.name, version.number];
+  return version.state === "revise" ? t("{0} 第 {1} 版需修改", values) :
+    version.state === "changed" ? t("{0} 第 {1} 版来源有变化", values) : t("{0} 第 {1} 版待核对", values);
+}
+
+function taskFollowUpDue(task, today) {
+  return !task.archived && task.status !== "done" && !!task.followUpDate &&
+    task.followUpDate <= today && !!reviewDate(task.followUpDate);
+}
+
 function taskSignal(task, index, now) {
+  const signal = taskFollowUp(task, index, now);
+  if (task.archived || !task.deliverySeries?.length) return signal;
+  const versions = deliveryActions(task);
+  if (!versions.length) return signal;
+  // Preserve approval, deadline, blocker and task-review priorities. The
+  // version queue is independent and can outlive a task-level receipt.
+  return signal ? { ...signal, versions } : {
+    kind: "version", label: t("待处理版本"), text: deliveryActionText(versions[0]), rank: 2, versions,
+  };
+}
+
+function taskFollowUp(task, index, now) {
   if (task.archived) return null;
   const pending = task.pendingSessions || [];
   if (pending.length === 1) return { label: pending[0].label, text: pending[0].title, rank: 0 };
@@ -29,12 +56,26 @@ function taskSignal(task, index, now) {
   // A stale reference is worth showing, but never hides a prerequisite we can open.
   if (missingDependency) return { kind: "dependency", label: t("等待依赖"), text: t("关联任务不可用"), rank: 1 };
   const issue = task.issues?.find((item) => item.severity === "high") || task.issues?.[0];
-  if (!task.sessionContext?.isLive && task.sessionContext?.lastTurnEnd === "error") {
-    const sessionId = task.sessionContext.sessionId || task.primarySessionId;
-    const failure = task.issues?.find((item) => item.sessionId === sessionId) || (issue?.sessionId ? null : issue);
-    return { kind: "failed", label: t("执行失败"), text: failure?.text || task.ai?.reason, sessionId, rank: 1 };
+  if (!hasPendingSessionTurn(task) && !task.sessionContext?.isLive) {
+    // A merged card can still have an open issue from a supporting session.
+    // Require evidence for that exact session before overriding the primary.
+    const context = task.sessionContext;
+    const source = context?.sessionId || task.primarySessionId;
+    const matching = context?.lastTurnEnd === "error" && source && task.issues?.find(item => item.sessionId === source);
+    const recorded = context?.lastTurnEnd === "error" && (!task.primarySessionId || source === task.primarySessionId || matching);
+    const live = task.failedSessionIds?.length && task.issues?.find(item => item.sessionId && task.failedSessionIds.includes(item.sessionId));
+    if (recorded || live) {
+      const failure = recorded ? matching || (issue?.sessionId ? null : issue) : live;
+      return { kind: "failed", label: t("执行失败"), text: failure?.text || task.ai?.reason,
+        sessionId: recorded ? source : live.sessionId, rank: 1 };
+    }
   }
-  if (task.status === "blocked" || issue) return { kind: issue ? "issue" : "blocked", label: t("待处理问题"), text: issue?.text || task.nextSteps?.[0], rank: 1 };
+  // A routine blocker must not turn a request for a reply into a
+  // deferrable suggestion. Keep critical issues and live work visible.
+  const waiting = !running && task.attention === "waiting_user";
+  if ((task.status === "blocked" || issue) && (!waiting || issue?.severity === "high")) {
+    return { kind: issue ? "issue" : "blocked", label: t("待处理问题"), text: issue?.text || task.nextSteps?.[0], rank: 1 };
+  }
   // Moving a card clears attention but does not complete its verification.
   // Avoid offering one-click re-acceptance before the checks are finished.
   if (!running && (revised || task.attention === "review" || task.attention === "acceptance" ||
@@ -56,8 +97,13 @@ function taskSignal(task, index, now) {
   if (task.dueDate && task.dueDate <= today) {
     return { kind: "due", label: task.dueDate < today ? t("已逾期") : t("今天到期"), text: task.dueDate, rank: 2 };
   }
-  if (!running && task.status === "in_progress" && task.lastActivityAt > 0 && now - task.lastActivityAt > 7 * 86400000) {
-    return { label: t("久未更新"), text: task.nextSteps?.[0], rank: 3 };
+  if (taskFollowUpDue(task, today)) {
+    return { kind: "followup", label: t("跟进提醒"), text: task.followUpDate, rank: 2 };
+  }
+  if (!running && !hasPendingSessionTurn(task) && task.status === "in_progress" && !reviewDate(task.followUpDate)) {
+    const at = taskActivityAt(task, now);
+    if (at && now - at >= 7 * 86400000)
+      return { kind: "quiet", label: t("久未更新"), text: t("上次活动 {0}", [localDateKey(at)]), rank: 3 };
   }
   return null;
 }
@@ -87,10 +133,21 @@ function manualCompletionInfo(task) {
   return { verified, label: verified ? t("已人工验收") : t("手动标记完成") };
 }
 
+function reviewedBatchPayload(tasks, payload) {
+  // A legacy card without a creation timestamp must not target a newly
+  // created replacement. Preserve the absence explicitly across JSON.
+  return { ...payload, expectedCreatedAts: Object.fromEntries(tasks.map(task => [task.id, task.createdAt ?? null])) };
+}
+
 async function submitAcceptance(taskOrSelection, payload) {
   const group = Array.isArray(taskOrSelection);
   const needsGuard = (group ? taskOrSelection : [taskOrSelection]).some(task =>
     task.status === "done" && task.completionBasis === "user" && !isAccepted(task));
+  if (group) {
+    payload = reviewedBatchPayload(taskOrSelection, payload);
+  } else {
+    payload = { ...payload, expectedCreatedAt: taskOrSelection.createdAt ?? null };
+  }
   try { return await command(needsGuard ? "task.confirmCompleted" : group ? "task.batch" : "task.accept", payload); }
   catch (error) {
     if (needsGuard && error.code === "unknown-op") throw new Error(t("当前版本不能记录这次验收。请重启并更新看板后重试。"));

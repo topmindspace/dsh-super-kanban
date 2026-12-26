@@ -4,7 +4,7 @@ function TaskCard({ task, host, scopeContext, signal, onOpen, onApprove, onAccep
   const subtasks = subtasksOf(task);
   const issueList = Array.isArray(task.issues) ? task.issues.filter(Boolean) : [];
   const issues = issueList.length;
-  const artifacts = artifactsOf(task);
+  const artifacts = scopeContext?.tools?.length && !scopeContext.tools.includes("dsh") ? [] : artifactsOf(task);
   const primaryArtifact = primaryArtifactOf(artifacts);
   const priority = task.priority || "P2";
   const taskStatus = statusOf(task);
@@ -18,7 +18,7 @@ function TaskCard({ task, host, scopeContext, signal, onOpen, onApprove, onAccep
     subtasks.every(item => !(item.seq >= task.sessionContext.pendingUserSeq)));
   const progress = taskOverviewProgress(task, subtasks);
   const checklistText = t(previousChecklist ? "历史子任务：{0}/{1}" : "子任务 {0}/{1}", [subtaskDone, subtasks.length]);
-  const lockedCount = Array.isArray(task.lockedFields) ? task.lockedFields.length : 0;
+  const lockedCount = !host?.standalone && Array.isArray(task.lockedFields) ? task.lockedFields.length : 0;
   const statusLocked = lockedCount > 0 && task.lockedFields.includes("status");
   const labels = lockedCount && task.lockedFields.includes("tags") ? task.tags?.filter(Boolean) : null;
   const showFlags = Boolean(task.pinned || task.archived || lockedCount);
@@ -33,7 +33,11 @@ function TaskCard({ task, host, scopeContext, signal, onOpen, onApprove, onAccep
   const actionablePending = (task.pendingSessions || []).filter((item) => item?.canAct && item.canAnswer?.());
   const firstApproval = actionablePending[0] || null;
   const readyToAccept = !firstApproval && awaitsAcceptance(task, signal, primaryArtifact);
+  const version = signal?.versions?.[0];
   const remainingSubtasks = unfinishedSubtasks(task);
+  const reviewFile = !remainingSubtasks && !task.needsAcceptanceReview &&
+    (primaryArtifact?.kind === "deliverable" || (!scopeContext?.tools?.length && task.reportedFiles?.length));
+  const namedDelivery = primaryArtifact?.kind === "deliverable";
   const urgent = signal && signal.kind !== "due" && signal.rank <= 2 ? signal : null;
   const manual = manualCompletionInfo(task);
   const completion = manual?.label || sessionCompletionLabel(task);
@@ -75,19 +79,21 @@ function TaskCard({ task, host, scopeContext, signal, onOpen, onApprove, onAccep
       },
       onDragEnd: () => onDragEnd(),
       onClick: (event) => {
-        if (event?.target?.closest?.(".sk-card-approval,.sk-card-accept")) return;
+        if (event?.target?.closest?.("a,button,input,select,textarea,.sk-card-approval,.sk-card-accept,.sk-simple-done")) return;
         event.currentTarget.querySelector(".sk-card-open")?.focus({ preventScroll: true });
         onOpen(task.id);
       },
       ...taskActions.handlers(task),
-      title: task.title,
     },
     h(
       "div",
       { className: "sk-card-v3-head" },
-      h("span", { className: cx("sk-dot", "is-" + taskStatus), title: STATUS_META[taskStatus].label }),
+      taskActions.complete && isSimpleTodo(task)
+        ? h(SimpleDone, { task, onComplete: taskActions.complete })
+        : h("span", { className: cx("sk-dot", "is-" + taskStatus), title: STATUS_META[taskStatus].label }),
       h("h3", { className: "sk-card-title-v3" }, h("button", {
         type: "button", className: "sk-card-open", "aria-haspopup": "dialog",
+        onClick: () => onOpen(task.id),
         "aria-label": t("{0}（{1}）", [task.title, [STATUS_META[taskStatus].label, statusLocked && t("状态已固定"), sessionLabel, signal?.label && signal.label !== sessionLabel ? signal.label : ""].filter(Boolean).join(" · ")]),
       }, task.title)),
       SessionStateBadge({ state: sessionState }),
@@ -110,7 +116,7 @@ function TaskCard({ task, host, scopeContext, signal, onOpen, onApprove, onAccep
       h(
         "span",
         { className: "sk-card-metrics" },
-        priority !== "P2" ? h("span", { className: cx("sk-prio-text", prioClass), title: t("优先级") }, priority) : null,
+        priority !== "P2" ? h("span", { className: cx("sk-prio-text", prioClass), title: t("优先级") }, priorityOption(priority)) : null,
         !reviewIssue && issues > 0
           ? h("span", { className: cx("sk-card-metric", "is-warn", highIssue && "is-error"), title: t("{0} 个问题{1}", [issues, highIssue ? t("（含高优先级）") : ""]) }, h(Icon, { name: "alert", size: 10 }), issues)
           : null,
@@ -142,18 +148,25 @@ function TaskCard({ task, host, scopeContext, signal, onOpen, onApprove, onAccep
                 onApprove(firstApproval.key);
               },
             }, t("审批")))
+        : version && !firstApproval && ["acceptance", "review", "version", "due"].includes(signal.kind)
+          ? h("div", { className: "sk-card-accept" },
+              h("span", { className: "sk-card-accept-text", title: deliveryActionText(version) }, deliveryActionText(version)),
+              h("button", { type: "button", className: "sk-btn primary", "aria-haspopup": "dialog",
+                onClick: event => { event.stopPropagation(); taskActions.version(task, version); } }, deliveryActionLabel(version)))
         : readyToAccept && onAccept
           ? h("div", { className: "sk-card-accept" },
-              !remainingSubtasks && !task.needsAcceptanceReview && primaryArtifact?.kind === "deliverable"
+              reviewFile
                 ? h("button", { type: "button", className: "sk-card-accept-text sk-card-delivery-link",
-                    "aria-haspopup": "dialog", "aria-label": t("查看交付物") + " · " + primaryArtifact.name,
-                    title: t("查看任务详情") + " · " + primaryArtifact.name,
+                    "aria-haspopup": "dialog", "aria-label": namedDelivery ? t("查看交付物") + " · " + t("待验收 · {0}", [primaryArtifact.name]) :
+                      t("未核实的文件引用（{0}）", [task.reportedFiles.length]),
+                    title: namedDelivery ? t("查看任务详情") + " · " + primaryArtifact.name : t("会话提及的文件"),
                     onClick: (event) => {
                       event.stopPropagation();
                       event.currentTarget.focus({ preventScroll: true });
                       onOpen(task.id, "delivery");
                     } }, h(Icon, { name: "file", size: 12 }),
-                    h("span", null, t("待验收 · {0}", [primaryArtifact.name])))
+                    h("span", null, namedDelivery ? t("待验收 · {0}", [primaryArtifact.name]) :
+                      t("未核实的文件引用（{0}）", [task.reportedFiles.length])))
                 : h("span", { className: "sk-card-accept-text", title: primaryArtifact?.name || t("待验收") },
                     remainingSubtasks > 0 ? t("待验收 · 剩 {0} 项子任务", [remainingSubtasks]) : task.needsAcceptanceReview ? t("验收条件已变更，需重新验收。") : primaryArtifact?.name ? t("待验收 · {0}", [primaryArtifact.name]) : t("已交付，待验收")),
               h("button", {
@@ -227,7 +240,7 @@ function useColumnQuickDraft(drafts, key) {
   return [draft, React.useSyncExternalStore(draft.store.subscribe, draft.store.get, draft.store.get)];
 }
 
-function Column({ host, status, tasks, scopeContext, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, onQuickCreate, onDropTask, draggingId, onDragStart, onDragEnd, pageKey, columnDrafts, draftScope, collapsed, onToggle }) {
+function Column({ host, status, tasks, scopeContext, signals, highlights, onOpen, onApprove, onAccept, taskActions, onAdd, onQuickCreate, writeBlock, onDropTask, draggingId, onDragStart, onDragEnd, pageKey, columnDrafts, draftScope, collapsed, onToggle }) {
   const meta = STATUS_META[status];
   const [dragOver, setDragOver] = React.useState(false);
   // If a live update cancels a drag while it is over this column, the
@@ -249,7 +262,7 @@ function Column({ host, status, tasks, scopeContext, signals, highlights, onOpen
   }, [quickOpen]);
   const submitQuick = async () => {
     const text = quickTitle.trim();
-    if (!text || draft.store.get().busy || !onQuickCreate) return;
+    if (writeBlock || !text || draft.store.get().busy || !onQuickCreate) return;
     draft.set({ busy: true });
     try {
       const ok = await onQuickCreate(status, text, draft.intent);
@@ -288,10 +301,10 @@ function Column({ host, status, tasks, scopeContext, signals, highlights, onOpen
       "header",
       { className: "sk-col-head" },
       onToggle ? h("button", { type: "button", className: "sk-col-toggle", "aria-expanded": !collapsed, "aria-controls": contentId,
-        "aria-label": t("{0}已完成列，{1} 项", [collapsed ? t("展开") : t("折叠"), tasks.length]), onClick: onToggle },
+        "aria-label": t("{0}已完成 {1}", [collapsed ? t("展开") : t("折叠"), tasks.length === 1 ? t("1 项") : t("{0} 项", [tasks.length])]), onClick: onToggle },
         heading, h(Icon, { name: "chevronDown", size: 13 })) : heading,
       !collapsed ? h("span", { className: "sk-col-head-spacer" }) : null,
-      !collapsed && (onQuickCreate || onAdd) ? h(
+      !collapsed && !writeBlock && (onQuickCreate || onAdd) ? h(
         "button",
         {
           type: "button",
@@ -324,7 +337,7 @@ function Column({ host, status, tasks, scopeContext, signals, highlights, onOpen
       h("div", { className: "sk-col-quickadd-foot" },
         onAdd ? h("button", { type: "button", className: "sk-text", disabled: quickBusy, onClick: () => onAdd(status, quickTitle, () => { draft.set({ title: "" }); closeQuick(); }, draft.intent) }, t("完整表单")) : null,
         h("button", { type: "button", className: "sk-btn ghost", disabled: quickBusy, onClick: () => { draft.intent.current = null; draft.set({ title: "" }); closeQuick(); } }, t("取消")),
-        h("button", { type: "button", className: "sk-btn primary", disabled: !quickTitle.trim() || quickBusy, onClick: submitQuick }, quickBusy ? t("保存中…") : t("添加")),
+        h("button", { type: "button", className: "sk-btn primary", disabled: !!writeBlock || !quickTitle.trim() || quickBusy, onClick: submitQuick }, quickBusy ? t("保存中…") : t("添加")),
       ),
     ) : null,
     collapsed ? h("div", { id: contentId, hidden: true }) : h(ColumnCards, {
