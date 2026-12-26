@@ -1,0 +1,17 @@
+{
+  "name": "topmindspace-super-kanban",
+  "plugins": [
+    {
+      "name": "super-kanban",
+      "version": "0.2.0",
+      "displayName": "Super Kanban · 个人工作台",
+      "description": "从最近会话或 DSH 等本机工具的回复提取任务，核对进度与交付后继续工作。",
+      "category": "Productivity",
+      "author": "topmindspace",
+      "source": {
+        "source": "local",
+        "path": "./super-kanban"
+      }
+    }
+  ]
+}
