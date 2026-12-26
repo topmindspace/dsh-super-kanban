@@ -20,6 +20,7 @@ export function json(res, status, body) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
+    ...(status === 413 ? { Connection: "close" } : {}),
     "X-Content-Type-Options": "nosniff",
   });
   res.end(JSON.stringify(body));
@@ -115,26 +116,43 @@ export function conflict(message) {
   return Object.assign(new Error(message), { code: "busy" });
 }
 
+// SQLITE_FULL (13, including extended codes) and the filesystem equivalents.
+// A failed restore point wraps the original I/O error once.
+export function isStorageFull(error) {
+  const full = e => e?.code === "ENOSPC" || e?.code === "EDQUOT" ||
+    (e?.code === "ERR_SQLITE_ERROR" && (e.errcode & 255) === 13);
+  return full(error) || full(error?.cause);
+}
+
 /** Map an operation error to its HTTP status. */
 export function classifyError(error) {
   const code = error?.code || "internal";
+  if (isStorageFull(error)) return 503;
   if (code === "invalid-input") return 400;
-  if (code === "backup-too-large") return 413;
+  if (code === "backup-too-large" || code === "archive-too-large") return 413;
   if (code === "not-found") return 404;
   if (code === "busy" || code === "revision-conflict" || code === "storage-conflict" || code === "route-changed") return 409;
   if (code === "stopped" || code === "storage-busy" || code === "storage-unavailable" || code === "cache-unavailable" || code === "session-read-busy" || code === "session-read-unavailable") return 503;
   return 500;
 }
 
-/** Clip a string to `max` code units (non-strings become ""). */
+/** Keep the UTF-16 limit including the ellipsis, without splitting a surrogate pair. */
 export function clipText(value, max) {
   if (typeof value !== "string" || !Number.isFinite(max) || max <= 0) return "";
-  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+  if (value.length <= max) return value;
+  return value.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
 }
 
 /** True when every array item is a string (empty array included). */
 export function isStringArray(value) {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+// Shared by request paths, JSON commands and on-disk session indexes.
+export function validSessionId(value, maxLength = MAX_ID_LENGTH) {
+  return typeof value === "string" && value.length > 0 && value.length <= maxLength &&
+    !/[/\\\p{Cc}]/u.test(value) && value !== "." && value !== ".." &&
+    value !== "prototype" && !Object.hasOwn(Object.prototype, value);
 }
 
 /**
@@ -154,7 +172,5 @@ export function decodeId(raw, { maxLength = MAX_ID_LENGTH } = {}) {
   } catch {
     return null;
   }
-  if (!decoded || decoded.length > maxLength) return null;
-  if (decoded.includes("\0") || decoded.includes("/") || decoded.includes("\\")) return null;
-  return decoded;
+  return validSessionId(decoded, maxLength) ? decoded : null;
 }

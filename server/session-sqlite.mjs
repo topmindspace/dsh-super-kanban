@@ -5,7 +5,8 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { zstdDecompressSync } from "node:zlib";
+import { decodeSessionFrame } from "./session-frame.mjs";
+import { validSessionId } from "./http.mjs";
 
 const APPLICATION_ID = 0x44535043;
 const MAX_EVENTS = 500_000;
@@ -42,9 +43,7 @@ export function segmentRoute(id) {
 
 function decodeHead(file, row) {
   const id = row.session_id;
-  if (typeof id !== "string" || !id || id.length > 200 || /[/\\\p{Cc}]/u.test(id) ||
-      id === "." || id === ".." || Object.hasOwn(Object.prototype, id) ||
-      !row.head_segment_uuid || row.cold !== null || !row.header ||
+  if (!validSessionId(id) || !row.head_segment_uuid || row.cold !== null || !row.header ||
       !Number.isSafeInteger(row.event_count) || row.event_count < 0 ||
       !Number.isSafeInteger(row.inherited_count) || row.inherited_count < 0 || row.inherited_count > row.event_count) invalid();
   const header = JSON.parse(row.header);
@@ -99,21 +98,12 @@ export function sqliteSignature(file, id) {
   return snapshot(file, db => decodeHead(file, db.prepare(HEADS + " WHERE h.session_id=?").get(id)).sigKey);
 }
 
-// SQLite stores exactly one zstd frame per compressed event. A one-shot
-// decoder can silently ignore trailing bytes or return a truncated prefix.
-// Probe past the end and require it to stop on the actual frame boundary.
-function compressedPayload(bytes, maxOutputLength) {
-  const probe = Buffer.allocUnsafe(bytes.length + 1);
-  probe.set(bytes);
-  probe[bytes.length] = 0;
-  try {
-    const { buffer, engine } = zstdDecompressSync(probe, { info: true, maxOutputLength });
-    if (engine.bytesWritten !== bytes.length) invalid();
-    return utf8.decode(buffer);
-  } catch (error) {
-    if (error?.code === "ERR_BUFFER_TOO_LARGE") throw new Error("session-log-too-large");
-    throw error;
-  }
+// The entire column must be one complete frame, even when two adjacent
+// frames would concatenate into syntactically valid JSON.
+export function compressedPayload(bytes, maxOutputLength) {
+  const { buffer, end } = decodeSessionFrame(bytes, 0, maxOutputLength);
+  if (end !== bytes.length) invalid();
+  return utf8.decode(buffer);
 }
 
 export function readSqliteSession(file, id, maxStored, maxDecoded) {

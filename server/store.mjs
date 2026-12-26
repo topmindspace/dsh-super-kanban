@@ -16,12 +16,13 @@ import { t } from "./i18n.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { validDeliverySeries } from "./delivery-versions.mjs";
 import { currentAcceptanceReceipt } from "./acceptance.mjs";
 import { budgetStorageError, createAiBudgetLedger } from "./ai-budget-ledger.mjs";
 import { nativeOwnershipConflict } from "./native-session-ownership.mjs";
 import { normalizeRelations, validateRelationGraph } from "./task-relations.mjs";
-import { clipText } from "./http.mjs";
-import { normalizeProjects, normalizeTaskPlanning, NOTES_LIMIT, PROJECT_NAME_LIMIT } from "./projects.mjs";
+import { clipText, validSessionId } from "./http.mjs";
+import { validProjectMemories, normalizeProjects, normalizeTaskPlanning, NOTES_LIMIT, PROJECT_NAME_LIMIT } from "./projects.mjs";
 
 import { normalizeRefs, normalizeConnections, normalizeSourceScanIssues, normalizeExternalExclusions, sourceKey, REF_LIMIT, SOURCE_IGNORE_LIMIT, validSourceId, localFileRecord, FILE_LIMIT } from "./source-records.mjs";
 
@@ -99,6 +100,7 @@ export const TEXT_LIMITS = Object.freeze({
 });
 
 const BACKUP_KEEP = 10;
+const SYNC_POINT_HOUR = 3_600_000;
 
 /** Turn-end kinds a queued review notice may carry (mirrors the session parser). */
 export const REVIEW_KINDS = new Set(["completed", "error", "interrupted", "aborted"]);
@@ -300,7 +302,7 @@ export function createEmptyState() {
 }
 
 export function createEmptyCache() {
-  return { version: STORE_VERSION, updatedAt: null, sessions: {} };
+  return { version: STORE_VERSION, updatedAt: null, sessions: Object.create(null) };
 }
 
 /** Stable auto-task id: seeded by the primary session so rescans keep the id. */
@@ -326,6 +328,18 @@ export function pushHistory(task, entry, limit = HISTORY_LIMIT) {
   task.history = Array.isArray(task.history) ? task.history : [];
   task.history.push({ at: new Date().toISOString(), by: "ai", ...entry });
   if (task.history.length > limit) task.history = task.history.slice(-limit);
+}
+
+export function markUserEdited(task) {
+  if (task?.origin === "auto") task.origin = "auto+edited";
+}
+
+// Keep ownership and activity identical for local edits and confirmed portable
+// changes. A sync must never manufacture an acceptance or clear a host review.
+export function recordManualChange(task, entry, duplicate = false) {
+  markUserEdited(task);
+  if (entry.kind === "status") task.lockedFields = [...new Set([...(task.lockedFields || []), "status"])];
+  if (!duplicate) pushHistory(task, { ...entry, by: "user" });
 }
 
 /** Positive integer sequence number, or null when absent/invalid (never 0). */
@@ -487,6 +501,7 @@ export function truncateTask(task, projectIds) {
   } else {
     task.subtasks = [];
   }
+  if (Object.hasOwn(task, "deliverySeries") && !validDeliverySeries(task.deliverySeries)) delete task.deliverySeries;
   if (Array.isArray(task.artifacts)) {
     task.artifacts = task.artifacts
       .filter((item) => item && typeof item === "object")
@@ -736,27 +751,48 @@ export function normalizeSettingsPatch(patch) {
   return result;
 }
 
-export function createStore({ dshHome, logger } = {}) {
-  if (!dshHome) throw new Error("createStore requires dshHome");
-  const dir = path.join(dshHome, "storages", "super-kanban");
+export function createStore({ dshHome, dataDir, logger } = {}) {
+  const standalone = dataDir !== undefined;
+  if (standalone && (dshHome !== undefined || typeof dataDir !== "string" || !path.isAbsolute(dataDir))) {
+    throw new TypeError("invalid-standalone-storage");
+  }
+  if (!standalone && !dshHome) throw new Error("createStore requires dshHome");
+  const dir = path.join(standalone ? dataDir : path.join(dshHome, "storages"), "super-kanban");
   const backupsDir = path.join(dir, "backups");
   const stateFile = path.join(dir, "state.json");
   const cacheFile = path.join(dir, "sessions-cache.json");
   const budgetFile = path.join(dir, "ai-budget.json");
-  const budgetLedger = createAiBudgetLedger({ file: budgetFile, write: record => writeJson(budgetFile, record, true) });
+  const budgetLedger = standalone ? null : createAiBudgetLedger({ file: budgetFile, write: record => writeJson(budgetFile, record, true) });
   const log = logger || console;
   let stateWriteBlocked = false;
   let cacheWriteBlocked = false;
   let stateConflict = false, cacheConflict = false;
   const stamps = new Map();
   const lockFile = path.join(dir, "write-lock.sqlite");
-  // Every supported DSH runtime includes node:sqlite. The empty DB supplies an
+  function assertPrivateDirs() {
+    // DSH owns its home and may relocate it. The board, backup folder and
+    // Mini App storage grant themselves must always be real directories.
+    for (const folder of standalone ? [dataDir, dir, backupsDir] : [dir, backupsDir]) {
+      const stat = fs.lstatSync(folder, { throwIfNoEntry: false });
+      if (stat && !stat.isDirectory()) throw new Error(standalone ? "invalid-standalone-storage" : "invalid-board-storage");
+    }
+  }
+  assertPrivateDirs();
+  // Every supported runtime includes node:sqlite. The empty DB supplies an
   // OS-released mutex, not a data store. No PID file to steal or clear after a crash.
-  function writeLease(work) {
+  function writeLease(work, recovery) {
     ensureDirs();
     try { fs.closeSync(fs.openSync(lockFile, "wx", 0o600)); }
     catch (error) { if (error.code !== "EEXIST") throw error; }
-    if (!fs.lstatSync(lockFile).isFile()) throw new Error("invalid-board-write-lock");
+    const lockStat = fs.lstatSync(lockFile);
+    if (!lockStat.isFile() || lockStat.nlink !== 1) throw new Error("invalid-board-write-lock");
+    {
+      // SQLite can open existing sidecars on its own, even for a write lease.
+      for (const suffix of ["-journal", "-wal", "-shm"]) {
+        const stat = fs.lstatSync(lockFile + suffix, { throwIfNoEntry: false });
+        if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error("invalid-board-write-lock");
+      }
+    }
     const Sqlite = process.getBuiltinModule("node:sqlite")?.DatabaseSync;
     if (typeof Sqlite !== "function") throw new Error("board-write-lock-unavailable");
     const lock = new Sqlite(lockFile);
@@ -767,18 +803,26 @@ export function createStore({ dshHome, logger } = {}) {
         throw error;
       }
       return work();
-    } finally { lock.close(); } // ends even an interrupted/throwing transaction
+    } finally {
+      // Only failed large imports may defer release, until their precise
+      // compensation finishes. Ordinary callbacks (including relay setup)
+      // always lose their lease on return, even when they return a Promise.
+      if (recovery?.pending) {
+        const close = () => lock.close();
+        recovery.pending.then(close, close);
+      } else lock.close();
+    }
   }
   // Cooperating hosts replace files atomically. Ignore ctime: moving an
   // obstructed file aside and restoring that same inode changes only its ctime.
   function stamp(file) {
     try {
-      const s = fs.statSync(file, { bigint: true });
-      if (!s.isFile()) throw Object.assign(new Error("storage-path-unavailable"), { code: "storage-unavailable" });
+      const s = fs.lstatSync(file, { bigint: true });
+      if (!s.isFile() || s.nlink !== 1n) throw Object.assign(new Error("storage-path-unavailable"), { code: "storage-unavailable" });
       return `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}`;
     } catch (error) { if (error.code === "ENOENT") return null; throw error; }
   }
-  for (const file of [stateFile, cacheFile]) {
+  for (const file of standalone ? [stateFile] : [stateFile, cacheFile]) {
     // Direct initialization helpers may save before load; pin their starting version too.
     try { stamps.set(file, stamp(file)); } catch { /* a later load can establish a readable baseline */ }
   }
@@ -806,6 +850,7 @@ export function createStore({ dshHome, logger } = {}) {
 
 
   function ensureDirs() {
+    assertPrivateDirs();
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(backupsDir, { recursive: true, mode: 0o700 });
   }
@@ -844,7 +889,7 @@ export function createStore({ dshHome, logger } = {}) {
       ensureDirs();
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const target = path.join(backupsDir, `${path.basename(file)}.${stamp}.${label}`);
-      fs.copyFileSync(file, target);
+      fs.copyFileSync(file, target, fs.constants.COPYFILE_EXCL);
       fs.chmodSync(target, 0o600);
       return true;
     } catch {
@@ -875,12 +920,12 @@ export function createStore({ dshHome, logger } = {}) {
 
   let writeSeq = 0;
   /** Atomic write: JSON.stringify → tmp file → rename over the target. */
-  function writeJson(file, data, durable = false, json = JSON.stringify(data)) {
+  function writeJson(file, data, durable = false, json = JSON.stringify(data), flush = durable) {
     ensureDirs();
     writeSeq = (writeSeq + 1) % 1000000;
     const tmp = `${file}.${process.pid}.${Date.now()}.${writeSeq}.tmp`;
     try {
-      fs.writeFileSync(tmp, json, { encoding: "utf8", mode: 0o600, flush: durable });
+      fs.writeFileSync(tmp, json, { encoding: "utf8", mode: 0o600, flush, flag: "wx" });
       fs.renameSync(tmp, file);
       if (durable && process.platform !== "win32") {
         // Persist the directory entry too before a model call or board replacement.
@@ -888,6 +933,7 @@ export function createStore({ dshHome, logger } = {}) {
         try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       }
     } catch (error) {
+      if (error.code === "EEXIST") throw error;
       try {
         fs.unlinkSync(tmp);
       } catch {
@@ -897,39 +943,61 @@ export function createStore({ dshHome, logger } = {}) {
     }
   }
 
-  function writeChecked(file, data, restorePoint) {
+  function restorePointFingerprint(json) {
+    return crypto.createHash("sha256").update(json).digest("hex").slice(0, 32)
+      .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+  }
+
+  function writeChecked(file, data, restorePoint, installCopies) {
     const json = JSON.stringify(data); // large serialization must not hold the cross-process lock
     const before = restorePoint && JSON.stringify({ state: restorePoint.state });
-    const fingerprint = before && crypto.createHash("sha256").update(before).digest("hex").slice(0, 32)
-      .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+    const fingerprint = before && restorePointFingerprint(before);
+    const recovery = {};
     return writeLease(() => {
       assertCurrent(stateFile);
-      let pointId;
+      let pointId, publishId;
       if (before) {
         // Pin the preimage under the very same cross-host lease as the
         // destructive replacement. A stale writer must not touch history.
         try {
-          if (!["reset", "restore"].includes(restorePoint.reason)) throw new Error("unknown-restore-point");
+          if (!["reset", "restore", "merge", "sync"].includes(restorePoint.reason)) throw new Error("unknown-restore-point");
           const suffix = "-" + restorePoint.reason + "-" + fingerprint + ".json";
-          pointId = listRestorePoints().find(point => point.id.endsWith(suffix))?.id ?? ("point-" + Date.now() + suffix);
+          publishId = "point-" + Date.now() + suffix;
+          pointId = listRestorePoints().find(point => point.id.endsWith(suffix))?.id ?? publishId;
           writeJson(path.join(backupsDir, pointId), null, true, before);
         } catch (cause) {
           throw Object.assign(new Error("restore-point-unavailable", { cause }), { code: "restore-point-unavailable" });
         }
       }
       if (file !== stateFile) assertCurrent(file);
-      writeJson(file, data, false, json);
+      // Copy bytes first under the same lease. Publication is a single rename.
+      // No imported card can become visible before its file has committed.
+      const undo = installCopies?.(pending => { recovery.pending = pending; });
+      try { writeJson(file, data, false, json, file === stateFile); }
+      catch (error) { undo?.(); throw error; }
       stamps.set(file, stamp(file));
-      if (pointId) pruneRestorePoints(pointId); // failures keep all previous recovery points
-    });
+      // A failed attempt can be retried hours later. Keep one durable
+      // preimage while failing, but rotate it in the successful write's hour.
+      if (pointId && pointId !== publishId) {
+        try {
+          fs.renameSync(path.join(backupsDir, pointId), path.join(backupsDir, publishId));
+          pointId = publishId;
+        } catch {
+          // The board is already committed. Keep the original undo point.
+          return;
+        }
+      }
+      if (pointId) pruneRestorePoints(pointId, restorePoint.reason); // prune only after successful publication
+    }, recovery);
   }
 
   function load() {
+    assertPrivateDirs();
     stateConflict = cacheConflict = false;
     const diagnostics = [];
     const stateRead = readJson(stateFile, null);
     stateWriteBlocked = stateRead.blocked === true;
-    const cacheRead = readJson(cacheFile, null);
+    const cacheRead = standalone ? {} : readJson(cacheFile, null);
     // Filesystem errors can include local paths and JSON errors can quote
     // user content. Report the recovery outcome without retaining either.
     for (const [kind, result] of [["state", stateRead], ["cache", cacheRead]]) {
@@ -945,6 +1013,11 @@ export function createStore({ dshHome, logger } = {}) {
         if (version >= STORE_VERSION) {
           state = createEmptyState();
           copyFields(state, stateRead.data);
+          // Local only. Importing a backup must not revive a previous sync cursor.
+          if (typeof stateRead.data.syncEpoch === "string" && /^[a-f0-9-]{36}$/.test(stateRead.data.syncEpoch))
+            state.syncEpoch = stateRead.data.syncEpoch;
+          if (typeof stateRead.data.pairEpoch === "string" && /^[a-f0-9-]{36}$/.test(stateRead.data.pairEpoch))
+            state.pairEpoch = stateRead.data.pairEpoch;
           if (version > STORE_VERSION) stateWriteBlocked = true;
         } else {
           // Keep a pristine copy of the v1 document before rewriting it.
@@ -972,8 +1045,10 @@ export function createStore({ dshHome, logger } = {}) {
       }
     }
     state.usage = rolloverUsage(state.usage);
-    try { state.usage = budgetLedger.reconcile(state.usage); } catch {
-      diagnostics.push({ kind: "ai-budget", message: t("无法保存或读取 AI 额度记录，本次未调用模型。请检查本地存储后重试。") });
+    if (!standalone) {
+      try { state.usage = budgetLedger.reconcile(state.usage); } catch {
+        diagnostics.push({ kind: "ai-budget", message: t("无法保存或读取 AI 额度记录，本次未调用模型。请检查本地存储后重试。") });
+      }
     }
     for (const task of state.tasks) truncateTask(task);
 
@@ -988,7 +1063,7 @@ export function createStore({ dshHome, logger } = {}) {
         for (const [id, entry] of Object.entries(cacheRead.data.sessions)) {
           // Only entries the scanner can actually consume: a corrupt cache must
           // degrade to "scan this session again", never crash the scan.
-          if (isRecord(entry) && isRecord(entry.meta)) cache.sessions[id] = entry;
+          if (validSessionId(id) && isRecord(entry) && isRecord(entry.meta)) cache.sessions[id] = entry;
         }
       }
       if (typeof cacheRead.data.updatedAt === "string") cache.updatedAt = cacheRead.data.updatedAt;
@@ -1070,7 +1145,7 @@ export function createStore({ dshHome, logger } = {}) {
     }
   }
 
-  function saveState(state, { dirtyTasks, dirtyTaskIds, restorePoint } = {}) {
+  function saveState(state, { dirtyTasks, dirtyTaskIds, restorePoint, installCopies } = {}) {
     if (stateConflict) throw conflict(stateFile);
     if (stateWriteBlocked) throw Object.assign(new Error("state-file-unavailable"), { code: "storage-unavailable" });
     const lastSavedAt = state.savedAt;
@@ -1089,11 +1164,11 @@ export function createStore({ dshHome, logger } = {}) {
     // Limit recovery history, never the owner’s durable native session exclusions.
     if (state.deletedLog.length > 50) state.deletedLog = state.deletedLog.slice(-50);
     state.recovery = retainRecovery(state.recovery || []);
-    try { writeChecked(stateFile, state, restorePoint); } catch (error) { state.savedAt = lastSavedAt; throw error; }
+    try { writeChecked(stateFile, state, restorePoint, installCopies); } catch (error) { state.savedAt = lastSavedAt; throw error; }
   }
 
   function reserveAiBudget(usage, limit, now = Date.now()) {
-    if (stateWriteBlocked) throw budgetStorageError();
+    if (standalone || stateWriteBlocked) throw budgetStorageError();
     try {
       return writeLease(() => {
         assertCurrent(stateFile); // do not spend against another host's edited routing/limits
@@ -1103,6 +1178,7 @@ export function createStore({ dshHome, logger } = {}) {
   }
 
   function saveCache(cache) {
+    if (standalone) throw new Error("session-cache-disabled");
     if (stateConflict) throw conflict(stateFile);
     if (cacheConflict) throw conflict(cacheFile);
     if (cacheWriteBlocked) throw Object.assign(new Error("cache-file-unavailable"), { code: "cache-unavailable" });
@@ -1116,11 +1192,23 @@ export function createStore({ dshHome, logger } = {}) {
     if (!isRecord(raw) || raw.version !== STORE_VERSION || !Array.isArray(raw.tasks) || !isRecord(raw.settings)) {
       throw new TypeError(t("请选择当前看板导出的备份文件"));
     }
+    // Normal startup tolerates damaged legacy rows. A reviewed replacement
+    // must reject them before truncateTask can discard a whole version group.
+    function checkDeliveries(task) {
+      if (isRecord(task) && Object.hasOwn(task, "deliverySeries") && !validDeliverySeries(task.deliverySeries)) {
+        throw new TypeError(t("备份中的交付版本记录无效，请核对原看板后重新导出。"));
+      }
+    }
+    for (const entry of Array.isArray(raw.recovery) ? raw.recovery : []) {
+      checkDeliveries(entry?.task);
+      if (entry?.kind === "merge") checkDeliveries(entry.beforeTarget);
+    }
     const projects = normalizeProjects(raw.projects);
     if (Object.hasOwn(raw, "ideas") && (!Array.isArray(raw.ideas) || normalizeIdeas(raw.ideas).length !== raw.ideas.length)) {
       throw new TypeError(t("备份中有无效或重复的灵感便签"));
     }
     if (Object.hasOwn(raw, "projects") && (!Array.isArray(raw.projects) || projects.length !== raw.projects.length ||
+        raw.projects.some(item => Object.hasOwn(item, "memories") && !validProjectMemories(item.memories)) ||
         projects.some((project, index) => project.workspaceId !== (raw.projects[index].workspaceId || null)))) {
       throw new TypeError(t("备份中有无效项目、重复项目或重复的工作区绑定"));
     }
@@ -1142,6 +1230,7 @@ export function createStore({ dshHome, logger } = {}) {
     const ids = new Set();
     const linkedRefs = new Set();
     for (const task of raw.tasks) {
+      checkDeliveries(task);
       if (!canRecoverTask(task) || ids.has(task.id)) {
         throw new TypeError(t("备份中有无效或重复的任务"));
       }
@@ -1150,7 +1239,7 @@ export function createStore({ dshHome, logger } = {}) {
       }
       if (task.localFiles !== undefined && (!Array.isArray(task.localFiles) || task.localFiles.length > FILE_LIMIT ||
           !task.localFiles.every(localFileRecord) || new Set(task.localFiles.map((f) => f.id)).size !== task.localFiles.length))
-        throw new TypeError(t("文件凭据无效或重复"));
+        throw new TypeError(t("文件信息无效或重复"));
       if (task.externalRefs !== undefined) {
         const refs = normalizeRefs(task.externalRefs);
         if (!Array.isArray(task.externalRefs) || refs.length > REF_LIMIT || refs.length !== task.externalRefs.length ||
@@ -1172,10 +1261,13 @@ export function createStore({ dshHome, logger } = {}) {
 
   function listRestorePoints() {
     try {
+      assertPrivateDirs();
       return fs.readdirSync(backupsDir, { withFileTypes: true }).flatMap((entry) => {
         if (!entry.isFile()) return [];
-        if (entry.name === "before-restore.json") return [{ id: entry.name, at: null, reason: "restore" }];
-        const match = /^point-(\d{13})-(reset|restore)-[a-f\d-]{36}\.json$/.exec(entry.name);
+        if (!standalone && entry.name === "before-restore.json") return [{ id: entry.name, at: null, reason: "restore" }];
+        const match = /^point-(\d{13})-(reset|restore|merge|sync)-[a-f\d-]{36}\.json$/.exec(entry.name);
+        if (standalone && match && (match[2] === "reset" ||
+            fs.lstatSync(path.join(backupsDir, entry.name), { throwIfNoEntry: false })?.nlink !== 1)) return [];
         return match ? [{ id: entry.name, at: Number(match[1]), reason: match[2] }] : [];
       }).sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
     } catch (error) {
@@ -1184,15 +1276,43 @@ export function createStore({ dshHome, logger } = {}) {
     }
   }
 
-  function readRestorePoint(id) {
+  function inspectRestorePoint(id) {
     if (!listRestorePoints().some((point) => point.id === id)) throw new TypeError(t("找不到该恢复点"));
-    return JSON.parse(fs.readFileSync(path.join(backupsDir, id), "utf8")).state;
+    const file = path.join(backupsDir, id);
+    stamp(file);
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() || stat.nlink !== 1) throw new Error("invalid-restore-point");
+      const json = fs.readFileSync(fd, "utf8");
+      const state = JSON.parse(json).state;
+      const verified = id.endsWith("-" + restorePointFingerprint(json) + ".json");
+      // Earlier DSH releases used random UUIDs for reset/restore. Never use
+      // that fallback for a modern state just because its digest looks like v4.
+      const legacy = !standalone && (id === "before-restore.json" ||
+        (/^point-\d{13}-(reset|restore)-[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}\.json$/.test(id) &&
+          !["externalImportExclusions", "pairEpoch", "syncEpoch"].some(key => Object.hasOwn(state, key))));
+      if (!verified && !legacy) throw new Error("invalid-restore-point");
+      return { state, verified };
+    } finally { fs.closeSync(fd); }
   }
 
-  function pruneRestorePoints(id) {
+  function pruneRestorePoints(id, reason) {
     let pruneFailed = false;
     try {
-      for (const point of listRestorePoints().filter((entry) => entry.id !== id && entry.at).slice(BACKUP_KEEP - 1)) {
+      // Never evict a manual preimage for an unattended transfer. For automatic
+      // merges preserve the latest undo point per hour, including this write.
+      const automatic = reason === "sync";
+      const hours = new Set([Math.floor(Number(id.split("-")[1]) / SYNC_POINT_HOUR)]);
+      let kept = 1;
+      for (const point of listRestorePoints()) {
+        if (point.id === id || !point.at || (point.reason === "sync") !== automatic) continue;
+        const hour = Math.floor(point.at / SYNC_POINT_HOUR);
+        if (kept < BACKUP_KEEP && (!automatic || !hours.has(hour))) {
+          hours.add(hour);
+          kept++;
+          continue;
+        }
         try {
           fs.unlinkSync(path.join(backupsDir, point.id));
         } catch {
@@ -1217,11 +1337,20 @@ export function createStore({ dshHome, logger } = {}) {
     reserveAiBudget,
     load,
     assertStateCurrent: () => assertCurrent(stateFile),
+    // A sidecar operation must see the same board revision as its caller.
+    // Only synchronous callbacks can finish before the OS-backed lease closes.
+    withBoardLease: writeLease,
+    withCurrentBoard: work => writeLease(() => {
+      assertCurrent(stateFile);
+      if (stateWriteBlocked) throw Object.assign(new Error("state-file-unavailable"), { code: "storage-unavailable" });
+      return work();
+    }),
     saveState,
     saveCache,
     readBackup,
     listRestorePoints,
-    readRestorePoint,
+    inspectRestorePoint,
+    readRestorePoint: id => inspectRestorePoint(id).state,
     ensureDirs,
     backupCorrupt,
   };

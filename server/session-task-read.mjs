@@ -79,6 +79,7 @@ export function buildV2Context(source, parsed, meta, rule) {
     attention: rule?.attention,
     ruleStatus: rule?.status,
     ruleReason: rule?.reason,
+    revisedGoalSeq: rule?.revisedGoalSeq || 0,
     completionBasis: rule?.completionBasis,
     artifacts: source.extractArtifacts(parsed, { workspacePath: meta?.workspacePath }),
     subtasks,

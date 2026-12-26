@@ -1,6 +1,8 @@
 import { t } from "./i18n.mjs";
+import { continuationWork, continuationCaution, portableHandoff } from "./portable-handoff.mjs";
 import { badRequest, clipText, conflict } from "./http.mjs";
 import { positiveSeqOrNull } from "./store.mjs";
+import { createSessionInsights } from "./session-insights.mjs";
 
 const STATUS_LABELS = {
   get backlog() { return t("待办"); },
@@ -30,6 +32,10 @@ export function buildContinuePrompt(task, payload, { metaForSessionId, sessionCo
         task.updatedAt !== focus.updatedAt || matches.length !== 1) throw conflict(t("问题或任务已变化，请重新打开。"));
     return { verifiedIssue: matches[0].text, taskId: task.id, createdAt: task.createdAt, updatedAt: task.updatedAt, target, sessionId: selected };
   }
+  if (payload.purpose === "portable") {
+    const { insightSource } = createSessionInsights(t);
+    return { prompt: portableHandoff(task, t, insightSource), target: "copy", updatedAt: task.updatedAt };
+  }
   const meta = selected ? metaForSessionId(selected) : null;
   const sessionContext = selected === primaryId && task.sessionContext ? task.sessionContext : sessionContextFromMeta(meta);
   const instructions = {
@@ -39,20 +45,34 @@ export function buildContinuePrompt(task, payload, { metaForSessionId, sessionCo
     handoff: t("整理已完成内容、剩余工作、约束及可复用产物，供下一会话接手。"),
   };
   const purpose = Object.hasOwn(instructions, payload.purpose) ? payload.purpose : "continue";
+  const work = continuationWork(task);
   const lines = [];
   lines.push(instructions[purpose], "");
   lines.push(t("## 任务"));
   lines.push(t("- 标题：{0}", [task.title]));
   lines.push(t("- 目标：{0}", [task.goal?.text || t("未设置（请根据标题与会话判断）")]));
-  lines.push(t("- 当前状态：{0}{1}", [STATUS_LABELS[task.status] || task.status, Number.isFinite(task.progress) ? t("（进度 {0}%）", [task.progress]) : ""]));
+  lines.push(t("- 当前状态：{0}{1}", [STATUS_LABELS[task.status] || task.status, Number.isFinite(task.progress) &&
+    (task.lockedFields?.includes("progress") || !(task.sessionContext?.verificationPending || task.sessionContext?.progressUnconfirmed || task.sessionContext?.pendingUserSeq)) ? t("（进度 {0}%）", [task.progress]) : ""]));
   if (task.status !== "done" && task.sessionContext?.verificationPending) {
     lines.push("- " + t("验证尚未完成，暂不判定任务完成"));
     if (purpose === "continue") lines.push(instructions.verify);
   }
+  lines.push(...continuationCaution(task, t, {
+    isLive: sessionContext?.isLive || meta?.isLive,
+    pendingUserSeq: sessionContext?.pendingUserSeq, pendingInteraction: meta?.pendingInteraction,
+  }).filter(note => !task.sessionContext?.verificationPending || task.status === "done" ||
+    note !== t("请先核实最新进展与验证结果。")));
+  if (task.dueDate) lines.push(t("卡片到期日 · {0}", [task.dueDate]));
   if (task.workspaceTitle) lines.push(t("- 工作区：{0}", [task.workspaceTitle]));
   if (task.updatedAt) lines.push(t("- 看板快照：{0}", [task.updatedAt]));
   if (task.acceptanceCriteria) lines.push("", t("## 验收条件"), task.acceptanceCriteria);
-  if (task.notes) lines.push("", t("## 备注"), clipText(task.notes, 500));
+  if (task.notes) {
+    // Keep the original constraints and the most recent appended progress.
+    const notes = task.notes.length > 500
+      ? clipText(task.notes, 198) + "\n" + task.notes.slice(-301).replace(/^[\uDC00-\uDFFF]/, "")
+      : task.notes;
+    lines.push("", t("## 备注"), notes);
+  }
   const facts = task.keyFacts || [];
   const keyFacts = [...facts.filter((fact) => fact.kind === "decision"), ...facts.filter((fact) => fact.kind !== "decision")].slice(0, 5);
   if (keyFacts.length) {
@@ -67,17 +87,20 @@ export function buildContinuePrompt(task, payload, { metaForSessionId, sessionCo
     lines.push("", t("## 待解决问题"));
     for (const issue of issues) lines.push(`- [${issue.severity || "medium"}] ${issue.text}`);
   }
-  const nextSteps = (task.nextSteps || []).slice(0, 3);
+  const nextSteps = work.suggestions.slice(0, 5);
   if (nextSteps.length) {
     lines.push("", t("## 建议下一步"));
     for (const step of nextSteps) lines.push(`- ${step}`);
   }
-  const pendingSubtasks = (task.subtasks || []).filter((subtask) => !subtask.done);
+  const pendingSubtasks = work.open;
   if (pendingSubtasks.length) {
     lines.push("", t("## 未完成子任务（{0} 项）", [pendingSubtasks.length]));
     for (const subtask of pendingSubtasks.slice(0, 8)) lines.push(`- ${subtask.text}`);
     if (pendingSubtasks.length > 8) lines.push(t("- 其余 {0} 项见任务详情", [pendingSubtasks.length - 8]));
   }
+  // References from another tool are claims, not verified local files.
+  // Keep paths and links out of the draft, even for an approved reference.
+  if (task.reportedFiles?.length) lines.push("", t("卡片有 {0} 条未核实的交付引用，请先核对再使用。", [task.reportedFiles.length]));
   const artifacts = (task.artifacts || []).filter((item) => typeof item.path === "string" && item.path.length > 0 && item.path.length <= 4096).sort((a, b) =>
     Number(Boolean(a.missing)) - Number(Boolean(b.missing)) ||
     Number(b.kind === "deliverable") - Number(a.kind === "deliverable") || (b.time || 0) - (a.time || 0),
@@ -89,7 +112,19 @@ export function buildContinuePrompt(task, payload, { metaForSessionId, sessionCo
       lines.push(`- ${artifact.kind === "deliverable" ? t("交付物") : t("修改文件")} ${artifact.path}${artifact.missing ? t("（文件当前不可用）") : ""}${source}`);
     }
   }
-  const evidence = (task.evidence || []).filter((item) => positiveSeqOrNull(item.seq)).slice(0, 3);
+  // The card keeps opening evidence for audit. A continuation needs recent
+  // evidence since the latest request, not failures from a previous attempt.
+  // Sequence numbers are comparable only inside the same conversation.
+  const sources = (task.evidence || []).filter(item => positiveSeqOrNull(item.seq));
+  const since = new Map();
+  const consider = (id, seq) => {
+    if (positiveSeqOrNull(seq)) since.set(id, Math.max(since.get(id) || 0, seq));
+  };
+  consider(primaryId, task.sessionContext?.pendingUserSeq);
+  consider(selected, meta?.lastOwnerIntentSeq);
+  consider(selected, sessionContext?.pendingUserSeq);
+  for (const item of sources) if (item.kind === "user") consider(item.sessionId || primaryId, item.seq);
+  const evidence = sources.filter(item => item.seq >= (since.get(item.sessionId || primaryId) || 0)).slice(-3);
   if (evidence.length) {
     lines.push("", t("## 来源证据"));
     for (const item of evidence) lines.push(t("- 会话 {0} #{1} {2}", [item.sessionId || task.primarySessionId || t("未知"), item.seq, clipText(item.text, 75)]));
@@ -106,7 +141,7 @@ export function buildContinuePrompt(task, payload, { metaForSessionId, sessionCo
     const preferred = new Set([primaryId, target === "session" ? selected : null].filter(Boolean));
     const sessions = [...linked.filter((item) => preferred.has(item.id)), ...linked.filter((item) => !preferred.has(item.id))].slice(0, 6);
     for (const entry of sessions) {
-      const role = [entry.id === primaryId ? t("主会话") : "", target === "session" && entry.id === selected ? t("当前续做目标") : ""].filter(Boolean).join(" · ");
+      const role = [entry.id === primaryId ? t("主会话") : "", payload.destinationInEditor !== true && target === "session" && entry.id === selected ? t("当前续做目标") : ""].filter(Boolean).join(" · ");
       lines.push(`- ${entry.title || t("来源会话")}（${entry.id}${role ? ` · ${role}` : ""}）`);
     }
     if (task.sessions?.length > 6) lines.push(t("- 其余 {0} 个会话见任务详情", [task.sessions.length - 6]));

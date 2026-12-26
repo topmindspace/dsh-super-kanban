@@ -11,7 +11,9 @@ export function createAiBudgetLedger({ file, write }) {
   function read() {
     let fd;
     try {
-      fd = fs.openSync(file, "r");
+      const entry = fs.lstatSync(file);
+      if (!entry.isFile() || entry.nlink !== 1) throw new Error("invalid-budget-ledger");
+      fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
     } catch (error) {
       // First use or upgrade from a version without a ledger: the board's
       // existing usage is the floor. Other read errors must not grant quota.
@@ -20,7 +22,7 @@ export function createAiBudgetLedger({ file, write }) {
     }
     try {
       const stat = fs.fstatSync(fd);
-      if (!stat.isFile() || stat.size > 256) throw new Error("invalid-budget-ledger");
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 256) throw new Error("invalid-budget-ledger");
       const record = JSON.parse(fs.readFileSync(fd, "utf8"));
       if (typeof record?.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(record.day) ||
           !Number.isFinite(Date.parse(record.day)) || new Date(record.day).toISOString().slice(0, 10) !== record.day ||

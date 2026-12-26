@@ -1,7 +1,8 @@
+import { analysisText } from "./analysis-text.mjs";
 import { t } from "./i18n.mjs";
 import { randomUUID } from "node:crypto";
 import { badRequest, conflict, json, readBody } from "./http.mjs";
-import { assistantMessage, modelFailureAdvice, streamOnce } from "./native-llm.mjs";
+import { assistantMessage, modelFailureAdvice, modelFailureKind, streamOnce } from "./native-llm.mjs";
 import { assertExpectedRoute } from "./ai-route.mjs";
 
 const INPUT_LIMIT = 4000;
@@ -108,7 +109,7 @@ export function createQuickChat({ llmService, resolveAiRoute, cleanupGraceMs = 3
     ]);
     const question = userMessage(input);
     if (reference) question.content.unshift({
-      type: "text", text: t("【参考资料：{0}】\n{1}", [reference.title, reference.text]),
+      type: "text", text: t("【参考资料：{0}】\n{1}", [analysisText(reference.title), analysisText(reference.text)]),
     });
     messages.push(question);
     if (res.destroyed) return;
@@ -168,7 +169,10 @@ export function createQuickChat({ llmService, resolveAiRoute, cleanupGraceMs = 3
         const message = code === "timeout" ? t("回答超时，请重试")
           : code === "truncated" ? t("回答达到长度上限，可缩短输入后重试")
           : modelFailureAdvice(code) || t("模型未能完成回答，请重试或在 DSH 设置 → 模型中检查配置");
-        write({ type: "error", message });
+        // The kind is a stable recovery hint, never the provider's code or
+        // diagnostics. Untyped failures retain the legacy error envelope.
+        const failureKind = modelFailureKind(code);
+        write({ type: "error", message, ...(failureKind !== "other" ? { failureKind } : {}) });
       }
     } finally {
       clearTimeout(timer);

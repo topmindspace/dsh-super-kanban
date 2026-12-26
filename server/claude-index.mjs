@@ -1,7 +1,7 @@
 // Bounded JSONL metadata reader. Called only in the local-source worker.
 import fs from "node:fs";
 import path from "node:path";
-import { indexDirectory, SOURCE_LIMIT } from "./source-records.mjs";
+import { indexDirectory, SOURCE_LIMIT, folderBatchSize, matchesIndexFolder } from "./source-records.mjs";
 
 function readFull(fd, buffer, length, pos) {
   let total = 0;
@@ -116,10 +116,12 @@ export function claudeRows(home, env, directory, since, until, linkedIds, matchO
           if (!record.cwd || (directory ? record.cwd !== directory : claudeFolder(record.cwd) !== name)) continue;
           if (matchOnly) return [{ id }];
           if (directory) {
-            if (!matchesText(id, record.title)) continue;
+            if (!matchesText(id, record.title, record.titleFallback)) continue;
             rows.push({ id, at, title: record.title, titleFallback: record.titleFallback });
             if (!linkedIds && rows.length > (page?.offset || 0) + SOURCE_LIMIT) break;
-          } else dirs.set(record.cwd, Math.max(dirs.get(record.cwd) || 0, at));
+          } else if (matchesIndexFolder(page, String(page?.query || "").toLowerCase(), record.cwd)) {
+            dirs.set(record.cwd, Math.max(dirs.get(record.cwd) || 0, at));
+          }
         } catch (error) { if (!["ENOENT", "ELOOP"].includes(error.code) && !noteDenied(error)) throw error; }
       }
     } catch (error) { if (error.code !== "ENOENT" && !noteDenied(error, true)) throw error; }
@@ -127,5 +129,5 @@ export function claudeRows(home, env, directory, since, until, linkedIds, matchO
   const items = directory ? rows : [...dirs].map(([directory, at]) => ({ directory, at }));
   const offset = page?.offset || 0;
   return items.sort((a, b) => b.at - a.at || (a.id || a.directory).localeCompare(b.id || b.directory))
-    .slice(offset, linkedIds ? undefined : offset + SOURCE_LIMIT + 1);
+    .slice(offset, linkedIds ? undefined : offset + (directory ? SOURCE_LIMIT : folderBatchSize(page)) + 1);
 }

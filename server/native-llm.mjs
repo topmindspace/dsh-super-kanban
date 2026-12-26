@@ -216,6 +216,14 @@ export async function streamOnce({ signal, timeoutMs = TIMEOUT_MS, waitForCleanu
       onUsage?.(value);
     });
     const outcome = await (waitForCleanup ? response : Promise.race([response, cancelled.promise]));
+    // Let a cooperative provider finish its async iterator's finally block.
+    // An unresponsive stream must not strand an analysis slot or its budget.
+    if (cancellation && !waitForCleanup) {
+      let grace;
+      try {
+        await Promise.race([response, new Promise(resolve => { grace = setTimeout(resolve, 100); })]);
+      } finally { clearTimeout(grace); }
+    }
     const result = cancellation || outcome;
     if (usage) return { ...result, usage };
     return result.ok ? { ...result, usage: normalizeUsage() } : result;

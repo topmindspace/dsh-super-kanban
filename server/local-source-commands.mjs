@@ -4,8 +4,8 @@ import { t } from "./i18n.mjs";
 import { badRequest, clipText, conflict, notFound } from "./http.mjs";
 import { TEXT_LIMITS } from "./store.mjs";
 import {
-  SOURCE_LIMIT, SOURCE_IGNORE_LIMIT, sameConnection,
-  LOCAL_TOOLS,
+  SOURCE_LIMIT, SOURCE_IGNORE_LIMIT, sameConnection, directoryCatalog, indexDirectory,
+  LOCAL_TOOLS, SUGGESTED_TOOLS, FILE_INDEX_TOOLS,
   validDirectory,
   validSourceId,
   normalizeRefs, importStart, importGrant, suppressExternalRefs,
@@ -56,6 +56,18 @@ export function createLocalSourceController({
   createTask,
 }) {
   const previews = new Map();
+  // Revoking a body read does not revoke unrelated projects or title previews.
+  const bodyReads = new WeakMap();
+  function revokeBodyReads(key, nativeId) {
+    for (const preview of previews.values()) {
+      if (!sameConnection(preview, key)) continue;
+      for (const row of preview.rows) {
+        if (nativeId && row.nativeId !== nativeId) continue;
+        bodyReads.get(row)?.abort();
+        bodyReads.delete(row);
+      }
+    }
+  }
   const activityTokens = new Map();
   let sourceGeneration = 0;
   let pendingManualSource = null;
@@ -130,6 +142,14 @@ export function createLocalSourceController({
     return { scope, tool, directory: validateSourceDirectory(scope, directory) };
   }
 
+  // An exact saved connection can always be paused or have a grant revoked,
+  // even if the host cannot currently verify a workspace for new reads.
+  function settingKey(payload, enabling) {
+    if (enabling) return localScope(payload);
+    const { scope, tool, directory } = payload;
+    return { scope, tool, directory: validDirectory(directory) ? path.resolve(directory) : directory };
+  }
+
   function withinScope(task, scope) {
     return scope.startsWith("ws:") ? task.workspaceId === scope.slice(3) : task.projectId === scope.slice(8);
   }
@@ -168,8 +188,11 @@ export function createLocalSourceController({
       // The public preview, action token and saved ref share this projection.
       // Unrecognized adapter fields and rows outside this read never reach callers.
       const ids = input.ids && new Set(input.ids);
-      return { rows: normalizeRefs(result.rows.filter(r => r?.tool === input.tool &&
-          r.directory === input.directory && (!ids || ids.has(r.nativeId)))),
+      const rows = normalizeRefs(result.rows.filter(r => r?.tool === input.tool &&
+        r.directory === input.directory && (!ids || ids.has(r.nativeId))));
+      const hints = input.tool === "grok" && Array.isArray(result.pasteOnly) ? new Set(result.pasteOnly) : null;
+      const pasteOnly = hints ? rows.filter(row => hints.has(row.nativeId)).map(row => row.nativeId) : [];
+      return { rows, ...(pasteOnly.length && { pasteOnly }),
         more: result.more === true, ...(result.warning === "permission" ? { warning: "permission" } : {}) };
     } catch (error) {
       if (signal?.aborted) throw conflict(t("连接未生效，请重新预览"));
@@ -225,14 +248,20 @@ export function createLocalSourceController({
     const state = getState(), excluded = new Set(state.settings?.excludeWorkspaces || []);
     const projects = new Map(state.projects.map(p => ["project:" + p.id, p]));
     let workspaces;
-    return key => {
+    return (key, reserveUnknown = false) => {
       if (key.scope.startsWith("project:")) {
         const project = projects.get(key.scope);
         return Boolean(project && !project.archived && !excluded.has(project.workspaceId));
       }
       const id = key.scope.slice(3);
       if (excluded.has(id)) return false;
-      if (boardWorkspaces && !workspaces) workspaces = new Map(boardWorkspaces().map(w => [w.id, w]));
+      if (boardWorkspaces && workspaces === undefined) {
+        const snapshot = boardWorkspaces();
+        workspaces = snapshot && new Map(snapshot.map(w => [w.id, w]));
+      }
+      // An unavailable registry cannot let a second grant silently win a
+      // contested intake directory. Reserve it without authorizing a read.
+      if (workspaces === null) return reserveUnknown;
       const ws = workspaces ? workspaces.get(id) : workspaceFromPayload?.({ workspaceId: id });
       return ws?.included !== false && validDirectory(ws?.path) && path.resolve(ws.path) === key.directory;
     };
@@ -244,7 +273,7 @@ export function createLocalSourceController({
   const importTarget = key => JSON.stringify([key.tool, key.directory]);
   function conflictingTargets(active = scopeLookup()) {
     const seen = new Set(), conflicts = new Set();
-    for (const c of getState().localSources) if (importStart(c) && !c.paused && active(c)) {
+    for (const c of getState().localSources) if (importStart(c) && !c.paused && active(c, true)) {
       const id = importTarget(c);
       if (seen.has(id)) conflicts.add(id);
       seen.add(id);
@@ -276,7 +305,7 @@ export function createLocalSourceController({
     return ids;
   }
 
-  function externalTask(key, ref, fromSource = false) {
+  function externalTask(key, ref, fromSource = false, reviewedTitle) {
     const project = getState().projects.find(p => "project:" + p.id === key.scope);
     const bound = project?.workspaceId && workspaceFromPayload({ workspaceId: project.workspaceId });
     const workspaceId = key.scope.startsWith("ws:") ? key.scope.slice(3) :
@@ -285,10 +314,10 @@ export function createLocalSourceController({
     // workspace grant does not grant automatic intake to a later bound project.
     const projectId = key.scope.startsWith("project:") ? key.scope.slice(8) :
       fromSource ? null : defaultProjectForWorkspace(workspaceId)?.id;
-    const task = createTask({ title: ref.title, workspaceId, projectId }, { fromSource });
+    const task = createTask({ title: reviewedTitle || ref.title, workspaceId, projectId }, { fromSource });
     // Several tools may use the same native ID. Removing the first reference
     // must not give an auxiliary session authority to rename this card.
-    if (ref.titleFallback === true) task.sourceTitleKey = sourceKey(ref);
+    if (!reviewedTitle && ref.titleFallback === true) task.sourceTitleKey = sourceKey(ref);
     task.lastActivityAt = ref.at;
     return task;
   }
@@ -328,7 +357,7 @@ export function createLocalSourceController({
         for (const ref of task.externalRefs || []) if (ref.tool === key.tool && ref.directory === key.directory) ids.add(ref.nativeId);
       }
       const linked = ids.size ? await readSource({ tool: key.tool, directory: key.directory,
-        ids: [...ids], ...(key.tool === "claude" ? {partialLinked:true} : {}) }, readSignal) : { rows:[] };
+        ids: [...ids], ...(FILE_INDEX_TOOLS.includes(key.tool) ? {partialLinked:true} : {}) }, readSignal) : { rows:[] };
       halted = halt();
       if (halted) return halted;
       let candidates = [], intakeError, moreIntake = false;
@@ -441,7 +470,8 @@ export function createLocalSourceController({
   }
 
   async function suggestSources(scope, directory, job) {
-    const candidates = LOCAL_TOOLS.filter((tool) => !getState().localSources.some((c) => sameConnection(c, { scope, tool, directory })));
+    const allowed = job.includeMiniMax ? [...SUGGESTED_TOOLS, "minimax"] : SUGGESTED_TOOLS;
+    const candidates = allowed.filter((tool) => !getState().localSources.some((c) => sameConnection(c, { scope, tool, directory })));
     const results = await Promise.all(candidates.map(async (tool) => {
       try {
         const result = await localPreview({ tool, directory, matchOnly: true }, { signal: job.abort.signal });
@@ -455,7 +485,8 @@ export function createLocalSourceController({
     const tools = results.filter((r) => r.matched).map((r) => r.tool);
     const errors = results.filter((r) => r.error);
     const token = randomUUID();
-    const record = { scope, directory, tools, errors, token, expires: Date.now() + 300000 };
+    const record = { scope, directory, tools, errors, token, expires: Date.now() + 300000,
+      ...(job.includeMiniMax && { includeMiniMax: true }) };
     if (suggestions.size >= 64) suggestions.delete(suggestions.keys().next().value);
     suggestions.set(token, record);
     return record;
@@ -470,7 +501,7 @@ export function createLocalSourceController({
     if (pendingMatches.size >= 2) throw conflict(t("正在读取本地会话，请稍后重试"));
     const generation = sourceGeneration;
     return trackedRead(pendingMatches, key, {}, async job => {
-      const results = await Promise.all(LOCAL_TOOLS.map(async (tool) => {
+      const results = await Promise.all(SUGGESTED_TOOLS.map(async (tool) => {
         try {
           const result = await localPreview({ tool, matchDirectories: directories }, { signal: job.abort.signal });
           return { tool, directories: new Set(result.directories), error: discoveryWarning(result) };
@@ -530,6 +561,7 @@ export function createLocalSourceController({
         return current() ? { error: error.message } : { cancelled: true };
       }
       if (!current()) return { cancelled: true };
+      try { localScope(key); } catch { return { cancelled: true }; }
       if (!activityIndex.has(id) && activityIndex.size >= 100) activityIndex.delete(activityIndex.keys().next().value);
       activityIndex.set(id, { result, until: Date.now() + 60000 });
       return result;
@@ -540,7 +572,7 @@ export function createLocalSourceController({
     async "source.activity"({ scope, refresh, joinableOnly }) {
       if (typeof scope !== "string") throw badRequest(t("请选择可用项目"));
       if (scope.startsWith("project:") && scope.length > 8) projectAssignment(scope.slice(8));
-      else if (!scope.startsWith("ws:") || scope.length <= 3 || !boardWorkspaces().some((w) => w.id === scope.slice(3) && w.included !== false)) {
+      else if (!scope.startsWith("ws:") || scope.length <= 3 || !boardWorkspaces()?.some((w) => w.id === scope.slice(3) && w.included !== false)) {
         throw badRequest(t("请选择可用项目"));
       }
       const connections = getState().localSources.filter((c) => c.scope === scope && !c.paused);
@@ -564,7 +596,7 @@ export function createLocalSourceController({
         if (!current || current.paused || result.cancelled || binding !== epoch(bindingEpoch, key)) continue;
         if (result.rows && activityIndex.get(connectionId(key))?.result !== result) continue;
         if (result.error) { errors.push({ tool: key.tool, directory: key.directory, error: result.error }); continue; }
-        try { localScope(current); } catch { continue; }
+        try { localScope(current); } catch { invalidateActivity(current); continue; }
         read++;
         const ignored = new Set(current.ignored);
         for (const row of result.rows) {
@@ -619,15 +651,21 @@ export function createLocalSourceController({
     async "source.suggest"(payload) {
       const scope = payload.scope;
       const directory = verifyProjectDirectory(scope, payload.directory);
-      const key = JSON.stringify([scope, directory]);
-      const cached = [...suggestions.values()].findLast((r) => r.scope === scope && r.directory === directory && r.expires > Date.now());
+      // The MiniMax index cannot prove the current account. Only an explicit
+      // lookup may consult it. Never share its token or in-flight read with
+      // automatic suggestions for the same directory.
+      if (payload.includeMiniMax !== undefined && typeof payload.includeMiniMax !== "boolean") throw badRequest(t("请选择有效操作"));
+      const includeMiniMax = payload.includeMiniMax === true;
+      const key = JSON.stringify([scope, directory, includeMiniMax]);
+      const cached = [...suggestions.values()].findLast((r) => r.scope === scope && r.directory === directory &&
+        !!r.includeMiniMax === includeMiniMax && r.expires > Date.now());
       if (cached && !payload.refresh) {
         const available = cached.tools.filter((tool) => !getState().localSources.some((c) => sameConnection(c, { scope, directory, tool })));
         return { ...cached, tools: available };
       }
       if (pendingSuggestions.has(key)) return pendingSuggestions.get(key).promise;
       if (pendingSuggestions.size >= 2) throw conflict(t("正在读取本地会话，请稍后重试"));
-      return trackedRead(pendingSuggestions, key, { scope, directory }, job => suggestSources(scope, directory, job));
+      return trackedRead(pendingSuggestions, key, { scope, directory, includeMiniMax }, job => suggestSources(scope, directory, job));
     },
 
     "source.connectSuggested"(payload) {
@@ -648,37 +686,44 @@ export function createLocalSourceController({
 
     async "source.directories"(payload) {
       const tools = requestedTools(payload);
+      const { offset = 0, query = "" } = payload;
+      if (payload.tools && (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000 ||
+          offset % SOURCE_LIMIT || typeof query !== "string" || query.length > 160)) throw badRequest(t("本地会话筛选无效"));
       // This explicit chooser may list directories beyond the board; unlike
       // a preview it belongs to no connection, but still belongs to this service.
       const job = startManualRead([]);
       try {
-        const results = await Promise.allSettled(tools.map((tool) => readSource({ tool, discover: true }, job.abort.signal)));
-        if (isStopped() || job.cancelled) throw conflict(t("项目已变化，请重新选择目标"));
         if (!payload.tools) {
-          const [only] = results;
-          if (only.status === "rejected") throw only.reason;
-          const { warning, ...result } = only.value;
+          const { warning, ...result } = await readSource({ tool: tools[0], discover: true }, job.abort.signal);
+          if (isStopped() || job.cancelled) throw conflict(t("项目已变化，请重新选择目标"));
           const error = discoveryWarning({warning});
           return { ...result, ...(error ? { errors:[{tool:tools[0], error}] } : {}) };
         }
-        const merged = new Map();
-        const errors = [];
-        let more = false;
-        for (const [i, result] of results.entries()) {
-          const tool = tools[i];
-          if (result.status === "rejected") { errors.push({ tool, error: result.reason.message }); continue; }
-          const warning = discoveryWarning(result.value);
-          if (warning) errors.push({tool, error:warning});
-          more ||= result.value.more;
-          for (const { directory, at } of result.value.directories) {
-            const row = merged.get(directory) || { directory, at, tools: [] };
-            row.at = Math.max(row.at, at);
-            row.tools.push(tool);
-            merged.set(directory, row);
+        const merged = directoryCatalog(tools, { filter: "all", query: query.trim() }, item => {
+          const directory = indexDirectory(item?.directory);
+          if (directory && Number.isSafeInteger(item.at)) return { directory, at: item.at };
+        });
+        const issues = new Map();
+        let partial = false;
+        await Promise.all(tools.map(tool => merged.collect(tool, async page => {
+          if (isStopped() || job.cancelled) return;
+          let result;
+          try { result = await readSource({ tool, discover: true, page }, job.abort.signal); }
+          catch (error) { issues.set(tool, error.message); return; }
+          const warning = discoveryWarning(result);
+          if (warning) issues.set(tool, warning);
+          // Older adapters can signal truncation without a full page to
+          // advance from. Keep their hint without requesting it repeatedly.
+          if (result.more && result.directories.length < SOURCE_LIMIT) {
+            partial = true;
+            return { ...result, more: false };
           }
-        }
-        const rows = [...merged.values()].sort((a, b) => b.at - a.at || a.directory.localeCompare(b.directory));
-        return { directories: rows.slice(0, SOURCE_LIMIT), more: more || rows.length > SOURCE_LIMIT, errors };
+          return result;
+        })));
+        if (isStopped() || job.cancelled) throw conflict(t("项目已变化，请重新选择目标"));
+        const rows = merged.sorted();
+        const errors = tools.filter(tool => issues.has(tool)).map(tool => ({ tool, error: issues.get(tool) }));
+        return { directories: rows.slice(offset, offset + SOURCE_LIMIT), more: partial || rows.length > offset + SOURCE_LIMIT, errors };
       } finally { finishManualRead(job); }
     },
 
@@ -781,6 +826,10 @@ export function createLocalSourceController({
           result = await readSource({ ...key, page: { allTime, offset, query: query.trim(), filter, owned, ignored } }, job.abort.signal);
         }
         if (isStopped() || job.cancelled || generation !== sourceGeneration) throw conflict(t("连接未生效，请重新预览"));
+        // DSH can switch a workspace's default environment outside our
+        // command queue. Recheck the live scope before returning any titles
+        // (including ignored rows) or issuing a reusable preview token.
+        localScope(key);
         if (JSON.stringify(ignored) !== JSON.stringify(getConnection(key).ignored) ||
             JSON.stringify(owned) !== JSON.stringify(ownedIds())) {
           throw conflict(t("会话列表已变化，请重新查看此页"));
@@ -798,7 +847,7 @@ export function createLocalSourceController({
 
     "source.pause"(payload) {
       if (typeof payload.paused !== "boolean") throw badRequest(t("请选择有效操作"));
-      const key = localScope(payload);
+      const key = settingKey(payload, !payload.paused);
       const connection = getConnection(key);
       if (payload.paused) connection.paused = true;
       else delete connection.paused;
@@ -807,7 +856,7 @@ export function createLocalSourceController({
 
     "source.autoRefresh"(payload) {
       if (typeof payload.enabled !== "boolean") throw badRequest(t("请选择有效操作"));
-      const key = localScope(payload);
+      const key = settingKey(payload, payload.enabled);
       const connection = getConnection(key);
       if (payload.enabled) connection.autoRefresh = true;
       else delete connection.autoRefresh;
@@ -816,7 +865,7 @@ export function createLocalSourceController({
 
     "source.autoImport"(payload) {
       if (typeof payload.enabled !== "boolean") throw badRequest(t("请选择有效操作"));
-      const key = localScope(payload);
+      const key = settingKey(payload, payload.enabled);
       const connection = getConnection(key);
       const wasEnabled = Boolean(importStart(connection));
       if (payload.enabled && !wasEnabled) Object.assign(connection, importGrant(true));
@@ -825,10 +874,7 @@ export function createLocalSourceController({
     },
 
     "source.disconnect"(payload) {
-      const normalized = validDirectory(payload.directory)
-        ? { ...payload, directory: path.resolve(payload.directory) }
-        : payload;
-      const connection = getConnection(normalized);
+      const connection = getConnection(settingKey(payload, false));
       if (Object.hasOwn(payload, "expectedIgnored")) {
         const seen = payload.expectedIgnored, current = connection.ignored;
         if (!Array.isArray(seen) || seen.length > 500 || !seen.every(validSourceId)) {
@@ -843,7 +889,7 @@ export function createLocalSourceController({
       return { disconnected: true, _key: { scope: connection.scope, tool: connection.tool, directory: connection.directory } };
     },
 
-    "source.apply"(payload) {
+    "source.apply"(payload, reviewedTitle) {
       const state = getState();
       const preview = previews.get(payload.token) || activityTokens.get(payload.token);
       if (!preview || preview.expires < Date.now()) throw conflict(t("预览已过期，请刷新来源"));
@@ -860,7 +906,7 @@ export function createLocalSourceController({
         connection.ignored = connection.ignored.filter((id) => id !== ref.nativeId);
         if (payload.action === "ignore") connection.ignored.push(ref.nativeId);
         invalidateActivity(connection);
-        return { ignored: payload.action === "ignore" };
+        return { ignored: payload.action === "ignore", _key: localScope(preview) };
       }
       if (!["create", "link"].includes(payload.action)) throw badRequest(t("请选择有效操作"));
       if ((preview.activity && connection.paused) || connection.ignored.includes(ref.nativeId)) {
@@ -877,7 +923,7 @@ export function createLocalSourceController({
         checkRevision(task, payload.expectedUpdatedAt);
         if (task.archived || !withinScope(task, preview.scope)) throw badRequest(t("请选择当前项目的活动任务"));
       } else {
-        task = externalTask(preview, ref);
+        task = externalTask(preview, ref, false, reviewedTitle);
       }
       if (payload.action === "link" && !task.externalRefs?.length && !task.localFiles?.length) task.hasDshSource = true;
       if ((task.externalRefs?.length || 0) >= REF_LIMIT) throw badRequest(t("此任务的本地会话已达上限"));
@@ -897,11 +943,11 @@ export function createLocalSourceController({
         id: "file", tool: ref.tool, nativeId: ref.nativeId, sessionTitle: ref.title,
         name: payload.name, size: payload.size, modified: payload.modified, excerpt: payload.excerpt,
       });
-      if (!file) throw badRequest(t("文件凭据无效或重复"));
+      if (!file) throw badRequest(t("文件信息无效或重复"));
       file.id = "lf_" + createHash("sha256").update(JSON.stringify([ref.tool, ref.nativeId, file.name, file.size, file.modified, file.excerpt])).digest("hex").slice(0, 32);
       if (task.localFiles?.some((f) => f.id === file.id)) return { id: file.id };
       checkRevision(task, payload.expectedUpdatedAt);
-      if ((task.localFiles?.length || 0) >= FILE_LIMIT) throw badRequest(t("每项任务最多保存 12 份文件凭据"));
+      if ((task.localFiles?.length || 0) >= FILE_LIMIT) throw badRequest(t("每项任务最多保存 12 份文件信息"));
       task.localFiles = [...(task.localFiles || []), file];
       touchTask(task);
       return { id: file.id };
@@ -930,7 +976,61 @@ export function createLocalSourceController({
     },
   };
 
+  // The browser can only select a row it was just shown. A persistent
+  // connection, an activity badge or a saved task alone grants no body read.
+  function transcriptSelection({ token, nativeId }) {
+    const preview = previews.get(token);
+    const row = preview?.rows.find(r => r.nativeId === nativeId);
+    if (!row) throw conflict(t("预览已过期，请刷新来源"));
+    const key = localScope(preview);
+    const owner = () => {
+      if (previews.get(token) !== preview || preview.expires <= Date.now() || isStopped()) {
+        throw conflict(t("预览已过期，请刷新来源"));
+      }
+      localScope(preview);
+      const connection = getConnection(key);
+      if (connection.paused || connection.ignored.includes(nativeId)) throw conflict(t("请先启用连接并恢复此会话。"));
+      const state = getState();
+      const linked = task => task?.externalRefs?.some(ref => sourceKey(ref) === sourceKey(row));
+      const task = state.tasks.find(linked);
+      if (task && (!withinScope(task, preview.scope) || !task.externalRefs.some(ref =>
+          sourceKey(ref) === sourceKey(row) && ref.directory === row.directory)) ||
+          !task && state.recovery.some(entry => linked(entry.task))) throw conflict(t("任务或关联已变化。请关闭并重新核对。"));
+      return task;
+    };
+    if (!bodyReads.has(row)) bodyReads.set(row, new AbortController());
+    return { row, input: { ...key, ids: [nativeId] }, owner, signal: bodyReads.get(row).signal,
+      link: task => commands["source.apply"]({ token, nativeId, action: "link", id: task.id, expectedUpdatedAt: task.updatedAt }),
+      create: title => commands["source.apply"]({ token, nativeId, action: "create" }, title) };
+  }
+
+  // A local session can have been archived, hidden, moved, migrated to
+  // another log format or replaced since the user opened this page. Check only
+  // this ID before creating or linking. No asynchronous work inside a write.
+  async function applyPreview(payload, signal) {
+    const preview = previews.get(payload.token) || activityTokens.get(payload.token);
+    if (["minimax", "pi", "grok"].includes(preview?.tool) && ["create", "link"].includes(payload.action)) {
+      const ref = preview.rows.find(row => row.nativeId === payload.nativeId);
+      if (!ref || preview.expires <= Date.now()) throw conflict(t("预览已过期，请刷新来源"));
+      const key = localScope(preview);
+      getConnection(key);
+      const job = startManualRead([key]);
+      try {
+        const { rows } = await readSource({ ...key, ids: [ref.nativeId] }, AbortSignal.any([signal, job.abort.signal]));
+        if (isStopped() || job.cancelled || signal.aborted || rows.length !== 1 ||
+            rows[0].title !== ref.title || rows[0].at !== ref.at || rows[0].titleFallback !== ref.titleFallback) {
+          throw conflict(t("来源已变化，请刷新来源"));
+        }
+      } finally { finishManualRead(job); }
+    }
+    // The regular command rechecks the token, connection, scope, ignored IDs
+    // and destination revision against the state actually being committed.
+    return commitState(() => commands["source.apply"](payload), "task");
+  }
+
   function onCommandSettled(op, payload, connKey) {
+    if (op === "source.apply" && payload.action === "ignore") revokeBodyReads(connKey, payload.nativeId);
+    if (op === "source.disconnect" || (op === "source.pause" && payload.paused)) revokeBodyReads(connKey);
     if (op === "source.autoImport" && connKey.changed) {
       advance(importEpoch, connKey);
       refreshStatus.delete(connectionId(connKey));
@@ -999,6 +1099,8 @@ export function createLocalSourceController({
 
   return {
     commands,
+    applyPreview,
+    transcriptSelection,
     refreshNextSource,
     refreshConnectedForScan,
     onCommandSettled,

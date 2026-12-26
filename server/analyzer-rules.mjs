@@ -1,3 +1,5 @@
+import { createSessionInsights } from "./session-insights.mjs";
+import { clipText } from "./http.mjs";
 import { t } from "./i18n.mjs";
 /**
  * Super Kanban — zero-dependency rules analyzer.
@@ -7,7 +9,7 @@ import { t } from "./i18n.mjs";
  * Rules are intentionally conservative: they must produce a useful board even
  * when the model is disabled, over quota, or offline.
  */
-import { CASUAL_MESSAGES, clip, currentTurnEnd, extractArtifacts, extractSubtasks, latestOwnerIntentSeq, turnOutcome } from "./sessions.mjs";
+import { activeExecutionErrors, CASUAL_MESSAGES, clip, currentTurnEnd, extractArtifacts, extractSubtasks, latestGoalRevision, latestOwnerIntentSeq, turnOutcome } from "./sessions.mjs";
 
 export const STATUSES = ["backlog", "in_progress", "blocked", "done"];
 export const PRIORITIES = ["P0", "P1", "P2", "P3"];
@@ -103,14 +105,18 @@ export function titleSimilarity(left, right) {
   return union === 0 ? 0 : overlap / union;
 }
 
-/** Pick the first substantial instruction message as the goal source. */
+/** Keep a substantial initial request unless the owner explicitly replaces it. */
 function pickGoal(parsed) {
-  const candidates = parsed.users
-    .slice(0, 4)
-    .map((message) => String(message.text || ""))
-    .filter(Boolean);
-  const substantial = candidates.find((text) => text.replace(/\s+/g, " ").trim().length >= 24);
-  return normalizeGoal(substantial || candidates[0] || parsed.title, 80);
+  const revision = parsed.goalRevision || latestGoalRevision(parsed.users);
+  if (revision) return { text: clip(revision.text, 80), seq: revision.seq, revised: true };
+  const candidates = [];
+  for (const message of parsed.users) {
+    if (!isOwnerInput(message) || !message.text?.trim() || CASUAL_MESSAGES.test(message.text.trim())) continue;
+    candidates.push(message);
+    if (candidates.length === 4) break;
+  }
+  const source = candidates.find(({ text }) => text.replace(/\s+/g, " ").trim().length >= 24) || candidates[0];
+  return { text: normalizeGoal(source?.text || parsed.title, 80), seq: source?.seq };
 }
 
 /**
@@ -166,37 +172,22 @@ export function pendingUserSequence(parsed) {
   return 0;
 }
 
-// Use only explicit statements from the current request/reply. A quoted
-// example, a hypothetical failure or an old turn is not a verification result.
-const PHASE_ONLY = /(?:只|仅)(?:完成了?|做了?)(?:第.{1,3})?(?:阶段|部分|一步)|(?:整体|全部|任务)(?:还|仍|尚)?(?:未完成|没(?:有)?完成)|(?:尚未|还没)(?:全部|整体)完成|\b(?:only (?:the )?(?:first )?(?:phase|stage|step) (?:\d+ )?(?:is )?(?:complete|done)|work remains|task is (?:still )?(?:incomplete|unfinished))\b/i;
-const CHECK_MISSING = /(?:未能|没能|没(?:有)?|未|无法|不能|待|仍需|还需|还要|(?<!不)需要)(?:实际|全部|最终|做|完成|进行|执行|跑|过|完|通过|重新|进一步|补充|补做|手动|人工|用户|在|本地|上线|真机|上|端到端|集成|单元|回归|任何|的|[ \t]){0,7}(?:验证|测试|回归|验收|联调|核验|自测|复测|测完)/;
-const CHECK_OPEN = /(?:验证|测试|回归|验收|联调|核验|自测|复测)(?:工作|结果|环节|阶段|还|仍|[ \t]){0,4}(?:尚未|暂未|(?:没(?:有)?|未)(?:跑|做|完成|通过|结束|测完|过|完)|失败|不通过|待确认|在进行|进行中|正在|在跑)/;
-const CHECK_MISSING_EN = /\b(?:not|never|yet to|still need to|unable to|haven['’]t|hasn['’]t|didn['’]t|couldn['’]t|can['’]t|no)\s+(?:(?:yet|been|fully|finish(?:ed)?|run|the|any|all|manual|end-to-end|regression|integration|unit)\s+){0,6}(?:tested|testing|verified|verify|verification|validated?|validation|tests?)\b/i;
-const CHECK_OPEN_EN = /\b(?:tests?|testing|verification|validation|checks?|qa)\s+(?:(?:has|have|is|are|was|were|still|remains?|not yet|partially)\s+){0,4}(?:pending|incomplete|outstanding|remaining|running|in progress|failed|failing|not (?:been |yet )?(?:run|passed|complete|finished|done|tested)|haven['’]t|hasn['’]t|weren['’]t|wasn['’]t)\b/i;
-const VERIFIED = /(?:验证|测试|回归|验收|联调|核验|自测|复测)(?:现已|全部|均已|已|都|均|成功|[ \t]){0,4}(?:通过|完成|成功)|\b(?:verified successfully|all tests (?:have )?pass(?:ed)?|verification (?:is )?complete)\b/i;
+const { replySignals, ownerClosure } = createSessionInsights(t);
 
-function currentStatements(text) {
-  const prose = text.slice(-2400).replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)|"[^"\n]*"|“[^”\n]*”|「[^」\n]*」|\x60[^\x60\n]*\x60/g, "");
-  return prose.replace(/^\s*>[^\n]*/gm, "").replace(/\*+/g, "")
-    .split(/[。！？!?\n；;，,]|\.(?=\s|$)|(?:但是|现在|目前)|\b(?:but|now|however)\b/i)
-    .filter(clause => !/^\s*(?:如果|假如|若|例如|if\b|when\b|for example\b)/i.test(clause));
-}
-
-function verificationState(clauses) {
-  let state = null;
-  for (const clause of clauses) {
-    const body = clause
-      .replace(/(?:没有|没|未发现|无)(?:任何)?(?:测试|验证)(?:失败|不通过|问题)|\bno tests? fail(?:ed|ures?)?\b/gi, "");
-    if (CHECK_MISSING.test(body) || CHECK_OPEN.test(body) || CHECK_MISSING_EN.test(body) || CHECK_OPEN_EN.test(body)) {
-      // Only an explicitly historical failure can be superseded by a later
-      // success in this message. An outstanding check still wins over a pass.
-      if (!/^\s*(?:之前|此前|起初|原先|上次|previously\b|earlier\b|initially\b)/i.test(body)) return false;
-      state = false;
-      continue;
+function hasOwnerHold(parsed) {
+  // Most follow-ups have no closure directive. Consult the goal history only
+  // if a real hold would otherwise be carried into a different assignment.
+  for (let i = parsed.users.length - 1; i >= 0; i--) {
+    const message = parsed.users[i];
+    if (!isOwnerInput(message)) continue;
+    const directive = ownerClosure(message.text);
+    if (directive === "release") return false;
+    if (directive === "hold") {
+      const revision = parsed.goalRevision || latestGoalRevision(parsed.users);
+      return !revision || message.seq >= revision.seq;
     }
-    if (VERIFIED.test(body)) state = true;
   }
-  return state;
+  return false;
 }
 
 const DISCUSS = /^(?:请|先|我们|只|就|暂时|仅|来|一起|想|[ \t])*(?:讨论|探讨|聊一下|聊聊|头脑风暴)|(?:只聊|仅讨论|先不(?:动手|实施|实现|写代码|改代码)|不要(?:动手|实施|实现|写代码|改代码))|^(?:please |let['’]s |can we |could we |just |only |first )*(?:discuss|brainstorm|talk (?:about|through))\b|\b(?:discussion only|no (?:implementation|changes|code) (?:yet|please))\b/i;
@@ -206,7 +197,7 @@ function discussionRequest(text) {
   return DISCUSS.test(text) && !REQUEST_OUTPUT.test(text.replace(/(?:不要|不用|别|不需要|暂不)(?:实施|实现|修改|动手|写代码)|\b(?:do not|don['’]t|how to)\s+(?:write|implement|fix|create)/gi, ""));
 }
 
-export function progressSignals(parsed) {
+function currentTurnSignals(parsed) {
   const intent = latestOwnerIntentSeq(parsed);
   const floor = Math.max(intent, parsed.turnStarts?.at(-1)?.seq ?? 0);
   const owner = parsed.users?.findLast(item => item.seq === intent);
@@ -214,12 +205,12 @@ export function progressSignals(parsed) {
   const last = parsed.assistants?.findLast(item => item.seq > floor && item.text);
   const reply = last?.text || "";
   const receipt = parsed.toolResults?.findLast(item => item.callSeq > floor && item.nodeReport);
-  const statements = currentStatements(reply);
-  const replyCheck = verificationState(statements);
+  const signals = replySignals(reply);
+  const ownerSignals = replySignals(request);
   // A single successful command cannot discharge a pending integration check.
   const verificationPending = receipt?.nodeReport?.outcome === "reported-fail" ||
-    replyCheck === false || (replyCheck === null && verificationState(currentStatements(request)) === false);
-  const partialWork = statements.some(clause => PHASE_ONLY.test(clause));
+    signals.verification === false || (signals.verification === null && ownerSignals.verification === false);
+  const partialWork = signals.partial || ownerSignals.hold || signals.hold || hasOwnerHold(parsed);
   // A read-only design conversation can contain tool reads and a completed
   // planning checklist. A requested review or report is a task in its own right.
   const discussionTurn = !owner?.images && discussionRequest(request) &&
@@ -227,7 +218,12 @@ export function progressSignals(parsed) {
     !parsed.toolCalls?.some(item => item.seq > floor && /^(?:write|edit|apply_patch)$/.test(item.name));
   const discussionOnly = discussionTurn && !parsed.goal?.text && !parsed.deliverables?.length &&
     parsed.users.every(item => !item.images && (!isOwnerInput(item) || CASUAL_MESSAGES.test(item.text) || discussionRequest(item.text.trim())));
-  return { verificationPending, partialWork, discussionTurn, discussionOnly };
+  return { signals, summary: { verificationPending, partialWork, discussionTurn, discussionOnly } };
+}
+
+// Never persist reply text in the compact metadata used for scan scheduling.
+export function progressSignals(parsed) {
+  return currentTurnSignals(parsed).summary;
 }
 
 export function inferStatus(parsed) {
@@ -251,7 +247,8 @@ export function inferStatus(parsed) {
   const pendingTodos = todoCounts.pending + todoCounts.inProgress;
   const daysIdle = parsed.lastActivityAt > 0 ? (Date.now() - parsed.lastActivityAt) / DAY : 999;
   const lastTurnEnd = currentTurnEnd(parsed);
-  const { verificationPending, partialWork, discussionTurn } = progressSignals(parsed);
+  const { signals, summary: { verificationPending, partialWork, discussionTurn } } = currentTurnSignals(parsed);
+  const requestsDecision = signals.waiting;
 
   let status;
   let reason;
@@ -259,14 +256,6 @@ export function inferStatus(parsed) {
   let completionBasis = null;
   let staleCompleted = false;
   const stale = daysIdle > STALE_SESSION_DAYS;
-  const latestAssistant = parsed.assistants.at(-1);
-  const latestReply = !lastIntentSeq || latestAssistant?.seq > lastIntentSeq ? latestAssistant?.text || "" : "";
-  // Strip polite sign-off clauses like "如有问题请告知" so routine closings do not trigger waiting_user.
-  const replyTail = latestReply
-    .slice(-600)
-    .replace(/(?:如(?:有|需)[^。！？!?\n]{0,18}|如果(?:你|您)?(?:有|需要|还有)[^。！？!?\n]{0,18})请(?:随时)?(?:告知|说明|联系|告诉我|反馈)/g, "")
-    .replace(/\b(?:if you (?:have|need)[^.!?\n]{0,40},?\s*)?please let me know\b/gi, "");
-  const requestsDecision = /(?:请(?:先)?(?:确认|选择|提供|告知|决定)|等待(?:你|用户)(?:确认|选择|回复)|(?:please|could you) (?:confirm|choose|provide|clarify))/i.test(replyTail);
   if (discussionTurn) {
     status = "backlog";
     reason = t("本轮仅讨论方案，未计入任务进度");
@@ -295,9 +284,16 @@ export function inferStatus(parsed) {
       : ["aborted", "interrupted"].includes(lastTurnEnd.kind) ? (stale ? t("最后一轮被中止且已多日无活动") : t("最后一轮被中止"))
       : t("会话没有完整的轮次结束标记");
     attention = stale ? null : "interrupted";
+  } else if (requestsDecision && parsed.goal?.status !== "paused") {
+    status = stale ? "backlog" : "in_progress";
+    attention = stale ? null : "waiting_user";
+    reason = stale ? t("曾请求用户确认但已多日无活动") : t("最近回复请求用户确认或提供信息");
+  } else if (signals.blocked) {
+    status = "blocked";
+    reason = t("最后一轮受阻，需要处理后再继续");
   } else if (verificationPending || partialWork) {
     status = stale || parsed.goal?.status === "paused" ? "backlog" : "in_progress";
-    attention = stale ? null : requestsDecision ? "waiting_user" : "review";
+    attention = stale ? null : "review";
     reason = verificationPending ? t("验证尚未完成，暂不判定任务完成") : t("本轮已结束，任务完成情况待确认");
   } else if (parsed.goal?.status === "done" && !(todoFresh && (lastTodo.incomplete || pendingTodos))) {
     status = "done";
@@ -306,10 +302,6 @@ export function inferStatus(parsed) {
   } else if (parsed.goal?.status === "paused") {
     status = "backlog";
     reason = t("DSH 会话目标已暂停");
-  } else if (requestsDecision) {
-    status = stale ? "backlog" : "in_progress";
-    attention = stale ? null : "waiting_user";
-    reason = stale ? t("曾请求用户确认但已多日无活动") : t("最近回复请求用户确认或提供信息");
   } else if (todoFresh && lastTodo.incomplete) {
     status = stale ? "backlog" : "in_progress";
     attention = stale ? null : "review";
@@ -406,11 +398,12 @@ function feedbackSeverity(text) {
  * requirement message (often hundreds of chars of product context) must never
  * be reported as a problem just because it contains words like 缺失/不对.
  */
-function negativeFeedbackIssues(parsed, decision, limit = 3) {
+function negativeFeedbackIssues(parsed, decision, since = 0, limit = 3) {
   const issues = [];
   if (decision.status === "done" || decision.staleCompleted) return issues;
   const firstSeq = parsed.users.find(isOwnerInput)?.seq;
-  const recentUsers = parsed.users.slice(-8).filter((message) => message.seq !== firstSeq && isOwnerInput(message));
+  const recentUsers = parsed.users.slice(-8).filter((message) =>
+    message.seq !== firstSeq && message.seq > since && isOwnerInput(message));
   const lastSeq = recentUsers[recentUsers.length - 1]?.seq ?? 0;
   for (const message of recentUsers) {
     const text = String(message.text || "").replace(/\s+/g, " ").trim();
@@ -453,18 +446,23 @@ function errorIssues(parsed, decision, limit = 4) {
 
 function buildNextSteps(parsed, decision) {
   const steps = [];
-  if (decision.verificationPending) steps.push(t("补齐验证并核对结果"));
   if (decision.todoFresh && decision.status !== "done") {
     for (const todo of decision.lastTodo.todos) {
       if (todo.status !== "completed") steps.push(todo.content);
       if (steps.length >= 5) break;
     }
   }
+  // Prefer an open, concrete verification step over a duplicate generic
+  // reminder. Keep the warning if the visible steps are unrelated.
+  if (decision.verificationPending && !steps.slice(0, 3).some(step =>
+    /^(?:请|先|再|补做|完成|执行|运行|补充|重新|\s)*(?:核实|验证|核对|检验|复测|实测|测试|回归测试|验收)|^\s*(?:verify|validate|test|retest|check|run (?:the )?.*tests?)\b/i.test(step))) {
+    steps.unshift(t("补齐验证并核对结果"));
+  }
   if (steps.length === 0 && decision.status === "blocked") {
     const error = [...parsed.errors].reverse().find((item) => item.source === "turn") || parsed.errors.at(-1);
     if (error) steps.push(t("排查并修复错误：{0}", [clip(String(error.text).replace(/\s+/g, " "), 100)]));
   }
-  if (steps.length === 0 && decision.status === "in_progress") {
+  if (steps.length === 0 && decision.status === "in_progress" && decision.attention !== "waiting_user") {
     steps.push(parsed.isLive ? t("完成当前轮次并向用户同步进展") : t("继续推进当前工作并向用户同步进展"));
   }
   return dedupeStrings(steps, 5);
@@ -506,7 +504,7 @@ function buildConfidence(parsed, decision) {
 
 
 /** Deterministic fallback key facts (≤5, ≤60 chars each). */
-function buildKeyFacts(parsed, { goalText, subtasks, issues, artifacts, decision }) {
+function buildKeyFacts(parsed, { goal, subtasks, issues, artifacts, decision }) {
   const facts = [];
   const push = (kind, text, seq) => {
     const value = clip(String(text || "").replace(/\s+/g, " ").trim(), 60);
@@ -520,10 +518,9 @@ function buildKeyFacts(parsed, { goalText, subtasks, issues, artifacts, decision
       seq: Number(seq) || 0,
     });
   };
-  if (goalText) push("goal", goalText, parsed.users[0]?.seq || 0);
-  const done = subtasks.filter((subtask) => subtask.done).length;
-  if (subtasks.length > 0 && !decision.lastTodo?.incomplete && (!decision.pendingUserSeq || decision.todoFresh)) {
-    const counts = decision.todoFresh ? [decision.todoCounts.completed, decision.todoCounts.total] : [done, subtasks.length];
+  if (goal.text && goal.seq) push("goal", goal.text, goal.seq);
+  if (subtasks.length > 0 && decision.todoFresh && !decision.lastTodo.incomplete) {
+    const counts = [decision.todoCounts.completed, decision.todoCounts.total];
     push("progress", t("子任务完成 {0}/{1}", counts), subtasks[0]?.seq || 0);
   }
   for (const issue of issues.slice(0, 2)) push("issue", issue.text, issue.seq);
@@ -535,8 +532,11 @@ function buildKeyFacts(parsed, { goalText, subtasks, issues, artifacts, decision
     const completed = todos.filter((todo) => todo.status === "completed").length;
     push("progress", t("待办完成 {0}/{1}", [completed, todos.length]), decision.lastTodo.seq);
   }
-  const lastUser = parsed.users[parsed.users.length - 1];
-  if (lastUser && parsed.users.length > 1) push("decision", t("用户最新要求：{0}", [lastUser.text]), lastUser.seq);
+  const lastIntent = latestOwnerIntentSeq(parsed);
+  const lastUser = parsed.users.findLast(message => message.seq === lastIntent);
+  if (lastUser?.text && lastUser.seq !== goal.seq && (!goal.revised || lastUser.seq > goal.seq)) {
+    push("decision", t("用户最新要求：{0}", [lastUser.text]), lastUser.seq);
+  }
   if (parsed.lastAssistantText && (!decision.pendingUserSeq || parsed.lastAssistantText.seq > decision.pendingUserSeq)) push("status", parsed.lastAssistantText.text, parsed.lastAssistantText.seq);
   return facts.slice(0, 5);
 }
@@ -604,14 +604,23 @@ export function analyzeSessionRules(parsed, { workspaceTitle = null, workspacePa
   const decision = inferStatus(parsed);
   const status = decision.status;
   const priority = inferPriority(parsed, status);
-  const issues = [...errorIssues(parsed, decision), ...negativeFeedbackIssues(parsed, decision)].slice(0, 3);
-  const nextSteps = buildNextSteps(parsed, decision).slice(0, 3);
-  const milestones = decision.discussionTurn ? [] : buildMilestones(decision);
-  const title = parsed.title;
   const goal = pickGoal(parsed);
+  const current = { ...parsed, errors: activeExecutionErrors(parsed) };
+  if (goal.revised) {
+    // Preserve the full evidence log, but only actionable facts from this
+    // assignment belong in the card and its handoff.
+    const fresh = item => item.seq >= goal.seq;
+    current.errors = current.errors.filter(fresh);
+    current.deliverables = parsed.deliverables.filter(fresh);
+    if (current.lastAssistantText?.seq < goal.seq) current.lastAssistantText = null;
+  }
+  const issues = [...errorIssues(current, decision), ...negativeFeedbackIssues(current, decision, goal.revised ? goal.seq : 0)].slice(0, 3);
+  const nextSteps = buildNextSteps(current, decision).slice(0, 3);
+  const milestones = decision.discussionTurn ? [] : buildMilestones(decision);
+  const title = goal.revised ? goal.text : parsed.title;
   const tags = deriveTags(parsed, workspaceTitle);
   const confidence = buildConfidence(parsed, decision);
-  const reason = buildReason(parsed, decision);
+  const reason = buildReason(current, decision);
   const subtasks = decision.discussionTurn ? [] : extractSubtasks(parsed);
   const artifacts = extractArtifacts(parsed, { workspacePath: workspacePath || parsed.session?.cwd });
   const progress =
@@ -624,7 +633,8 @@ export function analyzeSessionRules(parsed, { workspaceTitle = null, workspacePa
         : subtasks.length > 0
           ? clamp(Math.round((subtasks.filter((subtask) => subtask.done).length / subtasks.length) * 100), 0, 100)
           : inferProgress(parsed, decision);
-  const keyFacts = decision.discussionTurn ? [] : buildKeyFacts(parsed, { goalText: goal, subtasks, issues, artifacts, decision });
+  const keyFacts = decision.discussionTurn ? [] : buildKeyFacts(current, { goal, subtasks, issues,
+    artifacts: goal.revised ? artifacts.filter(row => row.seq >= goal.seq) : artifacts, decision });
 
   const evidenceSource = parsed.evidence;
   const evidence = (evidenceSource || []).map((item) => ({
@@ -641,7 +651,8 @@ export function analyzeSessionRules(parsed, { workspaceTitle = null, workspacePa
   const tasks = [
     {
       title: clip(title, 40),
-      goalText: clip(goal, 100),
+      goalText: clip(goal.text, 100),
+      revisedGoalSeq: goal.revised ? goal.seq : 0,
       status,
       progress,
       priority,
@@ -690,7 +701,7 @@ export function analyzeSessionRules(parsed, { workspaceTitle = null, workspacePa
 /* ------------------------------------------------------------------ */
 
 function asText(value, limit) {
-  return typeof value === "string" ? clip(value.trim(), limit) : "";
+  return typeof value === "string" ? clipText(value.trim(), limit) : "";
 }
 
 /**
@@ -853,7 +864,7 @@ export function normalizeAnalysis(raw, parsed, { engine = "llm", model = null } 
       const text = asText(fact?.text, 60);
       const kind = ["status", "progress", "issue", "decision", "artifact", "goal"].includes(fact?.kind) ? fact.kind : "status";
       return {
-        id: `k_${(sessionId || "x").slice(-6)}_${index}`,
+        id: `k_${(sessionId || "x").slice(-6)}_ai_${index}`,
         text,
         kind,
         sessionId,
@@ -927,33 +938,107 @@ export function normalizeAnalysis(raw, parsed, { engine = "llm", model = null } 
   };
 }
 
+// Following a change of objective, a real sequence number alone cannot
+// corroborate a suggestion: it can point at a new reply with unrelated
+// wording. Retain only suggestions supported by the current source quotes.
+function revisedGoalAnalysis(analysis, rules) {
+  const quotes = [...(rules.evidence || []), ...(analysis.evidence || [])]
+    .filter(row => row.seq > rules.revisedGoalSeq && ["user", "assistant", "todo", "error"].includes(row.kind) &&
+      !(row.kind === "user" && /^<system-reminder[\s>]/i.test(row.quote)))
+    .map(row => ({ seq: row.seq, text: foldWhitespace(row.quote) }));
+  quotes.push({ seq: rules.revisedGoalSeq, text: foldWhitespace(rules.goalText) });
+  const supported = item => {
+    const text = normalizeNeedle(typeof item === "string" ? item : item?.text);
+    return text && quotes.some(row => (!item.seq || row.seq === item.seq) && row.text.includes(text));
+  };
+  const extraIssues = (analysis.issues || []).filter(supported);
+  const extraFacts = (analysis.keyFacts || []).filter(item => !["goal", "progress"].includes(item.kind) && supported(item));
+  const open = rules.status !== "done";
+  const extraSteps = open ? (analysis.nextSteps || []).filter(supported) : [];
+  const suggestions = open ? (analysis.subtasks || []).filter(item => !item.done && supported(item)) : [];
+  const blocked = rules.status === "in_progress" && !rules.attention && analysis.status === "blocked" &&
+    extraIssues.length && supported(analysis.reason);
+  return {
+    ...analysis,
+    title: rules.title, goalText: rules.goalText,
+    status: blocked ? "blocked" : rules.status, progress: rules.progress,
+    attention: rules.attention, completionBasis: rules.completionBasis,
+    reason: blocked ? analysis.reason : rules.reason, confidence: blocked ? analysis.confidence : rules.confidence,
+    issues: [...(rules.issues || []), ...extraIssues],
+    keyFacts: [...(rules.keyFacts || []), ...extraFacts],
+    nextSteps: dedupeStrings([...(rules.nextSteps || []), ...extraSteps], 3),
+    subtasks: [...(rules.subtasks || []), ...suggestions],
+    milestones: rules.milestones,
+    supplied: { ...analysis.supplied, status: true, progress: true, issues: true, nextSteps: true, subtasks: true },
+  };
+}
+
 /** Apply native evidence before card creation and updates, independent of storage and locks. */
 export function trustedAnalysis(analysis, options, previous = null) {
   const rules = options.rules?.tasks?.[0];
   if (!rules || options.engine !== "llm") return analysis;
-  if (rules.discussionTurn || rules.verificationPending || rules.partialWork) {
+  const missingStatus = analysis.supplied?.status === false;
+  // A direct owner replacement is stronger than a model paraphrase of the
+  // first request. Never rename every sibling of an already split session.
+  if (rules.revisedGoalSeq > 0 && !options.multipleSubjects) return revisedGoalAnalysis(analysis, rules);
+  const superseded = missingStatus && options.newerVerdict;
+  const contradicted = analysis.status === "done" && !rules.completionBasis &&
+    (rules.pendingUserSeq || options.newerVerdict || rules.subtasks?.some(item => !item.done));
+  if (rules.discussionTurn || rules.verificationPending || rules.partialWork || rules.attention === "waiting_user" ||
+      rules.attention === "interrupted" || rules.status === "blocked" || superseded || contradicted) {
     // An invented all-green checklist or key fact can override even a
     // corrected percentage in the UI. Use the same source for all of them.
-    return { ...analysis, status: rules.status, attention: rules.attention, completionBasis: null,
+    // A matching model may still describe a blocker in the reply when
+    // there is no native error record (e.g. waiting for external access).
+    const issues = analysis.status === rules.status && !rules.issues?.length && !superseded &&
+      analysis.supplied?.issues ? analysis.issues : rules.issues;
+    return { ...analysis, status: rules.status, attention: rules.attention, completionBasis: rules.completionBasis || null,
       progress: rules.progress, reason: rules.reason, confidence: rules.confidence,
       subtasks: rules.subtasks, milestones: rules.milestones, nextSteps: rules.nextSteps, keyFacts: rules.keyFacts,
-      supplied: { ...analysis.supplied, status: true, progress: true, subtasks: true, nextSteps: true } };
+      issues, supplied: { ...analysis.supplied, status: true, progress: true, subtasks: true,
+        nextSteps: true, issues: true } };
   }
-  if (!rules.completionBasis) {
-    // Percentage estimates must not invent a denominator. Pending suggestions
-    // are useful, but positive checklist evidence must come from the source.
-    analysis = { ...analysis, progress: rules.progress ?? null,
-      subtasks: analysis.subtasks?.filter(item => !item.done),
-      keyFacts: analysis.keyFacts?.filter(item => item.kind !== "progress" || rules.keyFacts?.some(f => f.id === item.id)) };
-  }
-  const missingStatus = analysis.supplied?.status === false;
   const nativeCompletion = ["session_todos", "session_goal", "history_completed"].includes(previous?.completionBasis);
   const withdrawn = nativeCompletion && !rules.completionBasis;
+  // A session-level completion does not certify each model suggestion.
+  // Never check an invented step while applying Done. Conversely, discarding
+  // unsupported checkmarks is not an instruction to delete a prior open list.
+  const closing = rules.completionBasis && (analysis.status === "done" || (missingStatus && previous?.status === "done"));
+  // Compact responses omit most lists. Keep same-turn fields as before,
+  // but do not carry yesterday's blocker into a confirmed retry.
+  if (options.newerVerdict && (closing || (previous?.status === "blocked" && analysis.status !== "blocked"))) {
+    analysis = { ...analysis,
+      issues: analysis.supplied?.issues ? analysis.issues : rules.issues,
+      nextSteps: analysis.supplied?.nextSteps ? analysis.nextSteps : rules.nextSteps,
+      supplied: { ...analysis.supplied, issues: true, nextSteps: true } };
+  }
+  const proposals = closing ? [] : analysis.subtasks?.filter(item => !item.done) || [];
+  const rejectedOnly = analysis.subtasks?.length > 0 && !proposals.length;
+  // A key-fact ID denotes a position, not a corroborating event. Rebuild
+  // measured progress from native counts even when the model fills all slots.
+  const nativeFacts = rules.keyFacts || [];
+  const measured = nativeFacts.filter(fact => fact.kind === "progress");
+  const otherFacts = (analysis.keyFacts || []).filter(fact => fact.kind !== "progress");
+  const facts = new Map();
+  for (const fact of [...measured, ...otherFacts, ...nativeFacts]) {
+    if (!facts.has(fact.text)) facts.set(fact.text, fact);
+  }
+  analysis = {
+    ...analysis,
+    progress: rules.completionBasis && !closing ? null : rules.progress ?? null,
+    subtasks: proposals,
+    milestones: rules.milestones || [],
+    keyFacts: [...facts.values()].slice(0, 5),
+    supplied: {
+      ...analysis.supplied,
+      progress: withdrawn || analysis.supplied?.progress === true,
+      subtasks: Boolean(closing) || (!rejectedOnly && analysis.supplied?.subtasks === true),
+    },
+  };
   const mustReopen = rules.pendingUserSeq || (options.context?.sessionContext?.todoCoverage === "partial" && !rules.completionBasis);
   // A failed turn or explicit pause outranks model suggestions. If the model
   // abstains, keep human decisions but recheck the source of automatic Done.
-  const fixed = !rules.pendingUserSeq && (rules.status === "blocked" ||
-    (rules.status === "backlog" && options.context?.sessionGoal?.status === "paused"));
+  const fixed = !rules.pendingUserSeq && rules.status === "backlog" && options.context?.sessionGoal?.status === "paused";
   if (fixed || (missingStatus && (withdrawn || rules.pendingUserSeq)) || (mustReopen && analysis.status === "done")) {
     return { ...analysis, status: rules.status, progress: rules.progress, attention: rules.attention,
       completionBasis: null, reason: rules.reason, supplied: { ...analysis.supplied, status: true, progress: true } };
@@ -963,7 +1048,8 @@ export function trustedAnalysis(analysis, options, previous = null) {
       completionBasis: nativeCompletion ? rules.completionBasis : previous.completionBasis };
   }
   if (analysis.status !== "done" || rules.completionBasis) {
-    return { ...analysis, attention: analysis.status === "done" ? null : rules.attention, completionBasis: rules.completionBasis };
+    return { ...analysis, attention: analysis.status === "done" ? null : rules.attention,
+      completionBasis: analysis.status === "done" ? rules.completionBasis : null };
   }
   if (rules.staleCompleted || Number(rules.daysIdle) > STALE_SESSION_DAYS) {
     return { ...analysis, status: "backlog", progress: rules.progress, attention: null,

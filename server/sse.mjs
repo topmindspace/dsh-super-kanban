@@ -10,6 +10,7 @@ export function createSseHub({
   maxClients = 32,
   heartbeatMs = 25_000,
   maxBufferBytes = 1024 * 1024,
+  drainTimeoutMs = 30_000,
 }) {
   const sseClients = new Set();
   let lastScanBroadcast = 0;
@@ -19,6 +20,10 @@ export function createSseHub({
     if (!sseClients.has(client)) return;
     sseClients.delete(client);
     clearInterval(client.heartbeat);
+    clearTimeout(client.drainTimer);
+    if (client.drain) client.res.removeListener?.("drain", client.drain);
+    client.pending.length = 0;
+    client.queued = 0;
     try {
       // Ending a blocked Node response only queues an EOF behind the data.
       // Abort that transport when possible; old DSH adapters can only end it.
@@ -32,15 +37,41 @@ export function createSseHub({
   function writeFrame(client, payload) {
     if (!sseClients.has(client)) return false;
     const { res } = client;
-    // Apply one policy to initial frames, broadcasts and heartbeats. In
-    // particular a slow first write must not retain a subscriber until a ping.
-    const buffered = () => (Number(res.writableLength) || 0) > maxBufferBytes;
+    const buffered = () => (Number(res.writableLength) || 0) + client.queued;
     if (res.writableEnded || res.destroyed) {
       removeClient(client);
       return false;
     }
     try {
-      if (!buffered() && res.write(payload) !== false && !buffered() && sseClients.has(client)) return true;
+      if (buffered() + Buffer.byteLength(payload) <= maxBufferBytes) {
+        if (client.drain) {
+          client.pending.push(payload);
+          client.queued += Buffer.byteLength(payload);
+          return true;
+        }
+        const ready = res.write(payload);
+        if (!sseClients.has(client)) return false;
+        if (buffered() <= maxBufferBytes) {
+          if (ready !== false) return true;
+          // Node signals highWaterMark long before the hard cap. A legacy
+          // adapter with no drain contract is still evicted on a failed write.
+          if (res.writableNeedDrain && typeof res.once === "function") {
+            client.drainTimer = setTimeout(() => removeClient(client, true), drainTimeoutMs);
+            client.drainTimer.unref?.();
+            client.drain = () => {
+              clearTimeout(client.drainTimer);
+              client.drain = null;
+              while (client.pending.length && !client.drain) {
+                const next = client.pending.shift();
+                client.queued -= Buffer.byteLength(next);
+                if (!writeFrame(client, next)) break;
+              }
+            };
+            res.once("drain", client.drain);
+            return true;
+          }
+        }
+      }
     } catch { /* a closed/failed transport no longer owns a subscriber */ }
     removeClient(client, true);
     return false;
@@ -95,7 +126,7 @@ export function createSseHub({
       "X-Accel-Buffering": "no",
     });
     if (typeof res.flushHeaders === "function") res.flushHeaders();
-    const client = { res, heartbeat: null };
+    const client = { res, heartbeat: null, drain: null, drainTimer: null, pending: [], queued: 0 };
     client.heartbeat = setInterval(() => writeFrame(client, ": ping\n\n"), heartbeatMs);
     if (typeof client.heartbeat.unref === "function") client.heartbeat.unref();
     sseClients.add(client);

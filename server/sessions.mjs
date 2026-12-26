@@ -1,4 +1,6 @@
-import { analysisText } from "./analysis-text.mjs";
+import { analysisLabelKey, analysisText } from "./analysis-text.mjs";
+import { createSessionInsights } from "./session-insights.mjs";
+import { validSessionId } from "./http.mjs";
 import { readSqliteSession, segmentRoute, sqliteCatalog, sqliteHasSession, sqliteSignature } from "./session-sqlite.mjs";
 import { changedGoal, projectedGoal } from "./session-goal.mjs";
 import { currentLanguage, t } from "./i18n.mjs";
@@ -18,15 +20,13 @@ import { currentLanguage, t } from "./i18n.mjs";
  *   $DSH_HOME/storages/session_projcache/sessions/<session-id>.json    title/turn cache
  *
  * The session log is NOT a single zstd frame: DSH appends one frame per write,
- * so a file is a concatenation of many frames. Node's zstdDecompressSync only
- * returns the first frame, hence the segment walk in `decompressSessionBuffer`.
+ * so we decode complete frames individually across Node versions.
  */
 import fs from "node:fs";
 import path from "node:path";
-import zlib from "node:zlib";
 import crypto from "node:crypto";
+import { decodeSessionFrame, ZSTD_MAGIC } from "./session-frame.mjs";
 
-const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 const PLAIN_SESSION_FILE_NAME = "session.v4.jsonl";
 export const SESSION_FILE_NAME = PLAIN_SESSION_FILE_NAME + ".zstd";
 export const NATIVE_IDENTITY_REV = 3;
@@ -163,75 +163,34 @@ export function decompressSessionBuffer(buf, { complete = false } = {}) {
     else return "";
   }
   if (buf.length > MAX_COMPRESSED_SESSION_BYTES) throw new Error("session-log-too-large");
-  if (complete) {
-    // Normal scans salvage readable frames. An archive preflight must consume
-    // every byte: Node's one-shot decoder otherwise ignores an unfinished tail.
-    const frames = frameCollector();
-    // A truncated last frame may produce a prefix and report all supplied
-    // bytes consumed. A trailing probe byte distinguishes it from a completed
-    // frame, whose decoder stops before the probe.
-    const probe = Buffer.concat([buf, Buffer.alloc(1)]);
-    let offset = 0, size = 0, count = 0;
-    while (offset < buf.length) {
-      if (++count > 65_536 || !buf.subarray(offset, offset + ZSTD_MAGIC.length).equals(ZSTD_MAGIC)) throw new Error("incomplete-session-log");
-      const { buffer, engine } = zlib.zstdDecompressSync(probe.subarray(offset),
-        { info: true, maxOutputLength: Math.max(1, MAX_DECODED_SESSION_BYTES - size) });
-      if (!(engine.bytesWritten > 0) || offset + engine.bytesWritten > buf.length ||
-          (size += buffer.length) > MAX_DECODED_SESSION_BYTES) throw new Error("invalid-session-frame");
-      frames.append(buffer);
-      offset += engine.bytesWritten;
-    }
-    return frames.text(size);
-  }
-  const decompress = (input, remaining = MAX_DECODED_SESSION_BYTES) =>
-    zlib.zstdDecompressSync(input, { maxOutputLength: Math.max(1, remaining) });
-  let start = buf.indexOf(ZSTD_MAGIC);
+  let start = complete ? 0 : buf.indexOf(ZSTD_MAGIC);
   if (start === -1) {
     // Future/uncompressed logs: a plain JSONL file starts with '{' (tolerate UTF-8 BOM).
     const head = buf.subarray(0, 32).toString("utf8").replace(/^\uFEFF/, "").trimStart();
     if (head.startsWith("{")) return buf.toString("utf8").replace(/^\uFEFF/, "");
-    return decompress(buf).toString("utf8");
+    throw new Error("zstd-decompress-failed");
   }
-
   const outputs = frameCollector();
   let decodedBytes = 0, sawFrame = false;
   let lastError = null;
-  const nextFrame = (offset) => buf.indexOf(ZSTD_MAGIC, offset + ZSTD_MAGIC.length);
-  while (start !== -1) {
-    let out = null;
-    const firstBoundary = nextFrame(start);
-    let boundary = firstBoundary;
-    // A magic sequence may also occur inside compressed payload: if a segment
-    // fails, widen it across the next boundary and retry (bounded attempts).
-    for (let attempt = 0; attempt < 4; attempt++) {
-      try {
-        out = decompress(buf.subarray(start, boundary === -1 ? buf.length : boundary), MAX_DECODED_SESSION_BYTES - decodedBytes);
-        break;
-      } catch (error) {
-        if (error?.code === "ERR_BUFFER_TOO_LARGE") throw new Error("session-log-too-large");
-        lastError = error;
-      }
-      if (boundary === -1 || attempt === 3) break;
-      boundary = nextFrame(boundary);
-    }
-    if (out) {
-      decodedBytes += out.length;
-      if (decodedBytes > MAX_DECODED_SESSION_BYTES) throw new Error("session-log-too-large");
-      sawFrame = true;
-      outputs.append(out);
-      start = boundary;
-    } else {
-      start = firstBoundary;
-    }
-  }
-  if (!sawFrame) {
-    // Empty/corrupt file: fall back to the first-frame-only decoder.
+  // Never scan inside a valid raw or compressed block for frame magic.
+  // Only ordinary scans may skip gaps. Archive checks must consume all bytes.
+  let attempts = 0;
+  while (start !== -1 && start < buf.length) {
+    if (++attempts > 65_536) throw new Error("session-log-too-large");
     try {
-      return decompress(buf).toString("utf8");
-    } catch {
-      throw lastError || new Error("zstd-decompress-failed");
+      const { buffer, end } = decodeSessionFrame(buf, start, MAX_DECODED_SESSION_BYTES - decodedBytes);
+      decodedBytes += buffer.length;
+      outputs.append(buffer);
+      sawFrame = true;
+      start = complete ? end : buf.indexOf(ZSTD_MAGIC, end);
+    } catch (error) {
+      if (complete || error?.message === "session-log-too-large") throw error;
+      lastError = error;
+      start = buf.indexOf(ZSTD_MAGIC, start + ZSTD_MAGIC.length);
     }
   }
+  if (!sawFrame) throw lastError || new Error("zstd-decompress-failed");
   return outputs.text(decodedBytes);
 }
 
@@ -509,7 +468,7 @@ function posixPath(relative) {
 function resolveArtifactPath(rawPath, root) {
   if (typeof rawPath !== "string") return null;
   const trimmed = rawPath.trim();
-  if (!trimmed || trimmed.length > 400) return null;
+  if (!trimmed || trimmed.length > 400 || /^[\\/]{2}/.test(trimmed) || /^[\\/]{2}/.test(root || "")) return null;
   try {
     if (path.isAbsolute(trimmed)) return path.resolve(trimmed);
     return root ? path.resolve(root, trimmed) : null;
@@ -751,10 +710,42 @@ function digestOwnerText(message) {
   return text && !/^<system-reminder[\s>]/i.test(text) && !CASUAL_MESSAGES.test(text);
 }
 
+const { changedGoal: revisedOwnerGoal } = createSessionInsights(t);
+
+// A subsequent acknowledgement or check may no longer mention the change.
+// Preserve the source sequence and keep the original transcript untouched.
+export function latestGoalRevision(users, nativeGoal = null) {
+  let first, revision;
+  for (const message of users) {
+    if (!digestOwnerText(message)) continue;
+    const baseline = nativeGoal && nativeGoal.seq < message.seq && (!revision || revision.seq < nativeGoal.seq)
+      ? nativeGoal : revision || first;
+    if (!baseline) { first = message; continue; }
+    const text = revisedOwnerGoal(message.text, baseline.text);
+    if (text) revision = { text, seq: message.seq };
+  }
+  return revision;
+}
+
 // DSH can append another owner message between steps of the same turn.
 // A later turn/end does not make an earlier checklist cover that request.
 export function latestOwnerIntentSeq(parsed) {
   return parsed.users?.findLast(m => m.images || digestOwnerText(m))?.seq ?? 0;
+}
+
+// Errors stay in the timeline. Once a newer attempt has ended normally,
+// do not advertise a previous attempt's failure as a current blocker. Keep
+// errors inside that normal turn (a tool can fail even when the turn ends).
+export function activeExecutionErrors(parsed) {
+  const errors = parsed.errors || [];
+  if (!errors.length) return errors;
+  const completed = parsed.turnEnds?.findLast(end => end.kind === "completed");
+  if (!completed) return errors;
+  const boundary = Math.max(
+    parsed.turnStarts?.findLast(start => start.seq < completed.seq)?.seq || 0,
+    parsed.turnEnds.findLast(end => end.seq < completed.seq)?.seq || 0,
+  );
+  return errors.filter(error => error.seq > boundary);
 }
 
 // DSH 0.2.2-rc.5 logs bash content and isError, not the executor's exitCode;
@@ -844,6 +835,11 @@ export function buildDigest(
   const users = parsed.users || [];
   const firstUser = users.find(digestOwnerText);
   const latestUser = users.findLast(digestOwnerText);
+  const revision = parsed.goalRevision || latestGoalRevision(users);
+  // Keep the old assignment in the local timeline. Its errors, tool writes
+  // and suggestions are not evidence for the replacement objective.
+  const scopeStart = revision?.seq || 0;
+  baselineSeq = Math.max(baselineSeq, scopeStart);
   const startSeq = parsed.turnStarts?.at(-1)?.seq || 0;
   // Image-only owner turns also supersede previous tests despite being omitted
   // from a text-only model request.
@@ -856,21 +852,26 @@ export function buildDigest(
     endKind + (Number.isSafeInteger(endSeq) ? `[${endSeq}]` : "") + (parsed.goal?.status === "done" ? " | goal:done" : ""), goal]);
   add("", header, 240, 340);
   if (latestIntent?.images && latestIntent !== latestUser) add("", `OWNER_IMAGE[${latestIntentSeq}] not included`);
-  if (latestUser) add(`U[${latestUser.seq}] `, latestUser.text, 200, firstUser === latestUser ? 440 : 340);
-  if (firstUser && firstUser !== latestUser) add(`ORIGIN U[${firstUser.seq}] `, firstUser.text, 120, 235);
+  if (latestUser && latestUser.seq >= scopeStart) add(`U[${latestUser.seq}] `, latestUser.text, 200, firstUser === latestUser ? 440 : 340);
+  if (firstUser && firstUser !== latestUser) {
+    if (!revision) add(`ORIGIN U[${firstUser.seq}] `, firstUser.text, 120, 235);
+    else if (revision.seq !== latestUser.seq && revision.seq !== parsed.goalChangeSeq) {
+      add(`UPDATED GOAL U[${revision.seq}] `, revision.text, 120, 235);
+    }
+  }
   const receipt = latestNodeReport(parsed, Math.max(baselineSeq, startSeq, latestIntentSeq, parsed.archiveHeader?.lastSeedSeq || 0));
   if (receipt) {
     const {outcome, passed, failed} = receipt.nodeReport;
     add("", `NODE_TEST[${receipt.seq}] ${outcome}; # pass ${passed}; # fail ${failed}`);
   }
-  const errors = (parsed.errors || []).filter((error) => error.seq > baselineSeq).slice(-2);
+  const errors = activeExecutionErrors(parsed).filter((error) => error.seq > baselineSeq).slice(-2);
   // Keep trace locations, not potentially sensitive command output or provider error messages.
   if (errors.length) add(t("错误:"), errors.map((e) => `[${e.seq}] ${e.source === "turn" ? "turn-error" : "tool-error"}`).join(" "));
   const latestAssistant = parsed.assistants?.at(-1);
-  if (latestAssistant && latestAssistant.seq > latestIntentSeq) add(`A[${latestAssistant.seq}] `, latestAssistant.text, 200, 335);
+  if (latestAssistant && latestAssistant.seq > Math.max(latestIntentSeq, scopeStart)) add(`A[${latestAssistant.seq}] `, latestAssistant.text, 200, 335);
 
   const lastTodo = parsed.todoSnapshots?.at(-1);
-  if (lastTodo?.todos?.length || lastTodo?.incomplete) {
+  if ((lastTodo?.todos?.length || lastTodo?.incomplete) && (!scopeStart || lastTodo.seq > scopeStart)) {
     const mark = (status) => (status === "completed" ? "[x]" : status === "in_progress" ? "[~]" : "[ ]");
     const fresh = lastTodo.seq > Math.max(startSeq, latestIntentSeq);
     const done = lastTodo.todos.filter((todo) => todo.status === "completed").length;
@@ -944,26 +945,50 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
         return { workspaces: [], sessionWorkspace: new Map(), diagnostics };
       }
       const table = raw.tables.workspaces && typeof raw.tables.workspaces === "object" ? raw.tables.workspaces : {};
+      const environments = raw.tables.environments;
+      // Domain v3 (DSH 0.4) stores ordered roots separately. Only the first
+      // is the default directory. Additional roots resolve session ownership,
+      // never permission to discover tools, read files or start an import.
+      const byDirectory = new Map();
       const order = Array.isArray(raw.global?.workspaceIds) ? new Set(raw.global.workspaceIds) : Object.keys(table);
       const workspaces = [];
       const sessionWorkspace = new Map();
       for (const id of order) {
         if (typeof id !== "string" || !Object.hasOwn(table, id)) continue;
         const entry = table[id];
-        if (!entry || typeof entry.path !== "string" || !entry.path) continue;
+        if (!entry) continue;
+        let directory = entry.path;
+        let roots;
+        if (Object.hasOwn(entry, "defaultEnvironmentId")) {
+          const envId = entry.defaultEnvironmentId;
+          if (typeof envId !== "string" || !envId || !environments || Array.isArray(environments) ||
+              !Object.hasOwn(environments, envId)) continue;
+          roots = environments[envId]?.resources;
+          if (!Array.isArray(roots) || !roots.length || roots.some(resource => resource?.kind !== "dir" ||
+              typeof resource.path !== "string" || !path.isAbsolute(resource.path) || resource.path.includes("\0"))) continue;
+          directory = roots[0].path;
+        }
+        if (typeof directory !== "string" || !directory) continue;
         const workspace = {
           id,
-          title: typeof entry.title === "string" && entry.title.trim() ? entry.title : basenameOf(entry.path),
-          path: entry.path,
+          title: typeof entry.title === "string" && entry.title.trim() ? entry.title : basenameOf(directory),
+          path: directory,
           sessionIds: Array.isArray(entry.sessionIds) ? entry.sessionIds : [],
           createdAt: Date.parse(entry.createdAt || "") || 0,
           updatedAt: Date.parse(entry.updatedAt || "") || 0,
           source: "registry",
         };
         workspaces.push(workspace);
+        for (const resource of roots || [{ path: directory }]) {
+          const key = path.resolve(resource.path);
+          // Different workspaces can include the same directory. Do not
+          // guess by table order when no explicit session membership exists.
+          if (!byDirectory.has(key)) byDirectory.set(key, workspace);
+          else if (byDirectory.get(key) !== workspace) byDirectory.set(key, null);
+        }
         for (const sessionId of workspace.sessionIds) sessionWorkspace.set(sessionId, workspace);
       }
-      registry = { workspaces, sessionWorkspace };
+      registry = { workspaces, sessionWorkspace, byDirectory };
       workspaceRegistryCache = { signature, value: { ...registry, diagnostics } };
     } catch (error) {
       diagnostics.push({
@@ -1094,7 +1119,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
           continue; // dir without a log (e.g. lock-only) — not a session
         }
         if (!stat?.isFile()) continue;
-        if (/[/\\\p{Cc}]/u.test(id) || id === "." || id === ".." || Object.hasOwn(Object.prototype, id)) {
+        if (!validSessionId(id)) {
           inaccessible = true;
           continue;
         }
@@ -1129,8 +1154,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     for (const childId of ambiguousParents) evidenceParents.delete(childId);
 
     // Workspace mapping: registry session list first, then cwd, then parent.
-    const byPath = new Map();
-    for (const workspace of registry.workspaces) byPath.set(path.resolve(workspace.path), workspace);
+    const byPath = registry.byDirectory || new Map();
     const sessionWorkspace = registry.sessionWorkspace;
     const synthetic = new Map(); // path -> workspace
 
@@ -1401,7 +1425,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     let turnsSeen = 0;
     let lastSeedSeq = 0, lastWakeEnvelopeSeq = 0;
     let goal = fork ? null : { text: meta.goalText, status: meta.goalStatus };
-    let goalFromLog = fork;
+    let goalFromLog = fork, goalChangeSeq = 0;
     const initialCwd = typeof sessionInfo.cwd === "string" ? sessionInfo.cwd : meta.cwd;
     let root = { cwd: typeof initialCwd === "string" && path.isAbsolute(initialCwd) ? initialCwd : null };
     let hasHostRoot = false;
@@ -1433,6 +1457,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
         case "goal/change":
           goalFromLog = true;
           goal = changedGoal(data, goal, event.seq);
+          goalChangeSeq = event.seq;
           break;
         case "session/end-seed":
           lastSeedSeq = event.seq;
@@ -1641,6 +1666,18 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       t("会话 {0}", [meta.id.slice(-6)]);
     // A completed objective cannot prove completion of later owner work.
     if (goal?.status === "done" && goal.completedSeq != null && latestOwnerIntentSeq({ users }) > goal.completedSeq) goal = null;
+    // A durable native goal can remain paused or blocked for days. Only a
+    // later, explicit replacement of that objective retires it. An undated
+    // projection and an ordinary follow-up do not establish such an order.
+    let goalRevision;
+    if (goal?.text && goalChangeSeq > 0) {
+      goalRevision = latestGoalRevision(users, { text: goal.text, seq: goalChangeSeq });
+      if (goalRevision && goalRevision.seq > goalChangeSeq &&
+          analysisLabelKey(goalRevision.text) !== analysisLabelKey(goal.text)) goal = null;
+      else if (goalRevision && goalChangeSeq > goalRevision.seq) {
+        goalRevision = { seq: goalChangeSeq, text: goal.text };
+      }
+    }
     const lastTurnEnd = turnEnds[turnEnds.length - 1] || null;
     const hasOpenTurn = (turnStarts.at(-1)?.seq ?? -1) > Math.max(lastTurnEnd?.seq ?? -1, lastSeedSeq || -1);
     const isLive = sessionLiveness({ ...meta, lastActivityAt, hasOpenTurn });
@@ -1672,6 +1709,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       title: resolvedTitle,
       titleSource,
       goalFromLog,
+      goalChangeSeq,
+      goalRevision,
       goal: {
         text: typeof goal?.text === "string" && goal.text.trim() ? clip(goal.text.trim(), 160) : null,
         status: goal?.status || null,
@@ -1757,6 +1796,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       goalText: parsed.goal?.text || null,
       goalStatus: parsed.goal?.status || null,
       goalFromLog: parsed.goalFromLog,
+      goalChangeSeq: parsed.goalChangeSeq,
       activity: parsed.activity,
       recentWrites: recentWritesOf(parsed, Date.now()),
       parsedAt: new Date().toISOString(),

@@ -2,7 +2,7 @@
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { currentLanguage, runWithLanguage } from "./i18n.mjs";
 import { readTaskProjection } from "./session-task-read.mjs";
-import { createSessionSource, currentTurnEnd } from "./sessions.mjs";
+import { createSessionSource, currentTurnEnd, latestOwnerIntentSeq, turnOutcome } from "./sessions.mjs";
 
 export const MAX_SESSION_READS = 9; // one active and at most eight queued
 const serviceError = (code) => Object.assign(new Error(code), { code });
@@ -12,9 +12,38 @@ const unavailable = () => serviceError("session-read-unavailable");
 // Verified rows remain usable, but an absent row is never an offline fallback.
 export const knownSessionRowsUsable = result => result.complete || (result.segmented && !result.inaccessible);
 
+// The public event list omits starts and successful ends. Return only the
+// bounds, never a second copy of a reply or text outside the requested page.
+function reviewTurns(parsed) {
+  if (parsed.delegatedTask || parsed.diagnostics.length) return { unavailable: true };
+  const seed = parsed.archiveHeader.lastSeedSeq;
+  const ends = parsed.turnEnds;
+  const intent = latestOwnerIntentSeq(parsed);
+  const ended = currentTurnEnd(parsed);
+  const current = !parsed.isLive && ended?.seq > Math.max(seed, intent);
+  function range(offset) {
+    const end = ends.at(-1 - offset);
+    // A human may take over a delegated maintenance thread. Its old replies
+    // predate the first owner message and cannot serve as a personal baseline.
+    if (!end || end.seq <= seed || parsed.users[0]?.seq > end.seq) return null;
+    const floor = Math.max(seed, ends.at(-2 - offset)?.seq || 0,
+      parsed.turnStarts.findLast(item => item.seq < end.seq)?.seq || 0);
+    // An owner can amend the request mid-turn. A reply before that amendment
+    // does not address it, even if a successful turn/end arrived afterwards.
+    const anchor = intent < end.seq ? intent : latestOwnerIntentSeq({
+      users: parsed.users.filter(item => item.seq > floor && item.seq < end.seq),
+    });
+    return { after: Math.max(floor, anchor), before: end.seq, status: turnOutcome(end.kind), updatedAt: end.time };
+  }
+  return { current: current ? range(0) : null, previous: range(current ? 1 : 0) };
+}
+
 function readPage(source, meta, after, limit) {
   const parsed = source.loadParsed(meta);
   return {
+    // Private transport field. Issue a review version for the log actually
+    // decoded, even if the index entry predates this response.
+    parsedSigKey: parsed.sigKey,
     session: {
       id: parsed.id, title: parsed.title,
       goalText: parsed.goal?.text || null,
@@ -22,6 +51,7 @@ function readPage(source, meta, after, limit) {
       ...source.latestTodos(parsed),
       createdAt: parsed.session.createdAt, lastActivityAt: parsed.lastActivityAt,
       turns: parsed.turnCount, eventCount: parsed.eventCount,
+      ...(after == null && { reviewTurns: reviewTurns(parsed) }),
       status: parsed.isLive ? "active" : currentTurnEnd(parsed)?.kind || "unknown",
       path: parsed.file, cwd: parsed.session.cwd, parentSession: parsed.parentSession,
       delegationDepth: parsed.delegationDepth, isLive: parsed.isLive,

@@ -1,4 +1,5 @@
 import { analysisText } from "./analysis-text.mjs";
+import { splitSubjectKey } from "./scan-task-index.mjs";
 import { t } from "./i18n.mjs";
 /**
  * Super Kanban — LLM analyzer over the DSH native model service.
@@ -192,6 +193,30 @@ export function extractJsonObject(text, accept = null) {
 }
 
 /** Validate the task payload shape without trusting model output. */
+// A small model may copy a syntactically valid example, including the
+// example's "done" flag. Do not let a partial template reach the merge.
+const ANALYSIS_PLACEHOLDERS = new Set([
+  "≤4个", "≤24字", "≤40字", "≤60字", "≤80字", "≤100字", "≤120字",
+  "≤40字 动词开头", "≤100字 目标/完成标准", "≤60字关键事实", "≤60字问题/风险",
+  "≤60字下一步", "≤40字子任务", "≤80字原文", "≤120字研判理由",
+  "≤60 characters", "≤40 characters, start with a verb", "≤100 characters, goal/definition of done",
+  "key fact, ≤60 characters", "issue/risk, ≤60 characters", "next step, ≤60 characters",
+  "subtask, ≤40 characters", "verbatim source quote, ≤80 characters", "reason for the assessment, up to 120 characters",
+]);
+function echoesAnalysisTemplate(summary, tasks) {
+  const placeholder = value => typeof value === "string" && ANALYSIS_PLACEHOLDERS.has(value.trim().replace("<=", "≤"));
+  const any = (list, check) => Array.isArray(list) && list.some(check);
+  return placeholder(summary) || tasks.some(task =>
+    [task.title, task.goal, task.reason].some(placeholder) ||
+    (task.title === "brief title" && task.goal === "short goal") ||
+    task.status === "backlog|in_progress|blocked|done" || task.priority === "P0|P1|P2|P3" ||
+    any(task.tags, tag => placeholder(tag) || tag === "up to 4") ||
+    any(task.nextSteps, placeholder) || any(task.subtasks, item => placeholder(item?.text)) ||
+    any(task.keyFacts, item => placeholder(item?.text) || item?.kind === "status|progress|issue|decision|artifact|goal") ||
+    any(task.issues, item => placeholder(item?.text) || item?.severity === "high|medium|low") ||
+    any(task.evidence, item => placeholder(item?.quote) || item?.kind === "user|assistant|todo|tool|artifact|error|deliverable"));
+}
+
 function validatePayload(data, maxTasks = 3) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return { error: "not-an-object" };
   const tasks = Array.isArray(data.tasks) ? data.tasks : typeof data.title === "string" ? [data] : null;
@@ -200,10 +225,17 @@ function validatePayload(data, maxTasks = 3) {
     typeof task.title !== "string" || !task.title.trim())) {
     return { error: "invalid-analysis-tasks" };
   }
+  if (echoesAnalysisTemplate(data.sessionSummary, tasks)) return { error: "analysis-template-echo" };
   if (data.ignore !== undefined && typeof data.ignore !== "boolean") return { error: "invalid-ignore-flag" };
+  // A split is identified later by its displayed subjects. Repeated slots
+  // on the very first scan would create cards that cannot be matched again.
+  const selected = tasks.slice(0, maxTasks);
+  const subjects = selected.map(splitSubjectKey);
+  if (subjects.some(subject => !subject)) return { error: "invalid-analysis-tasks" };
+  if (new Set(subjects).size !== subjects.length) return { error: "duplicate-analysis-subject" };
   return {
     data: {
-      tasks: tasks.slice(0, maxTasks),
+      tasks: selected,
       sessionSummary: typeof data.sessionSummary === "string" ? data.sessionSummary.slice(0, 300) : "",
       ignore: data.ignore === true,
     },
@@ -301,6 +333,7 @@ export function createLlmAnalyzer({ ctx, logger, reserveUnit = () => true } = {}
       const validated = parsed ? validatePayload(parsed, compact ? 1 : 3) : { error: "json-extract-failed" };
       if (!validated.error) return { ok: true, ...validated.data, usage: totalUsage, model, provider };
       lastError = { code: parsed ? "schema" : "json", error: validated.error };
+      if (validated.error === "analysis-template-echo" || validated.error === "duplicate-analysis-subject") break;
       correction = [
         assistantMessage({ provider, model }, analysisText(outcome.text).trim().slice(0, 240).toWellFormed()),
         {

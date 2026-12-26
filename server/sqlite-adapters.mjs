@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { indexDirectory } from "./source-records.mjs";
+import { minimaxAdapter } from "./minimax-source.mjs";
 
 // Non-local and qualified URIs must not collapse onto a granted folder.
 // Encoded # and ? in an actual folder name remain valid.
@@ -13,6 +14,20 @@ export function localWorkspaceUri(value) {
     const uri = new URL(value);
     return uri.hostname ? null : indexDirectory(fileURLToPath(uri));
   } catch { return null; }
+}
+
+// GORM can persist nanosecond timestamps with a space and a numeric zone.
+// SQLite unixepoch(..., 'subsec') rounds into the next millisecond. A scan
+// must never round activity up across an auto-import grant.
+function summaryTime(value) {
+  if (typeof value !== "string") return null;
+  const parts = /^((?!0000)\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)?$/.exec(value);
+  if (!parts) return null;
+  const second = parts[1] + "T" + parts[2];
+  const date = new Date(second + "Z");
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== second) return null;
+  const time = Date.parse(second + (parts[4] || "Z"));
+  return Number.isFinite(time) ? time + Number((parts[3] || "").slice(0, 3).padEnd(3, "0")) : null;
 }
 
 // Do not mistake a stale v5 alongside a newer generation for the active
@@ -35,6 +50,7 @@ function codexIndexFile(home, env) {
 }
 
 export const sqliteAdapters = {
+  minimax: minimaxAdapter,
   codex: {
     file: codexIndexFile,
     table: "threads", id: "id", directory: "cwd",
@@ -87,9 +103,36 @@ export const sqliteAdapters = {
     visible: "deleted_at IS NULL AND coalesce(is_background_automation,0) = 0 AND coalesce(visibility,'') = ''",
   },
   antigravity: {
-    file: (home) => path.join(home, ".gemini", "antigravity", "conversation_summaries.db"),
-    table: "conversation_summaries, json_each(CASE WHEN json_valid(workspace_uris) THEN CASE WHEN json_type(workspace_uris) = 'array' THEN workspace_uris END END) AS dirs",
-    id: "conversation_id", directory: "local_directory(dirs.value)", time: "cast(round(unixepoch(last_modified_time, 'subsec') * 1000) AS INTEGER)",
-    visible: "nesting_depth = 0 AND coalesce(parent_conversation_id,'') = '' AND dirs.type = 'text'",
+    file(home) {
+      const base = path.join(home, ".gemini"), root = path.join(base, "antigravity");
+      if (!fs.lstatSync(base).isDirectory() || !fs.lstatSync(root).isDirectory()) throw new Error("unsupported");
+      return path.join(root, "conversation_summaries.db");
+    },
+    table: `conversation_summaries, json_each(CASE WHEN typeof(workspace_uris) = 'text'
+      AND octet_length(workspace_uris) <= 65536 AND json_valid(workspace_uris)
+      THEN CASE WHEN json_type(workspace_uris) = 'array' THEN workspace_uris END END) AS dirs`,
+    id: "conversation_id", directory: "local_directory(dirs.value)", time: "summary_time(last_modified_time)",
+    schema(db, home) {
+      if (db.prepare("SELECT type FROM pragma_table_list WHERE schema='main' AND name='conversation_summaries'").get()?.type !== "table")
+        throw new Error("unsupported");
+      const fields = db.prepare("PRAGMA table_xinfo(conversation_summaries)").all();
+      if (fields.some(field => field.hidden)) throw new Error("unsupported");
+      const cols = new Set(fields.map(field => field.name));
+      const clauses = ["nesting_depth = 0", "coalesce(parent_conversation_id,'') = ''"];
+      for (const flag of ["archived", "is_archived"]) if (cols.has(flag)) clauses.push(`coalesce(${flag},0) = 0`);
+      for (const parent of ["fork_parent_conversation_id", "battle_id", "winning_conversation_id"]) {
+        if (cols.has(parent)) clauses.push(`coalesce(${parent},'') = ''`);
+      }
+      // Never follow a data directory supplied by a summary. In a shared
+      // index only use roots belonging to this fixed local desktop store.
+      if (cols.has("app_data_dir")) {
+        const expected = path.resolve(home, ".gemini", "antigravity");
+        db.function("desktop_store", { deterministic: true }, value => Number(indexDirectory(value) === expected));
+        clauses.push("(coalesce(app_data_dir,'') = '' OR desktop_store(app_data_dir) = 1)");
+      }
+      db.function("summary_time", { deterministic: true }, summaryTime);
+      const root = clauses.join(" AND ");
+      return { root, visible: root + " AND dirs.type = 'text'" };
+    },
   },
 };

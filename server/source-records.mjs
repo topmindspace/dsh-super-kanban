@@ -4,8 +4,45 @@ export function sameConnection(a, b) {
   return a.scope === b.scope && a.directory === b.directory && a.tool === b.tool;
 }
 
-export const LOCAL_TOOLS = ["codex", "opencode", "claude", "workbuddy", "antigravity"];
+// Preserve the original scope of implicit project badges and suggestions.
+// MiniMax has a separate opt-in. New log adapters require an explicit choice.
+export const SUGGESTED_TOOLS = Object.freeze(["codex", "opencode", "claude", "workbuddy", "antigravity"]);
+export const LOCAL_TOOLS = Object.freeze([...SUGGESTED_TOOLS, "minimax", "pi", "grok"]);
+export const FILE_INDEX_TOOLS = Object.freeze(["claude", "pi", "grok"]);
 export const SOURCE_LIMIT = 50;
+// A cross-tool directory catalog needs complete membership before ranking
+// folders. Batch metadata in the worker without expanding any title page.
+export const folderBatchSize = page => page?.catalog === true ? 20 * SOURCE_LIMIT : SOURCE_LIMIT;
+// A shared directory can rank first in one index and far below the first
+// page in another. Merge complete tool membership before global pagination.
+// The caller owns cancellation, scope, failure reporting and public projection.
+export function directoryCatalog(tools, options, project = row => row) {
+  const merged = new Map();
+  async function collect(tool, load) {
+    let offset = 0;
+    for (;;) {
+      const result = await load({ ...options, offset, catalog: true });
+      if (!result) return;
+      let added = 0;
+      for (const raw of result.directories) {
+        const item = project(raw);
+        if (!item) continue;
+        const group = merged.get(item.directory) || { ...item, tools: new Set() };
+        group.at = Math.max(group.at, item.at);
+        if (!group.tools.has(tool)) { group.tools.add(tool); added++; }
+        merged.set(item.directory, group);
+      }
+      if (!result.more || !added) return;
+      offset += result.directories.length;
+    }
+  }
+  function sorted() {
+    const rows = [...merged.values()].sort((a,b) => b.at - a.at || a.directory.localeCompare(b.directory) ||
+      (a.directory < b.directory ? -1 : a.directory > b.directory ? 1 : 0));
+    return rows.map(item => ({ ...item, tools: tools.filter(tool => item.tools.has(tool)) }));
+  }
+  return { collect, sorted };
+}
 export const SOURCE_IGNORE_LIMIT = 500;
 // Scan history is portable: keep coarse per-tool diagnostics, never a directory,
 // session ID, native error, or editable source label. Bound it by the connection limit.
@@ -42,6 +79,18 @@ export const validDirectory = (value) => typeof value === "string" && value.leng
 export function indexDirectory(value) {
   return validDirectory(value) ? path.resolve(value) : null;
 }
+// Search only the attributes visible in each picker. A Mini App lookup
+// cannot be used to test for hidden ancestor names, IDs or fallback labels.
+export function matchesIndexTitle(page, query, id, title, fallback = false) {
+  if (!query) return true;
+  if (page?.titlesOnly) return !fallback && !!title && title.trim() !== id && title.toLowerCase().includes(query);
+  return ((title || "") + " " + id).toLowerCase().includes(query);
+}
+export function matchesIndexFolder(page, query, directory) {
+  if (!directory) return false;
+  if (page?.titlesOnly && directory === path.parse(directory).root) return false;
+  return !query || (page?.titlesOnly ? path.basename(directory) : directory).toLowerCase().includes(query);
+}
 // Historical snapshots from a different desktop OS are still readable in backups.
 const storedDirectory = (v) => validDirectory(v) || (typeof v === "string" && v.length <= 4096 &&
   !v.includes("\0") && (path.win32.isAbsolute(v) || path.posix.isAbsolute(v)));
@@ -63,6 +112,14 @@ export function suppressExternalRefs(state, refs) {
   if (refs?.length) state.externalImportExclusions = normalizeExternalExclusions(
     [...(state.externalImportExclusions || []), ...refs.map(sourceKey)]);
 }
+export function sourcePlaceholder(tool, id) {
+  if (tool === "claude") return "Claude Code · " + id.slice(0, 8);
+  if (tool === "pi" || tool === "grok") {
+    const raw = id.replace(/\.[a-f0-9]{24}$/, "");
+    return (tool === "pi" ? "pi" : "Grok Build") + " · " + raw.slice(0, 8);
+  }
+  return id;
+}
 export function normalizeRefs(value) {
   const refs = new Map();
   for (const ref of Array.isArray(value) ? value : []) {
@@ -72,7 +129,7 @@ export function normalizeRefs(value) {
     const title = ref.title.trim().slice(0, 160) || ref.nativeId;
     // Only an ID-shaped label needs its provenance. A genuine title may be
     // identical to a generated fallback. Old snapshots deliberately lack this bit.
-    const placeholder = ref.tool === "claude" ? "Claude Code · " + ref.nativeId.slice(0, 8) : ref.nativeId;
+    const placeholder = sourcePlaceholder(ref.tool, ref.nativeId);
     refs.set(sourceKey(ref), { tool: ref.tool, nativeId: ref.nativeId, directory: ref.directory, title, at: ref.at,
       ...(title === placeholder && typeof ref.titleFallback === "boolean" ? { titleFallback: ref.titleFallback } : {}) });
   }

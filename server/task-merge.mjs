@@ -1,5 +1,7 @@
-import fs from "node:fs";
+import { analysisLabelKey } from "./analysis-text.mjs";
 import { t } from "./i18n.mjs";
+import { captureLinks } from "./session-plan.mjs";
+import { setCaptureLinks } from "./session-capture.mjs";
 import { implicitNativePrimary, nativeOwnershipConflict, ownsNativeSession } from "./native-session-ownership.mjs";
 import { badRequest, clipText, conflict } from "./http.mjs";
 import {
@@ -23,6 +25,7 @@ import {
 import { sessionOwnsTodo } from "./sessions.mjs";
 import { issueKey } from "./task-relations.mjs";
 import { boundedTodoProgress } from "./todo-progress.mjs";
+import { mergedDeliveries } from "./delivery-versions.mjs";
 import { currentAcceptanceReceipt } from "./acceptance.mjs";
 import { normalizeRefs, REF_LIMIT, FILE_LIMIT } from "./source-records.mjs";
 
@@ -79,9 +82,13 @@ export function mergeTaskIssues(primary, secondary, resolvedIssues) {
   const resolved = new Set((resolvedIssues || []).map(text => issueKey({ text })).filter(Boolean));
   for (const key of manual.keys()) resolved.delete(key);
   const issues = [...manual.values()];
+  const known = new Set([...manual.keys(), ...resolved].map(analysisLabelKey));
   for (const [key, issue] of inferred) {
     if (issues.length >= ISSUE_LIMIT) break;
-    if (!manual.has(key) && !resolved.has(key)) issues.push(issue);
+    const label = analysisLabelKey(key);
+    if (!label || known.has(label)) continue;
+    known.add(label);
+    issues.push(issue);
   }
   return { issues, resolvedIssues: [...resolved].slice(-50) };
 }
@@ -124,6 +131,19 @@ export function retainedChecklist(task, sessionId, snapshotSeq) {
     return todoVariants(item).filter(v => !Number.isSafeInteger(v.seq) || v.seq < 1 ||
       v.seq > snapshotSeq || !sessionOwnsTodo(v, sessionId));
   });
+}
+
+// Add approved text as open, user-owned work. Never import completion
+// flags, identifiers or ownership supplied by a model.
+export function appendManualSteps(task, texts) {
+  const previous = task.subtasks || [];
+  const now = Date.now();
+  task.subtasks = mergeSubtasks(previous, texts.map(text => ({
+    id: shortId("s", "manual:" + task.id + ":" + now + ":" + text),
+    text, done: false, source: "manual", seq: null,
+  })));
+  reopenIfSubtasksUnfinished(task, previous);
+  syncProgressFromSubtasks(task);
 }
 
 export function mergeSubtasks(...sources) {
@@ -178,7 +198,16 @@ export function mergeSubtasks(...sources) {
   // Owner changes take precedence, followed by the latest DSH todo snapshot.
   const userItems = dedupeByText(manual, MANUAL_SUBTASK_LIMIT);
   const userTexts = new Set(userItems.map((item) => item.text));
-  const result = [...userItems, ...dedupeByText([...todos, ...inferred].filter((item) => !userTexts.has(item.text)), SUBTASK_LIMIT)];
+  // Only coalesce suggestions. Never reinterpret distinct user instructions
+  // or native checklist entries as a single task on a spelling heuristic.
+  const known = new Set([...userItems, ...todos].map(item => analysisLabelKey(item.text)));
+  const suggestions = inferred.filter(item => {
+    const key = analysisLabelKey(item.text);
+    if (!key || known.has(key)) return false;
+    known.add(key);
+    return true;
+  });
+  const result = [...userItems, ...dedupeByText([...todos.filter(item => !userTexts.has(item.text)), ...suggestions], SUBTASK_LIMIT)];
   // A model may reuse slot 0 for a completely different item next time. Keep
   // the reviewed ID; give the newcomer a stable, distinct command target.
   const reserved = new Set(result.map(item => item.id));
@@ -204,10 +233,17 @@ export function mergeArtifacts(primary = [], secondary = []) {
   );
   for (const item of candidates) {
     if (!item || typeof item !== "object") continue;
-    const key = item.absPath || item.path || item.name;
-    if (!key || seen.has(key)) continue;
+    const location = item.absPath || item.path || item.name;
+    if (!location) continue;
+    // A relative file belongs to the producing session. Its working
+    // directory can differ from that of another session on the same card.
+    const absolute = /^(?:\/|[a-z]:[/\\]|\\\\)/i.test(location);
+    const key = JSON.stringify([absolute ? null : item.sessionId || null, location]);
+    if (seen.has(key)) continue;
     seen.add(key);
-    merged.push({ ...item, missing: Boolean(item.absPath && !fs.existsSync(item.absPath)) });
+    // Only native session extraction checks local files. A saved card or
+    // imported snapshot never grants permission to probe a filesystem path.
+    merged.push({ ...item });
     if (merged.length >= ARTIFACT_LIMIT) break;
   }
   return merged;
@@ -439,6 +475,13 @@ export function setTaskAcceptanceCriteria(task, value) {
 
 export function mergeTaskInto(target, source, { state, touchTask }) {
   const beforeTarget = structuredClone(target);
+  const deliverySeries = mergedDeliveries(target.deliverySeries, source.deliverySeries);
+  const reported = [...new Set([...(target.reportedFiles || []), ...(source.reportedFiles || [])])];
+  if (reported.length > 24) throw badRequest(t("合并后文件引用超过 24 条，请先精简引用。"));
+  const pendingCapture = source.captureKey && source.attention === "acceptance";
+  if (pendingCapture && target.status === "done") {
+    throw conflict(t("来源任务仍有待验收结果，请先验收或选择未完成的目标任务。"));
+  }
   const sessions = new Map((target.sessions || []).map((session) => [session.id, session]));
   for (const session of source.sessions || []) {
     if (!sessions.has(session.id)) sessions.set(session.id, session);
@@ -484,7 +527,7 @@ export function mergeTaskInto(target, source, { state, touchTask }) {
   if (refs.length > REF_LIMIT) throw badRequest(t("此任务的本地会话已达上限"));
   if (refs.length) target.externalRefs = refs;
   const files = new Map([...(target.localFiles || []), ...(source.localFiles || [])].map((f) => [f.id, f]));
-  if (files.size > FILE_LIMIT) throw badRequest(t("每项任务最多保存 12 份文件凭据"));
+  if (files.size > FILE_LIMIT) throw badRequest(t("每项任务最多保存 12 份文件信息"));
   if (files.size) target.localFiles = [...files.values()];
   if (refs.length || files.size) {
     const hasDshSource = (task) => task.hasDshSource === true || (!task.externalRefs?.length && !task.localFiles?.length);
@@ -492,6 +535,8 @@ export function mergeTaskInto(target, source, { state, touchTask }) {
   }
   target.notes = notes;
   target.dueDate = [target.dueDate, source.dueDate].filter(Boolean).sort()[0] || null;
+  if (source.followUpDate && (!target.followUpDate || source.followUpDate < target.followUpDate))
+    target.followUpDate = source.followUpDate;
   setTaskAcceptanceCriteria(target, acceptanceCriteria);
   const nextSessions = [...sessions.values()].map(entry => ({ ...entry, linkedByUser: true }));
   // Merging two of three split siblings must not turn the surviving shared
@@ -507,6 +552,7 @@ export function mergeTaskInto(target, source, { state, touchTask }) {
     throw conflict(t("合并会使一个 DSH 会话同时属于多张卡。请先核对其他卡片的来源并解除重复关联。"));
   }
   target.sessions = nextSessions;
+  if (deliverySeries?.length) target.deliverySeries = deliverySeries;
   target.primarySessionId ||= source.primarySessionId;
   if (!target.review && source.review) target.review = { ...source.review };
   // A supporting session contributes evidence, not live status or a failed
@@ -517,6 +563,10 @@ export function mergeTaskInto(target, source, { state, touchTask }) {
   target.evidence = mergeTaskEvidence(target.evidence, source.evidence);
   target.keyFacts = mergeKeyFacts(target.keyFacts, source.keyFacts);
   target.subtasks = subtasks;
+  if (reported.length) target.reportedFiles = reported;
+  // Keep each reviewed watermark in order so undo can verify both cards.
+  if (source.captureKey) setCaptureLinks(target, [...captureLinks(target), ...captureLinks(source)]);
+  if (pendingCapture) target.attention = "acceptance";
   target.artifacts = mergeArtifacts(target.artifacts, source.artifacts);
   target.issues = mergedIssues.issues;
   target.resolvedIssues = mergedIssues.resolvedIssues;
