@@ -48,8 +48,24 @@ export async function verifyMemory(page, lang, captures, updateSource) {
     await button(memory, "还原原文").click();
     assert.equal(await note.inputValue(), text);
     await fits(memory);
-    await button(memory, "确认有效并保存").click();
-    await sourceRow.waitFor();
+    const save = button(memory, "确认有效并保存");
+    if (lang === "zh") {
+      // A superseded board read can still leave the previous revision on
+      // screen. Hold that snapshot until the modal offers a safe way out.
+      const endpoint = new URL("/super-kanban/api/state", page.url());
+      const previous = await (await page.request.get(endpoint.href)).json();
+      const state = /\/super-kanban\/api\/state(?:\?.*)?$/;
+      const stale = route => route.fulfill({ json: previous });
+      await page.route(state, stale);
+      try {
+        await save.click();
+        await memory.getByRole("button", { name: t("刷新看板"), disabled: false, exact: true }).waitFor();
+        assert.equal(await sourceRow.count(), 0);
+        assert.ok(await button(memory, "关闭").isEnabled());
+      } finally { await page.unroute(state, stale); }
+    } else await save.click();
+    // The old and reviewed rows have identical text.
+    await memory.locator('.sk-memory-item[data-state="active"]').filter({ hasText: text }).waitFor();
   }
   await button(sourceRow, "停用").click();
   await button(memory, "确认停用").click();

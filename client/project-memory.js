@@ -228,6 +228,10 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
   const [leaving, setLeaving] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [uncertain, setUncertain] = React.useState(false);
+  // A change notification can supersede the reload started by save(). Don't
+  // offer another action on a revision the server has already replaced.
+  const [savedFrom, setSavedFrom] = React.useState(null);
+  const refreshing = savedFrom !== null && project?.updatedAt === savedFrom;
   const [message, setMessage] = React.useState("");
   const [picked, setPicked] = React.useState(null);
   const [preview, setPreview] = React.useState(null);
@@ -292,7 +296,7 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
   const stale = draft && (project?.updatedAt !== draft.revision ||
     (detaching && !lost(draft)) ||
     (!removing && !disabling && !detaching && draft.source && source(draft)?.updatedAt !== draft.source.updatedAt));
-  const blocked = !project || project.archived || disabled || busy || uncertain;
+  const blocked = !project || project.archived || disabled || busy || uncertain || refreshing;
   const duplicate = draft && !removing && entries.some(row => row.id !== draft.id &&
     (draft.candidate || row.kind === draft.kind) && memoryFingerprint(row.text) === memoryFingerprint(draft.text));
   const modelEnabled = host?.standalone ? !!host.reviewProject : !!route?.ok;
@@ -316,7 +320,7 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
     const next = leaving || removing || disabling ? ref.current.querySelector(".sk-modal-foot button") :
       draft ? body.querySelector("textarea") : body.querySelector("input");
     (next || body).focus({ preventScroll: true });
-  }, [draft?.action, leaving, preview, refining, candidates]);
+  }, [draft?.action, leaving, preview, refining, candidates, refreshing]);
   const start = (action, row) => {
     const task = row && source(row);
     if (action === "review" && row.source && !task) {
@@ -350,6 +354,7 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
           !saved || saved.disabledAt || saved.kind !== kind || saved.text !== memory.text ||
           (saved.expiresOn || null) !== memory.expiresOn || saved.source?.taskId !== expected?.taskId ||
           saved.source?.createdAt !== expected?.createdAt || saved.source?.updatedAt !== expected?.updatedAt) throw new Error();
+      setSavedFrom(draft.revision);
       setPicked(null);
       setCandidates(false);
       back();
@@ -529,11 +534,13 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
             t("停用后将退出推荐、交接和复盘，可随时核对并恢复。") : t("移除这条项目记忆？来源任务会保留。")),
             h("p", { className: "sk-memory-preview" }, draft.text)) : draft ? edit() :
               candidates ? h(MemoryCandidates, { project, tasks: available, onPick: setDraft, disabled: blocked || entries.length >= 60 }) :
-                project && list(),
+                refreshing ? h("p", { role: "status" }, busy ? t("正在加载…") : t("请刷新看板核对")) :
+                  project && list(),
         message || stale ? h("p", { role: "alert" }, message || t("项目或来源任务已变化，请核对后再保存。")) : null),
       h("div", { className: "sk-modal-foot" },
         button(refining || preview || (candidates && !draft) ? t("返回") : leaving ? t("继续编辑") : draft ? t("取消") : t("关闭"), close),
-        refining || (candidates && !draft) ? null : preview ? button(t("复制交接摘要"), copyHandoff, !canCopy, "primary") :
+        refreshing ? button(t("刷新看板"), onSaved) :
+          refining || (candidates && !draft) ? null : preview ? button(t("复制交接摘要"), copyHandoff, !canCopy, "primary") :
           leaving ? button(t("放弃修改"), back) : draft ? h(React.Fragment, null,
           (stale || uncertain) && draft.dirty && button(t("复制"), () => copy(draft.text)),
           button(removing ? t("确认移除") : disabling ? t("确认停用") : reviewing ? t("确认有效并保存") :
