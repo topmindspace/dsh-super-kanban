@@ -22,7 +22,13 @@ jobs:
       github.event.created && !github.event.deleted && !github.event.forced &&
       github.actor_id == '11499866' && github.triggering_actor == 'topmindspace'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      ci: ${{ steps.main.outputs.ci }}
+      minimax: ${{ steps.main.outputs.minimax }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,23 +55,35 @@ jobs:
           node scripts/build-market-index.mjs --check
           node scripts/release.mjs --verify-pin
 
-  # The tag, not an independent push of main, must pass Windows, Linux and
-  # browser checks before we publish an immutable npm version.
+      - name: Verify successful main push jobs for this exact commit
+        id: main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/verify-main-ci.mjs
+
+  # A missing or cancelled main run needs only its own suite on the tag.
   quality:
     name: Tagged CI
     needs: verify
+    if: needs.verify.outputs.ci == 'run'
     uses: ./.github/workflows/ci.yml
 
-  # A DSH release can change shared storage and handoff code. Test the
-  # other host on the exact same revision, without distributing its ZIP.
   cross-host:
     needs: verify
+    if: needs.verify.outputs.minimax == 'run'
     uses: ./.github/workflows/minimax.yml
 
+  # A skipped suite counts only when verify proved its exact main run.
   publish:
     name: Publish to npm
-    needs: [quality, cross-host]
-    if: github.actor_id == '11499866' && github.triggering_actor == 'topmindspace'
+    needs: [verify, quality, cross-host]
+    if: >-
+      ${{ !cancelled() && needs.verify.result == 'success' &&
+      github.actor_id == '11499866' && github.triggering_actor == 'topmindspace' &&
+      ((needs.verify.outputs.ci == 'reuse' && needs.quality.result == 'skipped') ||
+       (needs.verify.outputs.ci == 'run' && needs.quality.result == 'success')) &&
+      ((needs.verify.outputs.minimax == 'reuse' && needs.cross-host.result == 'skipped') ||
+       (needs.verify.outputs.minimax == 'run' && needs.cross-host.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -116,6 +134,7 @@ jobs:
   public-package:
     name: Verify the published npm package
     needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     # Allow for registry propagation, the separate dist-tag cache and setup.
     timeout-minutes: 25
@@ -139,7 +158,9 @@ jobs:
   finalize:
     name: Create the GitHub Release for the verified package
     needs: public-package
-    if: github.actor_id == '11499866' && github.triggering_actor == 'topmindspace'
+    if: >-
+      ${{ !cancelled() && needs.public-package.result == 'success' &&
+      github.actor_id == '11499866' && github.triggering_actor == 'topmindspace' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -195,7 +216,7 @@ jobs:
   market:
     name: Prepare reviewed Pages update
     needs: finalize
-    if: ${{ !contains(github.ref_name, '-') }}
+    if: ${{ !cancelled() && needs.finalize.result == 'success' && !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # No push to main. A GITHUB_TOKEN push would not trigger branch-based Pages.

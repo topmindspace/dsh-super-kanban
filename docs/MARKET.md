@@ -32,6 +32,19 @@ npm trust list dsh-super-kanban --registry=https://registry.npmjs.org --json
 
 仓主身份及标签检查由版本提交内的工作流执行。能修改工作流并推送标签的账号仍有发布能力。新增协作者、转移仓库或变更仓主时，先复核写权限、[标签规则](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)和 npm 绑定，再决定是否引入受保护环境。连接不符时先排查，避免为演练删除旧连接或试发。[新建连接有首次发布时限](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry)。
 
+## 发布时怎样复用主线检查
+
+先等候选提交在 `main` 的 **CI** 和 **MiniMax Code preview** 都通过，再推送标签。发布流程按[完整提交号查询 GitHub](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow)，只认正式仓库由 `push` 触发的两份主线工作流。PR、手动触发、其他提交和同名检查均不能替代。
+
+| 主线结果 | 发布流程 |
+| --- | --- |
+| 全部通过 | 复用逐项核实的结果，保留标签、版本、市场和 npm 验包检查 |
+| 仍在排队或执行 | 每 30 秒查询，约 30 分钟后仍未完成就停止发布。主线通过后重跑原标签的失败任务 |
+| 某套已取消，或等 30 秒后仍查不到运行记录 | 只在标签上补跑缺少的那套，成功后才能发布 |
+| 失败、跳过必测任务、身份不符或查询异常 | 停止发布。核对对应的主线运行和日志，避免直接重打标签 |
+
+查看发布日志里的 `Verify successful main push jobs for this exact commit`，可找到复用的运行链接。变更 CI 任务名或矩阵时，同步核对[必测名单](../scripts/verify-main-ci.mjs)和[回归测试](../tests/verify-main-ci.test.mjs)。旧标签重试沿用原提交的流程。
+
 ## 自动发布与验包
 
 1. 确定正式发布后，仓主在已核验的提交上按辅助脚本提示创建并单独推送新版本标签。工作流仅处理新建的版本标签，校验正式仓库和仓主的数字 ID、发起人、重跑人、工作流路径、标签与根清单版本、提交在 `main` 历史中、候选标记和索引。工作流在同一提交验证 Linux、Windows、macOS、浏览器和双端流程。

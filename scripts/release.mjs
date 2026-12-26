@@ -189,10 +189,10 @@ function main() {
     checkCleanWorktree(root);
     console.log("✓ preview builds and browser checks passed");
     if (options.dryRun) return 0;
-    console.log("\nAfter merging into main, check out the verified release commit. When ready to publish, run");
+    console.log("\nAfter merging into main, wait for CI and MiniMax Code preview to pass on the exact commit. Check it out, then run");
     console.log(`  git tag -a v${version} -m "v${version}"`);
     console.log(`  git push origin refs/tags/v${version}`);
-    console.log("\nThe owner's tag push starts CI, then automatically publishes to npm and creates the GitHub Release.");
+    console.log("\nThe owner's tag reuses verified main checks, runs missing or cancelled suites and publishes after all checks pass.");
     console.log("The npm trusted publisher uses topmindspace/dsh-super-kanban and release.yml without an environment or manual approval.");
     return 0;
   } catch (error) {

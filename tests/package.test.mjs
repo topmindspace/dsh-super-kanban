@@ -34,21 +34,28 @@ test("only the owner's tag can publish with OIDC and only a verified package get
   assert.equal(workflow.match(/contents: write/g)?.length, 1);
   ordered(job("verify"), "github.event.created", "!github.event.deleted", "!github.event.forced",
     "git merge-base --is-ancestor", "--verify-candidate", "--verify-pin");
+  ordered(job("verify"), "actions: read", "--verify-candidate", "--verify-pin", "GH_TOKEN:", "node scripts/verify-main-ci.mjs");
+  ordered(job("quality"), "needs: verify", "if: needs.verify.outputs.ci == 'run'", "uses: ./.github/workflows/ci.yml");
+  ordered(job("cross-host"), "needs: verify", "if: needs.verify.outputs.minimax == 'run'", "uses: ./.github/workflows/minimax.yml");
   const publish = job("publish");
-  ordered(publish, "needs: [quality, cross-host]", "github.actor_id == '11499866'", "github.triggering_actor == 'topmindspace'",
+  ordered(publish, "needs: [verify, quality, cross-host]", "!cancelled() && needs.verify.result == 'success'", "github.actor_id == '11499866'", "github.triggering_actor == 'topmindspace'",
+    "((needs.verify.outputs.ci == 'reuse' && needs.quality.result == 'skipped') ||",
+    "(needs.verify.outputs.ci == 'run' && needs.quality.result == 'success')) &&",
+    "((needs.verify.outputs.minimax == 'reuse' && needs.cross-host.result == 'skipped') ||",
+    "(needs.verify.outputs.minimax == 'run' && needs.cross-host.result == 'success'))",
     "contents: read", "id-token: write", "persist-credentials: false", "--verify-candidate", "git merge-base --is-ancestor",
     "npm install --global npm@11.21.3", "npm pack --dry-run --ignore-scripts", "verify-registry-release.mjs",
     "FETCH_HEAD^{commit}", "npm publish --registry=https://registry.npmjs.org --provenance --access public --ignore-scripts");
   assert.doesNotMatch(publish, /contents: write|GH_TOKEN|gh release/);
   const verify = job("public-package");
-  ordered(verify, "needs: publish", "contents: read", "persist-credentials: false", "npm install --global npm@11.21.3",
+  ordered(verify, "needs: publish", "needs.publish.result == 'success'", "contents: read", "persist-credentials: false", "npm install --global npm@11.21.3",
     "npm pack --dry-run --ignore-scripts", "verify-registry-release.mjs", "--required");
   assert.doesNotMatch(verify, /id-token:|npm publish|contents: write/);
   const finalize = job("finalize");
-  ordered(finalize, "needs: public-package", "github.triggering_actor == 'topmindspace'", "contents: write", "persist-credentials: false",
+  ordered(finalize, "needs: public-package", "needs.public-package.result == 'success'", "github.triggering_actor == 'topmindspace'", "contents: write", "persist-credentials: false",
     "FETCH_HEAD^{commit}", "gh release create", "--verify-tag");
   assert.doesNotMatch(finalize, /id-token:|npm publish/);
-  assert.match(job("market"), /needs: finalize/);
+  ordered(job("market"), "needs: finalize", "needs.finalize.result == 'success'", "!contains(github.ref_name, '-')");
 });
 
 test("execute the release decision with no network, publishing tools or credentials", t => {

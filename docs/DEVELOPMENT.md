@@ -223,7 +223,7 @@ await page.screenshot({ path: "board-light.png" });
 
 MiniMax Code 轻应用独立构建。个人作者的[社区投稿与更新](RELEASE.md#minimax-code-投稿和更新)不使用 DSH 版本标签。
 
-`main` 分支已启用保护：PR 必须先通过 CI 状态检查（Node 22.19 / Node 24）并获得 **1 个 approving review** 才能合并。新推送会作废旧审批。禁止强制推送与删除分支。仓主按[市场发布步骤](MARKET.md)为已合入 `main` 的提交推送新标签，标签须与 `package.json` 版本匹配。双端 CI 通过后自动发布，无需另行审批。默认保留所有 GitHub Release 页面。仅在仓库变量 `PRUNE_OLD_RELEASE_PAGES` 明确为 `true` 时才对稳定版 DSH 标签按创建时间保留最近 3 个发布页面，其他渠道及所有 tag 和 commit 保留。
+`main` 分支已启用保护：PR 必须先通过 CI 状态检查（Node 22.19 / Node 24）并获得 **1 个 approving review** 才能合并。新推送会作废旧审批。禁止强制推送与删除分支。仓主按[市场发布步骤](MARKET.md)为已合入 `main` 的提交推送新标签，标签须与 `package.json` 版本匹配。标签工作流[复用同一提交的主线 CI](MARKET.md#发布时怎样复用主线检查)，核验通过后自动发布，无需另行审批。默认保留所有 GitHub Release 页面。仅在仓库变量 `PRUNE_OLD_RELEASE_PAGES` 明确为 `true` 时才对稳定版 DSH 标签按创建时间保留最近 3 个发布页面，其他渠道及所有 tag 和 commit 保留。
 
 本地来源适配修改后，可先运行 `node --test tests/local-sources.test.mjs tests/service.test.mjs tests/client.test.mjs`。隐私检查包括已跟踪文件和 Git 未忽略的新源码。用临时目录、合成索引和生成的会话 ID 验证目录发现、项目建议、预览与按 ID 刷新，再在隔离 DSH 中试走导入、项目归属和宽窄屏切换。
 
