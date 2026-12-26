@@ -77,6 +77,10 @@ export async function verifyPaneOverlays(page, url, language = "en") {
   await resize(405,510);
   await openSettings(); await geometry(settings);
   await openSource();
+  // Measure scrolling only after the dialog's entry transform has settled.
+  await source.evaluate(el => Promise.allSettled(el.getAnimations()
+    .filter(animation => animation.effect?.getTiming().iterations !== Infinity)
+    .map(animation => animation.finished)));
   await geometry(source);
   assert.equal(await mask.evaluate(el=>el.hasAttribute("popover")),false,"pane dialog must not enter the top layer");
   assert.equal(await source.getAttribute("aria-modal"),"false","the sibling session is not modal");

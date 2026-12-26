@@ -145,8 +145,12 @@ try {
       try {
         const page = await context.newPage();
         page.setDefaultTimeout(10000);
-        try { await verify(page, fixture.url, fixture); }
-        catch (error) {
+        try {
+          await verify(page, fixture.url, fixture);
+          // A polling request can still be reading a mocked response. Closing the
+          // context first disposes that body and rejects the handler in the next case.
+          if (!page.isClosed()) await page.unrouteAll({ behavior: "wait" });
+        } catch (error) {
           if (!collect) throw new Error("Browser case failed: " + name, { cause: error });
           console.error("Browser case failed:", name, error);
           failures.push(name);
