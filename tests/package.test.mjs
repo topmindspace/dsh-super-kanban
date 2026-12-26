@@ -208,6 +208,7 @@ test("package.json files list ships the plugin halves", () => {
 });
 
 test("package.json scripts run the local quality gates", () => {
+  assert.match(pkg.scripts["pack:preview"], /^npm run check:client && node scripts\/pack-preview\.mjs\b/);
   assert.match(pkg.scripts.test, /node --test/);
   assert.match(pkg.scripts.validate, /scripts\/validate\.mjs/);
   assert.match(pkg.scripts["check:privacy"], /scripts\/check-privacy\.mjs/);
