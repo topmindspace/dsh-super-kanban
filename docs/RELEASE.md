@@ -108,6 +108,33 @@ git archive --prefix=sources/topmindspace/super-kanban/ HEAD LICENSE .gitattribu
 
 在导出的源码目录按[构建说明](../platform/minimax/README.zh-CN.md#从源码构建)重建，核对与投稿成品一致。提交前检查完整文件清单，尤其是隐藏文件。仅提交审核过的成品和对应源码，作者市场清单不属于社区插件目录。
 
+## 产品合并前的全量核验
+
+先核对 PR 最新头提交、当前 `main` 基线和两份工作流。已有对应全量 PR 结果直接复用。若日常仅跑了 `core`，由维护者审查同仓库分支并确认包含当前基线后，针对该分支手动运行原有两份工作流。先设置 `PR` 为编号，查询并记录候选。
+
+```sh
+repo=topmindspace/dsh-super-kanban
+gh api "repos/$repo/pulls/$PR" --jq '{state,draft,base:.base.ref,base_sha:.base.sha,repo:.head.repo.full_name,branch:.head.ref,sha:.head.sha}'
+```
+
+确认 PR 开放、目标为 `main`、来源为本仓库，将输出的 `branch`、完整 `sha`、`base_sha` 分别设为 `BRANCH`、`SHA`、`BASE`。在已获取两个提交的检出中执行，基线不是候选祖先时先更新分支再重新审阅。
+
+```sh
+git merge-base --is-ancestor "$BASE" "$SHA" || exit 1
+gh workflow run ci.yml -R "$repo" --ref "$BRANCH"
+gh workflow run minimax.yml -R "$repo" --ref "$BRANCH"
+```
+
+分支可能移动。按记录的完整 SHA 查询两次运行，分别取 `databaseId` 作为 `RUN_ID` 核对。
+
+```sh
+gh run list -R "$repo" --event workflow_dispatch --branch "$BRANCH" --commit "$SHA" --json databaseId,workflowName,headSha,url
+gh run view "$RUN_ID" -R "$repo" --json event,headBranch,headSha,workflowName,url,jobs \
+  --jq '{event,headBranch,headSha,workflowName,url,jobs:[.jobs[]|{name,conclusion}]}'
+```
+
+合并前再查 PR，确认头和基线未变。核对正式仓库、工作流文件、事件、分支和完整 SHA，保留两条运行链接。两次分类都必须为 `full`，逐项对照[原有任务清单](../scripts/verify-main-ci.mjs)确认 CI 的 5 个 Node、4 个浏览器任务及 MiniMax 的 `package`（含跨宿主和重启）全部成功。缺失、跳过、取消、失败或候选变化均不可放行。仍需下列双端试装、真机验收、审阅和明确授权。手工结果不用于标签发布复用，定向重试脚本也不适用于手工运行。
+
 ## 正式发布前
 
 锁定候选 SHA 后，云端全量 CI 与本机隔离构建、双端真机验收并行。产品合并前核对 PR 最新提交与基线，发布前核对实际 `main` SHA、两份包的摘要和下列结果。提交或基线前进时重核差异，复测受影响的内容，不能把旧 SHA 的 CI 算在新提交上。两个关口都要全量通过并分别取得明确授权，浏览器模拟不能替代真机。

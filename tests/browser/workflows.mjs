@@ -298,10 +298,16 @@ export async function verifyBoard(page) {
     await targetRow.getByRole("button", { name: "删除灵感" }).click();
     await targetRow.getByRole("button", { name: "确认删除" }).click();
     await other.getByRole("button", { name: "本窗口草稿", exact: true }).waitFor({ state: "hidden" });
-    if (!await pad.getByRole("button", { name: "存为新便签" }).isVisible()) await edit.press("Enter");
-    await pad.getByRole("button", { name: "存为新便签" }).click();
-    await pad.getByRole("button", { name: "重建便签草稿", exact: true }).waitFor();
-    await pad.getByRole("button", { name: "重建便签草稿", exact: true }).click();
+    // Enter would submit the draft if the deletion arrived between the check and the key press.
+    await page.bringToFront();
+    const saveAsNew = pad.getByRole("button", { name: "存为新便签", exact: true });
+    await saveAsNew.waitFor({ state: "visible" });
+    assert.equal(await edit.inputValue(), "重建便签草稿", "Lost idea draft after deletion in the other window");
+    await saveAsNew.click();
+    const rebuilt = pad.getByRole("button", { name: "重建便签草稿", exact: true });
+    await rebuilt.waitFor();
+    assert.equal(await rebuilt.count(), 1, "Expected exactly one rebuilt idea");
+    await rebuilt.click();
     await edit.fill("放弃这段编辑");
     await pad.getByRole("button", { name: "取消", exact: true }).click();
     await pad.getByRole("button", { name: "确认放弃草稿", exact: true }).click();

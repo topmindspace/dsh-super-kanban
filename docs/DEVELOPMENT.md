@@ -153,7 +153,11 @@ node scripts/build-market-index.mjs --check # 校验 docs/index.json 与 docs/ic
 npm pack --dry-run    # 查看将发布的 tarball 内容
 ```
 
-面向 `main` 的 PR 和主线推送由[分类脚本](../scripts/ci-scope.mjs)判断范围。仅白名单根文档、`docs/` 直属 Markdown、市场索引及随索引删除的预览标记可精简。`Node 22.19` 和 `Node 24` 仍在 Linux 执行文档、隐私、版本、市场生成及历史测试，另与基线核对旧记录。MiniMax 只分类，跳过打包。其他改动、基线不明、手动运行和可复用调用均走全量。
+面向 `main` 的 PR 和主线推送由[分类脚本](../scripts/ci-scope.mjs)判断范围。仅白名单根文档、`docs/` 直属 Markdown、市场索引及随索引删除的预览标记可精简。`Node 22.19` 和 `Node 24` 仍在 Linux 执行文档、隐私、版本、市场生成及历史测试，另与基线核对旧记录。MiniMax 只分类，跳过打包。
+
+本仓库普通 PR（含草稿）仅修改已有普通文件 `server/titles.mjs`（纯标题评分）或 `tests/` 下的 `titles`、`archive-empty-state`、`project-navigation`、`today` 四个 `.test.mjs` 时可走 `core`。分叉点到 PR 头和当前基线到测试合并提交两段差异必须同档。两个 Linux 检查保留语法、客户端同步、完整 Node 单测、仓库校验、隐私、文档、演示、版本、市场及 npm 验包。省去重复覆盖率、浏览器、桌面矩阵和 MiniMax 打包，跳过项仍未验。[产品合并前补齐全量](RELEASE.md#产品合并前的全量核验)。
+
+工作流、发布打包、宿主集成、平台敏感、权限与数据、跨档混合、未知路径或基线不明均走全量。`main` 推送只保留原文档和市场精简，标签补跑、手动运行和可复用调用均走全量。
 
 完整 CI 在 Linux Node 22.19 和 24 执行语法、生成文件、单测、仓库校验、演示页和 npm 包检查。Windows 两版 Node 与 macOS Node 22.19 跑 `check:preview` 和包检查。浏览器保留 Linux Chromium 两个分片、macOS WebKit 和 Windows Chromium 首次使用检查。MiniMax 另验轻应用、跨端交换、打包及重启。
 其中 Linux Node 22.19 那条还会输出 **非阻塞** 的覆盖率报告
@@ -246,11 +250,7 @@ MiniMax Code 轻应用独立构建。个人作者的[社区投稿与更新](RELE
 
 发布前在隔离 DSH 中检查 npm 打包产物。使用合成会话和本地测试模型覆盖项目编辑、日程、会话状态、三种形态的切换与互斥、悬浮入口的拖动和隐藏、共享模型切换、快聊各模式、追问、放入会话与取消。发布前在已安装两套测试依赖的检出目录运行 `npm run release`。预览期由 `.github/market-preview.json` 明确当前候选与已发布版的对应关系。仅在稳定版通过 npm 公网验包后审阅索引更新补丁，再合入并核对 Pages。详见[发布清单](RELEASE.md)。
 
-首次有效推送前做针对性验证，推送后即开草稿 PR。日常交付时核对一次远端提交、草稿 PR 和 CI 链接与状态，说明失败和未验项，由 GitHub 后台继续。交付前至少运行：
-
-```bash
-npm run check
-```
+首次有效推送前做针对性验证，推送后即开草稿 PR。日常交付时核对一次远端提交、草稿 PR 和 CI 链接与状态，说明失败和未验项，由 GitHub 后台继续。每个小步先跑相关测试，例如 `node --test tests/titles.test.mjs`。同批交付只跑一次 `npm run check`，改共享代码、打包或轻应用时直接跑包含它的 `npm run check:preview`。复用同一提交和环境下的有效结果。
 
 ## 10. 常见开发问题
 

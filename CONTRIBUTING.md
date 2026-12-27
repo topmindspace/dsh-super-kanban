@@ -114,6 +114,9 @@ npm test
 Add or update tests for behaviour changes. On PRs and main pushes limited to
 [listed guides and market updates](scripts/ci-scope.mjs), both required Linux
 jobs check docs, privacy, versions and the market index. MiniMax skips packaging.
+For same-repository PRs confined to the core allowlist, both Linux jobs run
+the full Node tests and repository checks once per Node version. Before product
+merge, [verify both full workflows on the candidate](docs/RELEASE.md#产品合并前的全量核验).
 Manual and reusable runs always run in full. Full CI runs Node 22.19 and 24 on
 Linux and Windows, plus Node 22.19 on macOS. Browser jobs cover Chromium
 on Linux, WebKit on macOS and a Chromium first-use check on Windows.
@@ -122,7 +125,7 @@ and an isolated fixture inside the checkout so native Windows paths do not
 cross into Bash. On Windows it uses the Bash bundled with Git for Windows
 (also present on GitHub-hosted Windows runners), rather than a WSL launcher
 that may appear first on `PATH`. The fixture is removed after the test. These offline
-checks do not establish DSH desktop UI compatibility. CI also prints a
+checks do not establish DSH desktop UI compatibility. Full CI also prints a
 **non-blocking** coverage report on the Linux Node 22.19 job via
 `node --test --experimental-test-coverage`; it is informational, not a
 threshold, so a coverage dip does not fail the pull request.
@@ -171,7 +174,7 @@ change is not obvious.
 ## Pull requests
 
 1. Fork the repository and create a topic branch from `main`.
-2. Add tests, run focused checks and open one draft PR using the template on the first substantive push. Keep pushing to that branch. Before handoff run `npm run check` locally. For shared code, packaging or Mini App changes, run `npm run check:preview` and the affected host workflows listed above.
+2. Add tests, run focused checks and open one draft PR using the template on the first substantive push. Keep pushing to that branch. At handoff run `npm run check` once locally, or `npm run check:preview` (includes `check`) and affected host workflows for shared code, packaging or Mini App changes.
 3. Keep the public index on the verified npm release during previews. Follow the [release checklist](docs/RELEASE.md) for the candidate marker and the post-verification index update.
 4. At handoff, check the remote commit, draft and CI links once. Report pending checks and failures. Before merging product changes, verify full cross-platform CI and test both desktop hosts on the reviewed candidate.
 5. By contributing you agree that your contribution is licensed under the

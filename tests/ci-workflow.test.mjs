@@ -34,7 +34,9 @@ test("both direct workflows classify the complete Git range and guard every heav
     assert.match(scope, /git diff --quiet "\$BASE_SHA" HEAD -- scripts\/ci-scope\.mjs/);
     assert.ok(scope.includes("node scripts/ci-scope.mjs " + key));
     assert.match(scope, /name: Docs and market only\s+if: steps\.diff\.outputs\.mode == 'limited'/);
-    for (const name of heavy) assert.match(job(file, name), /needs: scope\s+if: needs\.scope\.outputs\.mode != 'limited'/);
+    for (const name of heavy) {
+      assert.match(job(file, name), /needs: scope\s+if: needs\.scope\.outputs\.mode != 'limited' && needs\.scope\.outputs\.mode != 'core'\n/);
+    }
   }
   assert.match(job(workflow("ci"), "browser"), /os: macos-latest, engine: webkit, cases: "--collect"/);
 });
@@ -51,7 +53,10 @@ test("both protected Linux checks validate the fast path and cannot silently ski
     assert.ok(steps.some(step => step.includes(command) && !step.includes("if:")), command);
   }
   assert.match(linux, /mode == 'limited'\s+run: node --test tests\/market-index.test.mjs tests\/release-pin-and-docs.test.mjs/);
-  for (const command of ["run: npm test", "npm pack --dry-run", "npm run build:demo", "--experimental-test-coverage"]) {
-    assert.ok(steps.some(step => step.includes(command) && step.includes("mode != 'limited'")), command);
+  assert.match(linux, /mode != 'limited' && needs\.scope\.outputs\.mode != 'core' && matrix\.node == '22.19'\s+continue-on-error: true[\s\S]*--experimental-test-coverage/);
+  for (const command of ["node --check index.mjs", "npm run check:client", "run: npm test", "npm run validate",
+    "npm pack --dry-run", "npm run build:demo"]) {
+    assert.ok(steps.some(step => step.includes(command) && /if: needs\.scope\.outputs\.mode != 'limited'\n/.test(step)
+      && !step.includes("continue-on-error")), command);
   }
 });
