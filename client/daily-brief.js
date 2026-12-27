@@ -17,14 +17,52 @@ function briefTaskAction(task, facts, today) {
     versionAction: !!(facts.versions.revise || facts.versions.pending || facts.versions.changed) };
 }
 
-// Live, filtered view. Scheduled all-board snapshots are a separate opt-in section.
-function dailyBrief(tasks, signals, now) {
-  const days = reviewWeek(now).map(day => ({ ...day, rows: [] }));
-  const seen = new Set(), actions = [], projects = new Map();
-  let due = 0;
+function* briefScope(tasks) {
+  const seen = new Set();
   for (const task of tasks) {
     if (!task?.id || task.archived || seen.has(task.id)) continue;
     seen.add(task.id);
+    yield task;
+  }
+}
+
+// A closed report shows only three counters. A search changes membership
+// without changing task projections. Reuse per-card facts, never a filtered
+// total or content. Weak keys let a replaced board be collected.
+function createBriefSummary() {
+  let cache = new WeakMap(), current, previous;
+  return (tasks, signals, now) => {
+    const [today, yesterday] = reviewCalendar(now, 2);
+    if (current !== today.start || previous !== yesterday.start) {
+      cache = new WeakMap();
+      current = today.start;
+      previous = yesterday.start;
+    }
+    const counts = { yesterday: 0, due: 0, actions: 0 };
+    for (const task of briefScope(tasks)) {
+      const signal = signals.get(task.id);
+      let row = cache.get(task);
+      if (!row || row.signal !== signal) {
+        const facts = reviewTaskFacts(task, signal, today.day);
+        const due = facts.due === today.day;
+        const active = reviewEvents(task, facts.receipt).some(({ at }) => at >= previous && at < current);
+        row = { signal, due, active, action: !!briefTaskAction(task, facts, due) };
+        cache.set(task, row);
+      }
+      if (row.active) counts.yesterday++;
+      if (row.due) counts.due++;
+      if (row.action) counts.actions++;
+    }
+    return counts;
+  };
+}
+
+// Live, filtered view. Scheduled all-board snapshots are a separate opt-in section.
+function dailyBrief(tasks, signals, now) {
+  const days = reviewWeek(now).map(day => ({ ...day, rows: [] }));
+  const actions = [], projects = new Map();
+  let due = 0;
+  for (const task of briefScope(tasks)) {
     if (task.projectId && !projects.get(task.projectId)) projects.set(task.projectId, task.projectDisplayName || task.projectName);
     const facts = reviewTaskFacts(task, signals.get(task.id), days[0].day);
     const today = facts.due === days[0].day;
@@ -175,13 +213,20 @@ function DailyBrief({ hasHiddenVersions, scheduleDraft, scheduleCache, panelActi
   const [selected, setSelected] = React.useState("");
   const [expanded, setExpanded] = React.useState(false);
   const [unread, setUnread] = React.useState(scheduleCache?.current?.summary.unread || 0);
-  const brief = React.useMemo(() => dailyBrief(tasks, signals, Math.max(now, Date.now())), [tasks, signals, now, activeLanguage()]);
-  const [today, yesterday] = brief.days;
-  const day = brief.days.find(item => item.day === selected) || today;
+  const summarize = React.useMemo(createBriefSummary, []);
+  const report = React.useMemo(() => {
+    const at = Math.max(now, Date.now());
+    if (!expanded) return summarize(tasks, signals, at);
+    const brief = dailyBrief(tasks, signals, at);
+    return { brief, yesterday: brief.days[1].rows.length, due: brief.due, actions: brief.actions.length };
+  }, [tasks, signals, now, activeLanguage(), expanded, summarize]);
+  const { brief } = report;
+  const today = brief?.days[0];
+  const day = brief?.days.find(item => item.day === selected) || today;
   const current = day === today;
   const follow = React.useMemo(() => expanded ? portfolioFollowUps(tasks) : [], [tasks, expanded]);
   const intro = tasks.length ? t("昨日 {0} 项有活动 · 今日到期 {1} · 待处理 {2}",
-    [yesterday.rows.length, brief.due, brief.actions.length]) : t("当前范围还没有任务");
+    [report.yesterday, report.due, report.actions]) : t("当前范围还没有任务");
   const text = expanded ? dailyBriefText(brief, day) : "";
   function list(title, items) {
     if (!items.length) return null;

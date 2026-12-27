@@ -4,7 +4,7 @@ import vm from "node:vm";
 import { assembleClient } from "../scripts/build-client.mjs";
 
 const script = new vm.Script(assembleClient({ web: true }) +
-  "\n;({ briefSettingsDraft, dailyBrief, dailyBriefText, scheduledBriefText, briefScheduleSummary, projectReviewSnapshot, localDateKey, reviewCalendar })");
+  "\n;({ createBriefSummary, briefSettingsDraft, dailyBrief, dailyBriefText, scheduledBriefText, briefScheduleSummary, projectReviewSnapshot, localDateKey, reviewCalendar })");
 const load = lang => script.runInNewContext({ React: { Component: class {}, createElement() {} },
   document: { documentElement: { lang } } });
 const api = load("zh");
@@ -170,4 +170,38 @@ test("disabling a brief keeps the last saved time without enabling any new discl
   const revoked = api.briefSettingsDraft(saved, { ...draft, includeTitles: false }, { enabled: false });
   assert.deepEqual([revoked.includeTitles, revoked.includeProjectNames], [false, false]);
   assert.equal(api.briefSettingsDraft(saved, result, { enabled: true }).time, saved.time);
+});
+
+test("folded brief matches the seven-day report across query scopes, live signals, edits and midnight", () => {
+  const summary = api.createBriefSummary();
+  const a = card("a", { dueDate: api.localDateKey(now), createdAt: stamp(1), history: [{ by: "user", at: stamp(1, 7) }] });
+  const b = card("b", { status: "blocked", createdAt: stamp(2), lastActivityAt: now });
+  const c = card("c", { externalRefs: [{ tool: "pi", at: Date.parse(stamp(1)) }], reviewTools: ["claude"] });
+  const signals = new Map();
+  const check = (tasks, time = now) => {
+    const full = api.dailyBrief(tasks, signals, time);
+    assert.deepEqual({ ...summary(tasks, signals, time) },
+      { yesterday: full.days[1].rows.length, due: full.due, actions: full.actions.length });
+  };
+  check([a, b, c, a, card("hidden", { archived: true, status: "blocked" })]);
+  check([c]);
+  signals.set(c.id, { rank: 0, kind: "waiting_user" });
+  check([c, b]);
+  signals.clear();
+  check([c, b, a]);
+  check([{ ...a, dueDate: "", createdAt: stamp(6), history: [] }, { ...c, reviewTools: ["pi"] }]);
+  check([a, b, c], new Date(2026, 2, 11, 0, 1).getTime());
+  check([]);
+});
+
+test("a second search over unchanged cards does not traverse their histories again", () => {
+  let reads = 0;
+  const item = card("reuse");
+  Object.defineProperty(item, "history", { get() { reads++; return []; } });
+  const summary = api.createBriefSummary();
+  summary([item], new Map(), now);
+  const first = reads;
+  assert.ok(first > 0);
+  summary([card("another"), item], new Map(), now + 5000);
+  assert.equal(reads, first);
 });
