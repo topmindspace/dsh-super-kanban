@@ -5,6 +5,7 @@ import { assembleClient } from "../scripts/build-client.mjs";
 import { createKanbanService } from "../server/service.mjs";
 import { createEmptyState, createStore, TEXT_LIMITS } from "../server/store.mjs";
 import { cardFixture } from "./helpers/card-write-fixture.mjs";
+import { projectTaskText } from "../server/text-projection.mjs";
 
 // Exercise the exact bundled helpers in both the local review and host write paths.
 let api;
@@ -14,6 +15,18 @@ vm.runInNewContext(assembleClient().replace("return { apply, inject:",
   { window, document: { documentElement: { lang: "zh" } }, URL });
 const { taskProgressPlan: plan, taskProgressPayload: payload, taskProgressHints: hints } = api;
 const task = { id: "t", title: "Brief", createdAt: "first", updatedAt: "v1", notes: "Decision\n\nKeep this", status: "in_progress" };
+
+test("progress preview, deduplication and undo operate on original paragraphs even with an exact display translation", () => {
+  const appended = task.notes + "\n\nChecked";
+  const messages = { [task.notes]: "Brief notes", [appended]: "Reviewed notes" };
+  const view = projectTaskText(task, messages);
+  assert.equal(view.notes, "Brief notes");
+  assert.equal(payload(plan(view, "Keep this"), view), null);
+  const review = plan(view, "Checked");
+  assert.equal(payload(review, view).patch.notes, appended);
+  const after = projectTaskText({ ...task, notes: appended, updatedAt: "v2" }, messages);
+  assert.equal(payload({ ...review, savedAt: "v2" }, after).patch.notes, task.notes);
+});
 
 test("review keeps exact paragraphs and rejects duplicates, empty text, credentials and overflowing notes", () => {
   const addition = "First line\nSecond line\n\nOne more paragraph";

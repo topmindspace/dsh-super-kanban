@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { verifyIncompleteDate } from "./reviewed-inputs.mjs";
 import { join } from "node:path";
 import en from "../../locales/en.mjs";
 
@@ -87,6 +88,7 @@ export async function verifyReviewAction(page, dialog, language, kind, title) {
     await editor.getByLabel(label("验收标准")).fill("synthetic check");
     await editor.getByLabel(label("优先级")).selectOption("P1");
     await editor.getByLabel(label("截止日期")).fill("2030-10-02");
+    await verifyIncompleteDate(page, editor.getByLabel(label("截止日期")), () => button("确认创建行动").click());
     assert.ok(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     assert.equal(requests.length, 0);
     await button("确认创建行动").click();

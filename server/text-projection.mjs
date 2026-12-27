@@ -15,14 +15,31 @@ export function projectTaskText(task, messages) {
   const translate = (value) => typeof value === "string" && Object.hasOwn(messages, value)
     ? messages[value] : value;
   const result = { ...task };
-  for (const field of TEXT_FIELDS) if (typeof task[field] === "string") result[field] = translate(task[field]);
-  if (task.goal && typeof task.goal === "object") result.goal = { ...task.goal, text: translate(task.goal.text) };
+  // Two different sources may have the same translation. Keep only the
+  // originals needed to build reviewed writes, scoped to this response.
+  const editText = {};
+  for (const field of TEXT_FIELDS) if (typeof task[field] === "string") {
+    result[field] = translate(task[field]);
+    if (field !== "reason" && result[field] !== task[field]) editText[field] = task[field];
+  }
+  if (task.goal && typeof task.goal === "object") {
+    result.goal = { ...task.goal, text: translate(task.goal.text) };
+    if (result.goal.text !== task.goal.text) editText.goal = task.goal.text;
+  }
   if (task.ai && typeof task.ai === "object") result.ai = { ...task.ai, reason: translate(task.ai.reason) };
   // Tags are editable filter keys. A localized value must never be saved over the original.
   if (Array.isArray(task.tags)) result.tags = [...task.tags];
-  if (Array.isArray(task.nextSteps)) result.nextSteps = task.nextSteps.map(translate);
+  if (Array.isArray(task.nextSteps)) {
+    result.nextSteps = task.nextSteps.map(translate);
+    if (result.nextSteps.some((text, i) => text !== task.nextSteps[i])) editText.nextSteps = [...task.nextSteps];
+  }
+  if (Object.keys(editText).length) result.editText = editText;
   for (const field of RECORD_FIELDS) if (Array.isArray(task[field])) {
-    result[field] = task[field].map((item) => item && typeof item === "object" ? { ...item, text: translate(item.text) } : translate(item));
+    result[field] = task[field].map((item) => {
+      if (!item || typeof item !== "object") return translate(item);
+      const text = translate(item.text);
+      return field === "issues" && text !== item.text ? { ...item, text, originalText: item.text } : { ...item, text };
+    });
   }
   if (Array.isArray(task.history)) {
     result.history = task.history.map((item) => item && typeof item === "object" ? { ...item, note: translate(item.note) } : item);

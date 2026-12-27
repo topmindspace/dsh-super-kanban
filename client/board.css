@@ -723,7 +723,7 @@
 .sk-column-pager button:disabled{opacity:.35;cursor:default}
 .sk-drawer-v3 .sk-drawer-body{min-height:0}
 .sk-compact-header .sk-header-main{gap:2px}
-.sk-tier-narrow .sk-title-v3{font-size:17px}
+.sk-tier-narrow .sk-title-v3{font-size:17px;line-height:1.45}
 .sk-tier-narrow .sk-header-actions{gap:3px}
 .sk-tier-narrow .sk-slimbar{gap:4px}
 .sk-tier-narrow .sk-ws-picker:not(.sk-view-picker){max-width:132px}
@@ -819,6 +819,8 @@ button.sk-task-row-main{cursor:pointer}
 .sk-management-session{display:inline-flex;align-items:flex-start;gap:6px;min-width:0}
 .sk-management-session>.sk-session-badge{margin-top:1px}
 .sk-relation-editor{display:grid;gap:8px;margin-top:5px}
+.sk-merge-steps{border:1px solid var(--sk-line);border-radius:8px;margin:8px 0;padding:8px;overflow-wrap:anywhere}
+.sk-merge-steps label.sk-check,.sk-merge-repair{display:flex;align-items:baseline;gap:6px;min-width:0;color:var(--sk-ink);font-size:13px;cursor:pointer}
 .sk-relation-editor .sk-select,.sk-relation-editor .sk-input{max-width:100%;min-width:0}
 .sk-relation-editor .sk-management-row{flex-wrap:wrap}
 .sk-relation-editor .sk-management-row>span:first-child{flex:1 1 120px}
@@ -2109,6 +2111,7 @@ button.sk-pin-open::after{content:"";position:absolute;inset:0}
 .sk-project-grid .sk-project-card{min-height:135px}
 
 /* Settings: daily decisions first, operational background on demand. */
+.sk-settings-panel>.sk-modal-foot{flex-wrap:wrap}
 .sk-settings-panel .sk-settings-feedback{flex:none;max-height:min(28vh,13em);overflow:auto}
 .sk-settings-panel .sk-settings-feedback>p{margin:0}
 .sk-settings-panel .sk-settings-section{display:grid;gap:10px;min-inline-size:0}

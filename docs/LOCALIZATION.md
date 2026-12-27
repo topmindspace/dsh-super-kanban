@@ -83,6 +83,12 @@ State views, task-command responses and continuation drafts use the projection;
 exports and the authoritative store retain their original content. The file is
 instance data, never part of the public package or PR.
 
+A projected task can include a sparse `editText` object with original values
+for translated titles, goals, notes, acceptance criteria and next steps. A
+translated issue carries its own `originalText`. These response-only fields
+let editors compare revisions and select records without reversing a translation.
+Resolving an ambiguous legacy issue requires a fresh review.
+
 Any instance-specific translation of that content
 must preserve task IDs, relations, status, completion/review state, provenance,
 locks and original evidence. Never commit private card translations or session

@@ -2083,6 +2083,10 @@ function BoardPage(props) {
         surface === "page" && discoveryDirectories.length ? h(ProjectSuggestions, { key: "suggestions:" + discoveryScope, active:projectHomeOpen,
           scope:discoveryScope, directories:discoveryDirectories, connections:knownConnections, supportsAutoImport, reload:() => reload(true),
           onManage:folder => setLocalScope({ scope:discoveryScope, directory:folder, manageDirectory:folder, name:selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title, manage:true }) }) : null)) : null,
+    data.storage?.partialBackup
+      ? h("div", { className: "sk-board-notice", role: "alert" },
+          t("看板中有无法载入的记录，原文件已保存在 backups 目录。请核对后再同步。"))
+      : null,
     data.storage?.writable === false
       ? h("div", { className: "sk-board-notice", role: "alert" }, standalone ? t("看板存储暂不可写") : data.storage.conflict === "state" ? t("其他 DSH 实例或本地工具已更新看板。本实例不会覆盖它；请关闭共用此目录的实例，再重启一个以载入最新数据。") : data.storage.requiresRestart
         ? t("无法读取看板存储，请检查后重启 DSH") : t("看板存储暂不可写"),

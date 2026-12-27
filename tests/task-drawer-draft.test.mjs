@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { assembleClient } from "../scripts/build-client.mjs";
+import { projectTaskText } from "../server/text-projection.mjs";
 import vm from "node:vm";
 
 // Use the shipped components and draft/patch logic. Only the host, clipboard and wall-clock
@@ -9,7 +10,7 @@ const source = assembleClient();
 const script = new vm.Script(source.replace("return { apply, inject:", [
   "command = fixture.command; copyToClipboard = fixture.copy;",
   "useDialogFocus = (_, escape) => { fixture.escape = escape; }; useBodyScrollLock = () => {};",
-  "return { useBoardTaskDrawer, TaskDrawer }; return { apply, inject:",
+  "return { useBoardTaskDrawer, TaskDrawer, TaskSchedule }; return { apply, inject:",
 ].join("\n")));
 const initial = { id: "a", createdAt: "2026-01-01", updatedAt: "rev-1", title: "Old", goal: "Goal",
   acceptanceCriteria: "Criteria", projectId: "p", notes: "Original note", dueDate: "2026-12-20",
@@ -24,7 +25,7 @@ const button = (node, label) => first(node, n => n.type === "button" && n.childr
 const field = (node, label) => first(node, n => n.props?.["aria-label"] === label);
 const click = node => { assert.ok(node && !node.props.disabled); return node.props.onClick({ currentTarget: node }); };
 
-function mount({ command = async () => {}, copy = async () => true, pager = {} } = {}) {
+function mount({ command = async () => {}, copy = async () => true, pager = {}, clock = Date } = {}) {
   const board = [], commands = [], copies = [], messages = [];
   let cells, pos, effects, drawer = [], mountedId, controller, api;
   const keep = (make) => cells[pos++] ??= make();
@@ -70,7 +71,7 @@ function mount({ command = async () => {}, copy = async () => true, pager = {} }
     copy(text) { copies.push(text); return copy(); },
   };
   const window = { __ModuleLoader__: { load({ factory }) { api = factory(() => React); } } };
-  script.runInNewContext({ window, document: { documentElement: { lang: "zh" } }, fixture, setTimeout, clearTimeout, URL });
+  script.runInNewContext({ window, document: { documentElement: { lang: "zh" } }, fixture, setTimeout, clearTimeout, URL, Date: clock });
   const pushToast = (s, tone) => messages.push({ s, tone });
   let index = new Map([[initial.id, initial], [other.id, other]]);
   const select = () => { controller = render(board, () => api.useBoardTaskDrawer(pushToast, index)); return controller; };
@@ -84,8 +85,36 @@ function mount({ command = async () => {}, copy = async () => true, pager = {} }
       initialEditing: controller.edit, onClose: controller.close, onChanged: async () => {}, pushToast }));
   };
   const changeTitle = title => { field(paint(), "标题").props.onChange({ target: { value: title } }); return paint(); };
-  return { paint, changeTitle, fixture, commands, copies, messages, select, setIndex(tasks) { index = new Map(tasks.map(t => [t.id, t])); } };
+  const schedule = save => render([], () => api.TaskSchedule({ task: initial, save }));
+  return { paint, schedule, changeTitle, fixture, commands, copies, messages, select, setIndex(tasks) { index = new Map(tasks.map(t => [t.id, t])); } };
 }
+
+test("drawer shortcuts resolve the local day on activation even without a midnight repaint", () => {
+  let now = new Date(2030, 11, 31, 23, 59, 59).getTime();
+  const f = mount({ clock: class extends Date { static now() { return now; } } });
+  const submitted = [];
+  const schedule = f.schedule(value => submitted.push(value));
+  now += 2000;
+  click(button(schedule, "今天"));
+  click(button(schedule, "明天"));
+  assert.deepEqual(submitted, ["2031-01-01", "2031-01-02"]);
+});
+
+test("edits compare the source values when two revisions have identical display text", () => {
+  const f = mount();
+  const before = { ...initial, goal: { text: "Original goal" } };
+  const words = { Old: "Same", New: "Same", "Original goal": "Translated", Criteria: "Translated", "Original note": "Translated" };
+  f.setIndex([projectTaskText(before, words)]);
+  assert.equal(field(f.paint(), "标题").props.value, "Old");
+  const fields = first(f.paint(), node => node.type?.name === "TaskPlanningFields");
+  assert.equal(fields.props.values.notes, "Original note");
+  assert.equal(fields.props.values.acceptanceCriteria, "Criteria");
+  assert.equal(fields.props.values.goal, "Original goal");
+  f.changeTitle("mine");
+  f.setIndex([projectTaskText({ ...before, title: "New", updatedAt: "rev-2" }, words)]);
+  f.paint();
+  assert.equal(button(f.paint(), "保存").props.disabled, true);
+});
 
 test("dirty Escape/backdrop and incoming deep links keep the editor; explicit Save still uses the original revision", async () => {
   const f = mount(), title = "mine";

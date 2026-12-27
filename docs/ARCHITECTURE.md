@@ -249,9 +249,12 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 - 本机工具索引最多同时占用 3 个 Worker，最多排队 64 项，8 秒超时包含排队。空闲 15 秒回收。合并已存文件引用时不访问磁盘。
 
 - `state.json`：`version`、`savedAt`、`projects`、`tasks`、`ideas`、`localSources`、`externalImportExclusions`、`settings`、`usage`、`ignoredSessions`、`suppressedSessions`、`reviewSeen`、`reviewDeferred`、`deletedLog`、`recovery`、`workspaces`、`activity`、`scan`、`scanHistory`。旧 v2 数据加载时补齐项目和规划字段。
+- DSH 额度账本保存最近三个预留日的计数。旧版看板或恢复后的当日用量可能高于账本。跨日保存时，尚未写入账本的下限通过本机主文件的 `pendingAiBudget` 暂存，最多两条。下次预留时按日期合并。该字段不进入导出、同步或恢复点，账本损坏也不阻止手工编辑。
 - `sessions-cache.json`：`sessions[sessionId] = { sigKey, meta }`，用于跳过未变化会话与 AI 门控。 子代理只缓存交付次数和限长片段，供重启后增量刷新已有父卡的证据；只更新证据，不重跑父任务研判、不创建子卡。
 - 交互式搜索共享最近的完整会话索引。会话分页和未命中缓存的审批详情由后台线程读取。每条读取通道同时执行 1 个作业，最多排队 8 个，每项请求的 30 秒期限包含排队。取消或超时立即结束请求。正在解压的线程返回后才回收，结果会被丢弃。空闲线程在 15 秒后回收。
 - 写入先生成临时文件，再原子替换。读取前后、备份和写入前都核对文件是否变动。JSON 解析失败或顶层结构非法时，成功移到 `backups/` 后才允许写入重建的文件。读取失败、备份失败或检测到其他实例改写时，禁止覆盖对应文件。
+- JSON 读取严格核对 UTF-8。当前格式任务集合缺失、类型异常或任务、项目、便签、本地连接在标准化时丢行、交付历史或项目记忆损坏时，写入前在同一写锁下向 `backups/` 复制原始文件，保留最近十份 `.partial`。复制失败暂停写入。启动时隔离或保全了异常主文件的实例会通过 `storage.partialBackup` 提示核对。旧版允许缺省的集合仍可缺省。DSH 检测到会话或工作区排除名单异常时会关闭自动扫描和 AI。核对原件并重新设置排除项后再扫描。
+- 同样检查卡片内部的项目归属、清单、会话关联、建议和字段锁。损坏的锁无法说明哪些字段允许更新，DSH 将暂停自动扫描和 AI。外部工具暂停或忽略记录损坏时暂停同工具同目录的连接，外部全局排除记录损坏时撤回自动建卡授权。
 - 迁移 v1 看板前先备份原件。遇到高于当前版本的看板时禁止回写。会话缓存单独核对版本，遇到新版缓存时跳过读取和回写。
 - 文本与载荷上限统一由 `TEXT_LIMITS` 常量定义（title 80 / goal 280 / acceptanceCriteria 600 / notes 4000 / tags 4×12 / subtasks 生成 12·手动 100×60 /
   issues·nextSteps 5×160 / milestones 20×120 / keyFacts 6×60 / evidence 8（text 200、quote 160）/

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 修复
+
+- 两端合并任务后，同步会保留接收端已有的交付版本归属并提示核对。回收站恢复不能制造重复归属。已有冲突的文件副本仍可下载，不会列为未关联或被误清理。核对后可合并包含完全相同版本的两张卡，无法撤销为重复归属。
+- 两端清单不同时根据最终选择计算未锁定的进度，清单一致时保留单独修改的百分比。向本机已归档项目新增归属需确认。同分类同文的项目记忆不再重复添加，已有重复记录也能修改有效期。
+- 发现任务等集合异常时先备份原件，备份失败则停止写入。DSH 发现字段锁损坏时关闭自动扫描和 AI。JSON 备份中的无效 UTF-8、清单或回收站记录会在导入前报错。
+- DSH 本地工具的暂停或忽略记录损坏时，暂停受影响的连接。外部来源的全局排除记录损坏时，关闭这些来源的自动建卡，待核对后可手动重新开启。
+- 合并后保留主卡的标题和优先级锁。超过五条建议时可选择保留项。日期输入不完整时保留草稿和原有日期，避免误清到期日或重新启用过期记忆。
+- DSH 扫描发送前复查范围，换绑后不再把旧研判写给新卡。排除名单损坏时先暂停自动扫描和 AI，请核对名单后再启用。修正异常中止后的重试、日志替换后的忽略判断和跨时区返回近期日期的额度显示。
+- DSH 英文界面用原文核对编辑冲突、追加进展和解决问题。修复日期编辑器的 Esc、跨午夜快捷日期和窄栏布局。官网获取发布版本后才启用包名复制，失败时可重试。示例复制按钮的读屏名称包含完整可见文字。
+
+**English.** Both hosts protect delivery ownership across merges, sync and recovery, preserve damaged board files, validate dates and keep checklist progress consistent. DSH rechecks scan scope and task ownership, preserves recent daily budget reservations and uses original text for edits. The installation page waits for a published version before enabling package-name copying.
+
+
 ## [0.13.1] - 2026-12-27
 
 **DSH 插件 0.13.1 · MiniMax Code 轻应用 0.2.2**。升级前请先暂停同步并导出完整备份。两端独立安装，支持范围见[安装指南](docs/INSTALL.md)。

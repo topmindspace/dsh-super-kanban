@@ -428,3 +428,62 @@ test("independent review actions need explicit acknowledgement and preserve both
   }
   await flush(a, b);
 });
+
+test("merged delivery ownership is reviewable in a live pair and the original packet can advance", async t => {
+  const { a, b } = fixture(t);
+  const { version } = await seed(a, false);
+  const target = await a.cmd("task.create", { title: "Merged" });
+  await connect(a, b);
+  await flush(a, b);
+  await a.cmd("task.merge", { id: target.id, sourceId: version.id });
+  const extra = await a.cmd("task.create", { title: "Unrelated" });
+  const { packet, sequence } = (await command(a)).pending;
+  const pending = await command(b);
+  assert.ok(pending.pending.count > 0 && !pending.issue);
+  const { preview } = await command(b, "review", { packet });
+  assert.ok(preview.retained.some(row => row.field === "交付版本"));
+  await command(b, "resolve", { packet, expectedSavedAt: preview.expectedSavedAt, backupHash: preview.backupHash, choices: {} });
+  assert.equal((await pair(b)).received.sequence, sequence);
+  assert.equal((await pair(b)).pending, undefined);
+  assert.ok((await b.call("/export")).state.tasks.some(row => row.id === extra.id));
+  assert.equal((await b.file({ action: "inventory" })).files[0].owner.title, version.title);
+  await flush(b, a);
+  a.restart();
+  b.restart();
+  for (const [sender, receiver] of [[a, b], [b, a]]) {
+    await sender.cmd("task.update", { id: target.id, patch: { notes: sender === a ? "Front" : "Back" } });
+    await flush(sender, receiver);
+    const rows = (await receiver.call("/export")).state.tasks;
+    assert.equal(rows.find(item => item.id === target.id).notes, sender === a ? "Front" : "Back");
+    assert.equal(rows.find(item => item.deliverySeries?.length).id, receiver === a ? target.id : version.id);
+    assert.equal(rows.filter(item => item.deliverySeries?.length).length, 1);
+  }
+  assert.equal((await a.call("/export")).state.tasks.some(item => item.id === version.id), false);
+});
+
+test("independent archived project choices settle without repeated prompts in a live pair", async t => {
+  const { a, b } = fixture(t);
+  const { id: projectId } = await a.cmd("project.create", { name: "Historical" });
+  await connect(a, b);
+  await flush(a, b);
+  const receiveKeepingLocal = async (sender, receiver) => {
+    const { packet } = (await command(sender)).pending;
+    assert.ok((await command(receiver)).pending.count);
+    const { preview } = await command(receiver, "review", { packet });
+    const choices = Object.fromEntries(preview.conflicts.map(item => [item.id, "local"]));
+    await command(receiver, "resolve", { packet, expectedSavedAt: preview.expectedSavedAt, backupHash: preview.backupHash, choices });
+    return preview.conflicts;
+  };
+  const project = (await b.call("/export")).state.projects[0];
+  await b.cmd("project.update", { id: projectId, expectedUpdatedAt: project.updatedAt, patch: { archived: true } });
+  await receiveKeepingLocal(b, a);
+  const { id } = await a.cmd("task.create", { title: "New", projectId });
+  assert.equal((await receiveKeepingLocal(a, b))[0].field, "所属项目");
+  assert.equal((await receiveKeepingLocal(b, a))[0].field, "所属项目");
+  await flush(a, b);
+  await a.cmd("task.update", { id, patch: { notes: "Another change" } });
+  await flush(a, b);
+  assert.equal((await task(b)).notes, "Another change");
+  assert.equal((await task(b)).projectId, null);
+  assert.equal((await task(a)).projectId, projectId);
+});

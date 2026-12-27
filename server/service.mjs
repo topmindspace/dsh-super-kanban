@@ -2,7 +2,7 @@ import { mapTurnEndKind, sessionContextFromMeta } from "./session-task-read.mjs"
 import { portfolioActionDraft, linkPortfolioAction } from "./portfolio-actions.mjs";
 import { applyProjectPlan } from "./project-plan.mjs";
 import { sendBoardPackage, receiveBoardPackage } from "./board-package.mjs";
-import { applyDelivery, assertDeliveryAcceptance } from "./delivery-versions.mjs";
+import { applyDelivery, assertDeliveryAcceptance, assertRestoredDeliveries } from "./delivery-versions.mjs";
 import { createBoardResponse } from "./board-response.mjs";
 import { createPairedSync } from "./paired-sync.mjs";
 import { describeBackupAgent } from "./backup-agent.mjs";
@@ -92,7 +92,7 @@ import { createSessionExclusionIndex, pageSessionExclusions } from "./session-ex
 import { createSessionReadIndex, createSessionReadLane, knownSessionRowsUsable, MAX_SESSION_READS, selectSessionPage } from "./session-reads.mjs";
 import { alternateSessionLog, createSessionSource, currentTurnEnd, extractToolCallDetail, NATIVE_IDENTITY_REV, RECENT_WRITE_MS, sessionFileSignature, turnOutcome, workspaceRootContext } from "./sessions.mjs";
 import { STALE_SESSION_DAYS, trustedAnalysis } from "./analyzer-rules.mjs";
-import { createLlmAnalyzer, PROMPT_POLISH_LIMIT } from "./analyzer-llm.mjs";
+import { analysisCardHint, createLlmAnalyzer, PROMPT_POLISH_LIMIT } from "./analyzer-llm.mjs";
 import { makeDeliveryFileHandler } from "./delivery-files.mjs";
 import { analysisText } from "./analysis-text.mjs";
 import { validSessionId, badRequest, classifyError, isStorageFull, clipText, conflict, decodeId, isStringArray, json, notFound, readBody } from "./http.mjs";
@@ -133,7 +133,6 @@ import {
   markUserEdited,
   recordManualChange,
   REVIEW_SEEN_LIMIT,
-  rolloverUsage,
   stableTaskId,
   SUBTASK_LIMIT,
   SUBTASK_TEXT_LIMIT,
@@ -291,7 +290,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     if (loaded.stateWriteBlocked || storageFailed) throw stateStorageError();
     return state.tasks;
   });
-  state.usage = rolloverUsage(state.usage);
+  state.usage = store.todayUsage(state.usage);
   // Additive fields: hand-edited or older state files may not carry the ledgers.
   if (!state.reviewSeen || typeof state.reviewSeen !== "object") state.reviewSeen = {};
   if (!state.reviewDeferred || typeof state.reviewDeferred !== "object") state.reviewDeferred = {};
@@ -711,7 +710,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       const currentIdeas = new Map(state.ideas.map((idea) => [idea.id, idea.updatedAt]));
       for (const idea of restored.ideas) touchTask(idea, Math.max(floor, Date.parse(currentIdeas.get(idea.id)) || 0));
     }
-    const currentUsage = rolloverUsage(state.usage);
+    const currentUsage = store.todayUsage(state.usage);
     for (const field of ["budgetUsed", "calls", "attempts", "tokens"]) {
       restored.usage[field] = Math.max(restored.usage[field], currentUsage[field]);
     }
@@ -945,6 +944,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       localSources: localSources?.metadataSources() || [],
       writeOverlaps: fileWriteOverlaps(),
       storage: { boardId, writable: !storageFailed && !loaded.stateWriteBlocked,
+        ...(loaded.partialBackup && { partialBackup: true }),
         cacheWritable: standalone ? undefined : !loaded.cacheWriteBlocked && !loaded.sharedStateChanged,
         savedAt: state.savedAt, requiresRestart: loaded.stateWriteBlocked, conflict: sharedStorage() },
       maintenance: {
@@ -964,7 +964,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       lastManualScan: lastManualScan ? localizedScan(lastManualScan.scan, lastManualScan.messages, projection) : null,
       settings: state.settings,
       aiRoute: standalone ? { ok: false, reason: "llm-unavailable" } : resolveAiRoute(),
-      usage: rolloverUsage(state.usage),
+      usage: store.todayUsage(state.usage),
     };
   }
 
@@ -1139,7 +1139,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   }
 
   function dailyAiRemaining() {
-    const usage = rolloverUsage(state.usage);
+    const usage = store.todayUsage(state.usage);
     state.usage = usage;
     return Math.max(0, (state.settings.dailyAiCallLimit || DEFAULT_SETTINGS.dailyAiCallLimit) - usage.budgetUsed);
   }
@@ -1157,7 +1157,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   }
 
   function recordUsage({ calls = 0, attempts = 0, tokens = 0 } = {}) {
-    state.usage = rolloverUsage(state.usage);
+    state.usage = store.todayUsage(state.usage);
     state.usage.calls += Math.max(0, Number(calls) || 0);
     state.usage.attempts += Math.max(0, Number(attempts) || 0);
     state.usage.tokens += Math.max(0, Number(tokens) || 0);
@@ -1171,7 +1171,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     if (persistState()) emitChanged("settings");
   }
 
-  function applyAiMeta(meta, { digestBytes = 0, ignored = false } = {}) {
+  function applyAiMeta(meta, { digestBytes = 0, ignored = false, ignoreInput } = {}) {
     const previous = cache.sessions[meta.id];
     const alreadyParsed = previous && previous.sigKey === meta.sigKey && !previous.unparsed && !previous.meta.parseError;
     const entry = alreadyParsed ? previous : { sigKey: meta.sigKey, pendingApply: true };
@@ -1183,6 +1183,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       aiTurnEndKind: meta.lastTurnEnd?.kind || null,
       aiDigestBytes: digestBytes || 0,
       aiIgnored: ignored,
+      aiIgnoreInput: ignored ? ignoreInput : undefined,
       aiSplitAttempt: null,
       // A successful analysis clears the previous failure/cooldown markers so a
       // stale error can never gate the next meaningful change.
@@ -1676,10 +1677,6 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     return !activityAt || activityAt >= cutoff || source.sessionLiveness(meta);
   }
 
-  function activeCutoff() {
-    return Date.now() - state.settings.initialDays * DAY;
-  }
-
   function splitReviewPeers(task, sessionId, index) {
     if (splitPrimary(task) !== sessionId) return null;
     const peers = index ? index.implicitPrimaries(sessionId).filter(other => other.id !== task.id) :
@@ -1699,7 +1696,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     // evidence about the replacement. Normal appends (or a simple file move)
     // preserve the previous verdict. Owner-authored exclusions live separately.
     const replaced = cached?.parsedAt && ((meta.createdAt > 0 && cached.createdAt > 0 && meta.createdAt !== cached.createdAt) ||
-      (meta.lastEventSeq > 0 && meta.lastEventSeq < (cached.aiLastSeq || 0)));
+      (meta.lastEventSeq > 0 && meta.lastEventSeq < (cached.aiLastSeq || 0)) ||
+      (cached.aiIgnored && cached.aiIgnoreInput && meta.aiIgnoreInput && cached.aiIgnoreInput !== meta.aiIgnoreInput));
     const previous = replaced ? null : cached;
     meta.workspaceId = discovered?.workspaceId ?? previous?.workspaceId ?? null;
     meta.workspaceTitle = discovered?.workspaceTitle ?? previous?.workspaceTitle ?? null;
@@ -1717,6 +1715,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     meta.aiTurnEndKind = previous?.aiTurnEndKind ?? null;
     meta.aiDigestBytes = previous?.aiDigestBytes || 0;
     meta.aiIgnored = previous?.aiIgnored === true;
+    if (!meta.aiIgnored) delete meta.aiIgnoreInput;
     meta.aiSplitAttempt = previous?.aiSplitAttempt || null;
     meta.llmError = previous?.llmError || null;
     meta.aiErrorAt = previous?.aiErrorAt || null;
@@ -1980,7 +1979,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     const digestBytesAvg = scanDigestBytes.length
       ? Math.round(scanDigestBytes.reduce((sum, value) => sum + value, 0) / scanDigestBytes.length)
       : 0;
-    state.usage = rolloverUsage(state.usage);
+    state.usage = store.todayUsage(state.usage);
     state.usage.lastScan = {
       calls: state.scan.aiCalls,
       tokens: state.scan.tokens,
@@ -2097,7 +2096,11 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     setScanMessage((t) => t("发现 {0} 个会话，开始分析…", [discoverySessions.length]));
     broadcastScan(true);
 
-    const cutoff = mode === "full" ? 0 : activeCutoff();
+    // A long scan should not age a session out mid-run, but a shorter window
+    // saved by the owner must take effect before the next dispatch or write.
+    const scopeAt = Date.now();
+    const currentCutoff = () => mode === "full" ? 0 : scopeAt - state.settings.initialDays * DAY;
+    const cutoff = currentCutoff();
     const discoveredById = new Map(discovery.sessions.map((entry) => [entry.id, entry]));
     const taskIndex = createScanTaskIndex(() => state.tasks);
     const retirementCandidateSessions = new Set();
@@ -2194,6 +2197,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
             (cached.meta.catalogParent || null) !== (discovered.parentSession || null) ||
             (cached.meta.catalogDepth || 0) !== (discovered.delegationDepth || 0) ||
             !Number.isSafeInteger(cached.meta.lastOwnerIntentSeq) || typeof cached.meta.casualConversation !== "boolean" || cached.meta.delegatedRev !== 1 ||
+            (preEligible && cached.meta.aiIgnored && cached.meta.aiLastSeq && !cached.meta.aiIgnoreInput) ||
             typeof cached.meta.verificationPending !== "boolean" ||
             (preEligible && !supporting && !bound?.archived && !cachedCasual && !cached.meta.aiAt &&
               state.settings.aiEnabled && typeof cached.meta.smallForAutoAi !== "boolean" && isLowValueForAi(meta)) ||
@@ -2313,8 +2317,13 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     let providerStopCode = null;
     const isAiCandidate = ({ meta }) => {
       const bound = taskIndex.bySession(meta.id);
-      return !bound?.archived && !isSupportingSession(bound, meta.id) && isEligibleForAutoTask(meta, cutoff);
+      return !bound?.archived && !isSupportingSession(bound, meta.id) && isEligibleForAutoTask(meta, currentCutoff());
     };
+    // An unbound session has no card-specific prompt. For a bound one,
+    // compare only the owner and the actual hint, not unrelated user edits.
+    const hintStillCurrent = (job, bound) => !job.hint || (bound && job.hint.id === bound.id &&
+      job.hint.createdAt === bound.createdAt && !isSupportingSession(bound, job.meta.id) &&
+      job.hint.text === analysisCardHint(bound));
     let dispatchedRoute = null;
     const checkScanRoute = () => {
       if (!dispatchedRoute || scanModelAbort.signal.aborted) return;
@@ -2404,6 +2413,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
                       expectedSig: job.meta.sigKey, baselineSeq: job.baselineSeq }, phaseSignal);
                     if (result.changed) { job.needsFreshRead = true; return; }
                     digest = result.digest;
+                    job.ignoreInput = result.ignoreInput;
                   } catch (error) {
                     if (!phaseSignal.aborted) { recordScanFailure(job.meta, "read", error?.message); job.needsFreshRead = true; }
                     return;
@@ -2411,12 +2421,20 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
                   if (phaseSignal.aborted || providerStopCode || !isAiCandidate(job)) return;
                   job.digestBytes = Buffer.byteLength(digest, "utf8");
                   scanDigestBytes.push(job.digestBytes);
+                  const boundTask = taskIndex.bySession(job.meta.id);
+                  const hint = analysisCardHint(boundTask);
+                  if (hint) job.hint = { id: boundTask.id, createdAt: boundTask.createdAt, text: hint };
                   const result = await analyzer.analyze({
                     provider: route.provider,
                     model: route.model,
                     digest,
-                    boundTask: taskIndex.bySession(job.meta.id),
+                    boundTask,
                     signal: phaseSignal,
+                    canDispatch() {
+                      checkScanRoute();
+                      return !phaseSignal.aborted && isAiCandidate(job) &&
+                        hintStillCurrent(job, taskIndex.bySession(job.meta.id));
+                    },
                   });
                   if (result.ok) {
                     state.scan.aiCalls += 1; // dispatched usage survives aborts and stale/rejected projections
@@ -2538,7 +2556,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       state.scan.applyProcessed += 1;
       broadcastScan();
       // The user may delete, ignore or move a session out of scope during either await.
-      if (!isEligibleForAutoTask(meta, cutoff)) continue;
+      if (!isEligibleForAutoTask(meta, currentCutoff())) continue;
       if (!currentSource) {
         // Preserve the pending marker (including if a live notification has
         // already published a newer parse). Never record the old verdict,
@@ -2553,6 +2571,13 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       try {
         const bound = taskIndex.bySession(meta.id);
         if (bound?.archived) continue;
+        if (!hintStillCurrent(job, bound)) {
+          // Keep deterministic evidence and usage. Neither a verdict nor a
+          // failure cooldown from the previous owner applies to this one.
+          if (job.llm && state.settings.aiEnabled && isAiCandidate(job)) state.scan.aiPending += 1;
+          job.llm = null;
+          job.failedRoute = null;
+        }
         if (job.failedRoute) markAiError(meta, job.failedRoute);
         if (isSupportingSession(bound, meta.id) || (bound && meta.discussionTurn)) {
           const analysis = rules.tasks[0];
@@ -2561,7 +2586,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
           if (bound && recheckIgnoredResult(bound, meta, context) && refreshTaskDeterministic(bound, meta, context, rules, taskIndex)) {
             changes = { updated: [bound.id] };
           }
-          if (job.llm?.ignore) applyAiMeta(meta, { digestBytes: job.digestBytes, ignored: true });
+          if (job.llm?.ignore) applyAiMeta(meta, { digestBytes: job.digestBytes, ignored: true, ignoreInput: job.ignoreInput });
           // Review bookkeeping still advances for the observed turn.
         } else if (job.llm) {
           const llmModel = job.llm.model || "";
@@ -2634,7 +2659,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
 
     // Independent of parent AI/rule jobs: a child can finish long after its
     // parent was last written. This updates existing cards only, once per parent.
-    await refreshChildEvidence(childGroups, discoveredById, taskIndex, cutoff, workspaceId);
+    await refreshChildEvidence(childGroups, discoveredById, taskIndex, currentCutoff(), workspaceId);
     if (addedReviews > 0) emitChanged("turn-end", addedReviews);
     // Repair cards that earlier scans created for a plugin's own maintenance
     // sessions (they used to look like ordinary top-level sessions). Their
@@ -4019,8 +4044,9 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       }
       // Restore in reverse deletion order under one commit, irrespective of
       // request ordering. Any changed ownership rolls back the entire batch.
+      assertRestoredDeliveries(batch.map(entry => entry.task), state.tasks);
       for (const entry of batch.reverse()) {
-        const restored = ops["task.restore"]({ id: entry.task.id });
+        const restored = ops["task.restore"]({ id: entry.task.id }, entry);
         if (restored.skippedRelations) {
           throw Object.assign(new Error(t("任务关系已变化，未撤销这批删除。请在回收站逐项核对。")), { code: "revision-conflict" });
         }
@@ -4028,13 +4054,15 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       return { count: batch.length };
     },
 
-    "task.restore"(payload) {
+    "task.restore"(payload, checkedEntry) {
       const entry = state.recovery.findLast((item) => item.task.id === payload.id);
       if (!entry) throw notFound(t("恢复记录不存在"));
       if (state.tasks.some((task) => task.id === payload.id)) throw conflict(t("任务已存在"));
       // Recovery records do not reserve a conversation. Check both sides of
       // an undo before replacing the survivor or changing recovery receipts.
       const otherTasks = state.tasks.filter((task) => entry.kind !== "merge" || task.id !== entry.beforeTarget?.id);
+      if (entry !== checkedEntry)
+        assertRestoredDeliveries(entry.beforeTarget ? [entry.task, entry.beforeTarget] : [entry.task], otherTasks);
       assertCaptureOwner(otherTasks, entry.task);
       if (entry.kind === "merge") {
         const index = state.tasks.findIndex((task) => task.id === entry.beforeTarget?.id);
@@ -4093,7 +4121,16 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       if (source.relations?.length || state.tasks.some((task) => task.relations?.some((link) => link.taskId === source.id))) {
         throw badRequest(t("来源任务仍有关联，请先调整其关系"));
       }
-      return mergeTaskInto(target, source, { state, touchTask });
+      const repairDeliveryOwners = payload.repairDeliveryOwners === true;
+      // Archiving or renaming a project does not change either task revision.
+      const archive = !target.projectId && source.projectId
+        ? state.projects.find(project => project.archived && project.id === source.projectId) : undefined;
+      if (payload.expectedArchivedProjectAt !== archive?.updatedAt)
+        throw conflict(t("项目归属已变化或尚未核对，请刷新后再合并。"));
+      if ((payload.keepNextSteps !== undefined || repairDeliveryOwners || archive) && ![payload.expectedUpdatedAt, payload.expectedSourceUpdatedAt]
+        .every(revision => typeof revision === "string" && revision.trim()))
+        throw conflict(t("缺少可核对的任务版本。请刷新后再合并。"));
+      return mergeTaskInto(target, source, { state, touchTask, keepNextSteps: payload.keepNextSteps, repairDeliveryOwners });
     },
 
     "task.relate"(payload) {
@@ -4237,7 +4274,9 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       const key = issueKey({ text });
       if (!key) throw badRequest(t("请输入问题内容"));
       if (payload.resolve === true) {
-        if (!task.issues.some((issue) => issueKey(issue) === key)) throw notFound(t("问题已变化"));
+        const matches = task.issues.filter((issue) => issueKey(issue) === key);
+        if (!matches.length) throw notFound(t("问题已变化"));
+        if (matches.length > 1) throw conflict(t("问题已变化"));
         task.resolvedIssues = [...new Set([...(task.resolvedIssues || []), key])].slice(-50);
         task.issues = task.issues.filter((issue) => issueKey(issue) !== key);
       } else {
@@ -4442,6 +4481,11 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
             digest,
             boundTask: selectedTask, focused: Boolean(splitPeers),
             signal,
+            canDispatch() {
+              // The ordinary check below reports the precise conflict after
+              // settling any usage from an earlier attempt.
+              try { target.check(); return true; } catch { return false; }
+            },
           });
           persistExplicitAiUsage(result);
           tokens = readAnalyzerBudget().tokens;
@@ -4546,7 +4590,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         });
         if (!focusedReview && modelFailureCode) { markAiError(meta, route); persistCache(); }
         if (!focusedReview && (!needsMatch || primary) && acceptedDigestBytes !== null) {
-          applyAiMeta(meta, { digestBytes: acceptedDigestBytes, ignored });
+          applyAiMeta(meta, { digestBytes: acceptedDigestBytes, ignored, ignoreInput: prepared.ignoreInput });
           persistCache();
         }
         return verdict;
@@ -5030,7 +5074,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         localSources: state.localSources,
         externalImportExclusions: state.externalImportExclusions,
         settings: state.settings,
-        usage: rolloverUsage(state.usage),
+        usage: store.todayUsage(state.usage),
         ignoredSessions: state.ignoredSessions,
         suppressedSessions: state.suppressedSessions,
         deletedLog: state.deletedLog,

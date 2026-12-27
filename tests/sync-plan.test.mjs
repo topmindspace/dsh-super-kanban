@@ -338,3 +338,127 @@ test("a follow-up travels separately from the deadline, distinguishing older exp
   assert.equal(conflict.conflicts.length, 1);
   assert.equal(conflict.merged.tasks[0].followUpDate, "2027-01-15");
 });
+
+test("checklist choice determines progress without changing manual locks", () => {
+  const state = board();
+  const local = state.tasks[0];
+  local.subtasks = [{ id: "first", text: "One", source: "manual", done: false }];
+  local.progress = 0;
+  const baseline = changedSince({ state }).nextBaseline;
+  const incoming = structuredClone(state);
+  const source = incoming.tasks[0];
+  source.subtasks[0].done = true;
+  source.progress = 100;
+  local.subtasks.push({ id: "second", text: "Two", source: "manual", done: false });
+  const args = { state, baseline, incoming };
+  const preview = planSync(args);
+  assert.equal(preview.merged.tasks[0].progress, 0);
+  const selected = planSync({ ...args, choices: { [preview.conflicts[0].id]: "incoming" } });
+  assert.equal(selected.merged.tasks[0].progress, 100);
+  local.progress = 37;
+  local.lockedFields = ["progress"];
+  const locked = planSync(args);
+  assert.equal(locked.conflicts.length, 2);
+  const choices = Object.fromEntries(locked.conflicts.map(row => [row.id, row.field === "进度" ? "local" : "incoming"]));
+  assert.equal(planSync({ ...args, choices }).merged.tasks[0].progress, 37);
+});
+
+test("local archive retains historical membership and protects against new assignments", () => {
+  const state = board();
+  state.tasks.push({ ...task(), projectId: null });
+  const incoming = structuredClone(state);
+  const baseline = changedSince({ state }).nextBaseline;
+  state.projects[0].archived = true;
+  incoming.tasks[1].projectId = projectId;
+  incoming.tasks.push(task());
+  const result = planSync({ state, incoming, baseline });
+  assert.deepEqual(result.merged.tasks.map(row => row.projectId), [projectId, null, null]);
+  assert.equal(result.conflicts.filter(row => row.field === "所属项目").length, 2);
+  const choices = Object.fromEntries(result.conflicts.map(row => [row.id, "incoming"]));
+  const accepted = planSync({ state, incoming, baseline, choices });
+  assert.ok(accepted.merged.tasks.every(row => row.projectId === projectId));
+  assert.ok(accepted.merged.projects[0].archived);
+  incoming.projects[0].archived = true;
+  const fresh = planSync({ state: createEmptyState(), incoming });
+  assert.ok(fresh.merged.tasks.every(item => item.projectId === projectId));
+});
+
+test("independent memory edits cannot combine into a duplicate or block unrelated tasks", () => {
+  const state = board();
+  const incoming = structuredClone(state);
+  const baseline = changedSince({ state }).nextBaseline;
+  state.projects[0].memories[0].text = "Keep margins";
+  state.projects[0].memories.push({ ...memory(), kind: "constraint", text: "Keep margins" });
+  incoming.projects[0].memories[0].kind = "constraint";
+  incoming.tasks[0].notes = "Unrelated edit";
+  const result = planSync({ state, incoming, baseline });
+  assert.equal(result.merged.tasks[0].notes, "Unrelated edit");
+  assert.deepEqual(result.merged.projects[0].memories, state.projects[0].memories);
+  assert.ok(result.retained.some(item => item.kind === "memory"));
+});
+
+test("a duplicate memory never reopens a deletion or stores review text in the baseline", () => {
+  const state = board();
+  const incoming = structuredClone(state);
+  const baseline = changedSince({ state }).nextBaseline;
+  const remote = incoming.projects[0].memories[0];
+  // The original ID was previously received, deleted and replaced locally.
+  state.projects[0].memories = [memory()];
+  const held = planSync({ state, incoming, baseline });
+  assert.doesNotMatch(JSON.stringify(held.nextBaseline), /Keep sketches/);
+  remote.text = "Now distinct";
+  const next = planSync({ state, incoming, baseline: held.nextBaseline });
+  assert.deepEqual(next.merged.projects[0].memories, state.projects[0].memories);
+  assert.equal(next.summary.skipped, 1);
+});
+
+test("a held delivery belongs to the precise local owner, peer version and both review decisions", () => {
+  const state = board();
+  const destination = state.tasks[0];
+  const group = series();
+  state.tasks.push({ ...task(), title: "Local owner", deliverySeries: [group] });
+  const initial = changedSince({ state }).nextBaseline;
+  const incoming = structuredClone(state);
+  incoming.tasks[0].deliverySeries = incoming.tasks.pop().deliverySeries;
+  const held = planSync({ state, incoming, baseline: initial });
+  assert.equal(held.summary.skipped, 1);
+  const baseline = held.nextBaseline;
+  assert.doesNotMatch(JSON.stringify(baseline), /Local owner|proof.pdf|Initial/);
+  incoming.tasks[0].notes = "New note";
+  const unchanged = planSync({ state, incoming, baseline });
+  assert.equal(unchanged.summary.skipped, 0);
+  assert.equal(unchanged.summary.partial, undefined);
+  assert.equal(unchanged.merged.tasks[0].notes, "New note");
+  assert.equal(unchanged.merged.tasks[0].deliverySeries, undefined);
+  assert.equal(unchanged.bindings.size, 0);
+  const decision = { decision: "accepted", reviewedAt: later, reviewNote: "Approved" };
+  for (const change of [
+    args => { args.uncertain = true; },
+    args => { args.reset = true; },
+    args => { args.state.tasks[1].id = task().id; },
+    args => { args.state.tasks[1].createdAt = later; },
+    args => { Object.assign(args.state.tasks[1].deliverySeries[0].versions[0], decision); },
+    args => { Object.assign(args.incoming.tasks[0].deliverySeries[0].versions[0], decision); },
+    args => { args.incoming.tasks[0].deliverySeries[0].versions.push({ ...version(), at: later }); },
+  ]) {
+    const args = structuredClone({ state, incoming, baseline });
+    change(args);
+    const plan = planSync(args);
+    assert.ok(plan.retained.some(row => row.taskId === destination.id && row.field === "交付版本"));
+  }
+});
+
+test("memory identity checks cover independent additions, changes, and different kinds", () => {
+  const state = board();
+  const incoming = structuredClone(state);
+  const baseline = changedSince({ state }).nextBaseline;
+  const existing = { ...memory(), text: "Keep decision" };
+  state.projects[0].memories.push(existing);
+  const remote = incoming.projects[0].memories;
+  remote[0].text = existing.text;
+  remote.push(memory(), { ...memory(), kind: "constraint" });
+  const result = planSync({ state, incoming, baseline });
+  assert.equal(result.retained.filter(row => row.kind === "memory").length, 2);
+  assert.deepEqual(result.merged.projects[0].memories.map(row => [row.text, row.kind]),
+    [["Keep sketches", "constraint"], ["Keep sketches", "decision"], ["Keep decision", "decision"]]);
+});

@@ -175,7 +175,10 @@ test("a delayed reply repeats checked steps, with only new paragraphs and curren
     { ...card, subtasks: [{ text: "Review docs/plan.md", done: true }] });
   assert.deepEqual([...distinct.steps], ["Review Docs/plan.md"]);
   const native = app.sessionDraft({ row: { id: "test" }, insight: app.sessionInsight({ text: reply }), task: card });
-  assert.equal(app.sessionChange(native).patch.notes, card.notes);
+  const { patch, additions } = app.sessionChange(native);
+  assert.equal(additions.length, 0);
+  assert.equal(Object.hasOwn(patch, "notes"), false, "a repeated reply must not write existing notes back");
+  assert.equal({ ...card, ...patch }.notes, card.notes);
   assert.equal(app.taskProgressHints(card, [], reply).text, "Check lighting");
   const stale = { ...card, origin: "auto", sessionContext: { sessionId: "session", previousChecklist: true },
     subtasks: [{ text: "Previous request", source: "todo", sessionId: "session" }] };

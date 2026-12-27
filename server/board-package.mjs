@@ -12,9 +12,9 @@ import { t, runWithLanguage, currentLanguage } from "./i18n.mjs";
 import { readRelay, sealRelay } from "./paired-relay.mjs";
 import { regular, unavailable } from "./private-sidecar.mjs";
 import { BACKUP_FILE_LIMIT, encodeBackupFile, standaloneBackupState, standaloneExport } from "./backup-file.mjs";
-import { ARCHIVE_LIMITS, deliveryBinding, installArchiveRows, validArchiveRow, withArchiveReader,
+import { ARCHIVE_LIMITS, installArchiveRows, validArchiveRow, withArchiveReader,
   stageFirstArchive, archiveStamp, flushNewArchive, stageArchiveAppend, undoArchiveRows } from "./delivery-files.mjs";
-import { validDeliverySeries } from "./delivery-versions.mjs";
+import { deliveryVersionMap, validDeliverySeries } from "./delivery-versions.mjs";
 import { portableState, taskId } from "./portable-state.mjs";
 
 import { incomingSync, outgoing } from "./sync-ledger.mjs";
@@ -105,6 +105,8 @@ function prepare({ store, standalone, current }, mode, reset, channel) {
     state: current(), rows: withArchiveReader(dir, rows => rows),
   }));
   const savedAt = state.savedAt, revision = hash(JSON.stringify(rows));
+  // Do not report a full backup as successful if a fresh board would reject it.
+  if (mode === "full") deliveryVersionMap(state.tasks);
   const portable = mode === "sync" ? outgoing(dir, state, rows, reset, channel) : mode === "migrate" ? portableState(state) : null;
   if (channel && !Object.values(portable.changed).some(Boolean)) return null;
   const board = Buffer.from(encodeBackupFile(portable?.backup || fullBoard(state, standalone), BACKUP_FILE_LIMIT, standalone).text);
@@ -363,18 +365,8 @@ function parsePackage(fd) {
   return { meta, checksum, backup: parseJson(board), positions };
 }
 
-function versionMap(tasks) {
-  const map = new Map();
-  for (const task of tasks) for (const group of task.deliverySeries || []) for (const version of group.versions) {
-    const key = deliveryBinding(group.key, version);
-    if (map.has(key)) throw fileConflict();
-    map.set(key, version.id);
-  }
-  return map;
-}
-
 function planFiles(dir, incoming, files, portable, mapping) {
-  const bindings = versionMap(incoming.tasks);
+  const bindings = deliveryVersionMap(incoming.tasks);
   return withArchiveReader(dir, local => {
     const byKey = new Map(local.map(item => [item.binding, item]));
     const ids = new Set(local.map(item => item.archiveId));
@@ -464,7 +456,6 @@ function additions(store, state, backup, standalone, sync, choices, confirm, cha
   // Verify capacity and references as a whole. Never normalize the live state.
   store.readBackup(structuredClone(merged));
   encodeBackupFile(fullBoard(merged, standalone), BACKUP_FILE_LIMIT, standalone);
-  versionMap(merged.tasks);
   return { merged, imported, duplicates, exchange, bindings };
 }
 

@@ -236,13 +236,13 @@ function PortfolioActionEditor({ item, board, stale, lock, today, onBack, onSave
   const [draft, setDraft] = React.useState(() => portfolioTaskDraft(item));
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState("");
-  const slot = React.useRef(null);
+  const slot = React.useRef(null), editor = React.useRef(null);
   const duplicate = board?.tasks.some(task => !task.archived && portfolioActionKind(task) &&
     task.relations?.some(edge => edge.type === "parent" && edge.taskId === item.id));
   const blocked = pending || stale || duplicate || !board?.capabilities?.portfolioActions ||
     !board?.capabilities?.taskCreateReceipts || board.storage?.writable === false;
   const save = async () => {
-    if (blocked || lock.current || !draft.title.trim()) return;
+    if (blocked || lock.current || !draft.title.trim() || !validEditorDates(editor.current)) return;
     if (today !== localDateKey(Date.now())) { setError(t("任务、范围或接收模型已变化，请重新打开复盘。")); return; }
     setPending(true);
     setError("");
@@ -263,7 +263,7 @@ function PortfolioActionEditor({ item, board, stale, lock, today, onBack, onSave
   const bind = key => ({ disabled: pending, value: draft[key], maxLength: TEXT_LIMITS[key],
     onChange: event => { setDraft({ ...draft, [key]: event.target.value }); setError(""); } });
   return h(React.Fragment, null,
-    h("div", { className: "sk-modal-body sk-review-editor", tabIndex: -1 },
+    h("div", { className: "sk-modal-body sk-review-editor", tabIndex: -1, ref: editor },
       h("strong", null, item.suggestion ? t("AI 复盘") : t("本机建议"), " · ", item.name),
       h("p", { className: "sub" }, t("将作为「{0}」的子任务加入待办，保留来源任务的原状态。", [item.title])),
       h("label", null, t("行动标题"), h("input", { className: "sk-input", autoFocus: true, ...bind("title") })),

@@ -141,7 +141,7 @@ function NewTaskModal({ board, host, writeBlock, onRetryWrite, createSlot, defau
   const invalidDestination = !receipt?.uncertain && (missingWorkspace || missingProject);
   const create = async () => {
     if (writeBlock || invalidTags || receipt?.blocked || sourceTaken || invalidPlan || invalidTitle || invalidDestination || !title.trim() || savingRef.current || confirmedWrite.current || confirming.current || cannotPromote ||
-      (idea && liveRef.current !== latestIdea)) return;
+      (idea && liveRef.current !== latestIdea) || !validEditorDates(dialogRef.current)) return;
     savingRef.current = true;
     setSaving(true);
     try {

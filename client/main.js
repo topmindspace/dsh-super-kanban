@@ -992,7 +992,7 @@ window.__ModuleLoader__.load({
             issue.seq ? t("来源 #{0}", [issue.seq]) : t("打开来源")) : null,
           onDraft ? h("button", { type: "button", className: "sk-text", disabled: busy, onClick: () => onDraft(issue),
             "aria-label": t("起草处理方案：{0}", [issue.text]) }, t("起草处理方案")) : null,
-          h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: () => submit(issue.text, true) }, t("标记解决")))),
+          h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: () => submit(issue.originalText ?? issue.text, true) }, t("标记解决")))),
         issues.length > 3 ? h("button", { type: "button", className: "sk-text sk-issues-more", "aria-expanded": showAll,
           onClick: () => setShowAll(value => !value) }, showAll ? t("收起") : t("展开全部 {0} 项", [issues.length])) : null,
         h("form", { className: "sk-issue-add", onSubmit: (event) => { event.preventDefault(); submit(text, false); } },
@@ -1031,15 +1031,17 @@ window.__ModuleLoader__.load({
         opened ? h(TaskLinksBody, { ...props, key: props.task.id }) : null);
     }
 
-    function mergeReceipt(target, source) {
+    function mergeReceipt(target, source, archive) {
       if (!target?.id || !source?.id || target.id === source.id ||
           ![target.updatedAt, source.updatedAt].every(rev => typeof rev === "string" && rev.trim())) return null;
-      return { id: target.id, sourceId: source.id, expectedUpdatedAt: target.updatedAt, expectedSourceUpdatedAt: source.updatedAt };
+      return { id: target.id, sourceId: source.id, expectedUpdatedAt: target.updatedAt, expectedSourceUpdatedAt: source.updatedAt,
+        ...(archive && { expectedArchivedProjectAt: archive.updatedAt }) };
     }
 
     function sameMergeReceipt(a, b) {
       return Boolean(a && b && a.id === b.id && a.sourceId === b.sourceId &&
-        a.expectedUpdatedAt === b.expectedUpdatedAt && a.expectedSourceUpdatedAt === b.expectedSourceUpdatedAt);
+        a.expectedUpdatedAt === b.expectedUpdatedAt && a.expectedSourceUpdatedAt === b.expectedSourceUpdatedAt &&
+        a.expectedArchivedProjectAt === b.expectedArchivedProjectAt);
     }
 
     function mergePreviewRow(card, label) {
@@ -1050,7 +1052,7 @@ window.__ModuleLoader__.load({
         card.notes ? h("p", { className: "sk-preserve-lines" }, t("备注"), ": ", card.notes) : null);
     }
 
-    function TaskLinksBody({ task, tasks, host, run, onOpenTask, beforeOpenSession, reviewArchivedSession, pushToast }) {
+    function TaskLinksBody({ task, tasks, projects = [], host, run, onOpenTask, beforeOpenSession, reviewArchivedSession, pushToast }) {
       const [type, setType] = React.useState("parent");
       const [other, setOther] = React.useState("");
       const [relationQuery, setRelationQuery] = React.useState("");
@@ -1061,6 +1063,8 @@ window.__ModuleLoader__.load({
       const [mergeQuery, setMergeQuery] = React.useState("");
       const [busy, setBusy] = React.useState(false);
       const [reviewedMerge, setReviewedMerge] = React.useState(null);
+      const [omittedSteps, setOmittedSteps] = React.useState([]);
+      const [repairOwners, setRepairOwners] = React.useState(false);
       const mergeSelect = React.useRef(null);
       const mergeAction = React.useRef(null);
       const returnToMergePicker = React.useRef(false);
@@ -1091,8 +1095,21 @@ window.__ModuleLoader__.load({
         return owners;
       }, [tasks, task.id]);
       const mergeSource = index.get(mergeId);
-      const liveMerge = mergeReceipt(task, mergeSource);
+      const inheritedArchive = source => !task.projectId && source?.projectId
+        ? projects.find(project => project.archived && project.id === source.projectId) : undefined;
+      const archive = inheritedArchive(mergeSource);
+      const liveMerge = mergeReceipt(task, mergeSource, archive);
       const mergeReady = sameMergeReceipt(reviewedMerge, liveMerge);
+      // Use the exact source values even when the display dictionary maps
+      // several suggestions to the same label.
+      const mergeSteps = mergeReady ? [...new Set([...(task.editText?.nextSteps || task.nextSteps || []),
+        ...(mergeSource.editText?.nextSteps || mergeSource.nextSteps || [])])] : [];
+      const keepNextSteps = mergeSteps.length > 5 ? mergeSteps.filter(step => !omittedSteps.includes(step)) : null;
+      const duplicateOwner = mergeReady && task.deliverySeries?.some(group =>
+        mergeSource.deliverySeries?.some(row => row.key === group.key &&
+          row.versions.some(version => group.versions.some(item => item.id === version.id))));
+      const invalidSelection = (keepNextSteps && (!keepNextSteps.length || keepNextSteps.length > 5)) ||
+        (duplicateOwner && !repairOwners);
       React.useLayoutEffect(() => {
         mergeGate.current.live = liveMerge;
         // Changing either side consumes the old review; later ID reuse must not rearm it.
@@ -1100,7 +1117,7 @@ window.__ModuleLoader__.load({
           mergeGate.current.armed = null;
           setReviewedMerge(null);
         }
-      }, [task.id, task.updatedAt, mergeId, mergeSource?.updatedAt, reviewedMerge, mergeReady]);
+      }, [task.id, task.updatedAt, mergeId, mergeSource?.updatedAt, archive?.updatedAt, reviewedMerge, mergeReady]);
       React.useLayoutEffect(() => {
         if (!returnToMergePicker.current || busy || mergeId) return;
         returnToMergePicker.current = false;
@@ -1116,26 +1133,30 @@ window.__ModuleLoader__.load({
         .map((link) => ({ taskId: item.id, type: link.type }))), [tasks, task.id]);
       const chooseMergeSource = (id, focusPicker = true) => {
         if (busy || mergeGate.current.pending) return;
-        const receipt = mergeReceipt(task, index.get(id));
+        const source = index.get(id);
+        const receipt = mergeReceipt(task, source, inheritedArchive(source));
         mergeGate.current.armed = receipt;
+        setOmittedSteps([]);
+        setRepairOwners(false);
         setReviewedMerge(receipt);
         setMergeId(id);
         if (focusPicker) mergeSelect.current?.focus();
       };
       const confirmMerge = async () => {
         const gate = mergeGate.current;
-        if (busy || gate.pending || !mergeReady || gate.armed !== reviewedMerge ||
+        if (busy || gate.pending || invalidSelection || !mergeReady || gate.armed !== reviewedMerge ||
             !sameMergeReceipt(reviewedMerge, gate.live)) return;
         gate.pending = true;
         setBusy(true);
         try {
           await run(t("合并到当前任务"), async () => {
-            await command("task.merge", reviewedMerge);
+            await command("task.merge", { ...reviewedMerge, ...(keepNextSteps && { keepNextSteps }),
+              ...(duplicateOwner && { repairDeliveryOwners: true }) });
             if (mountedRef.current) {
               returnToMergePicker.current = Boolean(mergeAction.current && mergeAction.current.ownerDocument?.activeElement === mergeAction.current);
               setMergeId("");
             }
-          }, t("已合并，可在维护中撤销"));
+          }, duplicateOwner ? t("已合并，重复的交付版本只保留一份。") : t("已合并，可在维护中撤销"));
         } finally {
           gate.armed = null;
           gate.pending = false;
@@ -1263,11 +1284,24 @@ window.__ModuleLoader__.load({
           mergeId ? h("div", null,
             mergeSource ? h(React.Fragment, null,
               h("p", null, t("将「{0}」及其来源会话归入当前任务", [mergeSource.title])),
+              archive ? h("p", { role: "status" }, t("合并后，当前任务将归入已归档项目「{0}」。", [archive.name])) : null,
               mergePreviewRow(task, t("保留的任务")), mergePreviewRow(mergeSource, t("来源任务"))) : null,
+            duplicateOwner && h("label", { className: "sk-merge-repair" },
+              h("input", { type: "checkbox", checked: repairOwners, disabled: busy,
+                onChange: event => setRepairOwners(event.target.checked) }),
+              t("确认合并两张卡并去除完全相同的交付版本。无法撤销为重复归属，请先下载副本。")),
+            keepNextSteps && h("fieldset", { className: "sk-field sk-merge-steps", disabled: busy },
+              h("legend", null, t("合并前请从两张任务卡的建议中选择保留 1–5 条。")),
+              h("span", { role: "status" }, t("已选择 {0} 条，未选的建议不会合入。", [keepNextSteps.length])),
+              mergeSteps.map(step => h("label", { key: step, className: "sk-check" },
+                h("input", { type: "checkbox", checked: keepNextSteps.includes(step), onChange: () =>
+                  setOmittedSteps(list => list.includes(step) ? list.filter(value => value !== step) : [...list, step]) }),
+                step))),
             !mergeReady ? h("p", { role: "status" }, !mergeSource ? t("来源任务已移出看板，请重新选择。") :
               !liveMerge ? t("缺少可核对的任务版本。请刷新后再合并。") : t("合并预览已变化。请核对两张任务后再确认。")) : null,
             h("div", { className: "sk-batchbar" },
               h("button", { key: "review-merge", type: "button", className: "sk-btn", ref: mergeAction,
+                disabled: Boolean(invalidSelection),
                 "aria-disabled": busy || undefined, "aria-busy": mergeGate.current.pending || undefined,
                 onClick: mergeReady ? confirmMerge : liveMerge ? () => chooseMergeSource(mergeId, false) : () => chooseMergeSource("") },
                 mergeReady ? t("确认合并到此任务") : liveMerge ? t("重新核对合并") : t("选择任务")),
@@ -1293,6 +1327,16 @@ window.__ModuleLoader__.load({
           onChange: event => onChange(event.target.value) }),
         h("span", { id: hint, className: invalid ? "sk-error-detail" : "sk-note-tiny", role: invalid ? "alert" : undefined },
           t("每行一个标签，最多 {0} 个，每个不超过 {1} 个字符", [TEXT_LIMITS.tags, TEXT_LIMITS.tagText])));
+    }
+
+    // A partial native date reads as "" just like an intentional clear.
+    // Button and shortcut commands bypass the browser's form validation.
+    function validEditorDates(root) {
+      const invalid = root?.querySelector?.('input[type="date"]:invalid');
+      if (!invalid) return true;
+      invalid.focus();
+      invalid.reportValidity();
+      return false;
     }
 
     function TaskPlanningFields({ values, update, projects, datesOnly = false }) {

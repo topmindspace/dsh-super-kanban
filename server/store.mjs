@@ -17,7 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import crypto from "node:crypto";
-import { validDeliverySeries } from "./delivery-versions.mjs";
+import { deliveryVersionMap, validDeliverySeries } from "./delivery-versions.mjs";
 import { currentAcceptanceReceipt } from "./acceptance.mjs";
 import { budgetStorageError, createAiBudgetLedger } from "./ai-budget-ledger.mjs";
 import { nativeOwnershipConflict } from "./native-session-ownership.mjs";
@@ -25,7 +25,7 @@ import { normalizeRelations, validateRelationGraph } from "./task-relations.mjs"
 import { clipText, validSessionId } from "./http.mjs";
 import { validProjectMemories, normalizeProjects, normalizeTaskPlanning, NOTES_LIMIT, PROJECT_NAME_LIMIT } from "./projects.mjs";
 
-import { normalizeRefs, normalizeConnections, normalizeSourceScanIssues, normalizeExternalExclusions, sourceKey, REF_LIMIT, SOURCE_IGNORE_LIMIT, validSourceId, localFileRecord, FILE_LIMIT } from "./source-records.mjs";
+import { normalizeRefs, normalizeConnections, normalizeSourceScanIssues, normalizeExternalExclusions, validExternalExclusion, sourceKey, REF_LIMIT, SOURCE_IGNORE_LIMIT, validSourceId, localFileRecord, FILE_LIMIT } from "./source-records.mjs";
 
 import { normalizeSessionExclusions } from "./session-exclusions.mjs";
 
@@ -194,7 +194,10 @@ export function emptyUsage() {
 
 /** Roll the daily counters over at the user's local midnight. */
 export function rolloverUsage(usage, now = Date.now()) {
-  const date = todayKey(now);
+  return usageForDate(usage, todayKey(now));
+}
+
+function usageForDate(usage, date) {
   const base = usage?.date === date ? usage : {};
   const calls = Math.max(0, Number(base.calls) || 0);
   // An older board (including a placeholder zero) has no independently
@@ -456,12 +459,14 @@ export function boundedTodoAttribution(item) {
 /** Keep task payloads bounded before persisting/serving them (v2 caps). */
 export function truncateTask(task, projectIds) {
   if (!task) return task;
+  // A display projection is never a trusted copy of writable task fields.
+  delete task.editText;
   normalizeTaskPlanning(task, projectIds);
   if (!["manual","local-tool","rules","llm"].includes(task.creationSource)) delete task.creationSource;
   if (task.creationSource !== "local-tool" || task.creationTrigger !== "manual") delete task.creationTrigger;
   if (typeof task.createIntent !== "string" || !/^[0-9a-f]{64}$/.test(task.createIntent)) delete task.createIntent;
-  if (task.localFiles) task.localFiles = Array.isArray(task.localFiles) ? task.localFiles.map(localFileRecord).filter(Boolean).slice(0, FILE_LIMIT) : [];
-  if (task.externalRefs) task.externalRefs = normalizeRefs(task.externalRefs).slice(0, REF_LIMIT);
+  if (task.localFiles != null) task.localFiles = Array.isArray(task.localFiles) ? task.localFiles.map(localFileRecord).filter(Boolean).slice(0, FILE_LIMIT) : [];
+  if (task.externalRefs != null) task.externalRefs = normalizeRefs(task.externalRefs).slice(0, REF_LIMIT);
   const firstRef = task.externalRefs?.[0];
   if (task.creationSource !== "local-tool" || firstRef?.titleFallback !== true || task.sourceTitleKey !== sourceKey(firstRef)) {
     delete task.sourceTitleKey;
@@ -522,6 +527,8 @@ export function truncateTask(task, projectIds) {
     return rest;
   }) : [];
   if (!Array.isArray(task.lockedFields)) task.lockedFields = [];
+  else if (task.lockedFields.some(field => typeof field !== "string" || !field))
+    task.lockedFields = task.lockedFields.filter(field => typeof field === "string" && field);
   if (Array.isArray(task.tags)) {
     task.tags = task.tags
       .filter((tag) => typeof tag === "string")
@@ -679,6 +686,71 @@ function normalizeIdeas(value) {
 /** Task records from untrusted JSON; non-objects are dropped, not crashed on. */
 function taskList(value) {
   return (Array.isArray(value) ? value : []).filter(isRecord);
+}
+
+function damagedScanScope(raw) {
+  const invalid = value => value !== undefined &&
+    (!Array.isArray(value) || value.some(id => typeof id !== "string" || !id));
+  const excluded = raw.settings?.excludeWorkspaces;
+  return invalid(raw.ignoredSessions) || invalid(raw.suppressedSessions) || invalid(excluded) ||
+    (Array.isArray(excluded) && new Set(excluded).size > WORKSPACE_EXCLUSION_LIMIT);
+}
+
+function damagedLocks(raw) {
+  return Array.isArray(raw.tasks) && raw.tasks.some(task => task?.lockedFields !== undefined &&
+    (!Array.isArray(task.lockedFields) || task.lockedFields.some(field => typeof field !== "string" || !field)));
+}
+
+// Intake shares opt-outs across projects for the same tool and directory.
+// Missing keys are normal on older boards. A malformed value must never
+// silently re-enable a paused reader or admit an excluded session.
+const sourceTarget = c => JSON.stringify([c.tool, c.directory]);
+function damagedSourceScope(raw) {
+  const excluded = raw.externalImportExclusions;
+  const all = excluded !== undefined && (!Array.isArray(excluded) || !excluded.every(validExternalExclusion));
+  const targets = new Set();
+  for (const c of Array.isArray(raw.localSources) ? raw.localSources : []) {
+    if (typeof c?.tool !== "string" || typeof c.directory !== "string") continue;
+    if ((c.paused !== undefined && typeof c.paused !== "boolean") ||
+        (c.ignored !== undefined && (!Array.isArray(c.ignored) || !c.ignored.every(validSourceId) ||
+          new Set(c.ignored).size > SOURCE_IGNORE_LIMIT))) targets.add(sourceTarget(c));
+  }
+  return all || targets.size ? { all, targets } : null;
+}
+
+function damagedHistory(raw) {
+  // truncateTask mutates valid rows in place. Inspect unsupported version
+  // histories before normalization can erase them.
+  const unsupported = task => isRecord(task) && Object.hasOwn(task, "deliverySeries") &&
+    !validDeliverySeries(task.deliverySeries);
+  return (Array.isArray(raw.tasks) && raw.tasks.some(unsupported)) ||
+    (raw.recovery !== undefined && (!Array.isArray(raw.recovery) || raw.recovery.some(entry =>
+      !recoverableEntry(entry) || unsupported(entry.task) || unsupported(entry.beforeTarget))));
+}
+
+function recoverableEntry(entry) {
+  return isRecord(entry) && canRecoverTask(entry.task) &&
+    (entry.kind !== "merge" || (canRecoverTask(entry.beforeTarget) && typeof entry.targetUpdatedAt === "string"));
+}
+
+function lostCollectionRows(raw, state) {
+  const lost = key => !Array.isArray(raw[key]) || raw[key].length !== state[key].length;
+  return lost("tasks") || ["projects", "ideas", "localSources"].some(key => Object.hasOwn(raw, key) && lost(key)) ||
+    raw.projects?.some((project, i) =>
+      (Object.hasOwn(project, "memories") && !validProjectMemories(project.memories)) ||
+      (project.workspaceId && state.projects[i].workspaceId !== project.workspaceId));
+}
+
+// Keep references only until this row is normalized. truncateTask replaces
+// these arrays, so length comparisons need no second copy of the board.
+const reviewedCollections = ["sessions", "relations", "subtasks", "externalRefs", "localFiles",
+  "lockedFields", "nextSteps", "issues", "resolvedIssues", "milestones"];
+function normalizeLoadedTask(task, projectIds) {
+  const project = task.projectId;
+  const before = reviewedCollections.map(key => task[key]);
+  truncateTask(task, projectIds);
+  return (project && project !== task.projectId) || before.some((rows, index) => rows != null &&
+    (!Array.isArray(rows) || rows.length !== task[reviewedCollections[index]]?.length));
 }
 
 /** String list from untrusted JSON (ids are opaque strings). */
@@ -893,6 +965,16 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
       const target = path.join(backupsDir, `${path.basename(file)}.${stamp}.${label}`);
       fs.copyFileSync(file, target, fs.constants.COPYFILE_EXCL);
       fs.chmodSync(target, 0o600);
+      const fd = fs.openSync(target, "r+");
+      try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      if (label === "partial") {
+        const prior = fs.readdirSync(backupsDir)
+          .filter(name => name.startsWith("state.json.") && name.endsWith(".partial") && name !== path.basename(target))
+          .sort();
+        for (const name of prior.slice(0, Math.max(0, prior.length + 1 - BACKUP_KEEP))) {
+          try { fs.unlinkSync(path.join(backupsDir, name)); } catch { /* best effort */ }
+        }
+      }
       return true;
     } catch {
       return false;
@@ -900,19 +982,19 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
   }
 
   function readJson(file, fallback) {
-    let text;
+    let bytes;
     try {
       // A stamp taken only AFTER readFile can label old bytes with a newer
       // writer's version. Bracket the read; detect races, never accept that pairing.
       stamps.set(file, stamp(file));
-      text = fs.readFileSync(file, "utf8");
+      bytes = fs.readFileSync(file);
       assertCurrent(file);
     } catch (error) {
       if (error?.code === "ENOENT" && stamps.get(file) === null) return { data: fallback, error: null };
       return { data: fallback, error, blocked: true };
     }
     try {
-      const data = JSON.parse(text);
+      const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
       if (!isRecord(data)) throw new Error("not-an-object");
       return { data, error: null };
     } catch (error) {
@@ -951,7 +1033,10 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
   }
 
   function writeChecked(file, data, restorePoint, installCopies) {
-    const json = JSON.stringify(data); // large serialization must not hold the cross-process lock
+    // Local only, like the journal. Do not copy pending floors into exports,
+    // sync payloads, restore points or the in-memory task model.
+    const pending = file === stateFile && budgetLedger?.pendingFor(data.usage.date);
+    const json = JSON.stringify(pending?.length ? { ...data, pendingAiBudget: pending } : data);
     const before = restorePoint && JSON.stringify({ state: restorePoint.state });
     const fingerprint = before && restorePointFingerprint(before);
     const recovery = {};
@@ -978,6 +1063,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
       try { writeJson(file, data, false, json, file === stateFile); }
       catch (error) { undo?.(); throw error; }
       stamps.set(file, stamp(file));
+      if (file === stateFile) budgetLedger?.observeBoard(data.usage, pending);
       // A failed attempt can be retried hours later. Keep one durable
       // preimage while failing, but rotate it in the successful write's hour.
       if (pointId && pointId !== publishId) {
@@ -1008,19 +1094,41 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     }
 
     let repairedState = Boolean(stateRead.error && !stateRead.blocked);
+    let partialBackup = repairedState;
     let state = createEmptyState();
     if (stateRead.data) {
       const version = Number(stateRead.data.version) || 1;
+      const unsafeScope = !standalone && (damagedScanScope(stateRead.data) || damagedLocks(stateRead.data));
       try {
         if (version >= STORE_VERSION) {
           state = createEmptyState();
-          copyFields(state, stateRead.data);
+          const raw = stateRead.data;
+          const losesHistory = damagedHistory(raw);
+          const lostTaskData = copyFields(state, raw);
+          const unsafeSources = !standalone && damagedSourceScope(raw);
+          if (unsafeSources) for (const c of state.localSources) {
+            const affected = unsafeSources.targets.has(sourceTarget(c));
+            if (affected) c.paused = true;
+            // Global unlink/delete exclusions govern intake only. Preserve
+            // separately authorized refreshes of already linked sessions.
+            if (affected || unsafeSources.all) { delete c.autoImport; delete c.autoImportSince; }
+          }
           // Local only. Importing a backup must not revive a previous sync cursor.
           if (typeof stateRead.data.syncEpoch === "string" && /^[a-f0-9-]{36}$/.test(stateRead.data.syncEpoch))
             state.syncEpoch = stateRead.data.syncEpoch;
           if (typeof stateRead.data.pairEpoch === "string" && /^[a-f0-9-]{36}$/.test(stateRead.data.pairEpoch))
             state.pairEpoch = stateRead.data.pairEpoch;
           if (version > STORE_VERSION) stateWriteBlocked = true;
+          else if (unsafeScope || unsafeSources || losesHistory || lostTaskData || lostCollectionRows(raw, state)) {
+            // The tolerant loader can salvage valid rows, but those rows are
+            // not a safe replacement for the only copy of a damaged board.
+            // Compare collections before any checkpoint can publish the draft.
+            partialBackup = guardedBackup(stateFile, () => copyToBackup(stateFile, "partial"));
+            stateWriteBlocked = !partialBackup;
+            diagnostics.push({ kind: "state", message: partialBackup
+              ? t("看板中有无法载入的记录，原文件已保存在 backups 目录。请核对后再同步。")
+              : t("无法安全读取或备份文件，已暂停写入。") });
+          }
         } else {
           // Keep a pristine copy of the v1 document before rewriting it.
           if (!guardedBackup(stateFile, () => copyToBackup(stateFile, "v1"))) stateWriteBlocked = true;
@@ -1032,8 +1140,14 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         stateWriteBlocked = version > STORE_VERSION || !guardedBackup(stateFile, () => backupCorrupt(stateFile, "migrate-failed"));
         state = createEmptyState();
         repairedState ||= !stateWriteBlocked;
+        partialBackup = !stateWriteBlocked;
         diagnostics.push({ kind: "migrate", message: stateWriteBlocked
           ? t("无法安全迁移看板，已暂停写入。") : t("迁移失败，原文件已备份，已载入默认值。") });
+      }
+      if (unsafeScope) {
+        // A lost exclusion or field lock cannot authorize background updates.
+        state.settings.aiEnabled = false;
+        state.settings.autoScan = false;
       }
       // A scan that was "running" when the process died can never finish.
       repairedState ||= version < STORE_VERSION;
@@ -1048,6 +1162,8 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     }
     state.usage = rolloverUsage(state.usage);
     if (!standalone) {
+      const saved = stateRead.data?.usage;
+      budgetLedger.observeBoard(saved && usageForDate(saved, saved.date), stateRead.data?.pendingAiBudget);
       try { state.usage = budgetLedger.reconcile(state.usage); } catch {
         diagnostics.push({ kind: "ai-budget", message: t("无法保存或读取 AI 额度记录，本次未调用模型。请检查本地存储后重试。") });
       }
@@ -1086,7 +1202,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         diagnostics.push({ kind: "migrate", message: t("sessions-cache v{0} → v{1}（AI 门控标记已重置，首扫将重新研判）", [cacheVersion, STORE_VERSION]) });
       }
     }
-    return { state, cache, diagnostics, repairedState,
+    return { state, cache, diagnostics, repairedState, partialBackup,
       repairedCache: Boolean((cacheRead.error || (cacheRead.data && cacheVersion < STORE_VERSION)) && !cacheWriteBlocked),
       get stateWriteBlocked() { return stateWriteBlocked; }, get cacheWriteBlocked() { return cacheWriteBlocked; },
       get sharedStateChanged() { return stateConflict; }, get sharedCacheChanged() { return cacheConflict; },
@@ -1125,10 +1241,12 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     }));
     if (typeof raw.savedAt === "string" && Number.isFinite(Date.parse(raw.savedAt))) target.savedAt = raw.savedAt;
     target.usage = rolloverUsage(raw.usage);
-    for (const task of target.tasks) truncateTask(task, projectIds);
+    let lostTaskData = false;
+    for (const task of target.tasks) {
+      if (normalizeLoadedTask(task, projectIds)) lostTaskData = true;
+    }
     if (Array.isArray(raw.recovery)) {
-      target.recovery = retainRecovery(raw.recovery.filter((entry) => isRecord(entry) && canRecoverTask(entry.task) &&
-        (entry.kind !== "merge" || (canRecoverTask(entry.beforeTarget) && typeof entry.targetUpdatedAt === "string"))));
+      target.recovery = retainRecovery(raw.recovery.filter(recoverableEntry));
       for (const entry of target.recovery) {
         if (Object.hasOwn(entry, "batchId") && !recoveryBatchId(entry)) delete entry.batchId;
         truncateTask(entry.task, projectIds);
@@ -1145,6 +1263,12 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         if (entry.kind === "merge") truncateTask(entry.beforeTarget, projectIds);
       }
     }
+    return lostTaskData;
+  }
+
+  function todayUsage(usage) {
+    const current = rolloverUsage(usage);
+    return budgetLedger ? budgetLedger.applyFloor(current) : current;
   }
 
   function saveState(state, { dirtyTasks, dirtyTaskIds, restorePoint, installCopies } = {}) {
@@ -1153,7 +1277,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     const lastSavedAt = state.savedAt;
     state.version = STORE_VERSION;
     state.savedAt = new Date(Math.max(Date.now(), (Date.parse(state.savedAt) || 0) + 1)).toISOString();
-    state.usage = rolloverUsage(state.usage);
+    state.usage = todayUsage(state.usage);
     if (dirtyTasks !== undefined) {
       // These are the detached draft records themselves (safe even for a
       // malformed legacy board with duplicate IDs). The disk snapshot stays complete.
@@ -1201,7 +1325,9 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         throw new TypeError(t("备份中的交付版本记录无效，请核对原看板后重新导出。"));
       }
     }
-    for (const entry of Array.isArray(raw.recovery) ? raw.recovery : []) {
+    if (raw.recovery !== undefined && (!Array.isArray(raw.recovery) || !raw.recovery.every(recoverableEntry)))
+      throw new TypeError(t("备份中的回收站记录无效，请先核对原看板。"));
+    for (const entry of raw.recovery || []) {
       checkDeliveries(entry?.task);
       if (entry?.kind === "merge") checkDeliveries(entry.beforeTarget);
     }
@@ -1225,10 +1351,12 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         new Set(raw.settings.excludeWorkspaces.filter(id => typeof id === "string")).size > WORKSPACE_EXCLUSION_LIMIT) {
       throw new TypeError(t("最多可排除 100 个工作区"));
     }
+    if (!standalone && damagedScanScope(raw)) throw new TypeError(t("备份中的会话忽略或工作区排除记录无效，请先核对原看板。"));
     if (raw.localSources?.some(c => Array.isArray(c.ignored) &&
         new Set(c.ignored.filter(validSourceId)).size > SOURCE_IGNORE_LIMIT)) {
       throw new TypeError(t("每个来源最多可忽略 500 个会话。请先核对忽略名单。"));
     }
+    if (!standalone && damagedSourceScope(raw)) throw new TypeError(t("备份中的本地工具暂停或忽略记录无效，请先核对原看板。"));
     const ids = new Set();
     const linkedRefs = new Set();
     for (const task of raw.tasks) {
@@ -1250,13 +1378,15 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
       }
       ids.add(task.id);
     }
+    deliveryVersionMap(raw.tasks);
     if (nativeOwnershipConflict(raw.tasks)) {
       throw new TypeError(t("备份中同一 DSH 会话被多张任务卡显式或辅助关联。请在原看板核对并解除重复关联，再重新导出。"));
     }
     const relationCheck = validateRelationGraph(raw.tasks);
     if (!relationCheck.ok) throw new TypeError(relationCheck.error);
     const restored = createEmptyState();
-    copyFields(restored, raw, projects);
+    if (damagedLocks(raw) || copyFields(restored, raw, projects))
+      throw new TypeError(t("备份中的任务清单、关联或保护字段无效，请先核对原看板。"));
     restored.scan = emptyScanState();
     return restored;
   }
@@ -1336,6 +1466,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     cacheFile,
     budgetFile,
     backupsDir,
+    todayUsage,
     reserveAiBudget,
     load,
     // Imports can arrive before the first board write. Recheck the Mini App

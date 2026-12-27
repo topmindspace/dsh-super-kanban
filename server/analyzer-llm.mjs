@@ -242,12 +242,16 @@ function validatePayload(data, maxTasks = 3) {
   };
 }
 
-/** The model may summarize this session, not inspect neighbouring cards or manage links. */
-export function buildUserText(digest, boundTask, focused = false) {
+export function analysisCardHint(boundTask) {
   const title = typeof boundTask?.title === "string" ? analysisText(boundTask.title).trim() : "";
   const status = ["backlog","in_progress","blocked","done"].includes(boundTask?.status) ? boundTask.status : "";
-  const hint = title && !boundTask.archived ? t("当前卡片（仅作参考）：{0}", [
-    JSON.stringify({title: title.length > 40 ? title.slice(0,39) + "…" : title, status})]) : "";
+  return title && !boundTask.archived ? JSON.stringify({ title: title.length > 40 ? title.slice(0, 39) + "…" : title, status }) : "";
+}
+
+/** The model may summarize this session, not inspect neighbouring cards or manage links. */
+export function buildUserText(digest, boundTask, focused = false) {
+  const card = analysisCardHint(boundTask);
+  const hint = card ? t("当前卡片（仅作参考）：{0}", [card]) : "";
   const instruction = hint && focused ? t("只研判这张拆分卡，保留它的标题；无法从会话判断时不要猜测。") : "";
   return t("会话摘要：\n{0}\n\n输出 JSON。", [[analysisText(digest), hint, instruction].filter(Boolean).join("\n\n")]);
 }
@@ -284,7 +288,7 @@ export function createLlmAnalyzer({ ctx, logger, reserveUnit = () => true } = {}
    *   usage:{promptTokens:number, completionTokens:number, totalTokens:number},
    *   model:string, provider:string} | {ok:false, error:string, code:string}>}
    */
-  async function analyze({ provider, model, digest, boundTask = null, focused = false, signal } = {}) {
+  async function analyze({ provider, model, digest, boundTask = null, focused = false, signal, canDispatch } = {}) {
     if (signal?.aborted) return { ok: false, error: "aborted", code: "aborted" };
     const llm = llmOf(ctx);
     if (!llm) return { ok: false, error: "llm service unavailable", code: "llm-unavailable" };
@@ -300,11 +304,12 @@ export function createLlmAnalyzer({ ctx, logger, reserveUnit = () => true } = {}
     const totalUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
     budget.calls += 1;
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-      if (signal?.aborted) return { ok: false, error: "aborted", code: "aborted" };
+      if (signal?.aborted || (canDispatch && !canDispatch())) return { ok: false, error: "aborted", code: "aborted" };
       const attemptMessages = correction ? [...messages, ...correction] : messages;
       const outcome = await streamOnce({
-        llm, provider, model, system: compact ? compactSystemPrompt() : system, messages: attemptMessages, signal,
+        llm, provider, model, system: compact ? compactSystemPrompt() : system, messages: attemptMessages, signal, canDispatch,
       });
+      if (outcome.skipped) return { ok: false, error: "aborted", code: "aborted" };
       budget.attempts += 1;
       if (outcome.usage) {
         totalUsage.promptTokens += outcome.usage.promptTokens || 0;

@@ -159,7 +159,8 @@ test("the tiny ledger rolls at local midnight and stale same-day in-memory count
   assert.equal(board.store.reserveAiBudget(usage, 10, late).budgetUsed, 10);
   assert.equal(board.store.reserveAiBudget(usage, 10, late), null);
   assert.equal(board.store.reserveAiBudget(usage, 10, early).budgetUsed, 1);
-  assert.deepEqual(board.ledger(), { day: todayKey(early), budgetUsed: 1 });
+  assert.deepEqual(board.ledger(), { day: todayKey(early), budgetUsed: 1,
+    previous: [{ day: todayKey(late), budgetUsed: 10 }] });
 });
 
 test("analysis transport retries consume exactly one durable unit; ledger errors consume none and never reach transport", async t => {
@@ -234,7 +235,8 @@ for (const fail of [false, true]) {
     for (let i = 1; i <= 10; i++) {
       const response = await board.polish();
       assert.equal(response.data.data.polished, true, "legitimate new-day request " + i);
-      assert.deepEqual(board.ledger(), { day: day.today, budgetUsed: i });
+      assert.deepEqual(board.ledger(), { day: day.today, budgetUsed: i,
+        previous: [{ day: day.yesterday, budgetUsed: 10 }] });
     }
     assert.equal((await board.polish()).data.data.reason, "daily-budget");
     assert.equal(board.dispatches(), 11);
@@ -261,4 +263,78 @@ test("prompt polish masks credentials before dispatching to the provider", async
   assert.equal((await board.command("task.polishPrompt", { prompt })).data.data.polished, true);
   assert.match(dispatched, /Please revise/);
   assert.doesNotMatch(dispatched, /synthetic/);
+});
+
+test("a return to a recent local date restores its floor across settings, dispatch and restart", async t => {
+  const first = new Date(2030, 0, 12, 23, 0).getTime(), second = first + 3_600_000;
+  let clock = first;
+  t.mock.method(Date, "now", () => clock);
+  const b = fixture(t, 9);
+  assert.ok((await b.polish()).data.data.polished);
+  clock = second;
+  assert.equal((await b.command("settings.update", { patch: { autoScan: false } })).status, 200);
+  clock = first;
+  assert.equal((await b.board()).data.usage.budgetUsed, 10);
+  clock = second;
+  assert.ok((await b.polish()).data.data.polished);
+  clock = first;
+  b.restart();
+  assert.equal((await b.board()).data.usage.budgetUsed, 10);
+  assert.equal((await b.polish()).data.data.reason, "daily-budget");
+  clock = second;
+  assert.equal((await b.board()).data.usage.budgetUsed, 1);
+  assert.equal(b.dispatches(), 2);
+});
+
+for (const oldLedger of [false, true]) test("the previous board's higher floor survives rollover before dispatch, ledger=" + oldLedger, async t => {
+  const first = new Date(2030, 0, 12, 23).getTime(), second = first + 3_600_000;
+  let clock = first;
+  t.mock.method(Date, "now", () => clock);
+  const b = fixture(t, 10);
+  if (oldLedger) fs.writeFileSync(b.store.budgetFile, JSON.stringify({ day: todayKey(), budgetUsed: 1 }));
+  clock = second;
+  b.restart();
+  assert.equal((await b.command("task.create", { title: "Day two" })).status, 200);
+  assert.equal((await b.board()).data.usage.budgetUsed, 0);
+  assert.ok((await b.polish()).data.data.polished);
+  clock = first;
+  b.restart();
+  assert.equal((await b.board()).data.usage.budgetUsed, 10);
+  assert.equal((await b.polish()).data.data.reason, "daily-budget");
+  assert.equal(b.dispatches(), 1);
+});
+
+test("the journal stays bounded and rejects duplicate dates without discarding charges", t => {
+  const b = fixture(t);
+  const start = new Date(2030, 0, 12, 12).getTime();
+  for (let day = 0; day < 10; day++) {
+    const now = start + day * 86400000;
+    assert.equal(b.store.reserveAiBudget(emptyUsage(), 10, now).budgetUsed, 1);
+  }
+  assert.equal(b.ledger().previous.length, 2);
+  assert.ok(fs.statSync(b.store.budgetFile).size <= 256);
+  const row = { day: todayKey(), budgetUsed: 3 };
+  const invalid = JSON.stringify({ ...row, previous: [row] });
+  fs.writeFileSync(b.store.budgetFile, invalid);
+  assert.throws(() => b.store.reserveAiBudget(emptyUsage(), 10), { code: "budget-storage" });
+  assert.equal(fs.readFileSync(b.store.budgetFile, "utf8"), invalid);
+});
+
+test("a corrupt sidecar blocks AI but cannot prevent manual edits after midnight", async t => {
+  let clock = new Date(2030, 0, 12, 23).getTime();
+  t.mock.method(Date, "now", () => clock);
+  const b = fixture(t, 10);
+  fs.writeFileSync(b.store.budgetFile, "{broken");
+  clock += 3_600_000;
+  b.restart();
+  assert.equal((await b.command("task.create", { title: "Unrelated manual edit" })).status, 200);
+  assert.equal((await b.polish()).data.data.reason, "budget-storage");
+  assert.equal(fs.readFileSync(b.store.budgetFile, "utf8"), "{broken");
+  assert.equal((await b.export()).data.state.pendingAiBudget, undefined);
+  fs.writeFileSync(b.store.budgetFile, JSON.stringify({ day: todayKey(), budgetUsed: 1 }));
+  clock -= 3_600_000;
+  b.restart();
+  assert.equal((await b.board()).data.usage.budgetUsed, 10);
+  assert.equal((await b.polish()).data.data.reason, "daily-budget");
+  assert.equal(b.dispatches(), 0);
 });

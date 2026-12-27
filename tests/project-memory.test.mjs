@@ -20,6 +20,16 @@ const add = { action: "add", kind: "decision", text: "Keep the first draft." };
 const payload = (state, memory) => ({ id: state.id, expectedUpdatedAt: state.updatedAt, patch: { memory } });
 const memory = changeProjectMemories(project, payload(project, { ...add, source }), [task])[0];
 
+test("legacy duplicate memories remain editable without permitting new duplicates", () => {
+  const second = { ...memory, id: randomUUID() };
+  const existing = { ...project, memories: [memory, second] };
+  const edit = { ...add, action: "edit", id: second.id, expiresOn: "2030-10-03" };
+  const updated = changeProjectMemories(existing, payload(existing, edit), [task]);
+  assert.equal(updated[0].expiresOn, edit.expiresOn);
+  assert.equal(updated[1], memory);
+  assert.throws(() => changeProjectMemories(existing, payload(existing, add), [task]), { code: "invalid-input" });
+});
+
 test("project memories are bounded, stable on ordinary reads and absent from legacy projects", () => {
   const prior = normalizeProjects([project])[0];
   assert.ok(!Object.hasOwn(prior, "memories"));

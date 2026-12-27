@@ -89,8 +89,10 @@ export function readBody(req, { limit = DEFAULT_BODY_LIMIT, timeoutMs = DEFAULT_
     req.on("end", () => {
       if (settled) return;
       try {
-        const text = chunks.length ? Buffer.concat(chunks, size).toString("utf8") : "";
-        succeed(chunks.length ? JSON.parse(allowBom && text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) : {});
+        // Decode once across chunk boundaries. Never turn invalid file bytes
+        // into an apparently valid replacement character inside a JSON string.
+        const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: !allowBom });
+        succeed(chunks.length ? JSON.parse(decoder.decode(Buffer.concat(chunks, size))) : {});
       } catch {
         fail(invalidJson());
       }
