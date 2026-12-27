@@ -27,7 +27,8 @@ import { verifyArchivedTaskStatus } from "./round-six-archive.mjs";
 import { verifyBulkDeleteConfirmation } from "./round-six-bulk.mjs";
 import { verifyArchiveEmptyRecovery } from "./round-six-empty.mjs";
 import { verifyContinuationDraftExit } from "./round-six-continuation.mjs";
-import { verifyHiddenSideSync, verifyHiddenMaintenance, verifySideInboxDraft } from "./round-six-side.mjs";
+import { verifyHiddenSideSync, verifyHiddenSideSyncCache, verifyHiddenSideSyncFailures,
+  verifyHiddenMaintenance, verifySideInboxDraft } from "./round-six-side.mjs";
 
 import { verifyCreatedTaskReceipt } from "./round-seven-created.mjs";
 import { verifyTaskSavePending } from "./round-seven-save.mjs";
@@ -301,7 +302,9 @@ try {
     report("Passed archived-card status guards and cross-window bulk delete confirmation.");
     await run("ArchiveEmptyRecovery", { empty: true }, (page, _url, fixture) => verifyArchiveEmptyRecovery(page, fixture));
     await run("ContinuationDraftExit", {}, (page, _url, fixture) => verifyContinuationDraftExit(page, fixture));
-    await run("HiddenSideSync", { extraTasks: 0 }, (page, url) => verifyHiddenSideSync(page, url));
+    await run("HiddenSideSync", { extraTasks: 0 }, verifyHiddenSideSync);
+    await run("HiddenSideSyncCache", { extraTasks: 0 }, verifyHiddenSideSyncCache);
+    await run("HiddenSideSyncFailures", {}, verifyHiddenSideSyncFailures);
     await run("HiddenMaintenance", { extraTasks: 1 }, verifyHiddenMaintenance);
     await run("SideInboxDraft", { extraTasks: 1, linkedContinuation: true }, verifySideInboxDraft);
     await run("BoardWriteAccess", { extraTasks: 1, chatAnswer: "模拟只读" }, verifyBoardWriteAccess);

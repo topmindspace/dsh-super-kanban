@@ -27,6 +27,97 @@ function sideHost() {
   } };
 }
 
+// A protocol response can say 200 while fetch sees 304. Observe the page's
+// own result, including completion of the body on 200. Keep each receipt by
+// request number so a later fetch cannot overwrite or satisfy an earlier one.
+function observeStateReads() {
+  const fetch = window.fetch.bind(window);
+  let reads = 0;
+  window.fetch = async (input, init) => {
+    if (new URL(input?.url ?? input, location.href).pathname !== "/super-kanban/api/state") return fetch(input, init);
+    const key = "data-state-read-" + ++reads;
+    const record = result => document.documentElement.setAttribute(key, result);
+    try {
+      const response = await fetch(input, init);
+      if (response.status === 200) {
+        // Do not consume the application's stream or delay its delivery.
+        response.clone().json().then(
+          body => record(body?.ok !== true ? "200 with unsuccessful state" :
+            Array.isArray(body.tasks) ? "200" : "200 without a task list"),
+          () => record("200 with unreadable JSON"),
+        );
+      } else if (response.status === 304) {
+        const conditional = new Headers(init?.headers ?? input?.headers).has("if-none-match");
+        record(conditional ? "304" : "304 without a validator");
+      } else record("HTTP " + response.status);
+      return response;
+    } catch (error) {
+      record("fetch failed: " + error.name);
+      throw error;
+    }
+  };
+}
+
+async function delivered(page, count) {
+  const key = "data-state-read-" + count;
+  const result = await page.locator(`html[${key}]`).getAttribute(key);
+  assert.ok(result === "200" || result === "304", `/state read ${count}: ${result}`);
+}
+
+// Exercise the whole sidebar with the protocol reporting 200 while the
+// page receives a bodyless 304 on the first conditional reconciliation.
+export async function verifyHiddenSideSyncCache(page, url) {
+  const statuses = [];
+  page.on("response", response => {
+    if (new URL(response.url()).pathname === "/super-kanban/api/state") statuses.push(response.status());
+  });
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    let reads = 0;
+    window.fetch = async (input, init) => {
+      if (new URL(input?.url ?? input, location.href).pathname !== "/super-kanban/api/state" ||
+          ++reads !== 2) return fetch(input, init);
+      const headers = new Headers(init?.headers);
+      if (!headers.has("if-none-match")) return fetch(input, init);
+      headers.delete("if-none-match");
+      const response = await fetch(input, { ...init, headers });
+      if (response.status !== 200) return response;
+      const body = await response.json();
+      if (!body?.ok || !Array.isArray(body.tasks)) throw new Error("Invalid cache fixture response");
+      const cached = new Response(null, { status: 304 });
+      Object.defineProperty(cached, "url", { value: response.url });
+      return cached;
+    };
+  });
+  await verifyHiddenSideSync(page, url);
+  assert.equal(statuses[1], 200);
+  assert.equal(await page.locator("html").getAttribute("data-state-read-2"), "304");
+}
+
+export async function verifyHiddenSideSyncFailures(page, url) {
+  await page.evaluate(() => {
+    const replies = [
+      () => new Response(null, { status: 503 }),
+      () => new Response("{"),
+      () => Response.json({ ok: false, tasks: [] }),
+      () => Response.json({ ok: true }),
+      () => new Response(null, { status: 304 }),
+      () => { throw new TypeError("offline"); },
+    ];
+    window.fetch = async () => replies.shift()();
+  });
+  await page.evaluate(observeStateReads);
+  const endpoint = url + "/super-kanban/api/state";
+  const failures = ["HTTP 503", "unreadable JSON", "unsuccessful state", "without a task list", "without a validator"];
+  await page.evaluate(async ([endpoint, count]) => {
+    for (let i = 0; i < count; i++) await fetch(endpoint);
+  }, [endpoint, failures.length]);
+  await assert.rejects(page.evaluate(endpoint => fetch(endpoint), endpoint), /offline/);
+  for (const [index, reason] of [...failures, "fetch failed"].entries()) {
+    await assert.rejects(delivered(page, index + 1), error => error.code === "ERR_ASSERTION" && error.message.includes(reason));
+  }
+}
+
 export async function verifyHiddenSideSync(page, url) {
   let reads = 0;
   const isState = (value) => new URL(value).pathname === "/super-kanban/api/state";
@@ -40,24 +131,13 @@ export async function verifyHiddenSideSync(page, url) {
   await page.clock.runFor(20_000);
   assert.equal(reads, 0, "initially collapsed side must not fetch");
   const show = (side, main = false) => page.evaluate(([s, m]) => window.fixtureSurfaces(s, m), [side, main]);
-  const nextRead = () => page.waitForResponse((r) => isState(r.url()));
   const side = page.locator("#kept-side");
   // Every real SSE connection sends scan + changed(init). When this notification
   // races ahead of /state, it invalidates the first read. Hold the handshake so
   // the opening fetch and the follow-up reconciliation can be counted separately.
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 60_000)));
+  await page.evaluate(observeStateReads);
   await page.evaluate(() => {
-    // Chromium can leave Playwright's response.finished() pending on a
-    // bodyless 304. Count successful reads as delivered to the actual page.
-    const fetch = window.fetch.bind(window);
-    let delivered = 0;
-    window.fetch = async (...args) => {
-      const response = await fetch(...args);
-      if (new URL(response.url).pathname === "/super-kanban/api/state") {
-        document.documentElement.dataset.stateRead = `${++delivered}-${response.status}`;
-      }
-      return response;
-    };
     window.EventSource = class extends EventSource {
       constructor(...args) {
         super(...args);
@@ -67,11 +147,6 @@ export async function verifyHiddenSideSync(page, url) {
       }
     };
   });
-  const delivered = async (response, count) => {
-    assert.ok([200, 304].includes(response.status()), `unexpected state response ${response.status()}`);
-    await page.locator(`html[data-state-read="${count}-${response.status()}"]`).waitFor();
-    if (response.status() === 200) await response.finished();
-  };
   const openAndSync = async (main, expected) => {
     const prior = reads, connect = Promise.withResolvers();
     await page.evaluate(() => { delete document.documentElement.dataset.streamReady; });
@@ -80,14 +155,14 @@ export async function verifyHiddenSideSync(page, url) {
       await route.continue();
     }, { times: 1 });
     try {
-      const [initial] = await Promise.all([nextRead(), show(true, main)]);
-      await delivered(initial, prior + 1);
+      await show(true, main);
+      await delivered(page, prior + 1);
       await expected.waitFor();
       assert.equal(reads, prior + 1, main ? "two simultaneous visible boards share a catch-up" : "one side catch-up");
     } finally { connect.resolve(); }
     await page.locator("html[data-stream-ready=true]").waitFor();
-    const [synced] = await Promise.all([nextRead(), page.clock.runFor(200)]);
-    await delivered(synced, prior + 2);
+    await page.clock.runFor(200);
+    await delivered(page, prior + 2);
     assert.equal(reads, prior + 2, "one shared reconciliation after the initial event pair");
   };
   await openAndSync(false, side.locator(".sk-card").first());
@@ -113,8 +188,8 @@ export async function verifyHiddenSideSync(page, url) {
   await openAndSync(true, page.locator("#visible-main .sk-card").first());
   await show(false, true);
   const mainOnly = reads;
-  const [polled] = await Promise.all([nextRead(), page.clock.runFor(4_050)]);
-  await delivered(polled, mainOnly + 1);
+  await page.clock.runFor(4_050);
+  await delivered(page, mainOnly + 1);
   assert.equal(reads, mainOnly + 1, "collapsing side must not stop or duplicate the visible main poll");
 }
 
