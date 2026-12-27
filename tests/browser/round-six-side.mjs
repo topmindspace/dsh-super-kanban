@@ -47,6 +47,17 @@ export async function verifyHiddenSideSync(page, url) {
   // the opening fetch and the follow-up reconciliation can be counted separately.
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 60_000)));
   await page.evaluate(() => {
+    // Chromium can leave Playwright's response.finished() pending on a
+    // bodyless 304. Count successful reads as delivered to the actual page.
+    const fetch = window.fetch.bind(window);
+    let delivered = 0;
+    window.fetch = async (...args) => {
+      const response = await fetch(...args);
+      if (new URL(response.url).pathname === "/super-kanban/api/state") {
+        document.documentElement.dataset.stateRead = `${++delivered}-${response.status}`;
+      }
+      return response;
+    };
     window.EventSource = class extends EventSource {
       constructor(...args) {
         super(...args);
@@ -56,6 +67,11 @@ export async function verifyHiddenSideSync(page, url) {
       }
     };
   });
+  const delivered = async (response, count) => {
+    assert.ok([200, 304].includes(response.status()), `unexpected state response ${response.status()}`);
+    await page.locator(`html[data-state-read="${count}-${response.status()}"]`).waitFor();
+    if (response.status() === 200) await response.finished();
+  };
   const openAndSync = async (main, expected) => {
     const prior = reads, connect = Promise.withResolvers();
     await page.evaluate(() => { delete document.documentElement.dataset.streamReady; });
@@ -65,13 +81,13 @@ export async function verifyHiddenSideSync(page, url) {
     }, { times: 1 });
     try {
       const [initial] = await Promise.all([nextRead(), show(true, main)]);
-      await initial.finished();
+      await delivered(initial, prior + 1);
       await expected.waitFor();
       assert.equal(reads, prior + 1, main ? "two simultaneous visible boards share a catch-up" : "one side catch-up");
     } finally { connect.resolve(); }
     await page.locator("html[data-stream-ready=true]").waitFor();
     const [synced] = await Promise.all([nextRead(), page.clock.runFor(200)]);
-    await synced.finished();
+    await delivered(synced, prior + 2);
     assert.equal(reads, prior + 2, "one shared reconciliation after the initial event pair");
   };
   await openAndSync(false, side.locator(".sk-card").first());
@@ -97,7 +113,8 @@ export async function verifyHiddenSideSync(page, url) {
   await openAndSync(true, page.locator("#visible-main .sk-card").first());
   await show(false, true);
   const mainOnly = reads;
-  await Promise.all([nextRead(), page.clock.runFor(4_050)]);
+  const [polled] = await Promise.all([nextRead(), page.clock.runFor(4_050)]);
+  await delivered(polled, mainOnly + 1);
   assert.equal(reads, mainOnly + 1, "collapsing side must not stop or duplicate the visible main poll");
 }
 

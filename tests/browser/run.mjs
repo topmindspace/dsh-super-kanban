@@ -6,7 +6,7 @@ import { verifyDeliveryDecisions } from "./delivery-decisions.mjs";
 import { verifyFilteredSources } from "./filtered-sources.mjs";
 import { createRequire } from "node:module";
 import { verifyPortfolioMock } from "./portfolio-review.mjs";
-import { verifyToday, verifyTodayAdvisor, verifyUrgentToday, verifyScheduleConflict } from "./today.mjs";
+import { verifyToday, verifyTodayAdvisorRouteDrain, verifyTodayAdvisor, verifyUrgentToday, verifyScheduleConflict } from "./today.mjs";
 import { seedLongBoard, verifyLongBoard } from "./long-board.mjs";
 import { verifyDailyWork, verifyProjectTaskDestination } from "./daily-work.mjs";
 import { verifySessionInbox } from "./session-inbox.mjs";
@@ -14,7 +14,7 @@ import { verifyBoardWriteAccess } from "./board-write-access.mjs";
 import { verifyTaskTags } from "./task-tags.mjs";
 import { verifyProjectWorkspace } from "./project-workspace.mjs";
 import { verifyDeadlineShortcut } from "./deadlines.mjs";
-import { startFixture, multiToolCase, multiDayCase } from "./fixture.mjs";
+import { drainFixtureRoutes, startFixture, multiToolCase, multiDayCase } from "./fixture.mjs";
 import { verifyHostFirstBoardUnmount } from "./board-refresh-unload.mjs";
 import { verifyFirstSearch } from "./first-search.mjs";
 import { verifyBoard, verifyFirstUse } from "./workflows.mjs";
@@ -152,7 +152,7 @@ try {
           finally {
             // Even a failed assertion can leave a polling response in flight.
             // Drain handlers before closing the context disposes their bodies.
-            if (!page.isClosed()) await page.unrouteAll({ behavior: "wait" });
+            if (!page.isClosed()) await drainFixtureRoutes(page);
           }
         } catch (error) {
           if (!collect) throw new Error("Browser case failed: " + name, { cause: error });
@@ -171,6 +171,7 @@ try {
   {
     await run("Today", { extraTasks: 2, overdueTasks: true }, verifyToday);
     report("Passed daily planning, draft protection and scoped navigation.");
+    await run("TodayAdvisorRouteDrain", { empty: true }, verifyTodayAdvisorRouteDrain);
     await run("TodayAdvisor", { extraTasks: 2, overdueTasks: true, chatAnswer: "T2 先核实进度\nT1 随后确认时间" }, verifyTodayAdvisor);
     report("Passed anonymous AI prioritization, ordered focus and draft, and stale ranking protection.");
     for (const language of ["zh", "en"]) {
