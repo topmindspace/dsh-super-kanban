@@ -109,12 +109,29 @@ function taskFollowUp(task, index, now) {
 }
 
 
+// Unlocking a percentage permits later updates. It does not erase the
+// current manual value or turn it into a checklist estimate.
+function recordedProgress(task, items = subtasksOf(task)) {
+  const value = pct(task.progress);
+  if (value === null) return null;
+  const locked = task.lockedFields?.includes("progress");
+  if (!locked && (task.status === "done" || boundedTodoProgress(task) || hasPendingSessionTurn(task) ||
+      (items.length && value === Math.round(items.filter(item => item.done).length / items.length * 100)))) return null;
+  const edit = Array.isArray(task.history) && task.history.findLast(entry => entry?.kind === "progress");
+  if (locked || (edit?.by === "user" && edit.to === value)) return { value, label: t("手动 {0}%", [value]) };
+  // Old manual cards can outlive their bounded edit history. Keep the
+  // saved number visible without guessing who supplied it.
+  return !edit && task.origin === "manual" && items.length && items.every(item => item.source === "manual")
+    ? { value, label: t("进度 {0}%", [value]) } : null;
+}
+
 // A board card and a list row must report the same evidence. A fresh turn can have
 // its own numeric estimate, but the previous turn's checklist cannot stand in for it.
 function taskOverviewProgress(task, items = subtasksOf(task)) {
   if (statusOf(task) === "done") return null;
   const number = pct(task.progress);
-  if (number !== null && task.lockedFields?.includes("progress")) return { value:number, label:taskProgressLabel(task), checklist:false };
+  const recorded = recordedProgress(task, items);
+  if (recorded) return { ...recorded, checklist:false };
   const bounded = boundedTodoProgress(task);
   if (bounded) return bounded.value === null && !task.sessionContext?.verificationPending ? null :
     { value: bounded.value, label: taskProgressLabel(task), checklist: true };

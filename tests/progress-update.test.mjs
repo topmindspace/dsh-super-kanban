@@ -11,10 +11,28 @@ import { projectTaskText } from "../server/text-projection.mjs";
 let api;
 const window = { __ModuleLoader__: { load({ factory }) { api = factory(() => ({ Component: class {} })); } } };
 vm.runInNewContext(assembleClient().replace("return { apply, inject:",
-  "return { taskProgressPlan, taskProgressPayload, taskProgressHints, relatedProgressMentions }; return { apply, inject:"),
+  "return { taskProgressPlan, taskProgressPayload, taskProgressHints, relatedProgressMentions, taskOverviewProgress, progressOf, taskProgressLabel, localContinuePrompt }; return { apply, inject:"),
   { window, document: { documentElement: { lang: "zh" } }, URL });
 const { taskProgressPlan: plan, taskProgressPayload: payload, taskProgressHints: hints } = api;
 const task = { id: "t", title: "Brief", createdAt: "first", updatedAt: "v1", notes: "Decision\n\nKeep this", status: "in_progress" };
+
+test("an unlocked explicit percentage appears consistently in cards, lists and continuation drafts", () => {
+  const row = { ...task, progress: 37, subtasks: [{ text: "Proof", done: true, source: "manual" }],
+    history: [{ kind: "progress", by: "user", to: 37 }, { kind: "edit", by: "user" }] };
+  assert.equal(api.progressOf(row), 37);
+  assert.equal(api.taskOverviewProgress(row).value, 37);
+  assert.equal(api.taskProgressLabel(row), "手动 37%");
+  assert.match(api.localContinuePrompt(row, "continue"), /手动 37%/);
+  const aged = { ...row, origin: "manual", history: [{ kind: "edit", by: "user" }] };
+  assert.equal(api.taskOverviewProgress(aged).value, 37);
+  assert.match(api.taskProgressLabel(aged), /37%/);
+  assert.equal(api.taskOverviewProgress({ ...aged, origin: "auto" }).value, 100);
+  assert.equal(api.taskOverviewProgress({ ...row, sessionContext: { verificationPending: true } }).value, null);
+  for (const next of [{ ...row, progress: 70 }, { ...row, history: [...row.history, { kind: "progress", by: "ai", to: 37 }] }]) {
+    assert.equal(api.progressOf(next), 100);
+    assert.equal(api.taskOverviewProgress(next).value, 100);
+  }
+});
 
 test("progress preview, deduplication and undo operate on original paragraphs even with an exact display translation", () => {
   const appended = task.notes + "\n\nChecked";

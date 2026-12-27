@@ -219,7 +219,8 @@ window.__ModuleLoader__.load({
     }
 
     function taskProgressLabel(task) {
-      if (task.lockedFields?.includes("progress") && pct(task.progress) !== null) return t("手动 {0}%", [pct(task.progress)]);
+      const recorded = recordedProgress(task);
+      if (recorded) return recorded.label;
       const bounded = boundedTodoProgress(task);
       if (bounded?.value === null) return task.sessionContext?.verificationPending ? t("待验证") : t("进度未知");
       if (bounded) return t("会话待办 {0}/{1}", [bounded.done, bounded.total]);
@@ -629,7 +630,8 @@ window.__ModuleLoader__.load({
     }
 
     function progressOf(task) {
-      if (task.lockedFields?.includes("progress") && pct(task.progress) !== null) return pct(task.progress);
+      const recorded = recordedProgress(task);
+      if (recorded) return recorded.value;
       const bounded = boundedTodoProgress(task);
       if (bounded) return bounded.value ?? 0;
       if (hasPendingSessionTurn(task)) return pct(task.progress) ?? 0;

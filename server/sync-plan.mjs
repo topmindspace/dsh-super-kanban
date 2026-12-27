@@ -9,7 +9,7 @@ import { portableState, taskId } from "./portable-state.mjs";
 import { portfolioActionKind } from "./portfolio-actions.mjs";
 import { sameMemoryContent } from "./projects.mjs";
 import { recordManualChange } from "./store.mjs";
-import { syncProgressFromSubtasks } from "./task-merge.mjs";
+import { progressFromSubtasks, syncProgressFromSubtasks } from "./task-merge.mjs";
 import { editRelation } from "./task-relations.mjs";
 
 const fields = {
@@ -335,7 +335,7 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
     }
     const task = kind === "task";
     const changed = [];
-    let progressChange, checklistDiffers = false, checklistChange = false;
+    let progressChange, progressChoice, checklistDiffers = false, checklistChange = false;
     const describe = (field, reason, here, there) =>
       detail(kind, before, field, reason, { ...(task && { taskId: target.id }), ...comparison(here, there, field, projects) });
     if (task) permitted.add(source.id);
@@ -390,7 +390,11 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
         continue;
       }
       const actor = task ? provenance(source, field, authors) : {};
-      const unverified = task && target.origin === "auto" && !actor.by;
+      // A portable card loses machine history, and the last manual edit may
+      // have aged out. Ask before discarding a non-checklist percentage.
+      const unverified = task && !actor.by && (target.origin === "auto" ||
+        (field === "progress" && Number.isFinite(there) && there !== progressFromSubtasks(source.subtasks) &&
+          digest(value(before, "subtasks")) !== hashes.subtasks));
       const original = field === "followUpDate" && base && !base[field] ? digest(null) : base?.[field];
       // A peer that kept an archived project unassigned must not silently
       // erase the original assignment on the return trip.
@@ -403,6 +407,7 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
         conflicts.push({ id: choice, ...describe(field, archivedAssignment ? archiveReason() : unverified ? t("改动来源不明，请核对后选择") :
           target.lockedFields?.includes(field) ? t("本机已固定此项") : t("两端内容不同，请选择保留哪一份"), here, there) });
         if (choices[choice] !== "incoming") {
+          if (field === "progress") progressChoice = choices[choice] ?? "pending";
           // A confirmed local choice is itself a change, even when we
           // already sent exactly this value. Send it once on the next turn.
           // Automatic skips (e.g. local-only acceptance) must not undo the
@@ -422,13 +427,31 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
       if (field === "subtasks") checklistChange = true;
       if (field !== "progress") result.updated = true;
     }
-    // A checklist and its derived percentage may have different three-way
-    // outcomes. A progress-only edit against an identical checklist is an
-    // independent value, even when the user did not also request a lock.
+    // A progress decision is independent of the checklist decision. The
+    // same percentage can come back with a changed (even empty) checklist
+    // and no scalar delta. Check authorship before treating it as derived.
     if (progressChange || checklistChange) {
-      const derived = checklistDiffers && !progressChange?.actor.locked && syncProgressFromSubtasks(target, {
-        clearWhenEmpty: checklistChange && !progressChange && !!before.subtasks?.length,
-      });
+      const actor = progressChange?.actor ?? provenance(source, "progress", authors);
+      const incomingManual = target.progress === source.progress && actor.by === "user" &&
+        (actor.locked || source.progress !== progressFromSubtasks(source.subtasks));
+      const local = target.history?.findLast(entry => entry.kind === "progress");
+      const recorded = local?.by === "user" && local.to === target.progress;
+      const localManual = !progressChange && target.progress !== progressFromSubtasks(before.subtasks) &&
+        (recorded || (!local && target.origin === "manual"));
+      const independent = Number.isFinite(target.progress) &&
+        (progressChoice || progressChange?.confirm || incomingManual || localManual);
+      let derived = false;
+      if (checklistDiffers && !independent) {
+        if (!checklistChange && !target.subtasks?.length) {
+          // Rejecting the peer's only item also rejects its automatic 100%.
+          target.progress = before.progress;
+          derived = true;
+        } else {
+          derived = syncProgressFromSubtasks(target, {
+            clearWhenEmpty: checklistChange && !progressChange && !!before.subtasks?.length,
+          });
+        }
+      }
       if (derived) {
         const kept = target.progress === before.progress;
         (kept ? retained : automatic).push(detail(kind, target, "progress", t("按最终清单计算进度")));
@@ -437,6 +460,11 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
         const { here, there, actor, confirm } = progressChange;
         if (!confirm) automatic.push(describe("progress", t("只有来源端改过此项"), here, there));
         if (actor.by === "user" || confirm) changed.push(progressChange);
+      } else if (progressChoice === "local" && checklistChange && !recorded && Number.isFinite(target.progress) &&
+          target.progress !== progressFromSubtasks(target.subtasks)) {
+        // Keeping a formerly derived value against another checklist is a
+        // new manual decision. Carry its provenance back without adding a lock.
+        changed.push({ field: "progress", here: before.progress, there: target.progress, actor: {} });
       }
       if (target.progress !== before.progress) result.updated = true;
     }

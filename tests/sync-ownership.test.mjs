@@ -10,7 +10,8 @@ const merge = (f, target, source) => f.cmd("task.merge", { ...ref(target), sourc
 async function receive(from, to, choice = "local", reset = false) {
   const bytes = await from.pack("sync", 200, { reset });
   const preview = await to.preview(bytes);
-  const choices = Object.fromEntries(preview.conflicts.map(item => [item.id, choice]));
+  const choices = Object.fromEntries(preview.conflicts.map(item => [item.id,
+    typeof choice === "string" ? choice : choice[item.field]]));
   await to.restore(bytes, preview, 200, { choices });
   return preview;
 }
@@ -229,5 +230,64 @@ for (const host of ["dsh", "minimax"]) {
     await receive(b, a, "incoming");
     assert.deepEqual(card(a, id).subtasks.map(item => item.done), [false, false]);
     assert.equal(card(a, id).progress, 0);
+  });
+
+  const scenarios = [["keep manual", 37], ["take manual", 72], ["empty checklist", 0],
+    ["reviewed empty", 100], ["clear percentage", 100], ["take aged", 72], ["keep calculated", 50]];
+  for (const [scenario, expected] of scenarios) test(host + " respects independent progress across sync and restart: " + scenario, async t => {
+    const a = board(t, host), b = board(t, host === "dsh" ? "minimax" : "dsh");
+    const { id } = await a.cmd("task.create", { title: "Proof", status: "in_progress" });
+    await a.cmd("task.addSubtask", { id, text: "Verify" });
+    await receive(a, b);
+    const manual = async (f, progress) => {
+      await f.cmd("task.update", { id, patch: { progress }, lockFields: ["progress"] });
+      await f.cmd("task.unlock", { id, fields: ["progress"] });
+    };
+    await a.cmd("task.toggleSubtask", { id, subtaskId: card(a, id).subtasks[0].id });
+    if (scenario === "keep manual") await manual(b, expected);
+    if (scenario === "keep calculated") {
+      await manual(b, 37);
+      await b.cmd("task.addSubtask", { id, text: "Review" });
+      await b.cmd("task.toggleSubtask", { id, subtaskId: card(b, id).subtasks[0].id });
+    }
+    if (scenario.startsWith("take")) {
+      await manual(a, expected);
+      if (scenario === "take aged") {
+        for (let i = 0; i < 24; i++) await a.cmd("task.update", { id, patch: { notes: "Update " + i } });
+        assert.ok(!card(a, id).history.some(e => e.kind === "progress"));
+      }
+      await b.cmd("task.addSubtask", { id, text: "Review" });
+    }
+    if (scenario.includes("empty") || scenario === "clear percentage") {
+      await b.cmd("task.removeSubtask", { id, subtaskId: card(b, id).subtasks[0].id });
+      if (scenario === "empty checklist") await manual(b, 0);
+    }
+    const ticket = await receive(a, b, {
+      "子任务": scenario === "clear percentage" || scenario === "keep calculated" ? "incoming" : "local",
+      "进度": scenario.startsWith("keep") || scenario === "clear percentage" ? "local" : "incoming",
+    });
+    if (scenario === "keep manual") assert.deepEqual(ticket.conflicts.map(row => row.field), ["进度"]);
+    if (scenario === "take aged") assert.ok(ticket.conflicts.some(row => row.field === "进度"));
+    if (scenario === "empty checklist") assert.ok(!ticket.automatic.some(row => row.field === "进度" && row.incoming === "100%"));
+    const verify = async f => {
+      f.restart();
+      const row = card(f, id);
+      assert.equal(row.progress, expected);
+      if (scenario === "keep calculated") {
+        const decisions = row.history.filter(e => e.kind === "progress" && e.by === "user" && e.to === expected);
+        assert.equal(decisions.length, 1);
+      }
+      assert.equal((await f.call("/state")).stats.avgProgress, expected);
+      assert.deepEqual(row.subtasks.map(item => item.done), scenario.includes("empty") ? [] :
+        scenario.startsWith("take") ? [false, false] : [true]);
+      assert.ok(!row.lockedFields.includes("progress"));
+      assert.equal(row.status, "in_progress");
+      assert.ok(!row.acceptedAt);
+    };
+    await verify(b);
+    await receive(b, a, "incoming");
+    await verify(a);
+    await receive(a, b, "incoming");
+    await verify(b);
   });
 }

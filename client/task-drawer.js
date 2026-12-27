@@ -487,9 +487,10 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
   // Match the board: concrete checklist counts, a recorded percentage, or no fabricated progress.
   const value = pct(task.progress);
   const bounded = boundedTodoProgress(task);
-  const useChecklist = !bounded && subtasks.length > 0 && !hasPendingSessionTurn(task) && !(locked.includes("progress") && value !== null);
-  const progressText = bounded ? taskProgressLabel(task) : useChecklist ? t("子任务 {0}/{1}", [subtaskDone, subtasks.length]) :
-    value === null ? "" : locked.includes("progress") ? t("手动 {0}%", [value]) :
+  const recorded = recordedProgress(task, subtasks);
+  const useChecklist = !bounded && subtasks.length > 0 && !hasPendingSessionTurn(task) && !recorded;
+  const progressText = recorded ? recorded.label : bounded ? taskProgressLabel(task) : useChecklist ? t("子任务 {0}/{1}", [subtaskDone, subtasks.length]) :
+    value === null ? "" :
     task.ai?.engine === "llm" ? t("估计 {0}%", [value]) : t("进度 {0}%", [value]);
   const aiInfo = aiInfoOf(task);
   // 新旧兼容：有 provider 时显示「provider 显示名 / model」；旧任务只有 model 时保持单模型名样式。

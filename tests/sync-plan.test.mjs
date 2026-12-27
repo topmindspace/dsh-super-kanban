@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { standaloneBackupState, standaloneExport } from "../server/backup-file.mjs";
 import { deliveryBinding } from "../server/delivery-files.mjs";
 import { taskId } from "../server/portable-state.mjs";
-import { changedSince, planSync } from "../server/sync-plan.mjs";
+import { changeAuthors, changedSince, planSync } from "../server/sync-plan.mjs";
 import { createEmptyState, createStore } from "../server/store.mjs";
 
 const at = "2026-12-20T12:30:00.000Z";
@@ -361,6 +361,26 @@ test("checklist choice determines progress without changing manual locks", () =>
   assert.equal(locked.conflicts.length, 2);
   const choices = Object.fromEntries(locked.conflicts.map(row => [row.id, row.field === "进度" ? "local" : "incoming"]));
   assert.equal(planSync({ ...args, choices }).merged.tasks[0].progress, 37);
+});
+
+test("a later AI estimate matching an old user value cannot override the selected checklist", () => {
+  const state = board(), local = state.tasks[0];
+  local.subtasks = [{ id: "one", text: "First", source: "manual", done: false }];
+  local.progress = 0;
+  const baseline = changedSince({ state }).nextBaseline;
+  const peer = structuredClone(state), source = peer.tasks[0];
+  source.subtasks[0].done = true;
+  source.progress = 72;
+  source.history = [{ kind: "progress", by: "user", at, to: 72 }, { kind: "progress", by: "ai", at: later, to: 72 }];
+  local.subtasks.push({ id: "two", text: "Second", source: "manual", done: false });
+  const incoming = changedSince({ state: peer, baseline }).state;
+  assert.deepEqual(incoming.tasks[0].history.map(entry => entry.by), ["user"]);
+  const args = { state, baseline, incoming, authors: changeAuthors(peer, incoming) };
+  const preview = planSync(args);
+  assert.deepEqual(preview.conflicts.map(row => row.field), ["子任务"]);
+  const kept = planSync({ ...args, choices: { [preview.conflicts[0].id]: "local" } }).merged.tasks[0];
+  assert.equal(kept.progress, 0);
+  assert.ok(!kept.history?.some(entry => entry.kind === "progress"));
 });
 
 test("local archive retains historical membership and protects against new assignments", () => {
