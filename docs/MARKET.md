@@ -1,6 +1,6 @@
 # DSH 市场与发布
 
-DSH 在「插件 → 发现」中读取[市场索引](https://topmindspace.github.io/dsh-super-kanban/index.json)。若未显示「发现」，先检查实验性插件市场开关。也可在「添加插件」输入 npm 包名 `dsh-super-kanban`。本页以 `dsh-super-kanban@0.13.0` 为精确版本示例，可用版本以[发行记录](https://github.com/topmindspace/dsh-super-kanban/releases)和实际安装源为准。
+DSH 在「插件 → 发现」中读取[市场索引](https://topmindspace.github.io/dsh-super-kanban/index.json)。若未显示「发现」，先检查实验性插件市场开关。也可在「添加插件」输入 npm 包名 `dsh-super-kanban`。本页以 `dsh-super-kanban@0.13.1` 为精确版本示例，可用版本以[发行记录](https://github.com/topmindspace/dsh-super-kanban/releases)和实际安装源为准。
 
 第三方插件不会自动替换。升级前先备份，再按[安装与回滚](INSTALL.md#3-更新插件升级)选择版本、启用并刷新。市场还支持固定 Git 提交。开发时可直接选择本地目录。MiniMax Code 轻应用使用[独立的成品目录或 ZIP](../platform/minimax/README.zh-CN.md)，不从 DSH 索引安装。
 
@@ -8,9 +8,17 @@ DSH 在「插件 → 发现」中读取[市场索引](https://topmindspace.githu
 
 [docs/index.json](index.json) 符合 DSH 市场 format 1。第一条版本记录决定落地页展示的版本和对应的 DSH 支持范围。每条记录保留原始发布时间、兼容范围和安装来源。Git 记录固定仓库与完整提交号，npm 记录对应公开 registry 的精确版本。
 
+- 开发期间若仅源码新增宿主支持，在 `.github/unreleased-dsh.json` 填写当前已发布的 `version` 和新增的精确版本数组 `additional`。根清单范围必须等于索引首项范围按顺序追加这些版本。中英文 README 与安装说明把新增范围标为仅限源码。生成索引仍使用已发布范围，发布检查会拒绝此标记。
+- 准备新候选版时，移除源码标记，按新版本更新清单、兼容说明和发布记录，再添加候选标记。两种标记不能并存。
 - 预览期间，`.github/market-preview.json` 的 `candidate` 必须与根包版本相同，`latest` 必须与已发布索引首项相同，候选版本必须更新且尚未收录。普通构建和发版前检查均保留已发布记录。
 - `node scripts/build-market-index.mjs --check` 只读比对市场文案、版本记录和图标。修改展示信息时运行 `npm run market:index`，核对历史版本没有变化。候选期不能通过指定来源、提交或时间把候选版提前写入市场。
 - 不可读、损坏、格式未知或混有其他插件的索引会阻止生成。先保留故障文件，核对可信发布提交与后续有效记录，仅修复损坏项。不要删掉索引重建、修改历史固定提交或移动发布标签。
+
+## 预发布版的准入
+
+[DSH rc.1 的宿主检查](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/boot/app-boot/src/plugin-compatibility.ts) 优先采用 `engines.dsh`，缺失时才检查 DSH 的 peer 依赖。SemVer 匹配开启 `includePrerelease`。[加载器](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/boot/app-boot/src/profile.ts) 会在应用补丁前跳过不满足要求且无豁免的插件。
+
+逐个列出新预发布版是本项目的选择。宽范围可能接纳尚未验证的下一版候选，甚至下一次版本的预发布版。DSH 工作区已从单目录演进到环境和多根目录，插件还依赖认证、视图插槽、文件和模型接口。先用[手动检查](DEVELOPMENT.md#手动核对-dsh-宿主)发现版本差距，再核对接口并验证。仅当稳定系列有明确的兼容保证，最低和最高已测补丁、未支持预发布版的拒绝用例、Web 和桌面验收都有证据后，才考虑有边界的补丁范围。上界要排除下一系列的预发布版，范围内的预发布版也应逐一审查。
 
 ## 发布前
 

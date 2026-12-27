@@ -109,6 +109,9 @@ export function checkPinnedPackage(root, pin, target, files) {
 }
 
 function checkMarketPin(root) {
+  if (fs.existsSync(path.join(root, ".github", "unreleased-dsh.json"))) {
+    throw new Error("Source-only DSH compatibility cannot be released. Prepare a new candidate version first.");
+  }
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   const index = JSON.parse(fs.readFileSync(path.join(root, "docs/index.json"), "utf8"));
   const versions = index.plugins?.find(p => p.name === pkg.name)?.versions;

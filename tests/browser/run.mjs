@@ -1,12 +1,13 @@
+import { verifyBriefDisable, verifyBriefClear } from "./brief-controls.mjs";
 import { verifyDraftTransfer, verifyProjectPlanning, verifyCrossToolUpdates, verifyMultiDay, verifyReschedule } from "./workbench-roundtrip.mjs";
-import { verifyPersonalTasks } from "./personal-tasks.mjs";
+import { verifyCaptureReview, verifyPersonalTasks } from "./personal-tasks.mjs";
 import { verifyManualLog } from "./manual-log.mjs";
 import { verifyProgressUpdate } from "./progress-update.mjs";
 import { verifyDeliveryDecisions } from "./delivery-decisions.mjs";
 import { verifyFilteredSources } from "./filtered-sources.mjs";
 import { createRequire } from "node:module";
 import { verifyPortfolioMock } from "./portfolio-review.mjs";
-import { verifyToday, verifyTodayAdvisor, verifyUrgentToday, verifyScheduleConflict } from "./today.mjs";
+import { verifyToday, verifyTodayAdvisorRouteDrain, verifyTodayAdvisor, verifyUrgentToday, verifyScheduleConflict } from "./today.mjs";
 import { seedLongBoard, verifyLongBoard } from "./long-board.mjs";
 import { verifyDailyWork, verifyProjectTaskDestination } from "./daily-work.mjs";
 import { verifySessionInbox } from "./session-inbox.mjs";
@@ -14,7 +15,7 @@ import { verifyBoardWriteAccess } from "./board-write-access.mjs";
 import { verifyTaskTags } from "./task-tags.mjs";
 import { verifyProjectWorkspace } from "./project-workspace.mjs";
 import { verifyDeadlineShortcut } from "./deadlines.mjs";
-import { startFixture, multiToolCase, multiDayCase } from "./fixture.mjs";
+import { drainFixtureRoutes, startFixture, multiToolCase, multiDayCase } from "./fixture.mjs";
 import { verifyHostFirstBoardUnmount } from "./board-refresh-unload.mjs";
 import { verifyFirstSearch } from "./first-search.mjs";
 import { verifyBoard, verifyFirstUse } from "./workflows.mjs";
@@ -26,7 +27,8 @@ import { verifyArchivedTaskStatus } from "./round-six-archive.mjs";
 import { verifyBulkDeleteConfirmation } from "./round-six-bulk.mjs";
 import { verifyArchiveEmptyRecovery } from "./round-six-empty.mjs";
 import { verifyContinuationDraftExit } from "./round-six-continuation.mjs";
-import { verifyHiddenSideSync, verifyHiddenMaintenance, verifySideInboxDraft } from "./round-six-side.mjs";
+import { verifyHiddenSideSync, verifyHiddenSideSyncCache, verifyHiddenSideSyncFailures,
+  verifyHiddenMaintenance, verifySideInboxDraft } from "./round-six-side.mjs";
 
 import { verifyCreatedTaskReceipt } from "./round-seven-created.mjs";
 import { verifyTaskSavePending } from "./round-seven-save.mjs";
@@ -152,7 +154,7 @@ try {
           finally {
             // Even a failed assertion can leave a polling response in flight.
             // Drain handlers before closing the context disposes their bodies.
-            if (!page.isClosed()) await page.unrouteAll({ behavior: "wait" });
+            if (!page.isClosed()) await drainFixtureRoutes(page);
           }
         } catch (error) {
           if (!collect) throw new Error("Browser case failed: " + name, { cause: error });
@@ -171,6 +173,7 @@ try {
   {
     await run("Today", { extraTasks: 2, overdueTasks: true }, verifyToday);
     report("Passed daily planning, draft protection and scoped navigation.");
+    await run("TodayAdvisorRouteDrain", { empty: true }, verifyTodayAdvisorRouteDrain);
     await run("TodayAdvisor", { extraTasks: 2, overdueTasks: true, chatAnswer: "T2 先核实进度\nT1 随后确认时间" }, verifyTodayAdvisor);
     report("Passed anonymous AI prioritization, ordered focus and draft, and stale ranking protection.");
     for (const language of ["zh", "en"]) {
@@ -249,6 +252,8 @@ try {
       await run("ProjectPlanning", { extraTasks: 0, chatAnswer: JSON.stringify([{ title: "Reserve seats", steps: ["Confirm headcount", "Check booking"] },
         { title: "Notify attendees", steps: ["Check names"] }]) }, (page, url) => verifyProjectPlanning(page, url, language));
     }
+    for (const language of ["zh", "en"]) await run("CaptureReview", { empty: true },
+      (page, url) => verifyCaptureReview(page, url, language));
     for (const language of ["zh", "en"]) await run("PersonalTasks", { empty: true, chatAnswer: "1. Reserve a room\n2. Notify readers" },
       (page, url) => verifyPersonalTasks(page, url, language));
     report("Passed bilingual task briefs, source-only imports, personal goals and keyboard source navigation.");
@@ -297,7 +302,9 @@ try {
     report("Passed archived-card status guards and cross-window bulk delete confirmation.");
     await run("ArchiveEmptyRecovery", { empty: true }, (page, _url, fixture) => verifyArchiveEmptyRecovery(page, fixture));
     await run("ContinuationDraftExit", {}, (page, _url, fixture) => verifyContinuationDraftExit(page, fixture));
-    await run("HiddenSideSync", { extraTasks: 0 }, (page, url) => verifyHiddenSideSync(page, url));
+    await run("HiddenSideSync", { extraTasks: 0 }, verifyHiddenSideSync);
+    await run("HiddenSideSyncCache", { extraTasks: 0 }, verifyHiddenSideSyncCache);
+    await run("HiddenSideSyncFailures", {}, verifyHiddenSideSyncFailures);
     await run("HiddenMaintenance", { extraTasks: 1 }, verifyHiddenMaintenance);
     await run("SideInboxDraft", { extraTasks: 1, linkedContinuation: true }, verifySideInboxDraft);
     await run("BoardWriteAccess", { extraTasks: 1, chatAnswer: "模拟只读" }, verifyBoardWriteAccess);
@@ -434,6 +441,10 @@ try {
     await run("LongBoard", { empty: true, prepareState: seedLongBoard }, (page, _url, fixture) => verifyLongBoard(page, fixture, lang));
   report("Passed paged projects, scoped historical archive search and task recovery in both languages.");
   await run("UrgentToday", { extraTasks: 0 }, verifyUrgentToday);
+  for (const lang of ["zh", "en"]) {
+    await run("BriefDisable", { extraTasks: 0 }, (page, url) => verifyBriefDisable(page, url, lang));
+    await run("BriefClear", { extraTasks: 0 }, (page, url) => verifyBriefClear(page, url, lang));
+  }
   await run("ScheduleConflict", { extraTasks: 0 }, verifyScheduleConflict);
   report("Passed scheduled brief edit recovery across a conflict and a failed read.");
   report("Passed bilingual onboarding, failed-load recovery and first task creation.");

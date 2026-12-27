@@ -7,7 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- 修复从本地会话建卡或关联任务后，另一窗口同时刷新看板可能让键盘焦点落回搜索框的问题。回执出现后会聚焦「查看任务」，已移到其他控件的焦点保持不变。
+## [0.13.1] - 2026-12-27
+
+**DSH 插件 0.13.1 · MiniMax Code 轻应用 0.2.2**。升级前请先暂停同步并导出完整备份。两端独立安装，支持范围见[安装指南](docs/INSTALL.md)。
+
+- DSH 新增对 `0.4.0-alpha.3` 和 `0.4.0-rc.1` 的支持。多个工作区登记同一会话，或其所属环境无法解析时，暂停本轮发现，避免将已排除的会话导入其他项目。
+- MiniMax 手动传包和接收配对数据时，把临时文件和解密副本放在轻应用数据目录内。请为原包和解密副本预留空间。同机配对仍默认关闭。
+- 清空生成时间后也能停用定时简报。保存前会提示旧计划仍在运行。清除历史时，其他窗口新生成的简报不会被误删。
+- 收起每日简报后，「今日」筛选更快。窄栏里「查看步骤」和保存按钮并排。已有清单时，在标题按回车可核对步骤，按 Esc 返回标题并保留草稿。
+- 修复编辑失败回滚后关闭窗口可能导致另一个窗口保存冲突的问题。保留尚未保存的扫描结果和启动修复的退出重试。
+- 从本地会话建卡或关联任务后，另一窗口刷新时焦点不再跳回搜索框。回执出现后聚焦「查看任务」，已移到其他控件的焦点保持不变。
+
+**English release notes.** DSH 0.13.1 adds support for 0.4.0-alpha.3 and 0.4.0-rc.1 and stops discovery when session ownership is ambiguous. MiniMax Code 0.2.2 keeps transfer files and decrypted copies in the app data directory. Pairing remains off by default. Both apps improve scheduled brief controls, protect newer history, speed up filtering in Today and preserve drafts and keyboard focus. Closing a window after a failed edit no longer causes a save conflict in another window.
 
 ## [0.13.0] - 2026-12-26
 
@@ -760,7 +771,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.11...v0.13.0
 [0.12.11]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.10...v0.12.11
 [0.12.10]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.9...v0.12.10

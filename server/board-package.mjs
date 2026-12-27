@@ -2,7 +2,6 @@
 // snapshots, then a SHA-256 of all preceding bytes. No paths or extraction.
 // Checksums detect damaged transfers, not the identity of a sender.
 import fs from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
@@ -33,8 +32,8 @@ const oversized = () => Object.assign(new Error(t("备份包超过大小或文�
 const fileConflict = () => Object.assign(conflict(t("目标已有不同内容的同版副本。请先下载并核对，未覆盖任何文件。")), { fileConflict: true });
 const hostName = standalone => standalone ? "minimax" : "dsh";
 
-function temporary(work) {
-  const dir = fs.mkdtempSync(join(tmpdir(), "sk-transfer-"));
+function temporary(store, work) {
+  const dir = store.createTransferDir();
   const file = join(dir, "payload");
   let fd, pending;
   try {
@@ -258,7 +257,7 @@ export async function sendBoardPackage(req, res, { store, standalone, current })
       (input.reset !== undefined && (input.mode !== "sync" || typeof input.reset !== "boolean"))) throw invalid();
   const manual = input.password === undefined ? null : await manualKey(input.password);
   try {
-    return await temporary(async fd => {
+    return await temporary(store, async fd => {
       const plan = prepare({ store, standalone, current }, input.mode, input.reset);
       await assemble({ fd, payload: plan.payload, manual });
       manual?.key.fill(0);
@@ -470,7 +469,7 @@ function additions(store, state, backup, standalone, sync, choices, confirm, cha
 }
 
 export async function receiveBoardPackage(req, confirm, options) {
-  return temporary(fd => temporary(async clear =>
+  return temporary(options.store, fd => temporary(options.store, async clear =>
     applyPackage(await receive(req, fd, clear), options, confirm, {
       expectedSavedAt: req.headers["x-super-kanban-expected-saved-at"],
       backupHash: req.headers["x-super-kanban-backup-hash"],
@@ -488,7 +487,7 @@ export function sendPairedPackage(options, channel, reset, writer, finish) {
 }
 
 export function receivePairedPackage(options, channel, pending, relay, ticket, finish) {
-  return temporary(fd => {
+  return temporary(options.store, fd => {
     const apply = data => {
       if (data.meta.mode !== "sync" || data.meta.source !== pending.host ||
           data.meta.sync?.packet !== pending.packet || data.meta.sync.sequence !== pending.sequence) throw invalid();

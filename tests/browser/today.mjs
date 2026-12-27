@@ -1,7 +1,36 @@
 import { verifyBrief } from "./workspace-continuity.mjs";
 import assert from "node:assert/strict";
 import en from "../../locales/en.mjs";
-import { fetchFixtureState } from "./fixture.mjs";
+import { drainFixtureRoutes, fetchFixtureState } from "./fixture.mjs";
+
+// Force a state fetch to straddle route teardown. A reload is a browser
+// round trip, so this does not depend on the polling interval or wall time.
+export async function verifyTodayAdvisorRouteDrain(page, url) {
+  let fulfilled = false;
+  const release = Promise.withResolvers();
+  const pattern = url + "/super-kanban/api/state?probe=drain";
+  const expand = async route => {
+    const response = await fetchFixtureState(route);
+    assert.equal(response.status(), 200, "the conditional poll needs a body to rewrite");
+    await page.evaluate(() => { document.documentElement.dataset.probeFetched = "true"; });
+    await release.promise;
+    await route.fulfill({ response, json: await response.json() });
+    fulfilled = true;
+  };
+  await page.goto(url);
+  await page.route(pattern, expand);
+  let drained;
+  try {
+    await page.evaluate(endpoint => { void fetch(endpoint, { headers: { "If-None-Match": "*" } }); }, pattern);
+    await page.locator("html[data-probe-fetched=true]").waitFor();
+    drained = drainFixtureRoutes(page);
+    await page.reload();
+  } finally {
+    release.resolve();
+    await drained;
+  }
+  assert.ok(fulfilled, "the pending poll must finish before removing its handler");
+}
 
 // Use only synthetic in-browser rows. Deferring, restoring and opening the
 // relevant section of a task must leave both the service and model idle.
@@ -75,7 +104,7 @@ export async function verifyTodayFollowUp(page, url) {
     }
     assert.deepEqual(writes, []);
   } finally {
-    await page.unroute(pattern, expand);
+    await drainFixtureRoutes(page);
     page.off("request", observe);
     await page.setViewportSize({ width: 1320, height: 900 });
   }

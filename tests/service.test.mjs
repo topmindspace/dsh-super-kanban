@@ -2031,6 +2031,26 @@ test("stop is idempotent, rejects further requests and flushes state", async (t)
   assert.equal(state.tasks.length, 1);
 });
 
+test("stop retries an unsaved scan even after a subsequent command rolls back", async t => {
+  const { home, service } = await setup(t);
+  const stateFile = path.join(home, "storages", "super-kanban", "state.json");
+  const rename = fs.renameSync;
+  const fault = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === stateFile) throw Object.assign(new Error("synthetic failure"), { code: "EIO" });
+    return rename(from, to);
+  });
+  assert.equal((await command(service, "scan.start")).status, 200);
+  const scan = await waitForScan(service);
+  assert.equal(scan.state, "error");
+  assert.equal((await command(service, "task.create", { title: "Rejected" })).status, 503);
+  assert.equal(readStateFile(home).scanHistory.length, 0);
+  fault.mock.restore();
+  service.stop();
+  const saved = readStateFile(home);
+  assert.equal(saved.scanHistory[0].scan.startedAt, scan.startedAt);
+  assert.equal(saved.tasks.length, 0);
+});
+
 test("failed writes roll back user changes and expose storage health", async (t) => {
   const { service, home } = await setup(t);
   const task = (await command(service, "task.create", { title: "Saved" })).json.data;
@@ -4457,4 +4477,37 @@ test("disconnecting a source during a board scan discards the pending metadata u
   await waitForScan(service);
   const task = (await request(service, {})).json.tasks.find((item) => item.id === id);
   assert.equal(task.externalRefs[0].title, "Original");
+});
+
+test("workspace ownership conflicts cannot move an excluded session to a visible workspace", async t => {
+  const { service, home } = await setup(t, { withSessions: true });
+  const file = path.join(home, "storages", "workspace.json");
+  const registry = JSON.parse(fs.readFileSync(file));
+  const a = registry.tables.workspaces["ws-demo"];
+  const b = registry.tables.workspaces.open = { path: a.path, sessionIds: [...a.sessionIds] };
+  a.path = path.join(home, "excluded");
+  const scan = async order => {
+    registry.global.workspaceIds = order;
+    fs.writeFileSync(file, JSON.stringify(registry));
+    assert.equal((await command(service, "scan.start", { mode: "full" })).status, 200);
+    return waitForScan(service);
+  };
+  const exclude = excluded => command(service, "settings.update", { workspaceChanges: [{ id: "ws-demo", excluded }] });
+  assert.equal((await exclude(true)).status, 200);
+  for (const order of [["ws-demo", "open"], ["open", "ws-demo"]]) {
+    const result = await scan(order);
+    assert.equal(result.state, "error");
+    assert.ok(result.discoveryIncomplete);
+    assert.equal((await request(service, {})).json.tasks.length, 0);
+    assert.equal(Object.keys(readCacheFile(home).sessions).length, 0);
+  }
+  b.sessionIds = [];
+  a.defaultEnvironmentId = "missing";
+  assert.equal((await scan(["ws-demo", "open"])).state, "error");
+  delete a.defaultEnvironmentId;
+  assert.equal((await scan(["ws-demo", "open"])).state, "done");
+  assert.equal((await request(service, {})).json.tasks.length, 0);
+  assert.equal((await exclude(false)).status, 200);
+  assert.equal((await scan(["ws-demo", "open"])).state, "done");
+  assert.deepEqual((await request(service, {})).json.tasks.map(row => row.workspaceId), ["ws-demo"]);
 });

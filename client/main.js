@@ -2156,6 +2156,7 @@ window.__ModuleLoader__.load({
     /* include:task-search.js */
     /* include:portfolio-review.js */
     /* include:daily-brief.js */
+    /* include:brief-schedule.js */
     /* include:today-advisor.js */
     /* include:today.js */
     /* include:personal-workspace.js */

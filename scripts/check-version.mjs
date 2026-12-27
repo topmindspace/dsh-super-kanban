@@ -27,7 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { dshReleaseRangeProblem, marketPreview } from "./validate.mjs";
+import { dshReleaseRangeProblem, marketPreview, unreleasedDsh } from "./validate.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -96,11 +96,26 @@ function compact(value) {
  * Check one file for a compatibility range.
  * @returns {string|null} a failure message, or null when it is present.
  */
-function checkRangeClaim(file, absolute, range, label) {
+function checkRangeClaim(file, absolute, range, label, development) {
   if (!fs.existsSync(absolute)) return `${file}: missing`;
-  const source = compact(readText(absolute));
-  if (!source.includes(compact(range))) {
-    return `${file}: does not state the ${label} range from package.json (${String(range)})`;
+  const source = readText(absolute);
+  // A published range is often a prefix of the development range. Compare
+  // whole Markdown code spans (or standalone lines), never just that prefix.
+  const lines = source.split(/\r?\n/u);
+  const expected = compact(range);
+  const spans = lines.flatMap(line => line.split("`")).map(compact);
+  if (!spans.includes(expected)) return `${file}: does not state the exact ${label} range (${range})`;
+  if (label !== "DSH") return null;
+  const firstBranch = expected.split("||")[0];
+  if (spans.some(part => part.startsWith(firstBranch) && part !== expected)) {
+    return `${file}: conflicting DSH ranges for the same release`;
+  }
+  if (development) {
+    const heading = file === "README.en.md" ? "**Unreleased source only**" : "**仅限未发布源码**";
+    const declaration = heading + " DSH `" + development.additional + "`";
+    if (!lines.some(line => compact(line).startsWith(compact(declaration)))) {
+      return `${file}: distinguish the published DSH range from ${declaration}`;
+    }
   }
   return null;
 }
@@ -235,6 +250,8 @@ function checkMarketIndexVersion(root, pkg, failures) {
   const latestRecord = entry.versions?.[0];
   const latest = latestRecord?.version;
   try {
+    const development = unreleasedDsh(root, pkg, entry.versions);
+    if (development) return development;
     if (marketPreview(root, pkg, entry.versions)) {
       if (compareSemver(pkg.version, latest) <= 0) failures.push("market preview must follow the latest published version");
       return;
@@ -298,11 +315,11 @@ export function runCheckVersion({ root = ROOT } = {}) {
   if (engineProblem) failures.push(engineProblem);
   checkChangelog(root, pkg, failures);
   if (failures.length === 0) checks.push(`CHANGELOG.md matches package.json ${pkg.version}`);
-  checkMarketIndexVersion(root, pkg, failures);
+  const development = checkMarketIndexVersion(root, pkg, failures);
   checkSecurityPolicy(root, pkg, failures);
   checkInstallExamples(root, pkg, failures);
   for (const [label, range] of [
-    ["DSH", pkg.engines?.dsh],
+    ["DSH", development?.published ?? pkg.engines?.dsh],
     ["Node.js", pkg.engines?.node],
   ]) {
     if (typeof range !== "string" || !range.trim()) {
@@ -310,7 +327,7 @@ export function runCheckVersion({ root = ROOT } = {}) {
       continue;
     }
     for (const relative of COMPATIBILITY_DOCS) {
-      const problem = checkRangeClaim(relative, path.join(root, relative), range, label);
+      const problem = checkRangeClaim(relative, path.join(root, relative), range, label, development);
       if (problem) failures.push(problem);
     }
   }

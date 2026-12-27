@@ -4,7 +4,7 @@
 
 Turn unfinished work from a chat into a task you can pick up tomorrow. You can manage tasks without chat access or a model.
 
-Mini App `0.2.1` for MiniMax Code desktop `>=3.1.20`. DSH is optional.
+Mini App `0.2.2` for MiniMax Code desktop `>=3.1.20`. DSH is optional.
 
 ## Install
 
@@ -44,7 +44,7 @@ Before upgrading, pause sync and choose **Maintenance & backup → Back up to a 
 <details>
 <summary>ZIP download, manual installation, rollback or removal</summary>
 
-[Download ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.1/super-kanban.zip) · [Checksum](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.1/super-kanban.zip.sha256) · [Install with an agent](https://code.minimax.cn/docs/miniapp/authors/quickstart#finished)
+[Download ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [Checksum](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip.sha256) · [Install with an agent](https://code.minimax.cn/docs/miniapp/authors/quickstart#finished)
 
 1. Keep both files together. On macOS, run `shasum -a 256 -c super-kanban.zip.sha256` in their folder and look for `OK`. On Windows, compare the result of `Get-FileHash -Algorithm SHA256 .\super-kanban.zip` in PowerShell with the checksum. Stop if they differ.
 2. Quit the client. If upgrading, move the old `super-kanban/` folder outside `plugins/` and keep it. Stop if you cannot find the old build.
@@ -85,6 +85,8 @@ Tracking never calls AI, changes cards or accepts work automatically. Select **C
 
 The switch is stored in `context.dataDir/super-kanban/paired-exchange.json`. When enabled, the Mini App can create, read, update and remove encrypted exchange files outside its data directory in `~/.super-kanban-exchange/`. Switching it off stops access and keeps the pairing. To disconnect permanently, unlink in both apps before switching it off.
 
+**Temporary files in 0.2.2.** Manual package exports, uploads and decrypted working copies use temporary space under `context.dataDir/super-kanban/`. Leave enough room for both the original and decrypted copies. Manual transfer does not require pairing.
+
 ## Backups and transfers
 
 DSH and MiniMax Code keep separate boards by default. Choose **More board actions → Maintenance & backup**.
@@ -99,7 +101,7 @@ Chat links, settings and deletions stay local. Backups exclude schedules and bri
 
 ## Build from source
 
-From the root of [this release’s source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.1), use Node.js `>=22.19.0`.
+From the root of [this release’s source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.2), use Node.js `>=22.19.0`.
 
 ```sh
 npm ci --prefix platform --ignore-scripts

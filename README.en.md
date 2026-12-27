@@ -12,7 +12,7 @@ Riverside Night Market is a fictional example. Installation leaves your board em
 
 ### DeepSeek Harness (DSH)
 
-📦 **Install**　Plugins → Add plugin → enter `dsh-super-kanban@0.13.0`. Install and enable it.<br>
+📦 **Install**　Plugins → Add plugin → enter `dsh-super-kanban@0.13.1`. Install and enable it.<br>
 🚀 **Open**　Refresh the window and select **Task board** in the sidebar.<br>
 🔄 **Upgrade**　Back up your board. Choose **Update** if available. Otherwise, uninstall the old plugin and install it again as shown above. [Upgrade guide](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
 
@@ -27,7 +27,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 🚀 **Open**　Mini Apps → Installed → Super Kanban → Use.<br>
 🔄 **Upgrade**　Choose **Check for updates** in the author's marketplace. For Git imports, ask your agent or [update manually](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.md#upgrade-or-remove).
 
-[Download ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.1/super-kanban.zip) · [Add the author's marketplace](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.md#install) · Requires MiniMax Code 3.1.20 or later
+[Download ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [Add the author's marketplace](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.md#install) · Requires MiniMax Code 3.1.20 or later
 
 ### 🤖 Or ask your agent
 
@@ -52,9 +52,11 @@ New DSH boards scan sessions with local rules by default. Turn this off in board
 <details>
 <summary>Versions, compatibility and contributing</summary>
 
-Entering only `dsh-super-kanban` can install an older version. Copy the full package name above. The MiniMax Code Mini App `0.2.1` updates separately. Development requires Node.js `>=22.19.0`. [Standalone CLI requirements](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)
+Entering only `dsh-super-kanban` can install an older version. Copy the full package name above. The MiniMax Code Mini App `0.2.2` updates separately. Development requires Node.js `>=22.19.0`. [Standalone CLI requirements](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)
 
-Supported DSH versions are `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2`.
+Plugin `0.13.1` supports DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1`.
+
+DSH checks compatibility before loading a plugin and includes prereleases in range matching. We add individual prereleases after testing. From a checkout, run `node scripts/check-dsh-host.mjs <path-to-official-npm-cli>` to compare admission for the source and the indexed release.
 
 [Releases](https://github.com/topmindspace/dsh-super-kanban/releases) · [Changelog](https://github.com/topmindspace/dsh-super-kanban/blob/main/CHANGELOG.md) · [Contributing](https://github.com/topmindspace/dsh-super-kanban/blob/main/CONTRIBUTING.md) · [Development and tests](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/DEVELOPMENT.md) · [Submission and releases](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/RELEASE.md)
 

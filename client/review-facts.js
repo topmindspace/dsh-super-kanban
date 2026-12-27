@@ -42,12 +42,16 @@ function reviewWeek(now) {
   return reviewCalendar(now, 7).map(day => ({ ...day, active: 0, accepted: 0, passed: 0, revise: 0 }));
 }
 
+function reviewEvents(task, receipt) {
+  return briefEvents(task, receipt, captureLinks(task), task.reviewTools);
+}
+
 // A task can have multiple captures, versions and moves in one local day.
 // Count each task once per date, each verdict once per version. The latest
 // observed move is the one to show, even after repeated back-and-forth.
 function reviewActivity(task, receipt, days, now) {
   const rows = new Map();
-  for (const { at, kind, status } of briefEvents(task, receipt, captureLinks(task), task.reviewTools)) {
+  for (const { at, kind, status } of reviewEvents(task, receipt)) {
     if (at > now || at < days.at(-1).start) continue;
     const day = days.find(item => item.start <= at);
     let row = rows.get(day);

@@ -1,3 +1,4 @@
+import { verifyBriefDisable, verifyBriefClear } from "../../tests/browser/brief-controls.mjs";
 import { verifyTodayAdvisor } from "./today-advisor.mjs";
 import { selectView } from "./navigation.mjs";
 // Exercise the packaged page and its real server. Only the desktop bridge is simulated.
@@ -12,6 +13,27 @@ import { verifyChatIdentity } from "./session-identity.mjs";
 import { verifyExternalSessions } from "./external-sessions.mjs";
 
 const { chromium } = createRequire(new URL("../../tests/browser/package.json", import.meta.url))("playwright");
+
+// The earlier history deletion deliberately prevents regeneration on the
+// same day. Use a separate data grant so both rehearsals start independently.
+async function verifyScheduledBriefs(browser, home) {
+  const host = await packagedHost(await mkdtemp(join(home, "brief-")));
+  try {
+    for (const verify of [verifyBriefDisable, verifyBriefClear]) {
+      const page = await browser.newPage({ locale: "en-US", colorScheme: "dark", extraHTTPHeaders: host.headers });
+      page.setDefaultTimeout(8000);
+      try {
+        if (verify === verifyBriefDisable) {
+          const created = await page.request.post(host.url + "/super-kanban/api/command", {
+            headers: { Origin: host.url }, data: { op: "task.create", payload: { title: "Weekly check-in" } },
+          });
+          assert.equal(created.status(), 200);
+        }
+        await verify(page, host.url, "en");
+      } finally { await page.close(); }
+    }
+  } finally { await host.dispose(); }
+}
 
 // Check focus inside the Mini App document, independently of the host window's toolbar.
 async function verifyInboxFocus(page) {
@@ -355,6 +377,7 @@ try {
   assert.deepEqual(errors, []);
   await inboxAndBackup(browser, url);
   await verifyChatIdentity(browser, url);
+  await verifyScheduledBriefs(chromiumHost, home);
   await verifyExternalSessions(chromiumHost);
   console.log("Mini App browser workflows, draft safeguards, session inbox and backup recovery passed.");
 } catch (error) {

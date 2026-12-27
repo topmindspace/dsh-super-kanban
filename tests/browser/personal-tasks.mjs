@@ -52,3 +52,37 @@ export async function verifyPersonalTasks(page, url, language) {
   assert.deepEqual(board.tasks.find(card => card.title === "Organize a reading club").subtasks.map(item => item.text),
     ["Reserve a room", "Notify readers by email"]);
 }
+
+// Collapsed steps are a draft, not permission to submit a hidden checklist.
+export async function verifyCaptureReview(page, url, language) {
+  const box = page.locator(".sk-personal-capture");
+  const title = box.locator(".sk-capture-line input"), steps = box.locator("textarea");
+  const toggle = box.locator(".sk-capture-line .sk-text"), save = box.locator(".sk-capture-line .primary");
+  await page.setViewportSize({ width: 420, height: 720 });
+  await page.goto(url + "/?lang=" + language);
+  await title.fill("Review the short list");
+  await toggle.press("Enter");
+  await steps.fill("Check dates\nCheck dates.");
+  await toggle.press("Enter");
+  await title.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+  assert.equal(await steps.count(), 0);
+  await title.press("Enter");
+  await box.locator("textarea:focus").waitFor();
+  assert.ok(await save.isDisabled());
+  assert.equal(await steps.inputValue(), "Check dates\nCheck dates.");
+  await steps.fill("Check dates\nReview scope");
+  await steps.press("Escape");
+  await title.and(page.locator(":focus")).waitFor();
+  assert.equal(await steps.count(), 0);
+  const [a, b] = await Promise.all([toggle.boundingBox(), save.boundingBox()]);
+  assert.ok(Math.abs(a.y - b.y) < 4, "step review and save must stay on the same row at 420 px");
+  await title.press("Enter");
+  await box.locator("textarea:focus").waitFor();
+  assert.equal(await steps.inputValue(), "Check dates\nReview scope");
+  const read = async () => (await (await page.request.get(url + "/super-kanban/api/state")).json()).tasks;
+  assert.equal((await read()).length, 0);
+  await save.press("Enter");
+  await page.locator(".sk-today-row").first().waitFor();
+  const tasks = await read();
+  assert.deepEqual(tasks.map(task => task.subtasks.map(step => step.text)), [["Check dates", "Review scope"]]);
+}

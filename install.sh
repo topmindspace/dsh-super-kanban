@@ -42,6 +42,9 @@ fi
 echo "Super Kanban source profile ($ACTION)"
 echo "  plugin : $PLUGIN_DIR"
 echo "  profile: $PROFILE_DIR"
+if [ -f "$PLUGIN_DIR/.github/unreleased-dsh.json" ]; then
+  echo "  source : unreleased DSH compatibility. The published package with the same version has a different host range."
+fi
 echo
 
 if [ ! -f "$PLUGIN_DIR/package.json" ] || [ ! -f "$PLUGIN_DIR/client.js" ] || [ ! -f "$PLUGIN_DIR/index.mjs" ]; then

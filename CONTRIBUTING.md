@@ -141,6 +141,7 @@ Public documentation is part of the product surface and is checked in CI:
 - **Compatibility claims and example versions** are checked by
   `npm run check:version` against `package.json` (`engines`, `version`), the
   `CHANGELOG.md` entry and the committed market index.
+- For additional DSH pins before a version bump, declare the published version and the exact additions in `.github/unreleased-dsh.json`. Keep the indexed range and installation examples intact. Identify the extra versions as source-only in both READMEs and the install guide. Remove this marker when preparing a new release candidate.
 - Keep local tools and private notes in the ignored `dev/` and `internal/`
   trees. Public instructions must work from a fresh clone without them.
 - The GitHub Pages landing page (`docs/index.html`) must not hard-code the

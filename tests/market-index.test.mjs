@@ -94,7 +94,7 @@ function marketFixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sk-market-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, "docs"));
-  for (const relative of ["package.json", "locale", "icon.svg", "docs/icon.svg"]) {
+  for (const relative of ["locale", "icon.svg", "docs/icon.svg"]) {
     fs.cpSync(path.join(ROOT, relative), path.join(root, relative), { recursive: true });
   }
   const output = path.join(root, "docs", "index.json");
@@ -102,6 +102,8 @@ function marketFixture(t) {
   const previous = JSON.parse(fs.readFileSync(path.join(ROOT, "docs", "index.json"), "utf8"));
   const index = previous.plugins[0].versions[0].version === pkg.version ? previous
     : buildMarketIndex({ pkg, previous, source: "npm", publishTimestamp: 1_700_000_000 });
+  const engines = { ...pkg.engines, dsh: index.plugins[0].versions[0].engines.dsh };
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ ...pkg, engines }));
   fs.writeFileSync(output, JSON.stringify(index));
   const run = (...args) => spawnSync(process.execPath, [path.join(ROOT, "scripts", "build-market-index.mjs"), `--root=${root}`, ...args],
     { cwd: root, encoding: "utf8", env: { ...process.env, SOURCE_DATE_EPOCH: "1700000000" } });
@@ -149,6 +151,47 @@ test("default CLI retry and --check keep all release history; no repository or f
   }
 });
 
+test("source-only DSH pins cannot promote, rewrite or silently widen the published range", t => {
+  const { root, output, index, run } = marketFixture(t);
+  const marker = path.join(root, ".github", "unreleased-dsh.json");
+  fs.mkdirSync(path.dirname(marker));
+  const published = ">=0.2.1-rc.5 <0.3.0-0 || 0.4.0-alpha.2";
+  const additional = ["0.4.0-alpha.3", "0.4.0-rc.1"];
+  index.plugins[0].versions[0].engines.dsh = published;
+  const original = JSON.stringify(index);
+  fs.writeFileSync(output, original);
+  const write = (suffix, version = pkg.version) => {
+    fs.writeFileSync(marker, JSON.stringify({ version, additional: suffix }));
+    const engines = { ...pkg.engines, dsh: [published, ...suffix].join(" || ") };
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ ...pkg, engines }));
+  };
+  write(additional);
+  for (const args of [[], ["--check"], ["--print"]]) {
+    const result = run(...args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.readFileSync(output, "utf8"), original);
+    if (args.includes("--print")) assert.deepEqual(JSON.parse(result.stdout), index);
+  }
+  assert.notEqual(run("--timestamp=12").status, 0);
+  const release = spawnSync(process.execPath, [path.join(ROOT, "scripts/release.mjs"), "--verify-pin", "--root=" + root],
+    { encoding: "utf8" });
+  assert.notEqual(release.status, 0);
+  assert.match(release.stderr, /source-only/i);
+  for (const suffix of [[], ["0.4.0-alpha.2"], ["0.4.0-rc.1", "0.4.0-rc.1"], ["0.4.0-rc.2"], [">=0.4.0-rc.1"]]) {
+    write(suffix);
+    assert.notEqual(run("--check").status, 0);
+  }
+  write(additional, "999.0.0");
+  assert.match(run("--check").stderr, /unreleased-dsh/);
+  write(additional);
+  fs.writeFileSync(path.join(root, ".github", "market-preview.json"), "{}");
+  assert.match(run("--check").stderr, /unreleased-dsh/);
+  fs.unlinkSync(path.join(root, ".github", "market-preview.json"));
+  fs.unlinkSync(marker);
+  assert.notEqual(run("--check").status, 0);
+  assert.equal(fs.readFileSync(output, "utf8"), original);
+});
+
 test("preview listings preserve the exact previous release and reject premature or stale entries", t => {
   const { root, output, run } = marketFixture(t);
   const candidate = "999.0.0";
@@ -188,7 +231,8 @@ test("future releases must exclude next-minor prereleases in the builder and the
   const safe = ">=0.2.1-rc.5 <0.3.0-0";
   for (const range of [unsafe, `${safe} || >=0.3.0-alpha.1`, `${safe} || >=0.3.0-rc.1`,
     `${safe} || >=0.3.0-rc.2`, `${safe} || 0.3.0-rc.6`, `${safe} || >=0.4.0-alpha.2`,
-    `${safe} || 0.4.0-alpha.3`, `${safe} || 0.3.0`]) {
+    `${safe} || 0.4.0-alpha.4`, `${safe} || >=0.4.0-alpha.3`, `${safe} || >=0.4.0-rc.1`,
+    `${safe} || 0.4.0-rc.2`, `${safe} || 0.4.0`, `${safe} || 0.3.0`]) {
     next.engines = { ...pkg.engines, dsh: range };
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(next));
     assert.throws(() => buildMarketIndex({ pkg: next, commit: COMMIT_B, previous: index }), /0\.3\.0-0/);
@@ -277,6 +321,9 @@ test("the committed docs/index.json is valid format 1 when present", (context) =
   const validated = validateMarketIndex(index, deriveIndexUrl(pkg));
   const plugin = validated.plugins.find((entry) => entry.name === pkg.name);
   assert.ok(plugin, "index must list this plugin");
+  // The source manifest can change without a release. This npm record cannot.
+  const release = plugin.versions.find(row => row.version === "0.13.0");
+  assert.equal(release.engines.dsh, ">=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2");
   if (marketPreview(ROOT, pkg, plugin.versions)) {
     assert.ok(compareSemver(pkg.version, plugin.versions[0].version) > 0);
     assert.ok(!plugin.versions.some(entry => entry.version === pkg.version));

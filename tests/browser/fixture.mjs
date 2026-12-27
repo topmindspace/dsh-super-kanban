@@ -32,6 +32,12 @@ export function fetchFixtureState(route) {
   return route.fetch({ headers });
 }
 
+// Each case owns its page. Removing the last route with unroute() can
+// resume a poll while its handler is still fetching the body to fulfill.
+export function drainFixtureRoutes(page) {
+  return page.unrouteAll({ behavior: "wait" });
+}
+
 // The board uses its normal DSH slot and HTTP API; only the host shell and external index are fixtures.
 export async function startFixture({ prepareState, beforeStateRead, readSyntheticSource, artifactTasks = 0, empty = false, extraTasks = 54, chatAnswer, externalScan = false, overdueTasks = false, directoryDiscovery = false, gatedPolish = false, linkedContinuation = false, alternateContinuation = false, nativeDraftSessions = false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "kanban-browser-"));

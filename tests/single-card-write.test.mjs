@@ -41,6 +41,30 @@ test("a nested checklist edit changes only its card, honors revisions and surviv
   assert.equal(reloaded.find(t => t.id === task.id).subtasks[0].done, true);
 });
 
+test("closing after a rolled-back edit leaves a second writer's disk revision valid", async t => {
+  const board = setup(t);
+  const other = createStore({ dshHome: board.home });
+  const state = other.load().state;
+  const original = fs.readFileSync(board.stateFile, "utf8");
+  const rename = fs.renameSync;
+  const fault = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === board.stateFile) throw Object.assign(new Error("synthetic failure"), { code: "EIO" });
+    return rename(from, to);
+  });
+  const task = state.tasks[0];
+  const failed = await board.command("task.update", {
+    id: task.id, expectedUpdatedAt: task.updatedAt, patch: { title: "Rolled back" },
+  });
+  fault.mock.restore();
+  assert.equal(failed.status, 503);
+  board.restart();
+  assert.equal(board.disk().savedAt, state.savedAt);
+  assert.equal(fs.readFileSync(board.stateFile, "utf8"), original);
+  state.tasks[0].title = "Other window";
+  other.saveState(state);
+  assert.equal(board.disk().tasks[0].title, "Other window");
+});
+
 test("failed atomic rename rolls back order, review dismissal and timestamp before retry", async t => {
   const board = setup(t, state => {
     state.tasks[0].status = "backlog";

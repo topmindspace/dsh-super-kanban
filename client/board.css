@@ -2781,6 +2781,8 @@ button.sk-focus-index{cursor:pointer}
 .sk-schedule-body label{font-size:13px}
 .sk-schedule-body input[type=checkbox]{margin:0;accent-color:var(--sk-brand-accent)}
 .sk-schedule-body [role=alert]{color:var(--sk-ink);background:var(--sk-surface-2);padding:10px;border-radius:8px}
+.sk-schedule-notice{margin:0;padding:8px 10px;border-inline-start:3px solid var(--sk-accent);background:var(--sk-surface-2);font-size:13px;color:var(--sk-ink)}
+.sk-brief-clear>span{flex-basis:100%}
 .sk-scheduled-report{margin:0;padding:12px;max-height:280px;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;user-select:text;line-height:1.7;font:inherit;background:var(--sk-surface-2);border-radius:10px}
 .sk-brief-unread{display:inline-block;margin-inline-start:8px;font-size:12px;font-weight:600;color:var(--sk-brand-accent)}
 
@@ -3050,8 +3052,11 @@ button.sk-focus-index{cursor:pointer}
 .sk-simple-done:hover,.sk-simple-done:focus-visible{background:var(--sk-hover);color:var(--sk-green)}
 .sk-simple-done:hover svg,.sk-simple-done:focus-visible svg{opacity:1}
 .sk-card-v3-head .sk-simple-done{margin:-6px -4px -6px -6px}
-.sk-small-pane .sk-capture-line .sk-input{flex-basis:100%}
-.sk-small-pane .sk-capture-line .sk-btn{margin-inline-start:auto}
+.sk-personal-capture{container:sk-capture / inline-size}
+@container sk-capture (max-width:460px){
+  .sk-capture-line .sk-input{flex-basis:100%}
+  .sk-capture-line .sk-btn{margin-inline-start:auto}
+}
 
 .sk-drawer-at-a-glance .sk-add-progress{height:30px;gap:4px;padding-inline:8px}
 .sk-modal.sk-progress-dialog{width:min(490px,100%);min-width:0;overflow-wrap:anywhere}

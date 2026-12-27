@@ -13,6 +13,27 @@ const edit = (f, row, patch) => f.cmd("task.update", { id: row.id, expectedUpdat
 const transfer = async (dst, pack) => dst.restore(pack, await dst.preview(pack));
 const currentTask = async f => (await f.call("/export")).state.tasks[0];
 
+test("Mini App package staging stays in private storage and cleans up failed requests", async t => {
+  const mini = board(t);
+  const dir = dirname(mini.disk);
+  const created = [];
+  const make = fs.mkdtempSync;
+  t.mock.method(fs, "mkdtempSync", (...args) => {
+    const folder = make(...args);
+    created.push(folder);
+    return folder;
+  });
+  const controls = { password: randomUUID() };
+  const pack = await mini.pack("full", 200, controls);
+  await mini.preview(pack, 400, { password: randomUUID() });
+  await mini.restore(pack, await mini.preview(pack, 200, controls), 200, controls);
+  assert.ok(created.length > 0);
+  for (const folder of created) {
+    assert.equal(dirname(folder), dir);
+    assert.equal(fs.existsSync(folder), false);
+  }
+});
+
 async function largeAppend(t) {
   const src = board(t), dst = board(t, "dsh");
   let { version, copy } = await seed(src);

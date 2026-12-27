@@ -246,6 +246,18 @@ test("standalone merge suggestions stay in the project and merging does not insp
   assert.equal(exists.mock.calls.some(call => call.arguments[0] === file), false);
 });
 
+test("transfer staging rechecks a replaced Mini App directory after startup", t => {
+  const { root } = fixture(t);
+  const dataDir = path.join(root, "grant"), other = path.join(root, "other");
+  fs.mkdirSync(dataDir);
+  fs.mkdirSync(other);
+  const store = createStore({ dataDir });
+  fs.renameSync(dataDir, path.join(root, "previous"));
+  fs.symlinkSync(other, dataDir, "junction");
+  assert.throws(() => store.createTransferDir(), /invalid-standalone-storage/);
+  assert.deepEqual(fs.readdirSync(other), []);
+});
+
 test("standalone rejects linked storage locations and never reads or overwrites linked state", async t => {
   const { root, open } = fixture(t);
   const external = path.join(root, "external"), board = path.join(root, "private", "super-kanban");

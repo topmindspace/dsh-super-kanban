@@ -60,7 +60,10 @@ test("source install distinguishes a linked checkout from a current browser buil
   assert.equal(fs.existsSync(path.join(profile, "node_modules")), false);
   assert.equal(read(bundle), "// old UI\n", "installer must not rebuild a live bundle");
   build();
+  fs.mkdirSync(path.join(checkout, ".github"));
+  write(path.join(checkout, ".github/unreleased-dsh.json"), { version: "1.0.0", additional: ["0.4.0-rc.1"] });
   const installed = install();
+  assert.match(installed.stdout, /unreleased DSH compatibility/i);
   assert.equal(installed.status, 0, installed.stderr);
   const before = fs.statSync(manifest, { bigint: true }), enabled = read(manifest);
   fs.appendFileSync(source, "// unsynced follow-up\n");
@@ -88,7 +91,9 @@ test("source install distinguishes a linked checkout from a current browser buil
 test("market check catches stale listing fields without editing or repinning history", t => {
   const dir = temporary(t);
   copyInputs(dir, ["package.json", "locale", "icon.svg", "docs/icon.svg", "docs/index.json"]);
-  if (fs.existsSync(path.join(root, ".github/market-preview.json"))) copyInputs(dir, [".github/market-preview.json"]);
+  for (const marker of [".github/market-preview.json", ".github/unreleased-dsh.json"]) {
+    if (fs.existsSync(path.join(root, marker))) copyInputs(dir, [marker]);
+  }
   const index = path.join(dir, "docs/index.json"), original = read(index), versions = json(index).plugins[0].versions;
   const locale = path.join(dir, "locale/en.json"), update = json(locale);
   update.meta.title += " revised";

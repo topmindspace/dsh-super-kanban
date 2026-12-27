@@ -4,7 +4,7 @@
 
 ## DeepSeek Harness（DSH）
 
-📦 **安装**　插件 → 添加插件，输入 `dsh-super-kanban@0.13.0`，安装后点「立即启用」。<br>
+📦 **安装**　插件 → 添加插件，输入 `dsh-super-kanban@0.13.1`，安装后点「立即启用」。<br>
 🚀 **打开**　刷新窗口，点左侧「任务看板」。<br>
 🔄 **升级**　先备份。有「更新」就点它，没有就卸载旧插件，再按上面的方法安装。[旧版被禁用？](#按安装来源升级)
 
@@ -19,7 +19,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 🚀 **打开**　轻应用 → 已安装 → Super Kanban → 使用。<br>
 🔄 **升级**　从作者市场安装的，在「管理 → 市场」检查更新。直接从 Git 导入的版本不会自动升级，请按[轻应用升级步骤](../platform/minimax/README.zh-CN.md#升级和卸载)更新。
 
-轻应用 0.2.1 需要 MiniMax Code 桌面端 3.1.20 及以上。[下载 ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.1/super-kanban.zip) · [作者市场与安装指南](../platform/minimax/README.zh-CN.md#安装) · [从源码构建](../platform/minimax/README.zh-CN.md#从源码构建)
+轻应用 0.2.2 需要 MiniMax Code 桌面端 3.1.20 及以上。[下载 ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [作者市场与安装指南](../platform/minimax/README.zh-CN.md#安装) · [从源码构建](../platform/minimax/README.zh-CN.md#从源码构建)
 
 ## 想请智能体帮忙？
 
@@ -39,7 +39,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 
 ## 1. 安装 DSH 插件
 
-**方式 A · 输入包名**　只填 `dsh-super-kanban` 有时会装到旧版。请复制完整包名  `dsh-super-kanban@0.13.0`。[查看已发布的版本](https://github.com/topmindspace/dsh-super-kanban/releases)
+**方式 A · 输入包名**　只填 `dsh-super-kanban` 有时会装到旧版。请复制完整包名  `dsh-super-kanban@0.13.1`。[查看已发布的版本](https://github.com/topmindspace/dsh-super-kanban/releases)
 
 <details>
 <summary>其他方式 · 发现页、Git 仓库或本地目录</summary>
@@ -100,7 +100,7 @@ console.log('Source:', fs.realpathSync(pkg));"
 
 ### 按安装来源升级
 
-**旧插件被禁用，打不开看板？** 先完全退出 DSH，复制一份[看板数据目录](#6-数据位置)作为备份。重开 DSH，只卸载旧插件，保留数据目录。点「添加插件」，输入 `dsh-super-kanban@0.13.0`，安装后点「立即启用」。
+**旧插件被禁用，打不开看板？** 先完全退出 DSH，复制一份[看板数据目录](#6-数据位置)作为备份。重开 DSH，只卸载旧插件，保留数据目录。点「添加插件」，输入 `dsh-super-kanban@0.13.1`，安装后点「立即启用」。
 
 | 最初如何安装 | 如何更新 |
 | --- | --- |
@@ -152,7 +152,7 @@ SQLite 在运行时还可能有日志和共享内存文件。跨应用传递请�
 
 ## 7. 兼容性与排障
 
-看板 0.13.0 支持 DSH 0.2 系列（从 0.2.1-rc.5 起）、0.3.0-rc.1 至 rc.5、0.4.0-alpha.1 和 alpha.2。旧插件的支持范围可能不同。
+看板 0.13.1 支持 DSH 0.2 系列（从 0.2.1-rc.5 起）、0.3.0-rc.1 至 rc.5、0.4.0-alpha.1 至 alpha.3 和 0.4.0-rc.1。旧插件的支持范围可能不同。
 
 [找不到入口](TROUBLESHOOTING.md#入口缺失) · [看板空白](TROUBLESHOOTING.md#看板空白或加载失败) · [卡片不更新](TROUBLESHOOTING.md#扫描不跑卡片不更新) · [AI 无响应](TROUBLESHOOTING.md#ai-不生效或一直等待)
 
@@ -163,13 +163,14 @@ SQLite 在运行时还可能有日志和共享内存文件。跨应用传递请�
 <details>
 <summary>开发者 · 支持范围和独立 CLI 的 Node.js 要求</summary>
 
-插件要求 Node.js `>=22.19.0`。DSH 的版本范围为 `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2`。独立 CLI 还需满足以下官方包清单中的要求。
+插件要求 Node.js `>=22.19.0`。插件 `0.13.1` 的 DSH 版本范围为 `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1`。独立 CLI 还需满足以下官方包清单中的要求。
 
 | DSH CLI 版本（官方包清单） | CLI 声明的 `engines.node` |
 | --- | --- |
 | [0.2.1-rc.5](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.5/apps/cli/package.json) | 未声明，需单独确认 |
 | [0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/apps/cli/package.json) | `>=24.9.0` |
 | [0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/apps/cli/package.json)、[0.3.0-rc.1 至 rc.5](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.5/apps/cli/package.json)、[0.4.0-alpha.1 和 alpha.2](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.2/apps/cli/package.json) | `^24.22.3` 或 `>=26.13.1` |
+| [0.4.0-alpha.3](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.3/apps/cli/package.json)、[0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/apps/cli/package.json) | `^24.22.3` 或 `>=26.13.1` |
 
 </details>
 
