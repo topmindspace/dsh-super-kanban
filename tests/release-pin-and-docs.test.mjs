@@ -30,6 +30,11 @@ test("release checks catch stale npm commands after rollback instructions and im
   }
   const check = () => runCheckVersion({ root }).failures;
   assert.deepEqual(check(), []);
+  const english = path.join(root, "README.en.md");
+  const clean = fs.readFileSync(english, "utf8");
+  save("README.en.md", clean.replace(pkg.engines.dsh, pkg.engines.dsh + " || 0.4.0-rc.99"));
+  assert.ok(check().some(msg => msg.includes("README.en.md") && msg.includes("DSH")));
+  save("README.en.md", clean);
   const guide = path.join(root, "docs/INSTALL.md");
   fs.appendFileSync(guide, "\n## 4. 回滚到旧版本\n\ndsh-super-kanban@0.0.1\n");
   assert.deepEqual(check(), []);
@@ -39,6 +44,30 @@ test("release checks catch stale npm commands after rollback instructions and im
   const failures = check();
   assert.ok(failures.some(msg => msg.includes("invalid date")));
   assert.equal(failures.filter(msg => msg.includes("stale npm install example")).length, 2);
+});
+
+test("both READMEs and installation guide keep unreleased hosts separate from the npm range", t => {
+  const root = temporary(t);
+  for (const name of [".github", "docs"]) fs.mkdirSync(path.join(root, name));
+  const version = "1.2.10", name = "dsh-super-kanban";
+  const published = ">=0.2.1-rc.5 <0.3.0-0", pin = "0.4.0-rc.1";
+  const save = (file, obj) => fs.writeFileSync(path.join(root, file), JSON.stringify(obj));
+  save("package.json", { name, version, engines: { dsh: published + " || " + pin, node: ">=22.19.0" } });
+  save(".github/unreleased-dsh.json", { version, additional: [pin] });
+  save("docs/index.json", { plugins: [{ name, versions: [{ version, engines: { dsh: published } }] }] });
+  for (const file of ["README.md", "README.en.md", "docs/INSTALL.md"]) {
+    const guide = path.join(root, file);
+    const errors = () => runCheckVersion({ root }).failures.filter(msg => msg.startsWith(file + ":"));
+    const label = file.endsWith(".en.md") ? "**Unreleased source only**" : "**仅限未发布源码**";
+    const text = "dsh-super-kanban@1.2.10 `>=22.19.0`\nDSH `" + published + "`\n" + label + "　DSH `" + pin + "`";
+    fs.writeFileSync(guide, text);
+    assert.deepEqual(errors(), []);
+    for (const bad of [text.replace(label, ""), text.replace(pin, "0.4.0-rc.2"),
+      text.replace(published, published + " || " + pin), text + "\nDSH `" + published + " || 0.4.0-rc.99`"]) {
+      fs.writeFileSync(guide, bad);
+      assert.ok(errors().length > 0);
+    }
+  }
 });
 
 test("market page takes the package version and supported DSH builds from the same release", async () => {

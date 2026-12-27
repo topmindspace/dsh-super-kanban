@@ -20,7 +20,7 @@ import { execFileSync } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { MARKET_INDEX_PATH, deriveIndexUrl, dshReleaseRangeProblem, marketPreview, normalizeRepositoryUrl, validateMarketIndex } from "./validate.mjs";
+import { MARKET_INDEX_PATH, deriveIndexUrl, dshReleaseRangeProblem, marketPreview, unreleasedDsh, normalizeRepositoryUrl, validateMarketIndex } from "./validate.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const INDEX_TITLE = { en: "TopMindSpace DSH plugins", zh: "TopMindSpace DSH 插件索引" };
@@ -288,6 +288,7 @@ function main() {
     return 1;
   }
   const hasPublishedIcon = path.basename(outputFile) === "index.json" && path.basename(path.dirname(outputFile)) === "docs";
+  const development = unreleasedDsh(root, pkg, history);
   const preview = marketPreview(root, pkg, history);
   if (preview) {
     if (compareSemver(pkg.version, history[0].version) <= 0) throw new Error("market preview must follow the latest published version");
@@ -316,7 +317,7 @@ function main() {
   let index;
   try {
     index = buildMarketIndex({
-      pkg: preview ? { ...pkg, version: listed.version, engines: listed.engines } : pkg,
+      pkg: preview || development ? { ...pkg, version: listed.version, engines: listed.engines } : pkg,
       root, indexUrl, source, commit, previous,
       // A build system's SOURCE_DATE_EPOCH must not redetermine a released timestamp.
       publishTimestamp: listed && options.timestamp === null ? null : resolveTimestamp(options),
@@ -342,7 +343,7 @@ function main() {
       }
     }
     console.log(`✓ committed market index is valid for ${pkg.name}@${listed.version} (${listed.source.type} source)` +
-      (preview ? `; preview ${pkg.version} remains unlisted` : ""));
+      (preview ? `; preview ${pkg.version} remains unlisted` : development ? "; source-only DSH pins excluded" : ""));
     return 0;
   }
   const json = `${JSON.stringify(index, null, 2)}\n`;

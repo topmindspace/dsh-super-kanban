@@ -163,13 +163,16 @@ SQLite 在运行时还可能有日志和共享内存文件。跨应用传递请�
 <details>
 <summary>开发者 · 支持范围和独立 CLI 的 Node.js 要求</summary>
 
-插件要求 Node.js `>=22.19.0`。DSH 的版本范围为 `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2`。独立 CLI 还需满足以下官方包清单中的要求。
+插件要求 Node.js `>=22.19.0`。已发布插件 `0.13.0` 的 DSH 版本范围为 `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2`。独立 CLI 还需满足以下官方包清单中的要求。
+
+**仅限未发布源码**　DSH `0.4.0-alpha.3 || 0.4.0-rc.1` 需使用本分支源码或本地构建。npm 和市场上的正式包尚不支持这两个版本。
 
 | DSH CLI 版本（官方包清单） | CLI 声明的 `engines.node` |
 | --- | --- |
 | [0.2.1-rc.5](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.5/apps/cli/package.json) | 未声明，需单独确认 |
 | [0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/apps/cli/package.json) | `>=24.9.0` |
 | [0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/apps/cli/package.json)、[0.3.0-rc.1 至 rc.5](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.5/apps/cli/package.json)、[0.4.0-alpha.1 和 alpha.2](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.2/apps/cli/package.json) | `^24.22.3` 或 `>=26.13.1` |
+| [0.4.0-alpha.3](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.3/apps/cli/package.json)、[0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/apps/cli/package.json)（仅源码适配） | `^24.22.3` 或 `>=26.13.1` |
 
 </details>
 

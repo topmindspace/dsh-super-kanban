@@ -200,6 +200,7 @@ await page.screenshot({ path: "board-light.png" });
 ### 7.1 版本、升级与文档一致性
 
 - **页头布局**。扫描、模型、快聊、设置和形态切换常驻，更多菜单收纳扫描详情与导出。窄栏用下拉选择视图。
+- **核对未发布的宿主适配**。同版号的源码链接和 npm 包可能有不同的 `engines.dsh`。使用同一 `DSH_HOME` 和 `DSH_PROFILE` 运行 `./install.sh --check`，再对照[索引保证](MARKET.md#索引保证)核对实际目录和清单。这个命令只检查磁盘，宿主是否接受插件还需重启验证。
 - **验证运行时版本**：以 profile 的 `node_modules` 为准，而不是仓库 `package.json`：
 
   ```bash

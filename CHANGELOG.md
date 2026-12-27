@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- 源码新增对 DSH `0.4.0-alpha.3` 和 `0.4.0-rc.1` 的精确支持。已发布的 `0.13.0` 仍只支持到 alpha.2。源码安装脚本会提示两者的区别。
+- MiniMax Code 轻应用把手动导入、导出和配对接收时的临时文件放在应用数据目录内，含解密后的工作副本。大包操作前请确认该目录所在磁盘的剩余空间。同机配对仍默认关闭。
+- 修复两端编辑失败且回滚后，关闭实例仍改写看板、导致另一窗口保存冲突的问题。尚未保存的扫描结果和启动修复仍会在退出时尝试保存。
+- The source checkout adds DSH `0.4.0-alpha.3` and `0.4.0-rc.1`. The published plugin still stops at alpha.2. Mini App transfer files now stay in the app data directory. Closing either host after a rolled-back edit preserves the other window’s board revision.
+
 - 修复从本地会话建卡或关联任务后，另一窗口同时刷新看板可能让键盘焦点落回搜索框的问题。回执出现后会聚焦「查看任务」，已移到其他控件的焦点保持不变。
 
 ## [0.13.0] - 2026-12-26
