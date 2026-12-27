@@ -82,6 +82,62 @@ test("PR compares both the true fork point and the tested merge against its curr
   assert.equal(scope(commit(docs, base, mixed), pr(mixed)), "full");
 });
 
+const titles = "server/titles.mjs";
+const titleTest = "tests/titles.test.mjs";
+const pull = (base, head) => ({ number: 5, action: "synchronize", pull_request: {
+  base: { sha: base, ref: "main" }, head: { sha: head, repo: { full_name: "demo/demo" } },
+} });
+
+test("only direct in-repo PRs modifying known pure logic or Node regressions can use core", t => {
+  const { root, commit, scope } = fixture(t);
+  const base = commit({ [titles]: "old", [titleTest]: "old" }, root);
+  const change = { [titles]: "score", [titleTest]: "test" };
+  const head = commit(change, base);
+  const event = pull(base, head);
+  for (const key of ["ci", "minimax"]) assert.equal(scope(head, { before: base, after: head }, key), "full");
+  const merge = commit(change, base, head);
+  for (const key of ["ci", "minimax"]) {
+    for (const action of ["opened", "synchronize", "reopened"]) {
+      assert.equal(scope(merge, { ...event, action }, key), "core");
+    }
+    for (const overrides of [{ GITHUB_EVENT_NAME: "workflow_dispatch" }, { GITHUB_EVENT_NAME: "workflow_call" },
+      { GITHUB_WORKFLOW_REF: "demo/demo/.github/workflows/release.yml@refs/pull/5/merge" },
+      { GITHUB_REF: "refs/tags/v1", GITHUB_WORKFLOW_REF: "demo/demo/.github/workflows/" + key + ".yml@refs/tags/v1" }]) {
+      assert.equal(scope(merge, event, key, overrides), "full");
+    }
+  }
+  assert.equal(scope(merge, { ...event, number: 6 }), "full");
+  assert.equal(scope(merge, { ...event, action: "unknown" }), "full");
+  event.pull_request.head.repo.full_name = "fork/demo";
+  assert.equal(scope(merge, event), "full");
+});
+
+test("core rejects mixed tiers, unsafe paths, mode changes and discrepancies between PR ranges", t => {
+  const { root, commit, scope } = fixture(t);
+  const base = commit({ [titleTest]: "old" }, root);
+  const change = { [titleTest]: "test" };
+  for (const extra of [
+    { [titles]: "added" }, { [titleTest]: null }, { [titleTest]: ["100755", "run"] },
+    { [titleTest]: ["120000", "../client.js"] }, { "client.js": null, [titleTest]: "product" },
+    ...["README.md", "scripts/ci-scope.mjs", ".github/workflows/minimax.yml", "package.json",
+      "platform/tests/cross-host.mjs", "tests/browser/run.mjs", "install.sh", "server/store.mjs",
+      "server/auth.mjs", "server/paired-sync.mjs", "server/unknown.mjs", "tests/unknown.test.mjs",
+      "tests/titles.test.mjs.bak"].map(file => ({ [file]: "other" })),
+  ]) {
+    const changes = { ...change, ...extra };
+    const head = commit(changes, base);
+    assert.equal(scope(commit(changes, base, head), pull(base, head)), "full", JSON.stringify(extra));
+  }
+  const advanced = commit({ "client.js": "updated" }, base);
+  const hidden = commit({ ...change, "client.js": "updated" }, base);
+  assert.equal(scope(commit(change, advanced, hidden), pull(advanced, hidden)), "full");
+  const head = commit(change, base);
+  for (const resolution of [{ "client.js": "resolved" }, { "README.md": "guide only" }, {}]) {
+    assert.equal(scope(commit(resolution, advanced, head), pull(advanced, head)), "full");
+  }
+  assert.equal(scope(commit(change, advanced, head), pull(advanced, head)), "core");
+});
+
 test("unknown, executable, mixed and renamed product paths never take the shortcut", t => {
   const { root, commit, scope } = fixture(t);
   for (const changes of [
@@ -121,6 +177,9 @@ test("market promotion requires the matching preview and preserves every prior r
   const promote = rows => commit({ [index]: listing(...rows), [marker]: null }, before);
   const after = promote([release, row]);
   for (const key of ["ci", "minimax"]) assert.equal(scope(after, { before, after }, key), "limited");
+  const tampered = { [index]: listing({ ...row, publishTimestamp: 9 }), [titleTest]: "changed" };
+  const mixed = commit(tampered, before);
+  assert.throws(() => scope(commit(tampered, before, mixed), pull(before, mixed)), /Market history/);
   const metadata = commit({ [index]: listing(row) + "\n" }, before);
   assert.equal(scope(metadata, { before, after: metadata }), "limited");
   for (const rows of [[release], [release, { ...row, publishTimestamp: 9 }], [{ ...release, version: "2.0.0" }, row],

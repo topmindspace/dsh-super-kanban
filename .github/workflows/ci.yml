@@ -37,7 +37,7 @@ jobs:
              git diff --quiet "$BASE_SHA" HEAD -- scripts/ci-scope.mjs; then
             node scripts/ci-scope.mjs ci
           else
-            echo "mode=full" >> "$GITHUB_OUTPUT"
+            echo "mode=full" | tee -a "$GITHUB_OUTPUT"
           fi
       - name: Docs and market only
         if: steps.diff.outputs.mode == 'limited'
@@ -93,7 +93,7 @@ jobs:
       # the build on a threshold that would freeze the suite's current shape.
       # `node --test --experimental-test-coverage` is available since Node 22.
       - name: Unit test coverage report (non-blocking)
-        if: needs.scope.outputs.mode != 'limited' && matrix.node == '22.19'
+        if: needs.scope.outputs.mode != 'limited' && needs.scope.outputs.mode != 'core' && matrix.node == '22.19'
         continue-on-error: true
         run: |
           echo "## Unit test coverage (non-blocking)" >> "$GITHUB_STEP_SUMMARY"
@@ -131,7 +131,7 @@ jobs:
 
   browser:
     needs: scope
-    if: needs.scope.outputs.mode != 'limited'
+    if: needs.scope.outputs.mode != 'limited' && needs.scope.outputs.mode != 'core'
     name: ${{ matrix.engine }} on ${{ matrix.os }} ${{ matrix.cases }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -160,7 +160,7 @@ jobs:
 
   desktop:
     needs: scope
-    if: needs.scope.outputs.mode != 'limited'
+    if: needs.scope.outputs.mode != 'limited' && needs.scope.outputs.mode != 'core'
     name: ${{ matrix.os }} Node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
