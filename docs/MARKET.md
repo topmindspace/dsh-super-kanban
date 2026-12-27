@@ -50,7 +50,7 @@ npm trust list dsh-super-kanban --registry=https://registry.npmjs.org --json
 | 合法精简 | `Classify changes` 中的 `Docs and market only` 步骤成功，CI 还须两个 Linux Node 检查成功。自动在标签上调用对应全量工作流，通过后才放行 |
 | 仍在排队或执行 | 每 30 秒查询，约 30 分钟后仍未完成就停止发布。保留未验项并排查阻塞，禁止循环重试 |
 | 某套已取消，或等 30 秒后仍查不到运行记录 | 只在标签上补跑缺少的那套，成功后才能发布 |
-| 失败、无精简凭证却跳过必测任务、身份不符或查询异常 | 停止发布。核对对应的主线运行和日志，避免直接重打标签 |
+| 失败、无精简凭证却跳过必测任务、身份不符或查询异常 | 停止发布。仅当主线失败完全由未分配 runner 的容量取消造成时，按[定向重试](RELEASE.md#容量阻塞时的定向重试)核实处理。仍须全量通过，禁止重打标签 |
 
 查看发布日志里的 `Verify successful main push jobs for this exact commit`，可找到复用的运行链接。变更 CI 任务名或矩阵时，同步核对[必测名单](../scripts/verify-main-ci.mjs)和[回归测试](../tests/verify-main-ci.test.mjs)。旧标签重试沿用原提交的流程。
 

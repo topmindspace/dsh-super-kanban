@@ -129,7 +129,12 @@ node scripts/retry-hosted-job.mjs merge "$PR" ci "$SHA" "$JOB_ID"
 node scripts/retry-hosted-job.mjs release main minimax "$SHA" "$JOB_ID"
 ```
 
-默认只读。确认仍阻塞才在原命令末尾加 `--retry`，重新核对后仅重跑该项。只接受当前候选最新运行中有明确 hosted runner 未获分配注解、未启动且无步骤的取消任务。每次运行最多补两次，保留通过项。失败、运行中取消、过期、证据不全或超限即停，附链接和未验项。禁止循环、整套重跑、重发或用此工具重试标签工作流。
+默认只读。当前候选的最新运行须已结束，结论可为 `cancelled` 或 `failure`。除成功项外，每个任务都必须满足以下条件，包括指定的目标。
+
+- 任务为 `cancelled`，未分配 runner，步骤列表为空。`started_at` 为 `null`，或与有效的 UTC `created_at` 完全相同。
+- 唯一的 `failure` 注解明确说明多次尝试仍未获得 hosted runner。macOS 仅可另附一条已知的 arm64 容量排队 `notice`。
+
+确认仍阻塞才在原命令末尾加 `--retry`，重核后仅补跑指定任务，每次运行最多补两次，保留通过项。真实失败、运行中取消、额外错误、过期、证据不全或超限即停，附链接和未验项。禁止循环、整套重跑、重发或重试标签工作流。
 
 ## 发布顺序和回退
 

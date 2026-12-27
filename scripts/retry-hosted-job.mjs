@@ -7,19 +7,37 @@ import { github, official, repository, required } from "./verify-main-ci.mjs";
 const repo = "/repos/" + repository;
 const actions = repo + "/actions";
 const capacity = /^The job was not (?:acquired|picked up) by Runner of type hosted even after multiple attempts\.?$/i;
+const macCapacityNotice = "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.";
 const id = value => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+
+function unstarted({ started_at: start, created_at: created }) {
+  if (start === null) return true;
+  // GitHub can stamp an unassigned job at creation. Round-trip UTC timestamps
+  // to reject malformed dates and calendar overflows normalized by Date.parse.
+  if (typeof created !== "string" || start !== created) return false;
+  const time = Date.parse(created);
+  if (!Number.isFinite(time)) return false;
+  const iso = new Date(time).toISOString();
+  return created === iso || created === iso.replace(".000Z", "Z");
+}
 
 function requireCapacity(job, get) {
   const prefix = "https://api.github.com" + repo + "/check-runs/";
-  if (job.conclusion !== "cancelled" || job.started_at !== null || job.runner_name ||
-      ![0, null].includes(job.runner_id) || job.steps?.length !== 0 ||
+  if (job.conclusion !== "cancelled" || !unstarted(job) || ![null, ""].includes(job.runner_name) ||
+      ![0, null].includes(job.runner_id) || !Array.isArray(job.steps) || job.steps.length !== 0 ||
       job.labels?.length !== 1 || !["ubuntu-latest", "windows-latest", "macos-latest"].includes(job.labels[0]) ||
       !job.check_run_url?.startsWith(prefix) || !id(job.check_run_url.slice(prefix.length))) {
     throw new Error("Expected a cancelled, unstarted hosted job");
   }
   const annotations = get(job.check_run_url.slice("https://api.github.com".length) + "/annotations?per_page=100");
-  if (annotations.length !== 1 || annotations[0].annotation_level !== "failure" ||
-      !capacity.test(annotations[0].message)) throw new Error("Missing unambiguous hosted capacity evidence");
+  // Ignore at most one known informational notice. All other annotations
+  // must reduce to exactly one hosted acquisition failure, in either order.
+  const evidence = annotations.filter(entry => !(job.labels[0] === "macos-latest" &&
+    entry.annotation_level === "notice" && entry.message === macCapacityNotice));
+  if (annotations.length > 2 || evidence.length !== 1 || evidence[0].annotation_level !== "failure" ||
+      typeof evidence[0].message !== "string" || !capacity.test(evidence[0].message)) {
+    throw new Error("Missing unambiguous hosted capacity evidence");
+  }
 }
 
 export function retryTarget([gate, target, key, sha, jobId, ...extra], get = github) {
@@ -36,13 +54,15 @@ export function retryTarget([gate, target, key, sha, jobId, ...extra], get = git
   const run = runs.toSorted((a, b) => b.run_number - a.run_number)[0];
   if (!official(run.repository) || !official(run.head_repository) || run.head_sha !== sha || run.event !== event ||
       run.path !== ".github/workflows/" + key + ".yml" || !id(run.id) || run.status !== "completed" ||
-      run.conclusion !== "cancelled" || ![1, 2].includes(run.run_attempt)) {
+      !["cancelled", "failure"].includes(run.conclusion) || ![1, 2].includes(run.run_attempt)) {
     throw new Error("Unexpected run or retry limit reached");
   }
   const page = get(actions + "/runs/" + run.id + "/jobs?filter=latest&per_page=100");
   const names = new Set(required[key]);
   let selected;
   if (!Array.isArray(page.jobs) || page.jobs.length !== page.total_count) throw new Error("Incomplete job list");
+  // A run can report failure for capacity alone. Check every non-success,
+  // even those listed after the selected job, before authorizing a retry.
   for (const job of page.jobs) {
     if (job.run_id !== run.id || job.head_sha !== sha || job.head_branch !== run.head_branch ||
         job.status !== "completed") throw new Error("Unverified job");

@@ -21,12 +21,15 @@ function fixture(merge = true) {
   const main = { object: { sha } };
   const annotations = [{ annotation_level: "failure",
     message: "The job was not acquired by Runner of type hosted even after multiple attempts." }];
+  const jobs = [passed, job];
+  const otherAnnotations = structuredClone(annotations);
   const runs = [run];
   const get = path => {
     switch (path.slice(prefix.length).split("?")[0]) {
       case "/actions/workflows/" + key + ".yml/runs": return { total_count: runs.length, workflow_runs: runs };
-      case "/actions/runs/1/jobs": return { total_count: 2, jobs: [passed, job] };
+      case "/actions/runs/1/jobs": return { total_count: jobs.length, jobs };
       case "/check-runs/20/annotations": return annotations;
+      case "/check-runs/21/annotations": return otherAnnotations;
       case "/pulls/3": return pr;
       case "/git/ref/heads/main": return main;
       default: assert.fail("Unexpected call");
@@ -34,15 +37,98 @@ function fixture(merge = true) {
   };
   const args = [...(merge ? ["merge", "3"] : ["release", "main"]), key, sha, "20"];
   const check = () => retryTarget(args, get);
-  return { check, run, runs, job, passed, pr, main, annotations, args };
+  return { check, run, runs, jobs, job, passed, pr, main, annotations, otherAnnotations, args };
 }
+
+// Redacted Actions shape: an unassigned macOS job can be stamped as
+// started at creation, while its enclosing run reports failure.
+const created = "2026-01-10T12:34:56Z";
+const notice = { annotation_level: "notice",
+  message: "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times." };
+
+function capacityRun() {
+  const f = fixture();
+  f.run.conclusion = "failure";
+  Object.assign(f.job, { created_at: created, started_at: created, runner_name: "" });
+  f.annotations[0].message = "The job was not acquired by Runner of type hosted even after multiple attempts";
+  f.annotations.push({ ...notice });
+  return f;
+}
+
+const expected = "/repos/topmindspace/dsh-super-kanban/actions/jobs/20/rerun";
+
+test("a failed run can contain only successes and cancelled capacity checks", () => {
+  const f = fixture();
+  f.run.conclusion = "failure";
+  assert.equal(f.check(), expected);
+});
+
+test("an unassigned job can have the exact creation timestamp as its start", () => {
+  const f = fixture();
+  Object.assign(f.job, { created_at: created, started_at: created });
+  assert.equal(f.check(), expected);
+});
+
+test("the macOS capacity notice can accompany the failure in either order", () => {
+  const f = fixture();
+  f.annotations.push({ ...notice });
+  assert.equal(f.check(), expected);
+  f.annotations.reverse();
+  assert.equal(f.check(), expected);
+});
+
+test("the observed hosted capacity shape selects only the requested job and checks all siblings", () => {
+  const f = capacityRun();
+  assert.equal(f.check(), expected);
+  const sibling = { ...f.job, id: 21, name: "macos-latest Node 22.19",
+    check_run_url: f.job.check_run_url.replace(/20$/, "21") };
+  f.jobs.push(sibling);
+  assert.equal(f.check(), expected);
+  f.otherAnnotations[0].message = "Cancelled manually";
+  assert.throws(f.check, /capacity evidence/);
+  for (const conclusion of ["failure", "skipped", "timed_out"]) {
+    sibling.conclusion = conclusion;
+    assert.throws(f.check, /cancelled, unstarted/);
+  }
+});
+
+test("equal timestamps require a valid GitHub timestamp and no runner or steps", () => {
+  for (const bad of [
+    ...[undefined, "", 123, "invalid", "2026-02-30T12:34:56Z", "2026-01-10"].map(value =>
+      ({ created_at: value, started_at: value })),
+    { created_at: undefined }, { started_at: "2026-01-10T12:34:57Z" }, { started_at: created.replace("Z", ".000Z") },
+    { runner_id: 55 }, { runner_name: "assigned" }, { steps: [{ name: "Set up job" }] }, { steps: null },
+    { conclusion: "failure" },
+  ]) {
+    const f = capacityRun();
+    Object.assign(f.job, bad);
+    assert.throws(f.check, /cancelled, unstarted/);
+  }
+});
+
+test("only a single hosted allocation failure and its optional capacity notice are allowed", () => {
+  for (const change of [
+    f => f.annotations.shift(),
+    f => f.annotations.push({ ...notice }),
+    f => { f.annotations[1] = { ...f.annotations[0] }; },
+    f => { f.annotations[1] = { annotation_level: "failure", message: "Tests failed" }; },
+    f => { f.annotations[1].annotation_level = "warning"; },
+    f => { f.annotations[1].message = "Unrelated notice"; },
+    f => { f.annotations[0].message += " and a test failed"; },
+    f => { f.job.labels = ["ubuntu-latest"]; },
+  ]) {
+    const f = capacityRun();
+    change(f);
+    assert.throws(f.check, /capacity evidence/);
+  }
+});
 
 test("only the selected unstarted leaf is eligible, on the current merge or release candidate", () => {
   for (const merge of [true, false]) {
     const f = fixture(merge);
     for (const attempt of [1, 2]) {
       f.run.run_attempt = attempt;
-      assert.equal(f.check(), "/repos/topmindspace/dsh-super-kanban/actions/jobs/20/rerun");
+      assert.equal(f.check(), expected);
     }
     f.args[4] = "10";
     assert.throws(f.check, /Target/);
@@ -75,7 +161,7 @@ test("never retry a real failure, a started job, an unknown cancellation or a no
 
 test("reject stale, untrusted, unfinished and over-budget runs", () => {
   for (const bad of [{ run_attempt: 3 }, { run_attempt: 0 }, { status: "in_progress" },
-    { conclusion: "failure" }, { event: "workflow_dispatch" }, { head_sha: "old" },
+    { conclusion: "timed_out" }, { conclusion: "success" }, { event: "workflow_dispatch" }, { head_sha: "old" },
     { path: ".github/workflows/release.yml" }, { repository: {} }, { head_repository: {} }]) {
     const f = fixture();
     Object.assign(f.run, bad);
