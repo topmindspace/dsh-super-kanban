@@ -5,11 +5,11 @@ import { appendFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-const repository = "topmindspace/dsh-super-kanban";
+export const repository = "topmindspace/dsh-super-kanban";
 const actions = "/repos/" + repository + "/actions";
-const official = repo => repo?.id === 1445998344 && repo.full_name === repository;
+export const official = repo => repo?.id === 1445998344 && repo.full_name === repository;
 const linux = ["Node 22.19", "Node 24"];
-const required = {
+export const required = {
   ci: [
     ...linux, "windows-latest Node 22.19", "windows-latest Node 24",
     "macos-latest Node 22.19", "chromium on ubuntu-latest --shard=1/2",
@@ -19,7 +19,7 @@ const required = {
   minimax: ["package"],
 };
 
-function github(path) {
+export function github(path) {
   return JSON.parse(execFileSync("gh", ["api", "--hostname", "github.com", path],
     { encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }));
 }

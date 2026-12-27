@@ -111,7 +111,10 @@ Run the root Node tests offline with
 npm test
 ```
 
-Add or update tests for behaviour changes. CI runs Node 22.19 and 24 on
+Add or update tests for behaviour changes. On PRs and main pushes limited to
+[listed guides and market updates](scripts/ci-scope.mjs), both required Linux
+jobs check docs, privacy, versions and the market index. MiniMax skips packaging.
+Manual and reusable runs always run in full. Full CI runs Node 22.19 and 24 on
 Linux and Windows, plus Node 22.19 on macOS. Browser jobs cover Chromium
 on Linux, WebKit on macOS and a Chromium first-use check on Windows.
 The source-install protection test invokes Bash with relative paths
