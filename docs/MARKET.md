@@ -52,13 +52,13 @@ npm trust list dsh-super-kanban --registry=https://registry.npmjs.org --json
 | 某套已取消，或等 30 秒后仍查不到运行记录 | 只在标签上补跑缺少的那套，成功后才能发布 |
 | 失败、无精简凭证却跳过必测任务、身份不符或查询异常 | 停止发布。仅当主线失败完全由未分配 runner 的容量取消造成时，按[定向重试](RELEASE.md#容量阻塞时的定向重试)核实处理。仍须全量通过，禁止重打标签 |
 
-查看发布日志里的 `Verify successful main push jobs for this exact commit`，可找到复用的运行链接。变更 CI 任务名或矩阵时，同步核对[必测名单](../scripts/verify-main-ci.mjs)和[回归测试](../tests/verify-main-ci.test.mjs)。旧标签重试沿用原提交的流程。
+查看发布日志里的 `Verify successful main push jobs for this exact commit`，可找到复用的运行链接。变更 CI 任务名或矩阵时，同步核对[必测名单](../scripts/verify-main-ci.mjs)和[回归测试](../tests/verify-main-ci.test.mjs)。原标签补跑全量检查时若遇容量取消，按[原标签的手动恢复](RELEASE.md#原标签的手动恢复)处理，沿用原提交的流程。
 
 ## 自动发布与验包
 
 1. 确定正式发布后，仓主在已核验的提交上按辅助脚本提示创建并单独推送新版本标签。工作流仅处理新建的版本标签，校验正式仓库和仓主的数字 ID、发起人、重跑人、工作流路径、标签与根清单版本、提交在 `main` 历史中、候选标记和索引。工作流在同一提交验证 Linux、Windows、macOS、浏览器和双端流程。
 2. 双端 CI 通过后，发布任务复查身份、提交和远端标签，使用 OIDC 自动向 npm 发布并生成来源证明。只有精确版本元数据明确返回 404 才尝试首次发布。预发布版使用 [npm 的 next 标签](https://docs.npmjs.com/cli/v11/commands/npm-publish/#tag) 和 [GitHub prerelease](https://cli.github.com/manual/gh_release_create)，不设为最新版本，不生成市场补丁。
-3. 独立的只读任务下载公开包，核验名称、版本、提交号、包地址、字节数与 SHA-512。稳定版必须对应 `latest`，预发布版必须对应 `next` 且 `latest` 保持稳定版本。公开缓存延迟时有限重试。失败时暂停并核对公开版本与原始提交，禁止盲目重发、覆盖、移动标签或强改分发渠道。仅在验包通过且远端标签仍指向同一提交后，才从 CHANGELOG 创建 GitHub Release。默认保留发行页。显式开启 `PRUNE_OLD_RELEASE_PAGES` 后，稳定版仅保留最近三个稳定发行页，历史标签仍保留。
+3. 独立的只读任务下载公开包，核验名称、版本、提交号、包地址、字节数与 SHA-512。稳定版必须对应 `latest`，预发布版必须对应 `next` 且 `latest` 保持稳定版本。公开缓存延迟时有限重试。失败即停，禁止重发、覆盖、移动标签或强改分发渠道。[验包重试耗尽时](#验包重试耗尽时)按下文核查。仅在验包通过且远端标签仍指向同一提交后，才从 CHANGELOG 创建 GitHub Release。默认保留发行页。显式开启 `PRUNE_OLD_RELEASE_PAGES` 后，稳定版仅保留最近三个稳定发行页，历史标签仍保留。
 4. 稳定版通过后，从同次运行下载 `market-index.patch`，在与标签一致的分支核验并应用。补丁只能新增该 npm 版本并移除本次预览标记。若主分支已切换候选版本或补丁冲突，停止并先核对两边历史，禁止强制应用。
 
 ```sh
@@ -70,3 +70,10 @@ npm run check:version
 ```
 
 5. 将核对过的两处变更一起提交草稿 PR，确认两个 Linux Node 检查、索引历史与审阅通过，获准后合入 `main`。分支部署以 `main` 的 `/docs` 为源，工作流使用 `GITHUB_TOKEN` 直接推送[不会触发 Pages 构建](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site#troubleshooting-publishing-from-a-branch)。必须核验 Pages 线上索引、落地页与精确版本安装。所有[授权目标](RELEASE.md#发布顺序和回退)通过即交付，重复 CI 只查一次并附链接、状态和未验项，默认不等、不另建跟踪，真实失败须报告。应用的授权与数据边界见[安全说明](../SECURITY.md)。
+
+### 验包重试耗尽时
+
+1. 获准恢复本次发布的仓主先按[原标签的手动恢复](RELEASE.md#原标签的手动恢复)核实运行身份、远端原标签和完整提交 SHA。确认原 `Release` 运行中 `Publish to npm` 已成功，唯一失败项为耗尽重试的只读任务 `Verify the published npm package`。
+2. 在该提交的干净检出中按原工作流重建打包报告，用[验包脚本](../scripts/verify-registry-release.mjs)的 `--required` 模式只读核对 npm 公网的包名、精确版本、`gitHead`（同一 SHA）、tarball 地址、实际下载字节数及 SHA-512（`dist.integrity`）。核实稳定版的 `latest` 或预发布版的 `next` 指向该版本，预发布时 `latest` 仍指向稳定版。任一项未证实或不符即停。
+3. 全部一致后，只在原运行定向重跑 `Verify the published npm package`，**绝不重跑 `Publish to npm`**。
+4. 确认验包和原工作流均为 `success`，查验下游 `Create the GitHub Release for the verified package` 对应的原标签发行页。稳定版还须核对同次运行 `Prepare reviewed Pages update` 生成的 `market-index.patch`，再按[自动发布与验包](#自动发布与验包)第 4 步审阅。结果缺失或不符即停。
