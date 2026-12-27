@@ -20,9 +20,12 @@
 
 - 使用 Node.js 22.19.0 或更高版本。DSH 保持零第三方运行时依赖。按需在 `platform/` 和 `tests/browser/` 使用各自的锁文件安装依赖。
 - 修复前先复现，优先补回归测试。修改 `client/` 或共享英文文案后运行 `npm run build:client`，一并提交有变化的 `client.js`。
-- 日常先跑受影响的测试，交付前跑 `npm run check`。共享代码、打包或 MiniMax 改动跑 `npm run check:preview`，其中已包含前一项。
+- 同批改动先做针对性验证，交付前统一跑 `npm run check`。共享代码、打包或 MiniMax 改动跑 `npm run check:preview`（已含前者）。同一提交、同一环境的有效结果直接复用。
+- 仅改 `AGENTS.md` 等流程文档，且不涉及产品、构建、脚本、站点或依赖时，只跑适用的 `npm run check:docs`、`npm run check:privacy` 和 `git diff --check`。
 - 界面改动检查渲染和实际交互。共享功能覆盖 DSH 和 MiniMax，交换或同步改动加跑 `node platform/tests/cross-host.mjs`。说明测试范围、失败及未验项。
 - 使用隔离目录、虚构会话和模拟模型。不要读取日常看板、上传个人数据或在日志中输出凭据。浏览器模拟与桌面真机验收分开记录。
+- 日常推送后核对一次远端提交、草稿 PR、CI 链接和当时状态即可交付。CI 异步继续，不轮询、不自动重跑、不另开跟踪任务。排队或因平台容量取消记为未验，实际失败按影响处理，下次开发核对遗留项。
+- 明确要求等待时，以及合并或发版前，仍按原流程完整验收，保留双端 CI、真机验收和分别授权要求。
 
 ## 审核、合并与发布
 
