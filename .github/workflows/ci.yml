@@ -16,7 +16,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: Classify changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.diff.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # A changed classifier must not authorize its own shortcut.
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+             git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null &&
+             git diff --quiet "$BASE_SHA" HEAD -- scripts/ci-scope.mjs; then
+            node scripts/ci-scope.mjs ci
+          else
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Docs and market only
+        if: steps.diff.outputs.mode == 'limited'
+        run: echo "Full checks required for release"
+
   test:
+    needs: scope
+    # A failed classification must fail both protected checks, never skip them.
+    if: ${{ !cancelled() }}
     name: Node ${{ matrix.node }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -25,6 +55,10 @@ jobs:
       matrix:
         node: ["22.19", "24"]
     steps:
+      - name: Require a successful comparison and market history check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -39,27 +73,27 @@ jobs:
           npm --version
 
       - name: Syntax check all JavaScript (node --check)
+        if: needs.scope.outputs.mode != 'limited'
         run: |
-          files="index.mjs client.js"
-          for dir in server client locales scripts tests; do
-            files="$files $(find "$dir" -maxdepth 2 -type f \( -name '*.mjs' -o -name '*.js' \) | sort | tr '\n' ' ')"
-          done
-          for file in $files; do
-            node --check "$file"
-          done
-          echo "node --check passed for: $files"
+          set -o pipefail
+          node --check index.mjs
+          node --check client.js
+          find server client locales scripts tests -maxdepth 2 -type f \( -name '*.mjs' -o -name '*.js' \) -print0 |
+            xargs -0 -r -n 1 node --check
 
       - name: Check generated browser client
+        if: needs.scope.outputs.mode != 'limited'
         run: npm run check:client
 
       - name: Unit tests
+        if: needs.scope.outputs.mode != 'limited'
         run: npm test
 
       # Non-blocking: reports coverage for the Node 22 baseline without failing
       # the build on a threshold that would freeze the suite's current shape.
       # `node --test --experimental-test-coverage` is available since Node 22.
       - name: Unit test coverage report (non-blocking)
-        if: matrix.node == '22.19'
+        if: needs.scope.outputs.mode != 'limited' && matrix.node == '22.19'
         continue-on-error: true
         run: |
           echo "## Unit test coverage (non-blocking)" >> "$GITHUB_STEP_SUMMARY"
@@ -69,7 +103,12 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Repository validation (manifest, files, syntax, market index format 1)
+        if: needs.scope.outputs.mode != 'limited'
         run: npm run validate
+
+      - name: Market history and release documentation tests
+        if: needs.scope.outputs.mode == 'limited'
+        run: node --test tests/market-index.test.mjs tests/release-pin-and-docs.test.mjs
 
       - name: Privacy scan
         run: npm run check:privacy
@@ -78,6 +117,7 @@ jobs:
         run: npm run check:docs
 
       - name: Build demo page and its media
+        if: needs.scope.outputs.mode != 'limited'
         run: npm run build:demo
 
       - name: Version, changelog, compatibility and generated market listing
@@ -86,9 +126,12 @@ jobs:
           node scripts/build-market-index.mjs --check
 
       - name: Package contents (npm pack --dry-run)
+        if: needs.scope.outputs.mode != 'limited'
         run: npm pack --dry-run --ignore-scripts --json | node scripts/check-package.mjs
 
   browser:
+    needs: scope
+    if: needs.scope.outputs.mode != 'limited'
     name: ${{ matrix.engine }} on ${{ matrix.os }} ${{ matrix.cases }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -116,6 +159,8 @@ jobs:
           KANBAN_BROWSER_ENGINE: ${{ matrix.engine }}
 
   desktop:
+    needs: scope
+    if: needs.scope.outputs.mode != 'limited'
     name: ${{ matrix.os }} Node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15

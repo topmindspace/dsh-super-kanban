@@ -61,7 +61,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/verify-main-ci.mjs
 
-  # A missing or cancelled main run needs only its own suite on the tag.
+  # Missing, cancelled or docs-only main checks need the full suite on the tag.
   quality:
     name: Tagged CI
     needs: verify
