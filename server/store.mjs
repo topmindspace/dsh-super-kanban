@@ -331,7 +331,15 @@ export function pushHistory(task, entry, limit = HISTORY_LIMIT) {
   if (!task || !entry) return;
   task.history = Array.isArray(task.history) ? task.history : [];
   task.history.push({ at: new Date().toISOString(), by: "ai", ...entry });
-  if (task.history.length > limit) task.history = task.history.slice(-limit);
+  if (task.history.length > limit) {
+    // A percentage may outlive the edits around it. Keep its original
+    // provenance within the same cap, only while it is the latest value.
+    const latest = task.history.findLastIndex(event => event?.kind === "progress");
+    const event = task.history[latest];
+    const keep = limit > 1 && latest < task.history.length - limit && event?.by === "user" &&
+      Number.isFinite(task.progress) && event.to === task.progress;
+    task.history = keep ? [event, ...task.history.slice(1 - limit)] : task.history.slice(-limit);
+  }
 }
 
 export function markUserEdited(task) {

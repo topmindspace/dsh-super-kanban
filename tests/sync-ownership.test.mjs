@@ -2,6 +2,20 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { board, key, raw, seed } from "./helpers/package-fixture.mjs";
+import { HISTORY_LIMIT, pushHistory } from "../server/store.mjs";
+
+test("history retains only a current user percentage, never a superseded value or a stale approval", () => {
+  const fill = task => {
+    for (let i = 0; i < HISTORY_LIMIT + 2; i++) pushHistory(task, { kind: "edit", by: "user" });
+    assert.equal(task.history.length, HISTORY_LIMIT);
+    return task.history.filter(entry => entry.kind !== "edit");
+  };
+  const user = { kind: "progress", by: "user", to: 37 };
+  const row = { progress: 37, history: [{ kind: "status", by: "user", to: "done" }, user] };
+  assert.deepEqual(fill(structuredClone(row)), [user]);
+  assert.deepEqual(fill({ ...row, progress: 50, history: [user] }), []);
+  assert.deepEqual(fill({ ...row, history: [user, { ...user, by: "ai" }] }), []);
+});
 
 const state = f => JSON.parse(readFileSync(f.disk, "utf8"));
 const card = (f, id) => state(f).tasks.find(item => item.id === id);
@@ -233,7 +247,7 @@ for (const host of ["dsh", "minimax"]) {
   });
 
   const scenarios = [["keep manual", 37], ["take manual", 72], ["empty checklist", 0],
-    ["reviewed empty", 100], ["clear percentage", 100], ["take aged", 72], ["keep calculated", 50]];
+    ["reviewed empty", 100], ["clear percentage", 100], ["take aged", 72], ["take legacy", 72], ["keep calculated", 50]];
   for (const [scenario, expected] of scenarios) test(host + " respects independent progress across sync and restart: " + scenario, async t => {
     const a = board(t, host), b = board(t, host === "dsh" ? "minimax" : "dsh");
     const { id } = await a.cmd("task.create", { title: "Proof", status: "in_progress" });
@@ -253,8 +267,17 @@ for (const host of ["dsh", "minimax"]) {
     if (scenario.startsWith("take")) {
       await manual(a, expected);
       if (scenario === "take aged") {
-        for (let i = 0; i < 24; i++) await a.cmd("task.update", { id, patch: { notes: "Update " + i } });
-        assert.ok(!card(a, id).history.some(e => e.kind === "progress"));
+        for (let i = 0; i < HISTORY_LIMIT + 4; i++) await a.cmd("task.update", { id, patch: { notes: "Update " + i } });
+        a.restart();
+        const history = card(a, id).history;
+        assert.equal(history.length, HISTORY_LIMIT);
+        assert.equal(history.filter(e => e.kind === "progress" && e.by === "user" && e.to === expected).length, 1);
+      }
+      if (scenario === "take legacy") {
+        const legacy = state(a), row = legacy.tasks.find(item => item.id === id);
+        row.history = row.history.filter(e => e.kind !== "progress");
+        writeFileSync(a.disk, JSON.stringify(legacy));
+        a.restart();
       }
       await b.cmd("task.addSubtask", { id, text: "Review" });
     }
@@ -267,7 +290,8 @@ for (const host of ["dsh", "minimax"]) {
       "进度": scenario.startsWith("keep") || scenario === "clear percentage" ? "local" : "incoming",
     });
     if (scenario === "keep manual") assert.deepEqual(ticket.conflicts.map(row => row.field), ["进度"]);
-    if (scenario === "take aged") assert.ok(ticket.conflicts.some(row => row.field === "进度"));
+    if (scenario === "take aged") assert.ok(!ticket.conflicts.some(row => row.field === "进度"));
+    if (scenario === "take legacy") assert.ok(ticket.conflicts.some(row => row.field === "进度"));
     if (scenario === "empty checklist") assert.ok(!ticket.automatic.some(row => row.field === "进度" && row.incoming === "100%"));
     const verify = async f => {
       f.restart();

@@ -118,11 +118,7 @@ function recordedProgress(task, items = subtasksOf(task)) {
   if (!locked && (task.status === "done" || boundedTodoProgress(task) || hasPendingSessionTurn(task) ||
       (items.length && value === Math.round(items.filter(item => item.done).length / items.length * 100)))) return null;
   const edit = Array.isArray(task.history) && task.history.findLast(entry => entry?.kind === "progress");
-  if (locked || (edit?.by === "user" && edit.to === value)) return { value, label: t("手动 {0}%", [value]) };
-  // Old manual cards can outlive their bounded edit history. Keep the
-  // saved number visible without guessing who supplied it.
-  return !edit && task.origin === "manual" && items.length && items.every(item => item.source === "manual")
-    ? { value, label: t("进度 {0}%", [value]) } : null;
+  return locked || (edit?.by === "user" && edit.to === value) ? { value, label: t("手动 {0}%", [value]) } : null;
 }
 
 // A board card and a list row must report the same evidence. A fresh turn can have

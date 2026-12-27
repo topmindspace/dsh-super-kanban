@@ -23,10 +23,11 @@ test("an unlocked explicit percentage appears consistently in cards, lists and c
   assert.equal(api.taskOverviewProgress(row).value, 37);
   assert.equal(api.taskProgressLabel(row), "手动 37%");
   assert.match(api.localContinuePrompt(row, "continue"), /手动 37%/);
-  const aged = { ...row, origin: "manual", history: [{ kind: "edit", by: "user" }] };
-  assert.equal(api.taskOverviewProgress(aged).value, 37);
-  assert.match(api.taskProgressLabel(aged), /37%/);
-  assert.equal(api.taskOverviewProgress({ ...aged, origin: "auto" }).value, 100);
+  const unknown = { ...row, origin: "manual", history: [{ kind: "edit", by: "user" }] };
+  for (const origin of ["manual", "auto"]) {
+    assert.equal(api.taskOverviewProgress({ ...unknown, origin }).value, 100);
+    assert.equal(api.taskProgressLabel({ ...unknown, origin }), "1/1 项");
+  }
   assert.equal(api.taskOverviewProgress({ ...row, sessionContext: { verificationPending: true } }).value, null);
   for (const next of [{ ...row, progress: 70 }, { ...row, history: [...row.history, { kind: "progress", by: "ai", to: 37 }] }]) {
     assert.equal(api.progressOf(next), 100);

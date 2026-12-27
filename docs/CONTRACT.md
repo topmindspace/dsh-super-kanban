@@ -78,7 +78,7 @@ type Priority = "P0" | "P1" | "P2" | "P3";
   "updatedAt": "ISO",
   "lastActivityAt": 1793694532136,
   "archived": false,
-  "history": [                           // ≤20 条；from/to 仅状态变化类记录才有
+  "history": [                           // ≤20 条，保留与当前进度匹配的最后一次人工进度记录，后续进度事件可替代它
     { "at": "ISO", "kind": "create|status|progress|edit|archive|merge|ai",
       "from": "backlog", "to": "in_progress", "by": "ai|user|source", "engine": "llm|rules", "note": "说明" }
   ],

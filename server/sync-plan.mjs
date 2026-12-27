@@ -436,8 +436,7 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
         (actor.locked || source.progress !== progressFromSubtasks(source.subtasks));
       const local = target.history?.findLast(entry => entry.kind === "progress");
       const recorded = local?.by === "user" && local.to === target.progress;
-      const localManual = !progressChange && target.progress !== progressFromSubtasks(before.subtasks) &&
-        (recorded || (!local && target.origin === "manual"));
+      const localManual = !progressChange && recorded && target.progress !== progressFromSubtasks(before.subtasks);
       const independent = Number.isFinite(target.progress) &&
         (progressChoice || progressChange?.confirm || incomingManual || localManual);
       let derived = false;
