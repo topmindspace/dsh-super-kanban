@@ -47,6 +47,20 @@ const confirm = (preview) => ({
   "x-super-kanban-backup-hash": preview.backupHash,
 });
 
+test("a reviewed restore cannot silently discard a manual checklist, field locks or recovery entries", async t => {
+  const f = fixture(t);
+  await f.command("task.create", { title: "Keep" });
+  const saved = f.disk();
+  for (const key of ["subtasks", "lockedFields", "recovery"]) {
+    const backup = JSON.parse((await f.send("/export")).text);
+    if (key === "recovery") backup.state.recovery = [{ kind: "delete", task: null }];
+    else backup.state.tasks[0][key] = { unexpected: true };
+    const preview = await f.send("/backup/preview", JSON.stringify(backup));
+    assert.equal(preview.status, 400, key);
+    assert.deepEqual(f.disk(), saved);
+  }
+});
+
 test("UTF-8 file boundary is inclusive for both download and upload, including a BOM from legacy editors", async () => {
   assert.equal(BACKUP_FILE_LIMIT, 64 * MiB);
   const envelope = { state: { tasks: [{ title: "猫😺", notes: "换行\n和引号\"" }], settings: {} }, sessions: [] };
@@ -155,4 +169,14 @@ test("failed atomic restore write rolls back in memory and on disk and keeps a u
   assert.equal(disk().tasks[0].title, "survivor");
   assert.equal(JSON.parse((await send("/export")).text).state.tasks[0].title, "survivor");
   assert.equal(store.readRestorePoint(store.listRestorePoints()[0].id).tasks[0].title, "survivor");
+});
+
+test("uploads distinguish corrupt bytes from a literal replacement character across chunk boundaries", async () => {
+  const valid = Buffer.from('\ufeff{"title":"林�"}');
+  const at = valid.indexOf("林");
+  const upload = bytes => readBackupFile(asRequest([bytes.subarray(0, at + 1), bytes.subarray(at + 1)]));
+  assert.deepEqual((await upload(valid)).backup, { title: "林�" });
+  const bad = Buffer.from(valid);
+  bad[at + 1] = 0xff;
+  await assert.rejects(upload(bad), { code: "invalid-input" });
 });

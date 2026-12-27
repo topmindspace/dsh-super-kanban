@@ -1,4 +1,5 @@
 import { createSessionInsights } from "../server/session-insights.mjs";
+import { projectTaskText } from "../server/text-projection.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -12,6 +13,21 @@ const { inboxRequest, sessionChange, sessionDraft, refreshSessionDraft, sessionI
   sessionTargets, suggestedSessionTarget, sessionWatermark, catchupReport, mergeSessionRows, replyChanges, replySnapshot } = vm.runInNewContext(
   code + "\n;({ inboxRequest, sessionChange, sessionDraft, refreshSessionDraft, sessionInsight, sessionOwnerLookup, sessionWording, sessionTargets, suggestedSessionTarget, sessionWatermark, catchupReport, mergeSessionRows, replyChanges, replySnapshot })",
   { createSessionInsights, CAPTURE_LINK_LIMIT, captureLinks, sessionStepChoices, t: s => s, setTimeout, clearTimeout, AbortController, URL });
+
+test("link and review-only operations never replace notes with their displayed translation", () => {
+  const row = { id: "chat", stamp: 15 };
+  const insight = sessionInsight({ title: "Event", text: "Summary: Handout ready" });
+  const task = projectTaskText({ id: "manual", status: "in_progress", updatedAt: "r1",
+    sessions: [{ id: row.id }], notes: "Handout ready" }, { "Handout ready": "Ready" });
+  for (const fixed of [false, true]) {
+    const draft = { ...sessionDraft({ task, row, insight }), summary: "Handout ready", steps: "", fixed };
+    const change = sessionChange(draft);
+    assert.equal(change.op, fixed ? "task.update" : "task.captureSession");
+    assert.equal(change.reviewOnly, fixed);
+    assert.ok(!Object.hasOwn(change.payload.patch, "notes"));
+    assert.equal(sessionChange({ ...draft, summary: "Printed" }).patch.notes, "Handout ready\n\nPrinted");
+  }
+});
 
 test("only full paragraphs are duplicates, and existing fields are kept on the chosen task", () => {
   const row = { id: "chat", key: "a".repeat(64), stamp: 12 };
@@ -31,7 +47,7 @@ test("only full paragraphs are duplicates, and existing fields are kept on the c
   const existing = { ...task, ...patch };
   assert.equal(sessionOwnerLookup([task, existing], true)(row), existing);
   assert.equal(sessionOwnerLookup([task, existing], false)(row), undefined);
-  assert.equal(sessionChange({ ...draft, task: existing, summary: "上线" }).payload.patch.notes, existing.notes);
+  assert.equal(sessionChange({ ...draft, task: existing, summary: "上线" }).payload.patch.notes, undefined);
   assert.ok(sessionChange({ ...draft, task: { ...task, notes: "n".repeat(3999) } }).tooLong);
 });
 
@@ -79,9 +95,9 @@ test("a matching review time keeps different text available without re-appending
     assert.equal(check.duplicate, false, "a timestamp alone cannot identify duplicate wording");
     const ai = sessionChange({ ...draft, summary: "AI variant", model: { summary: "AI variant" }, modelKeys: ["summary"] });
     assert.ok(ai.noWrite);
-    assert.equal(ai.patch.notes, task.notes);
+    assert.equal(ai.patch.notes, undefined);
     assert.deepEqual([...check.newFiles], []);
-    assert.equal(check.patch.notes, task.notes);
+    assert.equal(check.patch.notes, undefined);
     const selected = sessionChange({ ...draft, includeSteps: true, files: ["output/poster.png"] });
     assert.equal(selected.patch.notes, task.notes + "\n\n下一步\n复核二维码");
     assert.deepEqual([...selected.newFiles], ["output/poster.png"]);

@@ -303,7 +303,7 @@ function ProjectPlanner({ project: destination, board, tasks = [], route, host, 
     }
   };
   const save = async () => {
-    if (lock.current || !submission || confirm.current !== submission || request.current) return;
+    if (lock.current || !submission || confirm.current !== submission || request.current || !validEditorDates(panel.current)) return;
     confirm.current = null;
     lock.current = true;
     setSaving(true);

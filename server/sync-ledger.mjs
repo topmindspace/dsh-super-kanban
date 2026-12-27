@@ -96,9 +96,10 @@ export function incomingSync(dir, state, incoming, sync, choices, confirm, chann
   // Keep evidence of previously received records that have since been
   // removed locally. Missing keys must never become new arrivals again.
   const base = fresh && data.out
-    ? { version: 1, rows: { ...prior?.baseline?.rows, ...data.out.baseline.rows } }
+    ? { version: 1, reviewed: prior?.baseline?.reviewed, rows: { ...prior?.baseline?.rows, ...data.out.baseline.rows } }
     : prior?.baseline;
-  const plan = planSync({ state, incoming, baseline: base, uncertain, choices: confirm ? choices : {}, authors: sync.authors });
+  const plan = planSync({ state, incoming, baseline: base, uncertain, reset: !sync.parent,
+    choices: confirm ? choices : {}, authors: sync.authors });
   if (confirm && (Object.keys(choices).length !== plan.conflicts.length ||
       plan.conflicts.some(row => !["local", "incoming"].includes(choices[row.id]))))
     throw badRequest(t("请逐项解决同步冲突，再确认合并。"));

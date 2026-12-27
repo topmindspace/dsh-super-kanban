@@ -34,12 +34,12 @@ function writeFileDeep(file, content) {
   fs.writeFileSync(file, content);
 }
 
-function sessionFrames(sessionId, workspaceDir, title) {
+function sessionFrames(sessionId, workspaceDir, title, request = "修复登录流程并补测试") {
   const zstd = (chunk) => zlib.zstdCompressSync(Buffer.from(`${JSON.stringify(chunk)}\n`));
   const events = [
     event("session", 1, T0, { id: sessionId, createdAt: T0, cwd: workspaceDir }),
     event("session/title", 3, T0 + 1000, { title, source: { kind: "provider" } }),
-    event("user/message", 3, T0 + 2000, { content: [{ type: "text", text: "修复登录流程并补测试" }] }),
+    event("user/message", 3, T0 + 2000, { content: [{ type: "text", text: request }] }),
     event("turn/start", 4, T0 + 3000, { turn: 1 }),
     event("assistant/message", 5, T0 + 4000, { message: { content: [{ type: "text", text: "已修复登录流程" }] } }),
     event("todo/write", 6, T0 + 5000, {
@@ -274,6 +274,180 @@ test("an ignored AI verdict survives rescans and restart until the next user tas
   } finally {
     reopened.stop();
   }
+});
+
+test("an ignored verdict survives an identical rewrite but not replaced owner text at the same sequence", async t => {
+  const id = "sess-restored";
+  const host = makeHost({ scripts: [ignoreScript(), okScript()] });
+  const { home, service } = await setup(t, { sessionIds: [id], host });
+  const file = path.join(home, "sessions", "escaped-demo", id, SESSION_FILE_NAME);
+  assert.equal((await runScan(service)).tasks.length, 0);
+  fs.writeFileSync(file, fs.readFileSync(file));
+  assert.equal((await runScan(service)).tasks.length, 0);
+  assert.equal(host.streams.length, 1);
+  service.stop();
+  fs.writeFileSync(file, sessionFrames(id, path.join(home, "workspace-0"), "会话 0", "修复下载流程并补测试"));
+  const reopened = createKanbanService({ ctx: host.ctx });
+  try {
+    const changed = await runScan(reopened, "incremental");
+    assert.equal(changed.scan.aiCalls, 1);
+    assert.equal(changed.tasks.length, 1);
+    assert.match(JSON.stringify(host.streams[1].messages), /修复下载流程/);
+    assert.equal((await runScan(reopened)).scan.aiDue, 0);
+  } finally { reopened.stop(); }
+});
+
+test("an older ignored cache learns the input key without a new model call", async t => {
+  const id = "sess-legacy";
+  const host = makeHost({ scripts: [ignoreScript(), okScript()] });
+  const { home, service } = await setup(t, { sessionIds: [id], host });
+  assert.equal((await runScan(service)).tasks.length, 0);
+  service.stop();
+  const { sessions } = readCacheFile(home);
+  delete sessions[id].meta.aiIgnoreInput;
+  writeCacheFile(home, sessions);
+  const reopened = createKanbanService({ ctx: host.ctx });
+  try {
+    assert.equal((await runScan(reopened, "incremental")).tasks.length, 0);
+    assert.equal(host.streams.length, 1);
+    assert.match(readCacheFile(home).sessions[id].meta.aiIgnoreInput, /^[a-f0-9]{64}$/);
+    assert.equal((await command(reopened, "session.ignore", { sessionId: id })).status, 200);
+    fs.writeFileSync(path.join(home, "sessions", "escaped-demo", id, SESSION_FILE_NAME),
+      sessionFrames(id, path.join(home, "workspace-0"), "会话 0", "整理现有样本并生成报告"));
+    assert.equal((await runScan(reopened)).tasks.length, 0);
+    assert.equal(host.streams.length, 1);
+  } finally { reopened.stop(); }
+});
+
+for (const revoke of ["ignore", "exclude"]) {
+  test(`scan checks ${revoke} after async model preparation without cancelling another session`, async t => {
+    const gate = Promise.withResolvers();
+    const host = makeHost({ scripts: [okScript(), okScript()] });
+    let preparing = 0;
+    host.llm.prepareCall = async config => {
+      preparing++;
+      await gate.promise;
+      return { config, stream: host.llm.stream };
+    };
+    const { service } = await setup(t, { sessionIds: ["first", "second"], host });
+    assert.equal((await command(service, "scan.start")).status, 200);
+    try {
+      await waitFor(() => preparing === 2);
+      assert.equal(host.streams.length, 0);
+      const res = revoke === "ignore" ? await command(service, "session.ignore", { sessionId: "first" }) :
+        await command(service, "settings.update", { patch: { excludeWorkspaces: ["ws-0"] } });
+      assert.equal(res.status, 200);
+    } finally { gate.resolve(); }
+    const board = await waitForScan(service);
+    assert.equal(host.streams.length, 1);
+    assert.match(JSON.stringify(host.streams[0].messages), /会话 1/);
+    assert.equal(board.scan.aiFailures, 0);
+    assert.deepEqual(board.tasks.map(task => task.primarySessionId), ["second"]);
+  });
+}
+
+test("shortening the active window during incremental scan stops retries but full history remains explicit", async t => {
+  // Advance the cutoff while keeping polling deadlines on a running clock.
+  const now = Date.now;
+  t.mock.method(Date, "now", () => now() + 5 * 86_400_000);
+  const gate = deferredScript(okScript("invalid"));
+  const host = makeHost({ scripts: [gate.script, okScript()] });
+  const { service } = await setup(t, { sessionIds: ["older"], host, state: { settings: { initialDays: 30 } } });
+  assert.equal((await command(service, "scan.start", { mode: "incremental" })).status, 200);
+  try {
+    await waitFor(() => host.streams.length === 1);
+    assert.equal((await command(service, "settings.update", { patch: { initialDays: 1 } })).status, 200);
+  } finally { gate.resolve(); }
+  assert.equal((await waitForScan(service)).tasks.length, 0);
+  assert.equal(host.streams.length, 1);
+  assert.equal((await runScan(service, "full")).scan.aiCalls, 1);
+});
+
+test("an edited card stops explicit format retries and still reports a revision conflict", async t => {
+  const gate = deferredScript(okScript("invalid"));
+  const host = makeHost({ scripts: [gate.script, okScript()] });
+  const { service } = await setup(t, { sessionIds: ["edited"], host });
+  const { id } = (await command(service, "task.create", { title: "原始标题", sessionId: "edited" })).json.data;
+  const pending = command(service, "task.analyze", { id });
+  try {
+    await waitFor(() => host.streams.length === 1);
+    assert.equal((await command(service, "task.update", { id, patch: { title: "已修改" } })).status, 200);
+  } finally { gate.resolve(); }
+  assert.equal((await pending).status, 409);
+  assert.equal(host.streams.length, 1);
+  assert.equal((await getState(service)).usage.budgetUsed, 1);
+});
+
+for (const retry of ["correction", "compact"]) {
+  test(`scan retracts an out-of-scope ${retry} retry while keeping the first reservation`, async t => {
+    const gate = deferredScript(retry === "compact" ? [{ type: "finish", reason: { kind: "max-tokens" } }] : okScript("bad"));
+    const host = makeHost({ scripts: [gate.script, okScript()] });
+    const { service } = await setup(t, { sessionIds: ["outside"], host });
+    assert.equal((await command(service, "scan.start")).status, 200);
+    try {
+      await waitFor(() => host.streams.length === 1);
+      assert.equal((await command(service, "session.ignore", { sessionId: "outside" })).status, 200);
+    } finally { gate.resolve(); }
+    const board = await waitForScan(service);
+    assert.equal(host.streams.length, 1);
+    assert.equal(board.scan.aiAttempts, 1);
+    assert.equal(board.usage.budgetUsed, 1);
+    assert.equal(board.scan.aiFailures, 0);
+    assert.equal(board.tasks.length, 0);
+  });
+}
+
+for (const action of ["move", "rename", "notes"]) {
+  test(`scan applies a card-specific verdict only to its original context after ${action}`, async t => {
+    const id = "sess-move", answer = TASK_PAYLOAD();
+    answer.tasks[0].nextSteps = ["旧卡专有内容"];
+    const gate = deferredScript(okScript(answer));
+    const host = makeHost({ scripts: [gate.script, okScript()] });
+    const { home, service } = await setup(t, { sessionIds: [id], host });
+    const first = (await command(service, "task.create", { title: "旧卡专有内容", sessionId: id })).json.data;
+    const second = (await command(service, "task.create", { title: "新卡" })).json.data;
+    assert.equal((await command(service, "scan.start")).status, 200);
+    try {
+      await waitFor(() => host.streams.length === 1);
+      assert.match(JSON.stringify(host.streams[0].messages), /旧卡专有内容/);
+      if (action === "move") {
+        assert.equal((await command(service, "task.linkSession", { id: first.id, sessionId: id, remove: true })).status, 200);
+        assert.equal((await command(service, "task.linkSession", { id: second.id, sessionId: id })).status, 200);
+      } else {
+        const patch = action === "rename" ? { title: "手动更新" } : { notes: "手动更新" };
+        assert.equal((await command(service, "task.update", { id: first.id, patch })).status, 200);
+      }
+    } finally { gate.resolve(); }
+    const board = await waitForScan(service);
+    const owner = board.tasks.find(row => row.primarySessionId === id);
+    assert.equal(board.scan.aiCalls, 1);
+    assert.equal(board.usage.budgetUsed, 1);
+    const checkpoint = readCacheFile(home).sessions[id].meta;
+    if (action === "notes") {
+      assert.equal(owner.notes, "手动更新");
+      assert.deepEqual(owner.nextSteps, ["旧卡专有内容"]);
+      assert.ok(checkpoint.aiAt);
+    } else {
+      assert.equal(owner.title, action === "rename" ? "手动更新" : "新卡");
+      assert.ok(!owner.nextSteps?.includes("旧卡专有内容"));
+      assert.ok(!checkpoint.aiAt);
+      assert.equal(board.scan.aiPending, 1);
+      assert.equal((await runScan(service, "incremental")).scan.aiCalls, 1);
+      assert.doesNotMatch(JSON.stringify(host.streams[1].messages), /旧卡专有内容/);
+    }
+  });
+}
+
+test("an unsolicited provider abort cools down the session just like a provider error", async t => {
+  const id = "sess-remote-stop";
+  const host = makeHost({ scripts: [[{ type: "finish", reason: { kind: "aborted" } }], okScript()] });
+  const { home, service } = await setup(t, { sessionIds: [id], host });
+  const first = await runScan(service);
+  assert.equal(first.scan.aiFailures, 1);
+  assert.equal(first.scan.aiCalls, 0);
+  assert.ok(readCacheFile(home).sessions[id].meta.aiErrorAt);
+  assert.equal((await runScan(service)).usage.budgetUsed, 1);
+  assert.equal(host.streams.length, 1);
 });
 
 test("manual analysis checkpoints the latest parsed turn and does not pay for it again", async (t) => {
@@ -1722,7 +1896,8 @@ test("scan batches spanning midnight keep dispatch-day reservations separate fro
     return okScript();
   };
   const host = makeHost({ scripts: [beforeMidnight, beforeMidnight, () => {
-    assert.deepEqual(ledger(), { day: todayKey(early), budgetUsed: 1 }); return okScript();
+    assert.deepEqual(ledger(), { day: todayKey(early), budgetUsed: 1,
+      previous: [{ day: todayKey(late), budgetUsed: 2 }] }); return okScript();
   }] });
   const { home, service } = await setup(t, { sessionIds: ["day-a", "day-b", "day-c"], state: { settings: { dailyAiCallLimit: 10 } }, host });
   ledger = () => JSON.parse(fs.readFileSync(path.join(home, "storages", "super-kanban", "ai-budget.json"), "utf8"));

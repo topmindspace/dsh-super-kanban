@@ -68,8 +68,8 @@ function suggestedSessionTarget(choices, visible, title, projectId) {
 
 function sessionChange(draft, stepLimit) {
   const { row, insight, task, summary, steps, status, files } = draft;
-  const existing = task?.notes || "";
-  const extra = reviewAdditions(task, summary, steps.split("\n"));
+  const existing = task?.editText?.notes ?? task?.notes ?? "";
+  const extra = reviewAdditions(task?.editText ? { ...task, ...task.editText } : task, summary, steps.split("\n"));
   const next = extra.steps.length && t("下一步") + "\n" + extra.steps.join("\n");
   // Equal timestamps can mean either a different reply or a deliberate
   // edit at save time. Keep differing text visible for explicit selection.
@@ -96,7 +96,7 @@ function sessionChange(draft, stepLimit) {
   const capture = row.key ? { captureKey: row.key, captureStamp: row.stamp,
     ...(linking && task.captureKey ? { appendCapture: true } : {}),
     captureReview: (requested && (!confirmReview || !!draft.includeReview)) || (pendingReview && !draft.dismissReview) } : {};
-  const patch = { ...capture, notes, reportedFiles, status };
+  const patch = { ...capture, ...((!task || additions.length) && { notes }), reportedFiles, status };
   if (!row.key && (linking || ((row.stamp || row.version) && (!task || task.sessions?.some(link => link.id === row.id))))) {
     patch.sessionId = row.id;
     if (row.stamp) patch.inboxStamp = row.stamp;

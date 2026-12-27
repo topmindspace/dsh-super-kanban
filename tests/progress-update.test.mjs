@@ -5,15 +5,47 @@ import { assembleClient } from "../scripts/build-client.mjs";
 import { createKanbanService } from "../server/service.mjs";
 import { createEmptyState, createStore, TEXT_LIMITS } from "../server/store.mjs";
 import { cardFixture } from "./helpers/card-write-fixture.mjs";
+import { projectTaskText } from "../server/text-projection.mjs";
 
 // Exercise the exact bundled helpers in both the local review and host write paths.
 let api;
 const window = { __ModuleLoader__: { load({ factory }) { api = factory(() => ({ Component: class {} })); } } };
 vm.runInNewContext(assembleClient().replace("return { apply, inject:",
-  "return { taskProgressPlan, taskProgressPayload, taskProgressHints, relatedProgressMentions }; return { apply, inject:"),
+  "return { taskProgressPlan, taskProgressPayload, taskProgressHints, relatedProgressMentions, taskOverviewProgress, progressOf, taskProgressLabel, localContinuePrompt }; return { apply, inject:"),
   { window, document: { documentElement: { lang: "zh" } }, URL });
 const { taskProgressPlan: plan, taskProgressPayload: payload, taskProgressHints: hints } = api;
 const task = { id: "t", title: "Brief", createdAt: "first", updatedAt: "v1", notes: "Decision\n\nKeep this", status: "in_progress" };
+
+test("an unlocked explicit percentage appears consistently in cards, lists and continuation drafts", () => {
+  const row = { ...task, progress: 37, subtasks: [{ text: "Proof", done: true, source: "manual" }],
+    history: [{ kind: "progress", by: "user", to: 37 }, { kind: "edit", by: "user" }] };
+  assert.equal(api.progressOf(row), 37);
+  assert.equal(api.taskOverviewProgress(row).value, 37);
+  assert.equal(api.taskProgressLabel(row), "手动 37%");
+  assert.match(api.localContinuePrompt(row, "continue"), /手动 37%/);
+  const unknown = { ...row, origin: "manual", history: [{ kind: "edit", by: "user" }] };
+  for (const origin of ["manual", "auto"]) {
+    assert.equal(api.taskOverviewProgress({ ...unknown, origin }).value, 100);
+    assert.equal(api.taskProgressLabel({ ...unknown, origin }), "1/1 项");
+  }
+  assert.equal(api.taskOverviewProgress({ ...row, sessionContext: { verificationPending: true } }).value, null);
+  for (const next of [{ ...row, progress: 70 }, { ...row, history: [...row.history, { kind: "progress", by: "ai", to: 37 }] }]) {
+    assert.equal(api.progressOf(next), 100);
+    assert.equal(api.taskOverviewProgress(next).value, 100);
+  }
+});
+
+test("progress preview, deduplication and undo operate on original paragraphs even with an exact display translation", () => {
+  const appended = task.notes + "\n\nChecked";
+  const messages = { [task.notes]: "Brief notes", [appended]: "Reviewed notes" };
+  const view = projectTaskText(task, messages);
+  assert.equal(view.notes, "Brief notes");
+  assert.equal(payload(plan(view, "Keep this"), view), null);
+  const review = plan(view, "Checked");
+  assert.equal(payload(review, view).patch.notes, appended);
+  const after = projectTaskText({ ...task, notes: appended, updatedAt: "v2" }, messages);
+  assert.equal(payload({ ...review, savedAt: "v2" }, after).patch.notes, task.notes);
+});
 
 test("review keeps exact paragraphs and rejects duplicates, empty text, credentials and overflowing notes", () => {
   const addition = "First line\nSecond line\n\nOne more paragraph";

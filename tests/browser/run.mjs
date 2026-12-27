@@ -3,6 +3,7 @@ import { verifyDraftTransfer, verifyProjectPlanning, verifyCrossToolUpdates, ver
 import { verifyCaptureReview, verifyPersonalTasks } from "./personal-tasks.mjs";
 import { verifyManualLog } from "./manual-log.mjs";
 import { verifyProgressUpdate } from "./progress-update.mjs";
+import { translatedCard, verifyReviewedInputs } from "./reviewed-inputs.mjs";
 import { verifyDeliveryDecisions } from "./delivery-decisions.mjs";
 import { verifyFilteredSources } from "./filtered-sources.mjs";
 import { createRequire } from "node:module";
@@ -242,6 +243,7 @@ try {
     }
     report("Passed bilingual field protection, conflict-safe selective unlock and quiet automatic assessment recovery.");
     for (const language of ["zh", "en"]) await run("TaskBrief", {extraTasks:0}, (page,url) => verifyTaskBrief(page,url,language));
+    await run("ReviewedInputs", { extraTasks: 0, prepareState: translatedCard }, verifyReviewedInputs);
     for (const language of ["zh", "en"]) await run("ProgressUpdate", {extraTasks:0}, (page,url) => verifyProgressUpdate(page,url,language));
     for (const language of ["zh", "en"]) await run("ManualLog", {extraTasks:0}, (page,url) => verifyManualLog(page,url,language));
     for (const language of ["zh", "en"]) {

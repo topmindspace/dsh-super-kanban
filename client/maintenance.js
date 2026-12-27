@@ -504,7 +504,7 @@ function ArchiveShelf({ busy, pushToast }) {
     }
   };
   const query = term.trim().toLowerCase();
-  const results = data?.files.filter(file => (!unlinked || !file.owner) &&
+  const results = data?.files.filter(file => (!unlinked || (!file.owner && !file.ownerConflict)) &&
     [file.name, file.owner?.title].some(text => text?.toLowerCase().includes(query))) || [];
   const reset = () => { setConfirm(""); setLimit(10); };
   const disabled = busy || pending;
@@ -533,16 +533,17 @@ function ArchiveShelf({ busy, pushToast }) {
         h("div", { className: "grow" },
           h("strong", null, file.name), " · ", deliveryBytes(file.size),
           h("small", { className: "sub" },
-            file.owner ? file.owner.title + " · v" + file.owner.version : t("未关联到当前看板"),
+            file.ownerConflict ? t("同一交付版本关联了多张任务卡。请先下载副本并核对归属。") :
+              file.owner ? file.owner.title + " · v" + file.owner.version : t("未关联到当前看板"),
             " · ", boardTime(file.at)),
           h("small", { className: "sub", title: file.sha256 }, "SHA-256 · ", file.sha256.slice(0, 16), "…"),
           confirm === file.archiveId && h("p", { role: "alert" }, t("移除后不能通过看板备份找回，原文件不受影响。"))),
         h("div", { className: "sk-inline-actions" },
-          confirm === file.archiveId ? h(React.Fragment, null,
+          !file.ownerConflict && confirm === file.archiveId ? h(React.Fragment, null,
             button(t("取消"), () => setConfirm("")),
             button(t("确认移除副本"), () => run("discard", file), true)) :
             h(React.Fragment, null,
               button(t("下载副本"), () => run("recover", file)),
-              button(t("移除副本"), () => setConfirm(file.archiveId)))))),
+              !file.ownerConflict && button(t("移除副本"), () => setConfirm(file.archiveId)))))),
       results.length > limit && button(t("显示更多副本"), () => setLimit(n => n + 10))));
 }

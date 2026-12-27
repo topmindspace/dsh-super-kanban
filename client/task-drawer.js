@@ -308,13 +308,14 @@ function TaskSchedule({ task, disabled, save, saveReminder }) {
       "aria-expanded": !!draft && !following, title: [t("设置或修改到期日"), due].filter(Boolean).join(" · "),
       onClick: event => draft && !following ? close() : edit(event, false, due) },
       h(Icon, { name: "calendar", size: 14 }), caption, h(Icon, { name: "chevron", size: 12 })),
-    !draft && active && [[today, t("今天")], [tomorrow, t("明天")]].map(([value, label]) =>
+    !draft && active && [[today, t("今天")], [tomorrow, t("明天")]].map(([value, label], offset) =>
       date === value ? null : h("button", { type: "button", key: label, className: "sk-text sk-date-shortcut",
-        disabled, onClick: () => assign(value) }, label)),
+        disabled, onClick: () => assign(relativeDueDate(offset)) }, label)),
     active && task.updatedAt && saveReminder && h("button", {
       type: "button", className: "sk-text sk-followup-trigger", disabled, "aria-expanded": !!following,
       "data-ready": ready || undefined, title: t("在「今日」提醒，不改变到期日"),
-      onClick: event => following ? close() : edit(event, true, reminder, !reminder || ready ? tomorrow : reminder),
+      onClick: event => following ? close() : edit(event, true, reminder,
+        !reminder || taskFollowUpDue(task, relativeDueDate(0)) ? relativeDueDate(1) : reminder),
     }, h(Icon, { name: "clock", size: 14 }),
       !reminder ? t("提醒我跟进") : ready ? t("待跟进") : t("{0} 跟进", [reminder])),
     !draft && ready && saveReminder && task.updatedAt && h("button", { type: "button", className: "sk-text sk-mark-followed",
@@ -349,11 +350,11 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
     target?.scrollIntoView({ block: "nearest" });
   };
   const currentEditValues = () => ({
-    title: task.title || "",
-    goal: (goal && goal.text) || "",
-    acceptanceCriteria: task.acceptanceCriteria || "",
+    title: task.editText?.title ?? task.title ?? "",
+    goal: task.editText?.goal ?? goal?.text ?? "",
+    acceptanceCriteria: task.editText?.acceptanceCriteria ?? task.acceptanceCriteria ?? "",
     projectId: task.projectId || "",
-    notes: task.notes || "",
+    notes: task.editText?.notes ?? task.notes ?? "",
     dueDate: task.dueDate || "",
     status: task.status || "backlog",
     priority: task.priority || "P2",
@@ -486,9 +487,10 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
   // Match the board: concrete checklist counts, a recorded percentage, or no fabricated progress.
   const value = pct(task.progress);
   const bounded = boundedTodoProgress(task);
-  const useChecklist = !bounded && subtasks.length > 0 && !hasPendingSessionTurn(task) && !(locked.includes("progress") && value !== null);
-  const progressText = bounded ? taskProgressLabel(task) : useChecklist ? t("子任务 {0}/{1}", [subtaskDone, subtasks.length]) :
-    value === null ? "" : locked.includes("progress") ? t("手动 {0}%", [value]) :
+  const recorded = recordedProgress(task, subtasks);
+  const useChecklist = !bounded && subtasks.length > 0 && !hasPendingSessionTurn(task) && !recorded;
+  const progressText = recorded ? recorded.label : bounded ? taskProgressLabel(task) : useChecklist ? t("子任务 {0}/{1}", [subtaskDone, subtasks.length]) :
+    value === null ? "" :
     task.ai?.engine === "llm" ? t("估计 {0}%", [value]) : t("进度 {0}%", [value]);
   const aiInfo = aiInfoOf(task);
   // 新旧兼容：有 provider 时显示「provider 显示名 / model」；旧任务只有 model 时保持单模型名样式。
@@ -743,7 +745,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
   const invalidTags = Object.hasOwn(changes.patch, "tags") && invalid;
   const save = async () => {
     if (invalidTags) return;
-    if (!active() || unresolved) return;
+    if (!active() || unresolved || !validEditorDates(dialogRef.current)) return;
     if (Object.hasOwn(changes.patch, "title") && !String(changes.patch.title || "").trim()) {
       pushToast(t("标题不能为空"), "error");
       return;
@@ -1637,7 +1639,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
               session.todoTotal ? h("span", null, t("待办 {0}/{1}", [session.todoDone, session.todoTotal])) : null,
           ),
         ) : null,
-        h(TaskLinks, { task, tasks, host, run, panelRef: linksPanel, onOpenTask, beforeOpenSession: beforeLeave, reviewArchivedSession: reviewNative, pushToast }),
+        h(TaskLinks, { task, tasks, projects, host, run, panelRef: linksPanel, onOpenTask, beforeOpenSession: beforeLeave, reviewArchivedSession: reviewNative, pushToast }),
         standalone && task.captureKey ? h(CaptureLinks, { task, feed: sessionFeed, busy: protection.busy, reviewRemoval }) : null,
         task.reportedFiles?.length ? h("section", { className: "sk-drawer-sec" },
           h("h4", { className: "sk-drawer-sec-title", tabIndex: -1, ref: referencesHeading }, t("会话提及的文件")),

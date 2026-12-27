@@ -335,7 +335,7 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
   const canSave = !blocked && !stale && !refining && draft && (removing || disabling || (!duplicate && draft.text.trim() &&
     (adding || reviewing || detaching || draft.dirty) && (!(reviewing || detaching) || !expired) && draft.text.length <= 600));
   const save = async () => {
-    if (!canSave) return;
+    if (!canSave || !validEditorDates(ref.current)) return;
     const { id, kind, action, text } = draft;
     const memory = removing || disabling ? { action, id } : { action, kind, text: text.trim(),
       expiresOn: draft.expiresOn || null, ...(!adding && { id }),

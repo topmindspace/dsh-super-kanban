@@ -145,6 +145,64 @@ test("archive, delete, unlink and backup cannot recreate source refs without a m
   assert.equal((await f.manual()).scan.newTasks,0);
 });
 
+for (const field of ["ignored", "paused", "externalImportExclusions"]) {
+  test("damaged source consent cannot import excluded sessions: " + field, async t => {
+    const a = src(), b = src("claude", { ...grant(), autoRefresh: true });
+    // Ignored IDs cover the same tool and directory across projects, even
+    // when the project that excluded the ID has no intake grant of its own.
+    const connections = [field === "ignored" ? a : { ...a, ...grant() }, b];
+    if (field === "ignored") connections.push({ ...a, scope: scope2, ...grant() });
+    const f = board(t, connections, input => ({
+      rows: [input.tool === a.tool ? row(a, "skip", Date.now()) : row(b, "other", Date.now())],
+    }));
+    const raw = f.disk();
+    if (field === "externalImportExclusions") raw.externalImportExclusions = { "opencode:skip": true };
+    else raw.localSources[0][field] = field === "paused" ? "true" : { skip: true };
+    const bytes = Buffer.from(JSON.stringify(raw));
+    fs.writeFileSync(f.stateFile, bytes);
+    f.restart();
+    const scanned = await f.manual();
+    const global = field === "externalImportExclusions";
+    assert.deepEqual(scanned.tasks.map(card => card.title), global ? [] : ["other"]);
+    assert.equal(scanned.storage.partialBackup, true);
+    const dir = path.join(path.dirname(f.stateFile), "backups");
+    assert.ok(fs.readdirSync(dir).some(name => fs.readFileSync(path.join(dir, name)).equals(bytes)));
+    await f.command("task.create", { title: "Manual task" });
+    f.restart();
+    const saved = f.disk().localSources;
+    assert.equal(saved[1].autoRefresh, true);
+    assert.equal(Boolean(importStart(saved[1])), !global);
+    for (const c of saved.filter(item => item.tool === a.tool)) {
+      if (!global) assert.equal(c.paused, true);
+      assert.equal(importStart(c), 0);
+    }
+    assert.equal((await f.manual()).scan.newTasks, 0);
+  });
+}
+
+test("backup rejects broken source consent and still accepts omitted legacy fields", async t => {
+  const f = board(t, [src()], () => ({ rows: [] }));
+  const raw = f.disk();
+  delete raw.externalImportExclusions;
+  delete raw.localSources[0].ignored;
+  const preview = state => f.rawCommand("backup.preview", { backup: { state } });
+  for (const patch of [{ ignored: false }, { ignored: ["valid", 7] }, { paused: 1 }]) {
+    const input = structuredClone(raw);
+    Object.assign(input.localSources[0], patch);
+    assert.equal((await preview(input)).status, 400);
+  }
+  for (const externalImportExclusions of [{}, ["opencode:valid", null]]) {
+    assert.equal((await preview({ ...raw, externalImportExclusions })).status, 400);
+  }
+  assert.equal((await preview(raw)).status, 200);
+  fs.writeFileSync(f.stateFile, JSON.stringify(raw));
+  f.restart();
+  const view = (await f.board()).data;
+  assert.equal(view.storage.partialBackup, undefined);
+  assert.equal(importStart(view.localSources[0]), 0);
+  assert.equal(view.localSources[0].paused, undefined);
+});
+
 function controller(connections, read, registry = workspace => [workspace]) {
   const state={settings:{excludeWorkspaces:[]},projects:[{id:p1},{id:p2}],tasks:[],recovery:[],localSources:connections};
   let n=0;

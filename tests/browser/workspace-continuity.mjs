@@ -1,5 +1,6 @@
 // Shared by the DSH harness and the packaged Mini App, using synthetic cards.
 import assert from "node:assert/strict";
+import { verifyIncompleteDate } from "./reviewed-inputs.mjs";
 import { join } from "node:path";
 import en from "../../locales/en.mjs";
 
@@ -87,6 +88,7 @@ export async function verifyMemory(page, lang, captures, updateSource) {
   assert.ok(await expired.getByRole("checkbox").isDisabled());
   await button(expired, "核对更新").click();
   assert.ok(await button(memory, "确认有效并保存").isDisabled());
+  await verifyIncompleteDate(page, expiry, () => button(memory, "确认有效并保存").click());
   await expiry.fill("");
   await button(memory, "确认有效并保存").click();
   await memory.locator('[data-state="active"]').getByText("private-local-only", { exact: true }).waitFor();

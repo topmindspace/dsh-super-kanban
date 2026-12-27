@@ -11,9 +11,16 @@ export async function verifyInstallGuide(page, url) {
     value: { writeText: async text => { window.copied = text; } },
   }));
   // Exercise the public page locally, with no external traffic or media playback.
+  let attempts = 0;
+  const pending = Promise.withResolvers();
   await page.route("**/*", route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === "/index.json") return route.fulfill({ json: index });
+    if (path === "/index.json") {
+      attempts++;
+      if (attempts === 1) return pending.promise.then(() => route.fulfill({ status: 503 }));
+      if (attempts === 2) return route.fulfill({ json: {} });
+      return route.fulfill({ json: index });
+    }
     if (path === "/index.html") return route.fulfill({
       contentType: "text/html", body: readFileSync(new URL("index.html", docs)),
     });
@@ -25,6 +32,18 @@ export async function verifyInstallGuide(page, url) {
     assert.equal(await page.evaluate(() => window.copied), expected);
   };
   const pinned = plugin.name + "@" + plugin.versions[0].version;
+  const copyName = page.getByRole("button", { name: "复制包名", exact: true });
+  const retry = page.getByRole("button", { name: "重新获取版本", exact: true });
+  try {
+    assert.ok(await copyName.isDisabled());
+    assert.equal(await page.evaluate(() => window.copied), undefined);
+  } finally { pending.resolve(); }
+  await retry.waitFor();
+  assert.ok(await copyName.isDisabled());
+  await retry.click();
+  await page.waitForFunction(() => document.querySelector("[data-copy='复制包名'] [role=status]")?.textContent.includes("无效"));
+  assert.ok(await copyName.isDisabled());
+  await retry.click();
   await page.locator("#install [data-copy='复制包名'] code").filter({ hasText: pinned }).waitFor({ timeout: 3000 });
   await copy("复制包名", pinned);
   const repository = "https://github.com/topmindspace/dsh-super-kanban";
@@ -49,7 +68,7 @@ export async function verifyInstallGuide(page, url) {
   assert.equal(await page.locator("#dsh-range").textContent(), plugin.versions[0].engines.dsh);
   await copy("复制索引地址", "https://topmindspace.github.io/dsh-super-kanban/index.json");
   await page.setViewportSize({ width: 320, height: 720 });
-  await copy("复制河畔夜市的三项任务", "核对公众号长文\n验收小红书图文\n精剪 B 站短片");
+  await copy("复制三项任务（河畔夜市）", "核对公众号长文\n验收小红书图文\n精剪 B 站短片");
   await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error("Denied"); }; });
   await page.getByRole("button", { name: "复制导入链接" }).click();
   assert.equal(await page.evaluate(() => window.getSelection().toString()), source);

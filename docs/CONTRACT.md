@@ -78,7 +78,7 @@ type Priority = "P0" | "P1" | "P2" | "P3";
   "updatedAt": "ISO",
   "lastActivityAt": 1793694532136,
   "archived": false,
-  "history": [                           // ≤20 条；from/to 仅状态变化类记录才有
+  "history": [                           // ≤20 条，保留与当前进度匹配的最后一次人工进度记录，后续进度事件可替代它
     { "at": "ISO", "kind": "create|status|progress|edit|archive|merge|ai",
       "from": "backlog", "to": "in_progress", "by": "ai|user|source", "engine": "llm|rules", "note": "说明" }
   ],
@@ -177,6 +177,8 @@ type Priority = "P0" | "P1" | "P2" | "P3";
 ```
 
 ### GET `/state`
+
+发现损坏的集合并保留原件后，`storage.partialBackup: true` 提醒用户核对本地备份。DSH 英文文本投影仅在显示值发生变化时附带原文。任务的 `editText` 按需包含 `title`、`goal`（目标文本）、`acceptanceCriteria`、`notes` 或完整 `nextSteps`，问题条目的 `originalText` 用于按原文确定身份。这些字段仅供客户端核对和编辑，不作为任务修改字段，也不随任务导出。
 
 内置看板轮询使用 `GET /state?maintenance=summary`：仅返回 `maintenance.ignoredSessionCount`，不枚举忽略清单；普通 `GET /state` 保持兼容，仍含完整的 `maintenance.ignoredSessions`。两种返回分别验证 ETag。完整备份始终保存所有原生 DSH 忽略和删除决定。
 
@@ -295,6 +297,7 @@ type Priority = "P0" | "P1" | "P2" | "P3";
 
 `usage.date` 跟随用户本地日历日：每日 AI 调用计数与 `dailyAiCallLimit` 在**本地午夜**滚动重置；
 设置页用 `usage.budgetUsed` 显示今日研判预算。成功次数、尝试和 token 计入结算日；预算只占派发日本地日历的一份。尚未标记 `budgetBasis:"dispatch"` 的旧记录（包括占位零）用 `usage.calls` 作保守下限。只读看板响应在午夜后投影当天统计，不为此写盘。
+本机账本保留最近三个实际预留过额度的不同本地日期。跨时区返回其中一天时，按该日预留数和当前记录的较高值计算剩余额度。兼容旧版单日账本，不跨日搬移成功次数和 token。
 `usage.calls` 统计成功的研判与润色。`usage.tokens` 累加模型服务实际报告的 token，涵盖纠错重试及失败尝试。恢复旧备份时保留当日预算和用量的较高值。
 
 ### GET `/job-receipts`（仅 DSH）
@@ -368,7 +371,7 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 | `task.issue` | `{id, text, resolve?, expectedUpdatedAt?}` | 手动记录或解决任务问题 |
 | `task.relate` | `{id, taskId, type, remove?, expectedUpdatedAt?}` | 建立或移除任务关系（`parent` / `depends_on` / `related`），拒绝自引用、未知类型、悬空目标与环路 |
 | `task.linkSession` | `{id, sessionId, primary?, continuation?, remove?, expectedUpdatedAt?}` | 关联或解除 DSH 来源会话 |
-| `task.merge` | `{id, sourceId, expectedUpdatedAt?, expectedSourceUpdatedAt?}` | 显式合并两张任务卡并保存可撤销快照 |
+| `task.merge` | `{id, sourceId, expectedUpdatedAt?, expectedSourceUpdatedAt?, keepNextSteps?, repairDeliveryOwners?, expectedArchivedProjectAt?}` | 显式合并任务，保存合并前快照，撤销时复核版本与归属。无项目主卡继承已归档项目时须核对两卡及该项目的 `updatedAt` |
 | `task.restoreReviewed` | `{id, receipt}` | 单条删除后的撤销或维护页按展示的单条回收记录恢复或撤销合并；同一 ID 再次删除/合并、恢复整板或重启宿主后，旧记录返回 409。无关卡片更新不会失效。旧服务不能核对时不回退按 ID 恢复。 |
 | `task.restore` | `{id}` | 按原任务 ID 恢复已删除的卡片及仍适用的关系，或撤销合并；成功响应的 `data` 是任务，仅在有关系未能恢复时附 `skippedRelations` 数量 |
 | `task.batch` | `{ids, revisions?, expectedCreatedAts?, status?, accept?, archived?, includeArchiveReceipt?, priority?, projectId?, delete?}` | 批量操作（最多 200 项），删除需单独提交 |
@@ -606,6 +609,9 @@ Host 只构造用户文本和助手文本消息。
 - `backup.points` 列出本机恢复点，`backup.preview` / `backup.restore` 支持 `restorePointId`。预览和确认时都按文件内容核对本机快照指纹。校验失败返回 400，禁止使用该副本覆盖看板。早期 DSH 未提供指纹的兼容副本在预览中标记 `legacyPoint: true`，确认时仍核对修订和预览摘要。
 - `GET /state` 返回 ETag。由同一语言请求得到的 ETag 可随 `If-None-Match` 提交，使用弱比较，标签值一致时允许省略 `W/` 前缀。内容相同时返回空的 304。服务会重新检查元数据、任务版本和展示翻译目录；扫描期间重新生成快照。
 - `task.merge` 接受 `{ id, sourceId, expectedUpdatedAt?, expectedSourceUpdatedAt? }`。主会话优先保留目标任务的主会话；无可核实的主会话信息时，不借用辅助会话的运行、失败或进度状态。合并后的会话按人工关联处理。删除和合并记录可用 `task.restore` 恢复。恢复删除卡时同时验证出边与入边：不会强行重挂已经调整的父任务，也不会恢复指向缺失任务、超限或成环的关系。当关系的另一端仍在同一删除批次的回收记录中，可等它恢复后重新核对，而不会生成悬空关系。`deferredRelations` 与 `skippedRelations` 是本次恢复的计数，不写入任务。合并后目标版本发生变化时，撤销仍返回冲突以保护新修改。
+- 标题和优先级沿用主卡的值与锁。目标已存在时不继承来源目标的锁。建议按主卡在先去重，超过五条时须用 `keepNextSteps` 指定 1–5 条不重复的原有建议。历史重复交付版本仅可通过 `repairDeliveryOwners: true` 显式合并，要求版本内容、验收及核对记录一致。两种选择都需提交双方当前修订。恢复单卡、批量撤销与撤销合并均不得产生交付版本重复归属。
+- 同步时遇到其他本机卡已占用的交付版本，保留原归属并列出未合入的版本系列。副本清单中的 `ownerConflict: true` 表示有多个关联任务，可下载但不能按孤立副本清理。新增任务归到本机已归档项目时需核对。项目记忆按分类与正文检查重复，不静默替换既有来源或有效期。
+- 同步时可分别选择清单和进度。保留明确选择的百分比（含 0%）和独立手动进度。两端清单不同时，若来源百分比偏离其清单比例且无法核实改动来源，需先核对。自动进度按最终清单计算，保留空清单时不套用另一端的清单比例。未锁定的空进度可由非空清单计算。解锁允许后续清单编辑或研判更新进度，不立即清除已保存的数值。
 - 网页文件预览使用 `POST /backup/preview`，正文为导出文件本身（`Content-Type: application/json`，不是命令信封）。返回当前和待恢复的任务、项目、便签数量，以及 `expectedSavedAt`、`backupHash`。
 - 文件恢复使用 `POST /backup/restore`：重新提交同一文件，带上 `X-Super-Kanban-Expected-Saved-At` 和 `X-Super-Kanban-Backup-Hash`。文件摘要为包含空白在内的原始字节 SHA-256。文件或看板版本变化时返回 HTTP 409 / `revision-conflict`，必须重新预览、再次确认；预览不修改看板。同时处理另一文件时返回 `409 busy`；待其结束后重试。恢复及重置均在核对当前磁盘版本的同一写锁内保存操作前的快照。另一个宿主已写入时不生成快照；写入失败保留既有快照，重复同一尝试不重复轮换历史。成功写入后才清理超额快照。恢复后的任务和项目获得新版本；版本仍匹配的合并记录可继续撤销。 恢复不会重新启用本地已关闭的自动扫描、提升 AI 或外部工具授权，也不会清除当前工作区排除或会话忽略。备份中存在而当前已断开的来源恢复为暂停，历史关联保留；需主动操作才会再次读取。
 - 文件导入与导出共享上限 **64 MiB**（按 UTF-8 字节计；不含请求头）。超限返回 `413 backup-too-large`，不发送半份导出。客户端可从 `GET /state` 的 `maintenance.backupFileMaxBytes` 获取上限。旧 `POST /backup` 仍接受 16 MiB 内的 JSON 命令信封，支持 `backup.preview`、`backup.restore` 和本机恢复点；旧接口保留自己的摘要语义，不与文件接口混用。
@@ -734,6 +740,8 @@ if (target) ctx.get("sidebarRight").toggleFullscreen(target);
 - **AI 阶段墙钟 600 秒（10 分钟）**。到点停止派发并取消在途请求，继续应用本地结果。单次模型调用也有 60 秒期限。
   未研判会话标记为「下次继续」，扫描结论显示超时原因。
 - 手动重判或润色期间关闭 AI 或切换所选模型时，在途请求取消。重判返回 409，润色返回原稿及 `reason: "settings-changed"`。润色客户端断开时，Host 取消仍在进行的润色并释放后续扫描；不会将取消记为成功。已发起的调用按原有预算规则计入。人工编辑导致修订冲突时，保留人工版本，成功研判的缓存标记仅在任务写入成功后保存。 扫描等待期间会话日志发生变化时，不应用旧结论或推进完成标记，下一轮读取新版本。
+- 自动扫描在模型准备完成后、每次实际发送前复核会话范围，包括重试。准备期间撤回范围会阻止发送，已预留的逻辑额度保留。若提示引用了任务，写回时需匹配原卡、主来源及提示内容。过期结果不推进研判标记。上游自行中止按失败冷却，本机主动取消仍不冷却。
+- 模型忽略结论记录对应事件区间的内容指纹。同序号日志替换导致已判读内容改变时重新判断。旧缓存首次补建指纹不会触发额外调用，无法追溯补建前已经发生的替换。人工忽略独立生效。
 - AI 的直接引文按已保留的原文核对。引文与所给事件不符但唯一匹配另一事件时，采用后者的编号和时间。多个事件均可能是出处且原编号未获印证时，保留文字并留空链接。概括性事实和待办沿用编号定位。
 - **优先级**：从未做过 AI 研判的欠账 > 本轮有变化 > 最近活跃时间降序 > 会话 id 兜底（确定性）。
 - **无法匹配的模型输出**　研判原样复述模板占位符（`analysis-template-echo`），或本次取用的多个标题在截断、规范化和合并空白后相同（`duplicate-analysis-subject`），本次分析停止纠错请求。按失败处理并保留本机判断。以上是内部校验原因，不是新的 HTTP 接口或状态码。
@@ -802,6 +810,8 @@ DSH 的 `source.*` 命令识别 `codex`、`opencode`、`claude`、`workbuddy`、
 三个读取入口共用有效原生 ID、活动时间和目录归属判断。SQLite 在分页前排除无效行；超过本机时钟 5 分钟的时间戳暂不纳入。相同目录的末尾分隔符归一后参与匹配。
 
 每张卡最多关联 32 条外部会话、保存 12 份文件凭据。单个看板最多记住 100 个连接，每个连接保存最近 500 个忽略项。预览句柄在内存保存 10 分钟；断开、恢复备份或重置后需重新预览。读取在独立工作线程进行，单次时限 8 秒。缺失索引返回 404，读取权限、目录、账号或版本不兼容返回 400，预览失效、锁冲突、超时或并发预览返回 409。
+
+连接的暂停状态或忽略记录损坏时，DSH 暂停同目录同工具的连接并关闭其自动建卡。跨连接的排除记录损坏时，关闭所有外部连接的自动建卡，不改变单独授权的刷新设置。恢复前会拒绝含有这些损坏记录的备份。
 
 连接按工具、归一化后的目录和归属范围持久化。重启后沿用已保存的选择；发现候选、浏览会话和刷新已有会话不把连接升级成自动建卡授权。后台轮询为独立于 DSH 会话自动扫描的入口，因此关闭原生自动扫描不会关闭已经授权的外部自动更新或建卡。一次手动扫描也不会扩大授权。
 

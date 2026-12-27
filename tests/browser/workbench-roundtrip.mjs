@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import en from "../../locales/en.mjs";
+import { verifyIncompleteDate } from "./reviewed-inputs.mjs";
 
 function testWorkspace(page, url, language) {
   const t = key => language === "en" ? en[key] : key;
@@ -38,6 +39,7 @@ export async function verifyDraftTransfer(page, url, language) {
   await steps.fill("Same\nSame.");
   assert.ok(await button("创建任务", form).isDisabled());
   await steps.fill("Book room\nCheck access");
+  await verifyIncompleteDate(page, form.locator("input[type=date]"), () => button("创建任务", form).click());
   await button("创建任务", form).click();
   await page.locator(".sk-card-open").filter({ hasText: title }).waitFor();
   await view("today");
@@ -108,6 +110,8 @@ export async function verifyProjectPlanning(page, url, language) {
   assert.equal((await state()).tasks.length, before.tasks.length);
   await rows.first().locator("input[type=text]").fill("Confirm seating plan");
   await rows.nth(1).locator("input[type=checkbox]").uncheck();
+  await verifyIncompleteDate(page, rows.first().locator("input[type=date]"), () =>
+    planner.getByRole("button", { name: t("确认添加 {0} 项任务").replace("{0}", "1") }).click());
   await planner.getByRole("button", { name: t("确认添加 {0} 项任务").replace("{0}", "1") }).click();
   await planner.locator(".sk-brief-row").click();
   await page.locator(".sk-drawer").getByText("Check booking", { exact: true }).first().waitFor();
@@ -225,6 +229,9 @@ export async function verifyReschedule(page, url, language) {
   assert.equal(await page.locator(".sk-toast-undo").count(), 0);
   await choose.click();
   const input = date.locator("input[type=date]");
+  await input.press("Escape");
+  assert.ok(await choose.evaluate(el => el === document.activeElement && el.getAttribute("aria-expanded") === "false"));
+  await choose.click();
   await input.fill("2099-07-09");
   await fits(date);
   await button("取消", date).click();

@@ -199,7 +199,10 @@ test("load: hand-edited v2 state with hostile entries is sanitized, not crashed 
   assert.deepEqual(loaded.state.suppressedSessions, ["sess-b"]);
   assert.equal(loaded.state.workspaces.length, 1);
   assert.equal(loaded.state.deletedLog.length, 1);
-  assert.equal(loaded.state.settings.autoScan, true, "invalid boolean falls back to the default");
+  assert.equal(loaded.state.settings.autoScan, false, "damaged exclusions take precedence over the default");
+  assert.equal(loaded.partialBackup, true);
+  writeJsonFile(store.stateFile, { version: 2, tasks: [], settings: { autoScan: "yes" } });
+  assert.equal(store.load().state.settings.autoScan, true, "invalid boolean alone falls back to the default");
   assert.equal(loaded.state.settings.scanIntervalSeconds, 3600, "out-of-range interval is clamped");
   assert.equal(loaded.state.scan.state, "idle");
   assert.equal(loaded.state.usage.calls, 0);

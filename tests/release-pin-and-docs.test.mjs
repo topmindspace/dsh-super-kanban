@@ -77,7 +77,14 @@ test("market page takes the package version and supported DSH builds from the sa
     { name: "another", versions: [{ version: "9.9.9" }] },
     { name: "dsh-super-kanban", versions: [latest] },
   ] };
-  const range = {}, current = {}, npm = { getAttribute: () => "npm" };
+  const range = {}, current = {}, npm = { dataset: { latestVersion: "npm" }, getAttribute: () => "npm" };
+  const status = { setAttribute() {} };
+  const row = {
+    dataset: { copy: "复制包名" },
+    querySelector: selector => selector.startsWith("code") ? npm : status,
+    insertBefore(button) { button.parentElement = this; this.copy = button; },
+    append(button) { this.retry = button; },
+  };
   const subtitle = { srclang: "zh", track: Object.assign(new EventTarget(), { mode: "disabled" }), addEventListener() {} };
   const poster = Object.assign(new EventTarget(), { setAttribute() {}, remove() { this.removed = true; } });
   const player = Object.assign(new EventTarget(), {
@@ -85,15 +92,26 @@ test("market page takes the package version and supported DSH builds from the sa
     classList: { toggle() {} }, querySelectorAll: () => [subtitle],
     after(element) { assert.equal(element, poster); },
   });
+  let posterCreated = false;
   const document = {
-    createElement(tag) { assert.equal(tag, "button"); return poster; },
+    createElement(tag) {
+      assert.equal(tag, "button");
+      if (posterCreated) return { setAttribute() {} };
+      posterCreated = true;
+      return poster;
+    },
     getElementById: id => ({ "index-version": current, "dsh-range": range, "demo-player": player })[id],
     querySelector: selector => selector === ".step-caption" ? {} : null,
-    querySelectorAll: selector => selector === "[data-latest-version]" ? [npm] : [],
+    querySelectorAll: selector => selector === "[data-latest-version]" ? [npm] : selector === "[data-copy]" ? [row] : [],
   };
   assert.match(html, /id="dsh-range"/);
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-  await vm.runInNewContext(script, { document, fetch: async () => ({ ok: true, json: async () => index }) });
+  const loaded = vm.runInNewContext(script, { document, AbortController, setTimeout, clearTimeout,
+    fetch: async () => ({ ok: true, json: async () => index }) });
+  assert.equal(row.copy.disabled, true);
+  await loaded;
+  assert.equal(row.copy.disabled, false);
+  assert.equal(row.retry.hidden, true);
   assert.equal(player.controls, false);
   player.dispatchEvent(new Event("error"));
   assert.equal(player.controls, true, "media failure restores native playback controls");

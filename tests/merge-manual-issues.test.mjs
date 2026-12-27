@@ -27,6 +27,15 @@ async function ok(f, op, payload) {
 const merge = f => ok(f, "task.merge", { id: target, sourceId: source });
 const byId = (state, id) => state.tasks.find(card => card.id === id);
 
+test("resolving ambiguous legacy entries must not remove all items with a shared key", async t => {
+  const f = fixture(t, ({ tasks: [card] }) => {
+    card.issues = [{ text: "Review alerts" }, { text: "Review   alerts" }];
+  });
+  const r = await f.command("task.issue", { id: target, text: "Review alerts", resolve: true });
+  assert.equal(r.status, 409);
+  assert.equal(byId(f.disk(), target).issues.length, 2);
+});
+
 test("rephrased punctuation cannot reopen resolved issues or duplicate an owner's issue", () => {
   const owner = { text: "Check résumé", source: "manual" };
   const closed = ["Missing attachments", "文件类型不符。"];

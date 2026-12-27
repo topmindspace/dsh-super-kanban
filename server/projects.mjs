@@ -31,6 +31,10 @@ export function validProjectMemories(items) {
     new Set(items.map(item => item.id)).size === items.length;
 }
 
+export function sameMemoryContent(a, b) {
+  return a.kind === b.kind && a.text === b.text;
+}
+
 function normalizedMemories(items) {
   if (!Array.isArray(items)) return [];
   const unique = new Map();
@@ -73,7 +77,10 @@ export function changeProjectMemories(project, payload, tasks) {
   if (!record(action, fields) || (Object.hasOwn(action, "expiresOn") && action.expiresOn !== null && !dateOnly(action.expiresOn)) ||
       !memoryKinds.has(action.kind) || !validMemoryText(action.text)) throw invalid();
   if (adding && current.length >= PROJECT_MEMORY_LIMIT) throw badRequest(t("项目记忆已满，请先整理已有记录。"));
-  if (current.some(row => row !== prior && row.kind === action.kind && row.text === action.text)) {
+  // Older sync packages could introduce duplicates. Still permit updating
+  // their expiry or attribution without creating another duplicate.
+  if ((!prior || !sameMemoryContent(prior, action)) &&
+      current.some(row => row !== prior && sameMemoryContent(row, action))) {
     throw badRequest(t("该分类中已有相同记忆。"));
   }
   // Rechecking may advance a revision, never silently switch to another task

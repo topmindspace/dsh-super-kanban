@@ -93,5 +93,27 @@ export async function verifyMergeReviewVersions(page, fixture) {
     await external("task.restore", { id: source.id });
     assert.equal(db(source.id).notes, "送达之前的来源改动");
     assert.equal(db(target.id).notes, "另一窗口的目标备注");
+    await edit(target.id, { nextSteps: ["A", "B", "C", "D", "E"] });
+    await edit(source.id, { nextSteps: ["D", "E", "F"] });
+    await settle();
+    await picker.selectOption(source.id);
+    assert.ok(await confirm.isDisabled());
+    assert.equal(await merge.getByRole("checkbox").count(), 6);
+    await merge.getByRole("checkbox", { name: "B", exact: true }).uncheck();
+    const [selected] = await Promise.all([page.waitForResponse(r => isMerge(r.request())), confirm.click()]);
+    assert.ok(selected.ok());
+    assert.deepEqual(db(target.id).nextSteps, ["A", "C", "D", "E", "F"]);
+    const project = await external("project.create", { name: "已结束的展览" });
+    const historical = await external("task.create", { title: "展览记录", projectId: project.id });
+    await settle();
+    await picker.selectOption(historical.id);
+    await confirm.waitFor();
+    await external("project.update", { id: project.id, expectedUpdatedAt: project.updatedAt, patch: { archived: true } });
+    await settle();
+    await recheck.click();
+    await merge.getByText("合并后，当前任务将归入已归档项目「已结束的展览」。", { exact: true }).waitFor();
+    const [assigned] = await Promise.all([page.waitForResponse(r => isMerge(r.request())), confirm.click()]);
+    assert.ok(assigned.ok());
+    assert.equal(db(target.id).projectId, project.id);
   } finally { page.off("request", track); }
 }

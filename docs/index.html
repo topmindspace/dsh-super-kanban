@@ -47,6 +47,8 @@
     [data-copy]{justify-content:flex-start;margin:12px 0;gap:12px}[data-copy] code{min-width:0;overflow-wrap:anywhere}[data-copy] button{font-size:14px;padding:6px 12px}
     #install article [data-copy] button{background:var(--blue);color:var(--panel);border-color:var(--blue)}
     #install article [data-copy] button:hover{opacity:.9}
+    #install article [data-copy] button:disabled{opacity:.55;cursor:wait}
+    [data-copy] button[hidden]{display:none}
     .subtitle{font-size:14px;margin:12px 0}.screens a{display:block;font-weight:550;text-decoration:none}.screens img{display:block;width:100%;height:auto;border-radius:12px;border:1px solid var(--line);margin-bottom:10px}
     footer{padding:24px 0 40px;border-top:1px solid var(--line)}footer p{margin-top:12px}
     @media(max-width:1210px){.chapters{grid-template-columns:repeat(3,minmax(0,1fr))}.chapters a{gap:8px;font-size:15px}}
@@ -119,7 +121,7 @@
         <article>
           <h3 class="host"><img src="./media/deepseek-harness.png" width="36" height="36" alt="">DeepSeek Harness</h3>
           <p><strong>安装</strong>　<span>插件 → 添加插件</span>，输入下方包名。</p>
-          <div class="row" data-copy="复制包名"><code data-latest-version="npm">dsh-super-kanban</code><span role="status"></span></div>
+          <div class="row" data-copy="复制包名"><code data-latest-version="npm">正在获取版本…</code><span role="status"></span></div>
           <p><strong>打开</strong>　启用并刷新，点左侧「任务看板」。</p>
           <p><strong>升级</strong>　先备份。没有「更新」按钮时，卸载旧插件再重装。</p>
           <div class="links"><a href="#dsh-market">兼容范围</a><a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md">其他安装方式</a></div>
@@ -295,13 +297,20 @@
         }
       };
       row.insertBefore(button, status);
+      return button;
     }
+    let packageButton;
     for (const row of document.querySelectorAll("[data-copy]")) {
-      addCopyButton(row, row.querySelector("code, a"), row.dataset.copy, row.dataset.copy, "已复制");
+      const sample = row.querySelector("code, a");
+      const button = addCopyButton(row, sample, row.dataset.copy, row.dataset.copy, "已复制");
+      if (sample.dataset.latestVersion === "npm") {
+        packageButton = button;
+        button.disabled = true;
+      }
     }
     for (const article of document.querySelectorAll("#examples article")) {
       const reply = article.hasAttribute("data-reply");
-      const label = reply ? "复制剪辑反馈" : "复制" + (article.closest("details") ? "网站改版" : "河畔夜市") + "的三项任务";
+      const label = reply ? "复制剪辑反馈" : "复制三项任务（" + (article.closest("details") ? "网站改版" : "河畔夜市") + "）";
       addCopyButton(article.querySelector(".row"), article.querySelector("pre"),
         reply ? label : "复制三项任务", label, reply ? "已复制，可本地提取" : "已复制，可粘贴到项目中");
     }
@@ -323,30 +332,46 @@
         for (const other of document.querySelectorAll("video")) if (other !== active) other.pause();
       });
     }
-      // Keep displayed version hints in sync with docs/index.json (no hard-coded version).
-      fetch("./index.json")
-        .then(response => {
-          if (!response.ok) throw new Error(String(response.status));
-          return response.json();
-        })
-        .then(index => {
-          const latest = index.plugins?.find(plugin => plugin.name === "dsh-super-kanban")?.versions?.[0];
-          const version = latest?.version;
-          if (!version) return;
-          const range = document.getElementById("dsh-range");
-          if (range && latest.engines?.dsh) range.textContent = latest.engines.dsh;
-          const target = document.getElementById("index-version");
-          if (target) target.textContent = "当前版本 " + version;
-          for (const el of document.querySelectorAll("[data-latest-version]")) {
-            const mode = el.getAttribute("data-latest-version");
-            if (mode === "npm") el.textContent = "dsh-super-kanban@" + version;
-            else if (mode === "tag") el.textContent = "v" + version;
-            else el.textContent = version;
-          }
-        })
-        .catch(() => {
-          /* keep static placeholders */
-        });
+    // Only enable copying after resolving the published version from the market index.
+    const packageRow = packageButton.parentElement;
+    const retryVersion = document.createElement("button");
+    retryVersion.type = "button";
+    retryVersion.textContent = "重新获取版本";
+    retryVersion.onclick = loadVersion;
+    packageRow.append(retryVersion);
+    async function loadVersion() {
+      const status = packageRow.querySelector("[role=status]");
+      const sample = packageRow.querySelector("code");
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      retryVersion.hidden = true;
+      status.textContent = "";
+      sample.textContent = "正在获取版本…";
+      try {
+        const response = await fetch("./index.json", { signal: controller.signal });
+        if (!response.ok) throw new Error("index-unavailable");
+        const index = await response.json();
+        const latest = index.plugins?.find(plugin => plugin.name === "dsh-super-kanban")?.versions?.[0];
+        const version = latest?.version;
+        if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error("invalid-version");
+        const range = document.getElementById("dsh-range");
+        if (range && latest.engines?.dsh) range.textContent = latest.engines.dsh;
+        const target = document.getElementById("index-version");
+        if (target) target.textContent = "当前版本 " + version;
+        for (const el of document.querySelectorAll("[data-latest-version]")) {
+          const mode = el.getAttribute("data-latest-version");
+          if (mode === "npm") el.textContent = "dsh-super-kanban@" + version;
+          else if (mode === "tag") el.textContent = "v" + version;
+          else el.textContent = version;
+        }
+        packageButton.disabled = false;
+      } catch (error) {
+        sample.textContent = "";
+        status.textContent = error.message === "invalid-version" ? "版本信息无效，请重试或查看其他安装方式。" : "暂时无法获取版本，请重试或查看其他安装方式。";
+        retryVersion.hidden = false;
+      } finally { clearTimeout(timer); }
+    }
+    loadVersion();
     </script>
   </body>
 </html>

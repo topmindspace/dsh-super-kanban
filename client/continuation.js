@@ -36,7 +36,7 @@ function localContinuePrompt(task, purpose, sessionId, issueFocus) {
       task.notes.slice(0, 197).replace(/[\uD800-\uDBFF]$/, "") + "…\n" + task.notes.slice(-301).replace(/^[\uDC00-\uDFFF]/, "");
     lines.push("", t("## 备注"), notes);
   }
-  if (subtasks.length && !hasPendingSessionTurn(task) && !boundedTodoProgress(task) && !task.lockedFields?.includes("progress")) {
+  if (subtasks.length && !hasPendingSessionTurn(task) && !boundedTodoProgress(task) && !recordedProgress(task, subtasks)) {
     lines.push(t("当前进度：{0}/{1} 个子任务完成（{2}%）", [done, subtasks.length, progressOf(task)]));
   } else lines.push(t("当前进度：") + taskProgressLabel(task));
   if (facts.length) {

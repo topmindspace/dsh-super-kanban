@@ -10,6 +10,7 @@ import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { assertReceivedTasks, assertReleaseVersion, isolateMiniHome, testDsh, packageInfo } from "../../scripts/dsh-test-host.mjs";
+import { connect, waitForCards } from "./transfer-client.mjs";
 import { startGuarded } from "./packaged-host.mjs";
 import { unpackTestApp } from "./unpack-test-app.mjs";
 
@@ -25,27 +26,6 @@ const host = testDsh(cli);
 const password = randomBytes(24).toString("hex");
 const sha = data => createHash("sha256").update(data).digest("hex");
 const reference = new Map();
-
-function connect({ prefix, headers }) {
-  async function post(route, payload, { extra, expected = 200, download = false } = {}) {
-    const result = await fetch(prefix + "/" + route, { method: "POST", redirect: "error",
-      headers: { ...headers, "content-type": "application/json", ...extra },
-      body: extra ? payload : JSON.stringify(payload), duplex: "half", signal: AbortSignal.timeout(300000) });
-    assert.equal(result.status, expected, (payload.op || route) + " HTTP " + result.status);
-    if (download) return result;
-    const response = await result.json();
-    assert.equal(response.ok, expected === 200, route + " response");
-    return response;
-  }
-  const cmd = async (op, payload) => (await post("command", {op, payload})).data;
-  const files = data => post("delivery-files", data);
-  const state = async () => {
-    const result = await fetch(prefix + "/export", { headers, redirect: "error", signal: AbortSignal.timeout(15000) });
-    assert.equal(result.status, 200);
-    return (await result.json()).state;
-  };
-  return { post, cmd, files, state };
-}
 
 async function seed(source, first, end) {
   const project = await source.cmd("project.create", { name: first ? "Incremental attachments" : "Bounded transfer" });
@@ -152,18 +132,6 @@ async function openMini(pluginRoot) {
 async function automatic(dsh, mini, markers) {
   const pair = async (side, op, payload = {}) => (await side.post("paired-sync", { op, ...payload })).data;
   const change = async (side, op) => pair(side, op, { revision: (await pair(side, "read")).revision });
-  const waitForCards = async (receiver, length) => {
-    const start = performance.now();
-    while (performance.now() - start < 120_000) {
-      const status = await pair(receiver, "read");
-      assert.equal(status.state, "active");
-      assert.ok(!status.issue || status.issue === "busy", "Background transfer failed");
-      assert.ok(!status.pending?.count, "Unexpected review required");
-      if (!status.pending && (await receiver.state()).tasks.length === length) return;
-      await delay(500);
-    }
-    assert.fail("No background receipt after two minutes");
-  };
   assert.equal((await pair(mini, "read")).exchangeEnabled, false);
   assert.equal((await pair(mini, "setExchange", { enabled: true })).exchangeEnabled, true);
   const { code } = await pair(mini, "invite", { consent: true });

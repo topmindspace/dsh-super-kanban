@@ -23,6 +23,8 @@ test("legacy text projection changes descriptions without changing task authorit
   assert.equal(result.title, "Legacy title");
   assert.deepEqual(result.tags, before.tags);
   assert.deepEqual(result.nextSteps, ["Legacy title"]);
+  assert.deepEqual(result.editText, { title: "旧标题", goal: "旧目标", nextSteps: ["旧标题"] });
+  assert.equal(projectTaskText(task, { missing: "Unrelated" }).editText, undefined);
   assert.equal(result.goal.text, "Legacy goal");
   assert.equal(result.ai.reason, "Legacy title");
   assert.equal(result.ai.engine, "ai");

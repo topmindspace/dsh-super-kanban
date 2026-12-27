@@ -97,3 +97,21 @@ test("an in-flight merge is single-shot and requires renewed review on failure e
   await submit.props.onClick();
   assert.equal(f.sends.length, 1);
 });
+
+test("merging duplicate delivery owners needs a fresh acknowledgement for this pair", async () => {
+  const f = mount();
+  const deliverySeries = [{ key: "same-file", versions: [{ id: "same-revision" }] }];
+  const target = { ...a, deliverySeries }, source = { ...b, deliverySeries };
+  const paint = () => f.paint(target, [source, other]);
+  f.choose(paint(), source.id);
+  const blocked = paint();
+  assert.equal(confirm(blocked).props.disabled, true);
+  await confirm(blocked).props.onClick();
+  assert.equal(f.sends.length, 0);
+  const ack = first(blocked, node => node.type === "input" && node.props.type === "checkbox");
+  ack.props.onChange({ target: { checked: true } });
+  await confirm(paint()).props.onClick();
+  assert.equal(f.sends.length, 1);
+  assert.equal(f.sends[0].payload.repairDeliveryOwners, true);
+  assert.equal(f.sends[0].payload.expectedSourceUpdatedAt, source.updatedAt);
+});

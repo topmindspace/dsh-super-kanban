@@ -1,8 +1,8 @@
 // A progress note is plain text on one existing card. No session, capture,
 // status, field locks or subtasks are part of either request.
 function taskProgressPlan(task, draft) {
-  const before = task.notes || "", text = draft.trim();
-  const { additions, skipped } = reviewAdditions(task, text, []);
+  const before = task.editText?.notes ?? task.notes ?? "", text = draft.trim();
+  const { additions, skipped } = reviewAdditions({ notes: before }, text, []);
   const addition = skipped ? additions.join("\n\n") : text;
   const notes = [before, addition].filter(Boolean).join("\n\n");
   const extra = notes.length - TEXT_LIMITS.notes;
@@ -20,7 +20,7 @@ function taskProgressPayload(review, task) {
       task.projectId !== review.projectId || task.workspaceId !== review.workspaceId) return null;
   const undo = !!review.savedAt;
   const expectedUpdatedAt = undo ? review.savedAt : review.updatedAt;
-  if (task.updatedAt !== expectedUpdatedAt || (task.notes || "") !== (undo ? review.notes : review.before)) return null;
+  if (task.updatedAt !== expectedUpdatedAt || (task.editText?.notes ?? task.notes ?? "") !== (undo ? review.notes : review.before)) return null;
   return { id: review.id, expectedCreatedAt: review.createdAt, expectedUpdatedAt, patch: { notes: undo ? review.before : review.notes } };
 }
 
@@ -111,7 +111,7 @@ function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, o
       const { data } = await command("task.update", payload);
       if (pending.current !== review) return;
       if (!sameTaskChoice(review, data) || typeof data.updatedAt !== "string" || !data.updatedAt ||
-          data.updatedAt === payload.expectedUpdatedAt || data.notes !== payload.patch.notes) throw new Error();
+          data.updatedAt === payload.expectedUpdatedAt || (data.editText?.notes ?? data.notes) !== payload.patch.notes) throw new Error();
       setReview(saved ? { ...review, undone: true } : { ...review, savedAt: data.updatedAt });
       if (!saved) setDraft("");
     } catch (cause) {

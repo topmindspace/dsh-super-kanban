@@ -414,6 +414,8 @@ function useDialogFocus(rootRef, onEscape, returnFocus) {
       if (!ownsEvent(event.target) || isComposingKey(event)) return;
       if (event.target?.closest?.(".sk-quick-menu")) return;
       if (event.key === "Escape") {
+        // The date editor owns the first Escape and restores its trigger.
+        if (event.target?.closest?.(".sk-drawer-schedule")?.querySelector(".sk-date-edit")) return;
         event.preventDefault();
         event.stopPropagation();
         if (escapeRef.current) escapeRef.current();
