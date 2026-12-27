@@ -907,6 +907,60 @@ export function buildDigest(
   return pieces.join("\n");
 }
 
+// The v3 environment replaces the v2 directory. A stale v2 path must
+// never rescue a broken v3 reference. Only the first root grants a path
+// for tool discovery. Other roots are hints for unregistered sessions.
+function workspaceRoots(entry, environments) {
+  if (!Object.hasOwn(entry, "defaultEnvironmentId")) {
+    return typeof entry.path === "string" && entry.path && !entry.path.includes("\0") ? [entry.path] : [];
+  }
+  const id = entry.defaultEnvironmentId;
+  if (typeof id !== "string" || !id || !environments || Array.isArray(environments) || !Object.hasOwn(environments, id)) return [];
+  const resources = environments[id]?.resources;
+  if (!Array.isArray(resources) || resources.some(item => item?.kind !== "dir" ||
+      typeof item.path !== "string" || !path.isAbsolute(item.path) || item.path.includes("\0"))) return [];
+  return resources.map(item => item.path);
+}
+
+// Registry order is for display only. Validate explicit claims before
+// considering cwd or parent hints, including claims on unresolved roots.
+function indexWorkspaceRegistry({ global, tables }) {
+  const table = tables.workspaces || {};
+  const order = Array.isArray(global?.workspaceIds) ? new Set(global.workspaceIds) : Object.keys(table);
+  const workspaces = [], sessionWorkspace = new Map(), byDirectory = new Map();
+  let ownershipInvalid = false;
+  for (const id of order) {
+    if (typeof id !== "string" || !Object.hasOwn(table, id)) continue;
+    const entry = table[id];
+    if (!entry) continue;
+    const sessionIds = Array.isArray(entry.sessionIds) ? [...new Set(entry.sessionIds)] : [];
+    const roots = workspaceRoots(entry, tables.environments);
+    if (!roots.length || !id) {
+      if (sessionIds.length) ownershipInvalid = true;
+      continue;
+    }
+    const workspace = {
+      id, sessionIds, path: roots[0],
+      title: typeof entry.title === "string" && entry.title.trim() ? entry.title : basenameOf(roots[0]),
+      createdAt: Date.parse(entry.createdAt || "") || 0,
+      updatedAt: Date.parse(entry.updatedAt || "") || 0,
+      source: "registry",
+    };
+    workspaces.push(workspace);
+    for (const directory of roots) {
+      const key = path.resolve(directory);
+      if (!byDirectory.has(key)) byDirectory.set(key, workspace);
+      else if (byDirectory.get(key) !== workspace) byDirectory.set(key, null);
+    }
+    for (const sessionId of sessionIds) {
+      if (sessionWorkspace.has(sessionId)) ownershipInvalid = true;
+      else sessionWorkspace.set(sessionId, workspace);
+    }
+  }
+  if (ownershipInvalid) sessionWorkspace.clear();
+  return { workspaces, sessionWorkspace, byDirectory, ownershipInvalid };
+}
+
 export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_LIMIT } = {}) {
   if (!dshHome) throw new Error("createSessionSource requires dshHome");
   if (!Number.isSafeInteger(parsedCacheLimit) || parsedCacheLimit < 0) throw new RangeError("invalid-session-cache-limit");
@@ -944,51 +998,10 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
         diagnostics.push({ kind: "workspace-registry", message: "workspace.json has an unexpected shape" });
         return { workspaces: [], sessionWorkspace: new Map(), diagnostics };
       }
-      const table = raw.tables.workspaces && typeof raw.tables.workspaces === "object" ? raw.tables.workspaces : {};
-      const environments = raw.tables.environments;
-      // Domain v3 (DSH 0.4) stores ordered roots separately. Only the first
-      // is the default directory. Additional roots resolve session ownership,
-      // never permission to discover tools, read files or start an import.
-      const byDirectory = new Map();
-      const order = Array.isArray(raw.global?.workspaceIds) ? new Set(raw.global.workspaceIds) : Object.keys(table);
-      const workspaces = [];
-      const sessionWorkspace = new Map();
-      for (const id of order) {
-        if (typeof id !== "string" || !Object.hasOwn(table, id)) continue;
-        const entry = table[id];
-        if (!entry) continue;
-        let directory = entry.path;
-        let roots;
-        if (Object.hasOwn(entry, "defaultEnvironmentId")) {
-          const envId = entry.defaultEnvironmentId;
-          if (typeof envId !== "string" || !envId || !environments || Array.isArray(environments) ||
-              !Object.hasOwn(environments, envId)) continue;
-          roots = environments[envId]?.resources;
-          if (!Array.isArray(roots) || !roots.length || roots.some(resource => resource?.kind !== "dir" ||
-              typeof resource.path !== "string" || !path.isAbsolute(resource.path) || resource.path.includes("\0"))) continue;
-          directory = roots[0].path;
-        }
-        if (typeof directory !== "string" || !directory) continue;
-        const workspace = {
-          id,
-          title: typeof entry.title === "string" && entry.title.trim() ? entry.title : basenameOf(directory),
-          path: directory,
-          sessionIds: Array.isArray(entry.sessionIds) ? entry.sessionIds : [],
-          createdAt: Date.parse(entry.createdAt || "") || 0,
-          updatedAt: Date.parse(entry.updatedAt || "") || 0,
-          source: "registry",
-        };
-        workspaces.push(workspace);
-        for (const resource of roots || [{ path: directory }]) {
-          const key = path.resolve(resource.path);
-          // Different workspaces can include the same directory. Do not
-          // guess by table order when no explicit session membership exists.
-          if (!byDirectory.has(key)) byDirectory.set(key, workspace);
-          else if (byDirectory.get(key) !== workspace) byDirectory.set(key, null);
-        }
-        for (const sessionId of workspace.sessionIds) sessionWorkspace.set(sessionId, workspace);
-      }
-      registry = { workspaces, sessionWorkspace, byDirectory };
+      registry = indexWorkspaceRegistry(raw);
+      if (registry.ownershipInvalid) diagnostics.push({
+        kind: "workspace-registry", message: "Cannot resolve unique workspace ownership",
+      });
       workspaceRegistryCache = { signature, value: { ...registry, diagnostics } };
     } catch (error) {
       diagnostics.push({
@@ -1043,6 +1056,11 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     let duplicateId = false;
     const registry = readWorkspaceRegistry();
     const diagnostics = [...registry.diagnostics];
+    if (registry.ownershipInvalid) {
+      // A guessed owner can bypass an excluded workspace. Do not even read
+      // session metadata while the host is repairing its ownership table.
+      return { workspaces: registry.workspaces, sessions: [], diagnostics, complete: false, inaccessible: true };
+    }
     const discovered = new Map();
     let inaccessible = false;
     let sessionDirs = [];

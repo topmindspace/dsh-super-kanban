@@ -1771,3 +1771,40 @@ test("a raw zstd block may contain the frame magic without losing the bytes afte
   const data = Buffer.concat([rawBlock, zlib.zstdCompressSync(Buffer.from("tail"))]);
   assert.equal(decompressSessionBuffer(data), payload.toString() + "tail");
 });
+
+test("explicit workspace owners must resolve uniquely before cwd or parent fallback", t => {
+  const home = tempDir(t), file = path.join(home, "storages", "workspace.json");
+  const cwd = path.join(home, "visible");
+  writeSessionAt(home, "scope", "owned", framesOf([evt("session", 1, T0, { id: "owned" })]));
+  writeProjcache(home, "owned", projcacheRecord({ cwd }));
+  const source = createSessionSource({ dshHome: home });
+  const a = { defaultEnvironmentId: "env", sessionIds: ["owned", "owned"] };
+  const b = { path: cwd, sessionIds: [] };
+  const env = { resources: [{ kind: "dir", path: path.join(home, "private") }] };
+  const write = (order, environments) => fs.writeFileSync(file, JSON.stringify({
+    version: 3, global: { workspaceIds: order }, tables: { workspaces: { a, b }, environments },
+  }));
+  const blocked = () => {
+    const registry = source.readWorkspaceRegistry();
+    assert.equal(registry.sessionWorkspace.has("owned"), false);
+    assert.ok(registry.diagnostics.some(row => row.kind === "workspace-registry" && !row.missing));
+    const result = source.discover();
+    assert.equal(result.complete, false);
+    assert.deepEqual(result.sessions, []);
+  };
+  for (const environments of [{}, { env: { resources: [] } }, { env: { resources: [{ kind: "dir", path: "relative" }] } }]) {
+    write(["a", "b"], environments);
+    blocked();
+  }
+  b.sessionIds = ["owned"];
+  for (const order of [["a", "b"], ["b", "a"]]) {
+    write(order, { env });
+    blocked();
+  }
+  b.sessionIds = [];
+  write(["b", "a"], { env });
+  const registry = source.readWorkspaceRegistry();
+  assert.deepEqual(registry.diagnostics, []);
+  assert.deepEqual(registry.sessionWorkspace.get("owned").sessionIds, ["owned"]);
+  assert.equal(source.discover().sessions[0].workspaceId, "a");
+});
