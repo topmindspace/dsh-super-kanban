@@ -85,6 +85,12 @@ function QuickCapture({ board, host, aiRoute, writeBlock, projectId, workspaceId
   const [message, setMessage] = React.useState("");
   const request = React.useRef(null);
   const inputRef = React.useRef(null);
+  const stepsRef = React.useRef(null);
+  const reviewOnOpen = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (reviewOnOpen.current && entry.expanded) stepsRef.current?.focus();
+    reviewOnOpen.current = false;
+  }, [entry, entry.expanded]);
   const title = entry.title.trim(), steps = entry.steps.trim();
   const rows = steps ? personalPlanLines(steps) : [];
   const enabled = !!board?.capabilities?.personalPlan;
@@ -167,9 +173,14 @@ function QuickCapture({ board, host, aiRoute, writeBlock, projectId, workspaceId
         },
         onChange: event => edit({ title: event.target.value }),
         onKeyDown: event => {
-          if (event.key !== "Enter" || event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.key !== "Enter" || event.repeat || isComposingKey(event)) return;
           event.preventDefault();
-          if (!entry.expanded && !steps) save();
+          // A checklist needs review. Enter must not silently submit hidden steps.
+          if (entry.expanded) stepsRef.current?.focus();
+          else if (steps && enabled) {
+            reviewOnOpen.current = true;
+            edit({ expanded: true });
+          } else save();
         } }),
       enabled && h("button", { type: "button", className: "sk-text", "aria-expanded": entry.expanded, disabled: busy,
         onClick: () => edit({ expanded: !entry.expanded }) },
@@ -203,7 +214,15 @@ function QuickCapture({ board, host, aiRoute, writeBlock, projectId, workspaceId
     title.length > 80 && h("small", { role: "alert" }, t("请把标题缩短到 80 个字符以内。")),
     entry.expanded && h("div", { className: "sk-capture-plan" },
       h("label", null, t("每行一个步骤，最多 5 步。保存后可逐项勾选。"),
-        h("textarea", { className: "sk-textarea", value: entry.steps, rows: 3, disabled: busy, "aria-label": t("计划步骤"),
+        h("textarea", { ref: stepsRef, className: "sk-textarea", value: entry.steps, rows: 3, disabled: busy,
+          "aria-label": t("计划步骤"), "aria-invalid": !rows,
+          onKeyDown: event => {
+            if (event.key !== "Escape" || isComposingKey(event) || preview) return;
+            event.preventDefault();
+            event.stopPropagation();
+            edit({ expanded: false });
+            inputRef.current?.focus();
+          },
           onChange: event => edit({ steps: event.target.value }) })),
       secret && h("small", { role: "alert" }, t("这段文字可能含有密码或令牌，请先移除。")),
       !steps && canAsk && !preview && h("button", { type: "button", className: "sk-btn", disabled: busy || !title || title.length > 80,

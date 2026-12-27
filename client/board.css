@@ -3052,8 +3052,11 @@ button.sk-focus-index{cursor:pointer}
 .sk-simple-done:hover,.sk-simple-done:focus-visible{background:var(--sk-hover);color:var(--sk-green)}
 .sk-simple-done:hover svg,.sk-simple-done:focus-visible svg{opacity:1}
 .sk-card-v3-head .sk-simple-done{margin:-6px -4px -6px -6px}
-.sk-small-pane .sk-capture-line .sk-input{flex-basis:100%}
-.sk-small-pane .sk-capture-line .sk-btn{margin-inline-start:auto}
+.sk-personal-capture{container:sk-capture / inline-size}
+@container sk-capture (max-width:460px){
+  .sk-capture-line .sk-input{flex-basis:100%}
+  .sk-capture-line .sk-btn{margin-inline-start:auto}
+}
 
 .sk-drawer-at-a-glance .sk-add-progress{height:30px;gap:4px;padding-inline:8px}
 .sk-modal.sk-progress-dialog{width:min(490px,100%);min-width:0;overflow-wrap:anywhere}

@@ -1,6 +1,6 @@
 import { verifyBriefDisable, verifyBriefClear } from "./brief-controls.mjs";
 import { verifyDraftTransfer, verifyProjectPlanning, verifyCrossToolUpdates, verifyMultiDay, verifyReschedule } from "./workbench-roundtrip.mjs";
-import { verifyPersonalTasks } from "./personal-tasks.mjs";
+import { verifyCaptureReview, verifyPersonalTasks } from "./personal-tasks.mjs";
 import { verifyManualLog } from "./manual-log.mjs";
 import { verifyProgressUpdate } from "./progress-update.mjs";
 import { verifyDeliveryDecisions } from "./delivery-decisions.mjs";
@@ -251,6 +251,8 @@ try {
       await run("ProjectPlanning", { extraTasks: 0, chatAnswer: JSON.stringify([{ title: "Reserve seats", steps: ["Confirm headcount", "Check booking"] },
         { title: "Notify attendees", steps: ["Check names"] }]) }, (page, url) => verifyProjectPlanning(page, url, language));
     }
+    for (const language of ["zh", "en"]) await run("CaptureReview", { empty: true },
+      (page, url) => verifyCaptureReview(page, url, language));
     for (const language of ["zh", "en"]) await run("PersonalTasks", { empty: true, chatAnswer: "1. Reserve a room\n2. Notify readers" },
       (page, url) => verifyPersonalTasks(page, url, language));
     report("Passed bilingual task briefs, source-only imports, personal goals and keyboard source navigation.");
