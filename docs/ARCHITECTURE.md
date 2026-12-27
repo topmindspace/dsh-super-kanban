@@ -45,6 +45,10 @@ DSH 的手动排序、复盘走看板快聊通道。MiniMax 的提炼、排序�
 2. 只读、失权和临时断线分别处理。只读阻止修改，仍允许查看和取消。会话权限失效时清除受限内容。普通读取失败保留可重试输入。定时设置冲突时先比较两个版本，只有明确保存才写入。
 3. 收起侧栏暂停对应的界面轮询。简报收起时只读取摘要，展开内层设置才读取历史。不要把此生命周期传给已授权的服务端调度。页面恢复可见时重新核对当前来源。
 
+`client/brief-schedule.js` 独立维护全看板定时设置和历史。停用草稿沿用已保存时间，允许收回展示权限。遇到版本冲突时先只读刷新，选择保留后才采用最新版本号和停用时间。清除历史绑定首次确认的版本，折叠、失活或版本变化会撤销确认。服务端仍检查 `expectedRevision`。
+
+`client/daily-brief.js` 负责本次筛选。折叠时用 `WeakMap` 按任务对象缓存昨天活动、当天到期和待处理标记，在本轮筛选范围内去重计数。任务投影和实时信号按对象替换，任一变化重算该卡。昨日或今日的本地零点变化时清空缓存。展开时才按共享的活动和验收规则生成七天详情。新增可变输入时要同步更新缓存失效条件和结果对照测试。
+
 以下 DSH 专项说明适用于全局看板、侧栏、会话页头和悬浮面板。独立端的对话授权、分发与验证见[个人工作台](WORKSPACE.md)。
 
 设计原则：
@@ -66,7 +70,7 @@ MiniMax 的入口在 `platform/minimax/miniapp/node/server.mjs`。宿主负责�
 | 会话证据与人工提取 | agent-log-index.mjs、agent-log-transcript.mjs、manual-transcript.mjs、session-plan.mjs、session-task-read.mjs | session-feed.js、session-history.js、session-insights.js、session-review.js、progress-update.js |
 | 计划与复盘 | project-plan.mjs、portfolio-actions.mjs、todo-progress.mjs、portable-handoff.mjs | today.js、personal-tasks.js、personal-workspace.js、project-planner.js、project-match.js、project-review.js、review-facts.js、memory-candidates.js |
 | 交付与验收 | acceptance.mjs、delivery-versions.mjs、delivery-files.mjs | deliveries.js、delivery-archive.js、markdown.js |
-| 备份、简报和独立调度 | brief-events.mjs、brief-once.mjs、brief-schedule.mjs、schedule-time.mjs、backup-agent.mjs、backup-once.mjs、backup-schedule.mjs | daily-brief.js、backup-agent.js |
+| 备份、简报和独立调度 | brief-events.mjs、brief-once.mjs、brief-schedule.mjs、schedule-time.mjs、backup-agent.mjs、backup-once.mjs、backup-schedule.mjs | daily-brief.js、brief-schedule.js、backup-agent.js |
 | 包与配对 | private-sidecar.mjs、package-lock.mjs、board-package.mjs、restore-policy.mjs、paired-relay.mjs、paired-sync.mjs、sync-plan.mjs、sync-ledger.mjs | board-package.js、paired-sync.js |
 
 两端各自持有服务和存储。接收整包前核对来源、序号、版本与文件绑定。存在需裁决的字段时整包等待，避免用户取消后留下半份更新。独立端不继承 DSH 连接、AI 设置或宿主权限。手动保留本机的普通字段需要在下一次交换中回传，受保护的验收和归档决定由两端分别保留。
@@ -343,6 +347,8 @@ LLM 请求经 **DSH 原生 LLM 服务**（`ctx.llm`）发出：插件不再直�
 ### 工作区注册表
 
 读取 `$DSH_HOME/storages/workspace.json` 时优先采用工作区记录中的 `sessionIds`。旧记录从 `tables.workspaces[id].path` 取目录。[DSH 0.4.0-alpha.1 的 v3 记录](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.1/packages/workspace/workspace/src/spec.ts) 通过 `defaultEnvironmentId` 引用 `tables.environments`。第一个有效本机目录作为主目录，其他目录仅用于匹配会话，不能据此自动扩大本机工具的访问范围。若多个工作区共用同一目录且没有明确归属，不按表顺序猜测。
+
+`server/sessions.mjs` 的 `indexWorkspaceRegistry` 在读取会话元数据前验证明确归属。遵循 [rc.1 工作区约定](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/workspace/workspace/src/spec.ts)，按工作区清单遍历，对单个工作区内的会话 ID 去重。两个工作区认领同一个 ID，或带有明确认领的环境损坏时，返回 `workspace-registry` 诊断并中止本轮发现。工作目录和父会话仅可补充缺失的归属。修复后下次扫描重新应用工作区排除规则。
 
 ### 会话日志
 

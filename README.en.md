@@ -58,6 +58,8 @@ The published plugin `0.13.0` supports DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 
 
 **Unreleased source only**　DSH `0.4.0-alpha.3 || 0.4.0-rc.1` requires this checkout or a local build. The npm and marketplace release does not support these hosts.
 
+DSH checks compatibility before loading a plugin and includes prereleases in range matching. We add individual prereleases after testing. From a checkout, run `node scripts/check-dsh-host.mjs <path-to-official-npm-cli>` to compare admission for the source and the indexed release.
+
 [Releases](https://github.com/topmindspace/dsh-super-kanban/releases) · [Changelog](https://github.com/topmindspace/dsh-super-kanban/blob/main/CHANGELOG.md) · [Contributing](https://github.com/topmindspace/dsh-super-kanban/blob/main/CONTRIBUTING.md) · [Development and tests](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/DEVELOPMENT.md) · [Submission and releases](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/RELEASE.md)
 
 </details>

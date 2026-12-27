@@ -212,6 +212,22 @@ await page.screenshot({ path: "board-light.png" });
 - **文档检查（CI 强制）**：`npm run check:docs` 会校验公开文档的相对链接与锚点、README 中英结构（章节数 / 表格 / 代码块 / 截图集合）、截图引用、GitHub Pages 落地页与历史 `plugin/` 布局残留；`npm run check:version` 会校验 `package.json`、`CHANGELOG.md`、`docs/index.json`、`SECURITY.md` 与文档中兼容范围的一致性。改文档后必须跑这两项。
 - **发布包与文档版本**：README 的安装示例随发布更新；示例版本号（如 `0.13.0`）只用于演示精确安装，实际以 npm latest / 插件页为准。
 
+### 手动核对 DSH 宿主
+
+使用已核对来源的官方 npm CLI 可执行文件。脚本会执行它并加载相邻的 `@deepseek-ai/dsh-app-boot`，仅适用于能解析该模块的安装。下例假设 `DSH_CLI` 已指向这个文件。
+
+```bash
+node scripts/check-dsh-host.mjs "$DSH_CLI"
+node scripts/check-dsh-host.mjs "$DSH_CLI" --latest --smoke
+```
+
+- 默认离线核对 CLI 和加载器版本，分别以源码清单和本地市场首项调用官方检查器，不使用兼容豁免。市场被拒会单列，源码被拒、数据缺失或检查失败会返回非零。
+- `--latest` 才通过 `git ls-remote` 查询官方 `dsh-v*` 标签，按 SemVer 取最高版本，打印标签和对象号。CLI 版本不一致或查询失败时返回非零并跳过试装。版本相同仍需核对安装来源。
+- `--smoke` 在源码获准后检查 `client.js`，用临时 HOME 和 Web profile 离线安装。验证匿名拒绝、所有者建卡、导出及重启回读。默认测试不下载宿主，此命令不更新版本或市场，也不替代桌面验收。
+- 有新标签时对照[准入规则](MARKET.md#预发布版的准入)，用已核实的新宿主复查。审核加载、工作区、文件、模型和侧栏契约后再提交精确声明、源码标记和正反测试。运行 `npm run check:preview` 并复测试装，保留旧版负例。
+
+本轮的取舍、复现条件和折叠简报基准见[质量复核](QUALITY-REVIEW.md)。
+
 ## 8. 代码风格
 
 - Node ESM（`import` / `export`），浏览器半边使用 DSH 的模块加载器与 `React.createElement`。

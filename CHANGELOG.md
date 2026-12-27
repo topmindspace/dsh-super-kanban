@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- DSH 工作区重复认领同一会话，或已认领会话的环境无法解析时，暂停本轮发现。避免按目录把排除的会话导入其他项目。
+- 两端清空生成时间后仍可取消勾选并保存停用。界面提示旧计划何时仍生效，清除简报历史只针对确认时看到的版本。
+- 加快「今日」收起每日简报时的筛选。窄栏里「查看步骤」和保存按钮并排。已有清单时，在标题按回车可核对步骤，在步骤按 Esc 收起并保留草稿。
+- DSH pauses discovery when a session has conflicting workspace owners or its declared environment cannot be resolved. Both apps let you turn off scheduled briefs after clearing the time and protect newer history from stale confirmations.
+- Filtering Today is faster with the brief collapsed. In narrow views the checklist controls share a row. Press Enter in the title to review existing steps and Esc in the steps to return without losing the draft.
+
 - 源码新增对 DSH `0.4.0-alpha.3` 和 `0.4.0-rc.1` 的精确支持。已发布的 `0.13.0` 仍只支持到 alpha.2。源码安装脚本会提示两者的区别。
 - MiniMax Code 轻应用把手动导入、导出和配对接收时的临时文件放在应用数据目录内，含解密后的工作副本。大包操作前请确认该目录所在磁盘的剩余空间。同机配对仍默认关闭。
 - 修复两端编辑失败且回滚后，关闭实例仍改写看板、导致另一窗口保存冲突的问题。尚未保存的扫描结果和启动修复仍会在退出时尝试保存。

@@ -14,6 +14,12 @@ DSH 在「插件 → 发现」中读取[市场索引](https://topmindspace.githu
 - `node scripts/build-market-index.mjs --check` 只读比对市场文案、版本记录和图标。修改展示信息时运行 `npm run market:index`，核对历史版本没有变化。候选期不能通过指定来源、提交或时间把候选版提前写入市场。
 - 不可读、损坏、格式未知或混有其他插件的索引会阻止生成。先保留故障文件，核对可信发布提交与后续有效记录，仅修复损坏项。不要删掉索引重建、修改历史固定提交或移动发布标签。
 
+## 预发布版的准入
+
+[DSH rc.1 的宿主检查](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/boot/app-boot/src/plugin-compatibility.ts) 优先采用 `engines.dsh`，缺失时才检查 DSH 的 peer 依赖。SemVer 匹配开启 `includePrerelease`。[加载器](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/boot/app-boot/src/profile.ts) 会在应用补丁前跳过不满足要求且无豁免的插件。
+
+逐个列出新预发布版是本项目的选择。宽范围可能接纳尚未验证的下一版候选，甚至下一次版本的预发布版。DSH 工作区已从单目录演进到环境和多根目录，插件还依赖认证、视图插槽、文件和模型接口。先用[手动检查](DEVELOPMENT.md#手动核对-dsh-宿主)发现版本差距，再核对接口并验证。仅当稳定系列有明确的兼容保证，最低和最高已测补丁、未支持预发布版的拒绝用例、Web 和桌面验收都有证据后，才考虑有边界的补丁范围。上界要排除下一系列的预发布版，范围内的预发布版也应逐一审查。
+
 ## 发布前
 
 1. 按[双端发版清单](RELEASE.md)完成本地演练与实机验证。更新根清单、变更记录、兼容范围、安装示例和预览标记。图标变化时同步 `docs/icon.svg`。提交候选代码，保持工作区干净。
