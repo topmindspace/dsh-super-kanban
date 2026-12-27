@@ -1,3 +1,4 @@
+import { verifyBriefDisable, verifyBriefClear } from "../../tests/browser/brief-controls.mjs";
 import { verifyTodayAdvisor } from "./today-advisor.mjs";
 import { selectView } from "./navigation.mjs";
 // Exercise the packaged page and its real server. Only the desktop bridge is simulated.
@@ -355,6 +356,11 @@ try {
   assert.deepEqual(errors, []);
   await inboxAndBackup(browser, url);
   await verifyChatIdentity(browser, url);
+  for (const verify of [verifyBriefDisable, verifyBriefClear]) {
+    const schedule = await browser.newPage({ locale: "en-US" });
+    schedule.setDefaultTimeout(8000);
+    try { await verify(schedule, url, "en"); } finally { await schedule.close(); }
+  }
   await verifyExternalSessions(chromiumHost);
   console.log("Mini App browser workflows, draft safeguards, session inbox and backup recovery passed.");
 } catch (error) {

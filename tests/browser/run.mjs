@@ -1,3 +1,4 @@
+import { verifyBriefDisable, verifyBriefClear } from "./brief-controls.mjs";
 import { verifyDraftTransfer, verifyProjectPlanning, verifyCrossToolUpdates, verifyMultiDay, verifyReschedule } from "./workbench-roundtrip.mjs";
 import { verifyPersonalTasks } from "./personal-tasks.mjs";
 import { verifyManualLog } from "./manual-log.mjs";
@@ -435,6 +436,10 @@ try {
     await run("LongBoard", { empty: true, prepareState: seedLongBoard }, (page, _url, fixture) => verifyLongBoard(page, fixture, lang));
   report("Passed paged projects, scoped historical archive search and task recovery in both languages.");
   await run("UrgentToday", { extraTasks: 0 }, verifyUrgentToday);
+  for (const lang of ["zh", "en"]) {
+    await run("BriefDisable", { extraTasks: 0 }, (page, url) => verifyBriefDisable(page, url, lang));
+    await run("BriefClear", { extraTasks: 0 }, (page, url) => verifyBriefClear(page, url, lang));
+  }
   await run("ScheduleConflict", { extraTasks: 0 }, verifyScheduleConflict);
   report("Passed scheduled brief edit recovery across a conflict and a failed read.");
   report("Passed bilingual onboarding, failed-load recovery and first task creation.");

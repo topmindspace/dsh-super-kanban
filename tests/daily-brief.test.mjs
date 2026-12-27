@@ -4,7 +4,7 @@ import vm from "node:vm";
 import { assembleClient } from "../scripts/build-client.mjs";
 
 const script = new vm.Script(assembleClient({ web: true }) +
-  "\n;({ dailyBrief, dailyBriefText, scheduledBriefText, briefScheduleSummary, projectReviewSnapshot, localDateKey, reviewCalendar })");
+  "\n;({ briefSettingsDraft, dailyBrief, dailyBriefText, scheduledBriefText, briefScheduleSummary, projectReviewSnapshot, localDateKey, reviewCalendar })");
 const load = lang => script.runInNewContext({ React: { Component: class {}, createElement() {} },
   document: { documentElement: { lang } } });
 const api = load("zh");
@@ -160,4 +160,14 @@ test("a missing or replaced source keeps history but cannot count as an approved
   assert.equal(review(changed).versions.changed, 1);
   assert.equal(review(changed).versions.accepted, 0);
   assert.ok(brief(changed).actions[0].versionAction);
+});
+
+test("disabling a brief keeps the last saved time without enabling any new disclosure or rebasing a draft", () => {
+  const saved = { revision: "fresh", time: "08:15", enabled: true, includeTitles: true, includeProjectNames: false };
+  const draft = { revision: "older", time: "", enabled: true, includeTitles: true, includeProjectNames: true };
+  const result = api.briefSettingsDraft(saved, draft, { enabled: false });
+  assert.deepEqual({ ...result }, { ...saved, revision: "older", enabled: false });
+  const revoked = api.briefSettingsDraft(saved, { ...draft, includeTitles: false }, { enabled: false });
+  assert.deepEqual([revoked.includeTitles, revoked.includeProjectNames], [false, false]);
+  assert.equal(api.briefSettingsDraft(saved, result, { enabled: true }).time, saved.time);
 });
