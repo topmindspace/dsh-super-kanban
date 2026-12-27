@@ -16,3 +16,42 @@ test("MiniMax PR checks cover the shared inputs to cross-host and reopen tests",
   ];
   assert.deepEqual(shared.filter(file => !paths.some(pattern => path.posix.matchesGlob(file, pattern))), []);
 });
+
+const workflow = key => fs.readFileSync(new URL("../.github/workflows/" + key + ".yml", import.meta.url), "utf8");
+const job = (file, name) => file.split("\n  " + name + ":\n")[1].split(/^  [\w-]+:/m)[0];
+
+test("both direct workflows classify the complete Git range and guard every heavy job", () => {
+  for (const [key, heavy] of [["ci", ["desktop", "browser"]], ["minimax", ["package"]]]) {
+    const file = workflow(key);
+    assert.doesNotMatch(file, /paths(-ignore)?:|: write|pull_request_target/);
+    for (const event of ["push", "pull_request", "workflow_call", "workflow_dispatch"]) {
+      assert.ok(file.includes("\n  " + event + ":\n"));
+    }
+    const scope = job(file, "scope");
+    assert.match(scope, /name: Classify changes/);
+    assert.match(scope, /fetch-depth: 0\s+persist-credentials: false/);
+    assert.match(scope, /github\.event\.pull_request\.base\.sha \|\| github\.event\.before/);
+    assert.match(scope, /git diff --quiet "\$BASE_SHA" HEAD -- scripts\/ci-scope\.mjs/);
+    assert.ok(scope.includes("node scripts/ci-scope.mjs " + key));
+    assert.match(scope, /name: Docs and market only\s+if: steps\.diff\.outputs\.mode == 'limited'/);
+    for (const name of heavy) assert.match(job(file, name), /needs: scope\s+if: needs\.scope\.outputs\.mode != 'limited'/);
+  }
+  assert.match(job(workflow("ci"), "browser"), /os: macos-latest, engine: webkit, cases: "--collect"/);
+});
+
+test("both protected Linux checks validate the fast path and cannot silently skip on scope failure", () => {
+  const linux = job(workflow("ci"), "test");
+  assert.match(linux, /needs: scope[\s\S]*!cancelled\(\)/);
+  assert.match(linux, /needs.scope.result != 'success'\s+run: exit 1/);
+  assert.match(linux, /name: Node \$\{\{ matrix\.node \}\}/);
+  assert.match(linux, /node: \["22.19", "24"\]/);
+  const steps = linux.split(/\n      - name: /);
+  for (const command of ["npm run check:docs", "npm run check:privacy", "npm run check:version",
+    "node scripts/build-market-index.mjs --check"]) {
+    assert.ok(steps.some(step => step.includes(command) && !step.includes("if:")), command);
+  }
+  assert.match(linux, /mode == 'limited'\s+run: node --test tests\/market-index.test.mjs tests\/release-pin-and-docs.test.mjs/);
+  for (const command of ["run: npm test", "npm pack --dry-run", "npm run build:demo", "--experimental-test-coverage"]) {
+    assert.ok(steps.some(step => step.includes(command) && step.includes("mode != 'limited'")), command);
+  }
+});

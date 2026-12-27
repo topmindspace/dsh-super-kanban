@@ -153,9 +153,9 @@ node scripts/build-market-index.mjs --check # 校验 docs/index.json 与 docs/ic
 npm pack --dry-run    # 查看将发布的 tarball 内容
 ```
 
-CI（`.github/workflows/ci.yml`）在 Linux 和 Windows 上分别用两个 Node 版本（22.19 / 24）执行同样的检查：
-`node --check` 语法检查 → `npm run check:client` → `npm test` → `npm run validate` → `npm run check:privacy`
-→ `npm run check:docs` → `npm run check:version` → `node scripts/build-market-index.mjs --check`（中英展示信息、版本历史与图标）→ `npm pack --dry-run` 内容断言。
+面向 `main` 的 PR 和主线推送由[分类脚本](../scripts/ci-scope.mjs)判断范围。仅白名单根文档、`docs/` 直属 Markdown、市场索引及随索引删除的预览标记可精简。`Node 22.19` 和 `Node 24` 仍在 Linux 执行文档、隐私、版本、市场生成及历史测试，另与基线核对旧记录。MiniMax 只分类，跳过打包。其他改动、基线不明、手动运行和可复用调用均走全量。
+
+完整 CI 在 Linux Node 22.19 和 24 执行语法、生成文件、单测、仓库校验、演示页和 npm 包检查。Windows 两版 Node 与 macOS Node 22.19 跑 `check:preview` 和包检查。浏览器保留 Linux Chromium 两个分片、macOS WebKit 和 Windows Chromium 首次使用检查。MiniMax 另验轻应用、跨端交换、打包及重启。
 其中 Linux Node 22.19 那条还会输出 **非阻塞** 的覆盖率报告
 （`node --test --experimental-test-coverage`），仅作参考，不设阈值、不因覆盖率下降失败。
 
@@ -240,13 +240,13 @@ node scripts/check-dsh-host.mjs "$DSH_CLI" --latest --smoke
 
 MiniMax Code 轻应用独立构建。个人作者的[社区投稿与更新](RELEASE.md#minimax-code-投稿和更新)不使用 DSH 版本标签。
 
-`main` 分支已启用保护：PR 必须先通过 CI 状态检查（Node 22.19 / Node 24）并获得 **1 个 approving review** 才能合并。新推送会作废旧审批。禁止强制推送与删除分支。仓主按[市场发布步骤](MARKET.md)为已合入 `main` 的提交推送新标签，标签须与 `package.json` 版本匹配。标签工作流[复用同一提交的主线 CI](MARKET.md#发布时怎样复用主线检查)，核验通过后自动发布，无需另行审批。默认保留所有 GitHub Release 页面。仅在仓库变量 `PRUNE_OLD_RELEASE_PAGES` 明确为 `true` 时才对稳定版 DSH 标签按创建时间保留最近 3 个发布页面，其他渠道及所有 tag 和 commit 保留。
+`main` 分支已启用保护：PR 必须先通过 CI 状态检查（Node 22.19 / Node 24）并获得 **1 个 approving review** 才能合并。新推送会作废旧审批。禁止强制推送与删除分支。仓主按[市场发布步骤](MARKET.md)为已合入 `main` 的提交推送新标签，标签须与 `package.json` 版本匹配。标签工作流[复用同一提交的主线 CI](MARKET.md#发布时怎样复用主线检查)，获独立发布授权并推送标签后，工作流核验通过才自动发布。默认保留所有 GitHub Release 页面。仅在仓库变量 `PRUNE_OLD_RELEASE_PAGES` 明确为 `true` 时才对稳定版 DSH 标签按创建时间保留最近 3 个发布页面，其他渠道及所有 tag 和 commit 保留。
 
 本地来源适配修改后，可先运行 `node --test tests/local-sources.test.mjs tests/service.test.mjs tests/client.test.mjs`。隐私检查包括已跟踪文件和 Git 未忽略的新源码。用临时目录、合成索引和生成的会话 ID 验证目录发现、项目建议、预览与按 ID 刷新，再在隔离 DSH 中试走导入、项目归属和宽窄屏切换。
 
 发布前在隔离 DSH 中检查 npm 打包产物。使用合成会话和本地测试模型覆盖项目编辑、日程、会话状态、三种形态的切换与互斥、悬浮入口的拖动和隐藏、共享模型切换、快聊各模式、追问、放入会话与取消。发布前在已安装两套测试依赖的检出目录运行 `npm run release`。预览期由 `.github/market-preview.json` 明确当前候选与已发布版的对应关系。仅在稳定版通过 npm 公网验包后审阅索引更新补丁，再合入并核对 Pages。详见[发布清单](RELEASE.md)。
 
-提交 PR 前至少运行：
+首次有效推送前做针对性验证，推送后即开草稿 PR。日常交付时核对一次远端提交、草稿 PR 和 CI 链接与状态，说明失败和未验项，由 GitHub 后台继续。交付前至少运行：
 
 ```bash
 npm run check

@@ -3,23 +3,6 @@ name: MiniMax Code preview
 on:
   pull_request:
     branches: [main]
-    paths:
-      - 'LICENSE'
-      - 'package.json'
-      - 'client.js'
-      - 'client/**'
-      - 'server/**'
-      - 'locales/**'
-      - 'platform/**'
-      - 'scripts/build-client.mjs'
-      - 'scripts/check-version.mjs'
-      - 'scripts/dsh-test-host.mjs'
-      - 'scripts/prepare-minimax-import.mjs'
-      - 'scripts/release.mjs'
-      - 'scripts/check-package.mjs'
-      - 'scripts/validate.mjs'
-      - 'tests/browser/**'
-      - '.github/workflows/minimax.yml'
   push:
     branches: [main]
   workflow_dispatch:
@@ -29,7 +12,36 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    name: Classify changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.diff.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # A changed classifier must not authorize its own shortcut.
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+             git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null &&
+             git diff --quiet "$BASE_SHA" HEAD -- scripts/ci-scope.mjs; then
+            node scripts/ci-scope.mjs minimax
+          else
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Docs and market only
+        if: steps.diff.outputs.mode == 'limited'
+        run: echo "Full checks required for release"
+
   package:
+    needs: scope
+    if: needs.scope.outputs.mode != 'limited'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
