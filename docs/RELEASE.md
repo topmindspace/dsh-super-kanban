@@ -122,7 +122,7 @@ git archive --prefix=sources/topmindspace/super-kanban/ HEAD LICENSE .gitattribu
 
 ### 容量阻塞时的定向重试
 
-仅在获准合并或发版且被阻塞时，用本机已有的 `gh` 权限检查一个任务。按场景选一行，填入非草稿 PR 编号、完整候选 SHA 和任务链接末尾的数字 ID。工作流选 `ci` 或 `minimax`。
+**本机脚本仅用于非草稿 PR 或 `main`，禁止用于标签。** 仅在获准合并或发版且被阻塞时，用本机已有的 `gh` 权限检查一个任务。按场景选一行，填入 PR 编号（仅合并时）、完整候选 SHA 和目标任务的 `databaseId`。工作流选 `ci` 或 `minimax`。
 
 ```sh
 node scripts/retry-hosted-job.mjs merge "$PR" ci "$SHA" "$JOB_ID"
@@ -134,7 +134,26 @@ node scripts/retry-hosted-job.mjs release main minimax "$SHA" "$JOB_ID"
 - 任务为 `cancelled`，未分配 runner，步骤列表为空。`started_at` 为 `null`，或与有效的 UTC `created_at` 完全相同。
 - 唯一的 `failure` 注解明确说明多次尝试仍未获得 hosted runner。macOS 仅可另附一条已知的 arm64 容量排队 `notice`。
 
-确认仍阻塞才在原命令末尾加 `--retry`，重核后仅补跑指定任务，每次运行最多补两次，保留通过项。真实失败、运行中取消、额外错误、过期、证据不全或超限即停，附链接和未验项。禁止循环、整套重跑、重发或重试标签工作流。
+确认仍阻塞才在原命令末尾加 `--retry`，重核后仅补跑指定任务，每次运行最多补两次，保留通过项。真实失败、运行中取消、额外错误、过期、证据不全或超限即停，附链接和未验项。禁止循环或整套重跑。
+
+#### 原标签的手动恢复
+
+**仅限已获明确授权恢复本次正式发布的仓主。** 在 [Actions → Release](https://github.com/topmindspace/dsh-super-kanban/actions/workflows/release.yml) 打开已结束的原运行。确认是新建原版本标签的 `push` 触发了 `.github/workflows/release.yml`，发起人和重跑人均为仓主，`Verify release` 已通过。仅以下两种情况允许手动恢复。
+
+- **发布前遇到容量取消**　主线[合法精简、缺失或取消](MARKET.md#发布时怎样复用主线检查)时，原标签会补跑 `Tagged CI` 或 `cross-host` 全量检查。确认 `Publish to npm` 尚未执行，逐项核对所有未通过任务及跳过原因。若有实际失败或其他疑点，立即停止。仅当上述证据确认阻塞完全源于 hosted runner 容量不足，才可单独补跑未获分配而取消的检查（如 `Tagged CI / Node 24` 或 `cross-host / package`）。保留通过项，同一标签仍须通过完整发布门槛，独立手动 CI 不能替代。
+- **发布成功后验包重试耗尽**　按[验包恢复步骤](MARKET.md#验包重试耗尽时)核实，只重跑只读验包任务。
+
+从原运行网址 `/actions/runs/<RUN_ID>` 取运行 ID，将 `TAG` 设为原标签名，先只读核对。
+
+```sh
+gh run view "$RUN_ID" -R topmindspace/dsh-super-kanban --json event,headBranch,headSha,jobs \
+  --jq '{event, headBranch, headSha, jobs: [.jobs[] | {name, conclusion, databaseId}]}'
+git ls-remote --tags https://github.com/topmindspace/dsh-super-kanban.git "refs/tags/$TAG" "refs/tags/$TAG^{}"
+```
+
+远端原标签指向的提交（附注标签取 `^{}` 行）、运行的 `headSha` 和已审定的主线提交须为同一完整 SHA。证据不全或不符即停，禁止移动或重打标签。按完整任务名和结论取目标任务的 [`databaseId`](https://cli.github.com/manual/gh_run_rerun) 作为 `JOB_ID`，不要用 `RUN_ID` 或任务网址末尾的数字。
+
+[重跑单个任务也会触发依赖它的下游任务](https://docs.github.com/en/rest/actions/workflow-runs#re-run-a-job-from-a-workflow-run)，可能自动继续发布。确认符合上述条件后，仓主仅执行一次 `gh run rerun -R topmindspace/dsh-super-kanban --job "$JOB_ID"`，回到原运行核对结果。禁止循环或整套重跑。
 
 ## 发布顺序和回退
 
