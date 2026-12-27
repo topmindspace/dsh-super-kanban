@@ -14,6 +14,27 @@ import { verifyExternalSessions } from "./external-sessions.mjs";
 
 const { chromium } = createRequire(new URL("../../tests/browser/package.json", import.meta.url))("playwright");
 
+// The earlier history deletion deliberately prevents regeneration on the
+// same day. Use a separate data grant so both rehearsals start independently.
+async function verifyScheduledBriefs(browser, home) {
+  const host = await packagedHost(await mkdtemp(join(home, "brief-")));
+  try {
+    for (const verify of [verifyBriefDisable, verifyBriefClear]) {
+      const page = await browser.newPage({ locale: "en-US", colorScheme: "dark", extraHTTPHeaders: host.headers });
+      page.setDefaultTimeout(8000);
+      try {
+        if (verify === verifyBriefDisable) {
+          const created = await page.request.post(host.url + "/super-kanban/api/command", {
+            headers: { Origin: host.url }, data: { op: "task.create", payload: { title: "Weekly check-in" } },
+          });
+          assert.equal(created.status(), 200);
+        }
+        await verify(page, host.url, "en");
+      } finally { await page.close(); }
+    }
+  } finally { await host.dispose(); }
+}
+
 // Check focus inside the Mini App document, independently of the host window's toolbar.
 async function verifyInboxFocus(page) {
   const inbox = page.getByRole("dialog", { name: "会话收件箱", exact: true });
@@ -356,11 +377,7 @@ try {
   assert.deepEqual(errors, []);
   await inboxAndBackup(browser, url);
   await verifyChatIdentity(browser, url);
-  for (const verify of [verifyBriefDisable, verifyBriefClear]) {
-    const schedule = await browser.newPage({ locale: "en-US" });
-    schedule.setDefaultTimeout(8000);
-    try { await verify(schedule, url, "en"); } finally { await schedule.close(); }
-  }
+  await verifyScheduledBriefs(chromiumHost, home);
   await verifyExternalSessions(chromiumHost);
   console.log("Mini App browser workflows, draft safeguards, session inbox and backup recovery passed.");
 } catch (error) {
