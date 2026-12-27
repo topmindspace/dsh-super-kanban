@@ -8,9 +8,10 @@ import { pathToFileURL } from "node:url";
 const repository = "topmindspace/dsh-super-kanban";
 const actions = "/repos/" + repository + "/actions";
 const official = repo => repo?.id === 1445998344 && repo.full_name === repository;
+const linux = ["Node 22.19", "Node 24"];
 const required = {
   ci: [
-    "Node 22.19", "Node 24", "windows-latest Node 22.19", "windows-latest Node 24",
+    ...linux, "windows-latest Node 22.19", "windows-latest Node 24",
     "macos-latest Node 22.19", "chromium on ubuntu-latest --shard=1/2",
     "chromium on ubuntu-latest --shard=2/2", "chromium on windows-latest --filter=FirstUse",
     "webkit on macos-latest --collect",
@@ -40,16 +41,23 @@ function latestRun(key, sha, get) {
 
 function checkJobs(key, run, get) {
   const { total_count, jobs } = get(actions + "/runs/" + run.id + "/jobs?filter=latest&per_page=100");
-  const missing = new Set(required[key]);
   if (!Array.isArray(jobs) || jobs.length !== total_count) throw new Error("Incomplete job list for " + key);
+  // Skipped matrices need not have expanded job names. Only an explicit
+  // successful step on the official run can select the full tag fallback.
+  const limited = jobs.some(job => job.name === "Classify changes" && job.conclusion === "success" &&
+    job.steps?.some(step => step.name === "Docs and market only" &&
+      step.status === "completed" && step.conclusion === "success"));
+  const missing = new Set(limited ? (key === "ci" ? linux : []) : required[key]);
   for (const job of jobs) {
     if (job.run_id !== run.id || job.head_sha !== run.head_sha || job.head_branch !== "main" ||
-        job.status !== "completed" || job.conclusion !== "success") {
+        job.status !== "completed" ||
+        (job.conclusion !== "success" && !(limited && job.conclusion === "skipped"))) {
       throw new Error("Unverified job in run " + run.id);
     }
-    missing.delete(job.name);
+    if (job.conclusion === "success") missing.delete(job.name);
   }
   if (missing.size) throw new Error("Missing successful jobs: " + [...missing].join(", "));
+  return limited ? "run" : "reuse";
 }
 
 export async function verifyMainCI(sha, { get = github, wait = sleep, attempts = 61 } = {}) {
@@ -65,9 +73,9 @@ export async function verifyMainCI(sha, { get = github, wait = sleep, attempts =
       else if (run.status !== "completed") pending.push(key);
       else if (run.conclusion === "cancelled") result[key] = "run";
       else if (run.conclusion === "success") {
-        checkJobs(key, run, get);
-        result[key] = "reuse";
-        console.log("Verified " + key + " at https://github.com/" + repository + "/actions/runs/" + run.id);
+        result[key] = checkJobs(key, run, get);
+        const action = result[key] === "reuse" ? "Verified" : "Limited checks; run full suite for";
+        console.log(action + " " + key + " at https://github.com/" + repository + "/actions/runs/" + run.id);
       } else {
         throw new Error(key + " main run " + run.id + " ended with " + run.conclusion);
       }

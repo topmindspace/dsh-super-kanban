@@ -101,3 +101,46 @@ test("success at workflow level cannot hide missing, skipped or mismatched jobs"
   f.data.clear();
   await assert.rejects(f.check());
 });
+
+function limited(f, key) {
+  const suite = key === "ci" ? f.ci : f.mini;
+  const scope = { ...suite.jobs[0], name: "Classify changes",
+    steps: [{ name: "Docs and market only", status: "completed", conclusion: "success" }] };
+  // GitHub may report one skipped job per unexpanded matrix.
+  for (const job of suite.jobs) {
+    if (!job.name.startsWith("Node ")) job.conclusion = "skipped";
+  }
+  suite.jobs.push(scope);
+  f.data.get("/runs/" + suite.run.id + "/jobs").total_count++;
+  return scope;
+}
+
+test("verified docs/market runs trigger full checks on the tag, per suite", async () => {
+  const f = fixture();
+  limited(f, "ci");
+  assert.deepEqual(await f.check(), { ci: "run", minimax: "reuse" });
+  limited(f, "minimax");
+  assert.deepEqual(await f.check(), { ci: "run", minimax: "run" });
+  const g = fixture();
+  const scope = limited(g, "ci");
+  scope.steps[0].conclusion = "skipped";
+  for (const job of g.ci.jobs) job.conclusion = "success";
+  limited(g, "minimax");
+  assert.deepEqual(await g.check(), { ci: "reuse", minimax: "run" });
+});
+
+test("a marker cannot excuse a failed, missing, untrusted or skipped Linux check", async () => {
+  for (const change of [
+    (jobs, scope) => { scope.steps[0].conclusion = "skipped"; },
+    (jobs, scope) => { scope.head_sha = "b".repeat(40); },
+    (jobs, scope) => { scope.conclusion = "skipped"; },
+    jobs => { jobs[1].name = "other"; },
+    jobs => { jobs[0].conclusion = "skipped"; },
+    jobs => { jobs[2].conclusion = "failure"; },
+    jobs => { jobs[2].status = "queued"; },
+  ]) {
+    const f = fixture();
+    change(f.ci.jobs, limited(f, "ci"));
+    await assert.rejects(f.check());
+  }
+});

@@ -168,10 +168,9 @@ change is not obvious.
 ## Pull requests
 
 1. Fork the repository and create a topic branch from `main`.
-2. Add tests and run `npm run check` locally. For shared code, packaging or Mini App changes, run `npm run check:preview` and the affected host workflows listed above.
+2. Add tests, run focused checks and open one draft PR using the template on the first substantive push. Keep pushing to that branch. Before handoff run `npm run check` locally. For shared code, packaging or Mini App changes, run `npm run check:preview` and the affected host workflows listed above.
 3. Keep the public index on the verified npm release during previews. Follow the [release checklist](docs/RELEASE.md) for the candidate marker and the post-verification index update.
-4. Open a pull request using the template. CI must be green; a maintainer will
-   review.
+4. At handoff, check the remote commit, draft and CI links once. Report pending checks and failures. Before merging product changes, verify full cross-platform CI and test both desktop hosts on the reviewed candidate.
 5. By contributing you agree that your contribution is licensed under the
    repository's [MIT License](./LICENSE).
 
