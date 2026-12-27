@@ -823,6 +823,8 @@ export default Object.freeze({
   "本次生成暂未完成，服务将自动重试。": "Generation is delayed. The service will retry.",
   "每天自动生成": "Generate daily",
   "生成时间": "Generation time",
+  "停用尚未保存。当前仍每天 {0} 自动生成。": "Not saved yet. Briefs are still scheduled daily at {0}.",
+  "请填写生成时间，或取消勾选“每天自动生成”后保存。": "Enter a time or uncheck “Generate daily” before saving.",
   "包含任务标题": "Include task titles",
   "放弃定时设置修改": "Discard schedule changes",
   "未设置时间": "Time not set",

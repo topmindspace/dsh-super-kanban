@@ -15,6 +15,7 @@ import { t } from "./i18n.mjs";
  */
 import fs from "node:fs";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import crypto from "node:crypto";
 import { validDeliverySeries } from "./delivery-versions.mjs";
 import { currentAcceptanceReceipt } from "./acceptance.mjs";
@@ -1337,6 +1338,12 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     backupsDir,
     reserveAiBudget,
     load,
+    // Imports can arrive before the first board write. Recheck the Mini App
+    // grant before each allocation, including the decrypted working copy.
+    createTransferDir() {
+      if (standalone) ensureDirs();
+      return fs.mkdtempSync(path.join(standalone ? dir : tmpdir(), "sk-transfer-"));
+    },
     assertStateCurrent: () => assertCurrent(stateFile),
     // A sidecar operation must see the same board revision as its caller.
     // Only synchronous callbacks can finish before the OS-backed lease closes.
