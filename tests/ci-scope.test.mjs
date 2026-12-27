@@ -23,7 +23,9 @@ function fixture(t) {
         git(["update-index", "--add", "--cacheinfo", mode, hash, file]);
       }
     }
-    const tree = git(["write-tree"]);
+    return commitTree(git(["write-tree"]), ...parents);
+  }
+  function commitTree(tree, ...parents) {
     const sha = git(["-c", "user.name=Fixture", "-c", "user.email=fixture",
       "commit-tree", tree, ...parents.flatMap(parent => ["-p", parent]), "-m", "test"]);
     git(["update-ref", "HEAD", sha]);
@@ -39,7 +41,7 @@ function fixture(t) {
       ...overrides,
     }, event, cwd);
   }
-  return { root, commit, scope };
+  return { root, commit, commitTree, git, scope };
 }
 
 test("direct docs pushes only, across the entire push range", t => {
@@ -88,11 +90,23 @@ test("unknown, executable, mixed and renamed product paths never take the shortc
     { "docs/guide.md": ["120000", "client.js"] }, { "docs/guide.md": ["100755", "code"] },
     ...[".github/workflows/ci.yml", "docs/index.html", "docs/plugin/en.md", "docs/script.js",
       "scripts/ci-scope.mjs", "platform/package-lock.json", "other.md", ".github/market-preview.json",
-      "docs/guide.md\nmalicious.md"].map(file => ({ [file]: "other" })),
+      "docs/guide with spaces.md"].map(file => ({ [file]: "other" })),
   ]) {
     const after = commit({ "AGENTS.md": "guide", ...changes }, root);
     assert.equal(scope(after, { before: root, after }), "full", JSON.stringify(changes));
   }
+});
+
+test("a newline inside a single Git path requires full checks", t => {
+  const { root, commitTree, git, scope } = fixture(t);
+  // Git for Windows rejects newlines in the index. Build the tree directly
+  // and verify the exact NUL-delimited path the classifier will receive.
+  const blob = git(["hash-object", "-w", "--stdin"], "other");
+  const docs = git(["mktree", "-z"], "100644 blob " + blob + "\tguide.md\nmalicious.md\0");
+  const tree = git(["mktree", "-z"], git(["ls-tree", "-z", root]) + "040000 tree " + docs + "\tdocs\0");
+  const after = commitTree(tree, root);
+  assert.equal(git(["diff", "--name-only", "-z", root, after, "--"]), "docs/guide.md\nmalicious.md\0");
+  assert.equal(scope(after, { before: root, after }), "full");
 });
 
 test("market promotion requires the matching preview and preserves every prior record", t => {
