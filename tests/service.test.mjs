@@ -2031,6 +2031,26 @@ test("stop is idempotent, rejects further requests and flushes state", async (t)
   assert.equal(state.tasks.length, 1);
 });
 
+test("stop retries an unsaved scan even after a subsequent command rolls back", async t => {
+  const { home, service } = await setup(t);
+  const stateFile = path.join(home, "storages", "super-kanban", "state.json");
+  const rename = fs.renameSync;
+  const fault = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === stateFile) throw Object.assign(new Error("synthetic failure"), { code: "EIO" });
+    return rename(from, to);
+  });
+  assert.equal((await command(service, "scan.start")).status, 200);
+  const scan = await waitForScan(service);
+  assert.equal(scan.state, "error");
+  assert.equal((await command(service, "task.create", { title: "Rejected" })).status, 503);
+  assert.equal(readStateFile(home).scanHistory.length, 0);
+  fault.mock.restore();
+  service.stop();
+  const saved = readStateFile(home);
+  assert.equal(saved.scanHistory[0].scan.startedAt, scan.startedAt);
+  assert.equal(saved.tasks.length, 0);
+});
+
 test("failed writes roll back user changes and expose storage health", async (t) => {
   const { service, home } = await setup(t);
   const task = (await command(service, "task.create", { title: "Saved" })).json.data;

@@ -85,6 +85,8 @@ Tracking never calls AI, changes cards or accepts work automatically. Select **C
 
 The switch is stored in `context.dataDir/super-kanban/paired-exchange.json`. When enabled, the Mini App can create, read, update and remove encrypted exchange files outside its data directory in `~/.super-kanban-exchange/`. Switching it off stops access and keeps the pairing. To disconnect permanently, unlink in both apps before switching it off.
 
+**Unreleased source change.** Manual package exports, uploads and decrypted working copies use temporary space under `context.dataDir/super-kanban/`. Leave enough room for both the original and decrypted copies. Manual transfer does not require pairing.
+
 ## Backups and transfers
 
 DSH and MiniMax Code keep separate boards by default. Choose **More board actions → Maintenance & backup**.

@@ -36,6 +36,7 @@ In DSH, the host admits the owner. In MiniMax, the [host's loopback guard](https
 
 ### Where data lives
 
+- In the unreleased Mini App, manual package transfers and incoming paired packages use private temporary directories under `context.dataDir/super-kanban/`. Allow space there for the upload and its decrypted copy. DSH continues to use the system temporary directory. Pairing has a separate opt-in for the exchange folder.
 - The Mini App stores its board in `context.dataDir/super-kanban/`. Both editions may retain restore points, delivery copies, local pairing credentials, sync history and encrypted scheduled backups. Protect each directory separately. See the [file inventory](docs/INSTALL.md).
 
 - The board state and session analysis cache are written to

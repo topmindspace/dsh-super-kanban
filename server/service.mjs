@@ -365,7 +365,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   let saveTimer = null;
   let queuedStateSave = false;
   let storageFailed = loaded.stateWriteBlocked;
-  let stateRepairPending = loaded.repairedState, cacheWritePending = loaded.repairedCache;
+  let stateWritePending = loaded.repairedState, cacheWritePending = loaded.repairedCache;
   let lastStorageCode = null;
   const sharedStorage = () => loaded.sharedStateChanged ? "state" : loaded.sharedCacheChanged ? "cache" : null;
   const sharedMessage = () => standalone ? t("其他实例已更新看板。请关闭共用此目录的实例，再重新打开看板以载入最新数据。")
@@ -561,15 +561,18 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
 
   /* ------------------------------ persistence ---------------------- */
 
-  function persistState(options) {
+  // A failed background checkpoint still needs flushing. A failed command
+  // rolls back its draft, so it must preserve the previous dirty flag.
+  function persistState({ saveOptions, rollbackOnFailure = false } = {}) {
     try {
-      store.saveState(state, options);
+      store.saveState(state, saveOptions);
       storageFailed = false;
-      stateRepairPending = false;
+      stateWritePending = false;
       lastStorageCode = null;
       return true;
     } catch (error) {
-      if (options?.installCopies && error.code === "revision-conflict") throw error;
+      if (!rollbackOnFailure) stateWritePending = true;
+      if (saveOptions?.installCopies && error.code === "revision-conflict") throw error;
       const code = isStorageFull(error) ? "ENOSPC" : error?.code || "unknown";
       const changed = !storageFailed || lastStorageCode !== code;
       storageFailed = true;
@@ -605,7 +608,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       const result = change();
       if (restorePointReason) saveOptions = { ...saveOptions, restorePoint: { reason: restorePointReason, state: previous } };
       if (installCopies) saveOptions = { ...saveOptions, installCopies };
-      if (!persistState(saveOptions)) {
+      if (!persistState({ saveOptions, rollbackOnFailure: true })) {
         throw stateStorageError();
       }
       // This commit already covered the queued state. Preserve the derived
@@ -5541,7 +5544,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     // another open host would then reject its first real edit as a stale write.
     // Flush actual pending work or a load-time repair. Cache-only retries do
     // not need another state write, just the store's existing revision guard.
-    const pendingState = scanPromise || aiBusy || queuedStateSave || storageFailed || stateRepairPending;
+    const pendingState = scanPromise || aiBusy || queuedStateSave || stateWritePending;
     const pendingCache = scanPromise || queuedStateSave || cacheWritePending;
     if (!loaded.stateWriteBlocked && (!pendingState || persistState()) && pendingCache) persistCache();
     logInfo("[super-kanban] host service stopped");

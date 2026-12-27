@@ -85,6 +85,8 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 
 开关保存在 `context.dataDir/super-kanban/paired-exchange.json`。开启后，轻应用可在应用目录外的 `~/.super-kanban-exchange/` 创建、读写和清理加密交换文件。关闭后不再访问该目录，保留配对关系。需要解绑时，先在两端断开配对，再关闭开关。
 
+**未发布源码变更。** 手动导出、上传和解密的工作副本临时存放在 `context.dataDir/super-kanban/` 下。请为原包和解密副本预留空间。手动传包无需开启配对。
+
 ## 备份与跨应用迁移
 
 DSH 和 MiniMax Code 默认各自保存。在「更多看板操作 → 维护与备份」按目的选择。
