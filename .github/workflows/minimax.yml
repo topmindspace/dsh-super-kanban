@@ -33,7 +33,7 @@ jobs:
              git diff --quiet "$BASE_SHA" HEAD -- scripts/ci-scope.mjs; then
             node scripts/ci-scope.mjs minimax
           else
-            echo "mode=full" >> "$GITHUB_OUTPUT"
+            echo "mode=full" | tee -a "$GITHUB_OUTPUT"
           fi
       - name: Docs and market only
         if: steps.diff.outputs.mode == 'limited'
@@ -41,7 +41,7 @@ jobs:
 
   package:
     needs: scope
-    if: needs.scope.outputs.mode != 'limited'
+    if: needs.scope.outputs.mode != 'limited' && needs.scope.outputs.mode != 'core'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
