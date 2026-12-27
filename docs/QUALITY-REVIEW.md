@@ -64,7 +64,7 @@ Chromium 中分别运行 DSH 模拟入口和打包的 MiniMax 入口，检查 32
 
 | 对象 | 结果 | 尚待确认 |
 | --- | --- | --- |
-| 未发布源码 · DSH [0.4.0-alpha.3](https://github.com/deepseek-ai/deepseek-harness/commit/aea4633933c8dbe57e6f1dec92d368e28f117ce4) 与 [0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/commit/a27af8b2726eccfcbdbffc1c79b5100248bb81bc) | Linux、Node.js 24.22.3、两版官方 CLI 的独立 Web profile。检查匿名拒绝、建卡、Chromium 侧栏打开、重启回读，以及脚本链接、检查与卸载 | 桌面端、真实远程主机和模型 |
+| 0.13.1 发布前验证 · DSH [0.4.0-alpha.3](https://github.com/deepseek-ai/deepseek-harness/commit/aea4633933c8dbe57e6f1dec92d368e28f117ce4) 与 [0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/commit/a27af8b2726eccfcbdbffc1c79b5100248bb81bc) | Linux、Node.js 24.22.3、两版官方 CLI 的独立 Web profile。检查匿名拒绝、建卡、Chromium 侧栏打开、重启回读，以及脚本链接、检查与卸载 | 桌面端、真实远程主机和模型 |
 | DSH 0.4.0-alpha.2 | macOS arm64、Node.js 24.24.0、官方 CLI 隔离 Web 环境中安装、打开、保存、重启与卸载重装保留数据。文件接口已对照 [迁移说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.2/docs/upgrade-guide/v0.4.0-alpha.2/explicit-hostid-workspace-files/guide.zh.md)检查 | 原生桌面文件操作、真实远程主机和 Windows |
 | DSH 升级 | 兼容两版插件的 0.3.0-rc.4 中，从 0.12.11 升到 0.13.0，回退、再次升级、恢复三份备份及核对附件均通过 | 在目标桌面客户端复查实际安装来源和按钮 |
 | [后台作业回执](JOB-RECEIPTS.md) | 合成样例覆盖重跑、过期回执、错误绑定、关闭后停止读取，检查回执与人工验收分开 | 第三方工具导出和重跑联调 |
@@ -74,7 +74,7 @@ Chromium 中分别运行 DSH 模拟入口和打包的 MiniMax 入口，检查 32
 
 从 [alpha.2](https://github.com/deepseek-ai/deepseek-harness/commit/22f5e5ba5fe4990824a6d5101e75d752763d9ac0) 到 alpha.3，[LLM 迁移](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.3/docs/upgrade-guide/v0.4.0-alpha.3/llm-type-map-declarations/guide.zh.md)涉及 TypeScript 声明合并。看板使用运行时的 `ctx.llm`，没有扩展类型映射。侧栏滚动样式变化保留了看板注册的插槽。rc.1 的引导文案更新不改变插件契约。两版继续使用 `auth: "required"` 与 owner 校验、四个客户端注入项、工作区文件位置对象和 profile 的依赖与 bundles 注册。[宿主检查](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/packages/boot/app-boot/src/plugin-compatibility.ts)包含预发布版本，只追加已核对的精确版本。
 
-MiniMax 的配对授权与临时存储分别验收。用 `tests/paired-sync.test.mjs` 核对旧配对、撤权、重启和未授权拒绝，用 `tests/board-package.test.mjs` 核对在未开启配对时导出、解密、预览失败与恢复的暂存位置和清理。新的暂存行为仅在开发构建中验证，社区投稿与正式包需单独核对。
+MiniMax 的配对授权与临时存储分别验收。用 `tests/paired-sync.test.mjs` 核对旧配对、撤权、重启和未授权拒绝，用 `tests/board-package.test.mjs` 核对在未开启配对时导出、解密、预览失败与恢复的暂存位置和清理。0.2.2 起，传包所需的临时空间由轻应用数据目录所在的磁盘提供。社区投稿状态需单独核对。
 
 ## 发布前另验
 

@@ -12,7 +12,7 @@
 
 ### DeepSeek Harness（DSH）
 
-📦 **安装**　插件 → 添加插件 → 输入 `dsh-super-kanban@0.13.0`，安装后点「立即启用」。<br>
+📦 **安装**　插件 → 添加插件 → 输入 `dsh-super-kanban@0.13.1`，安装后点「立即启用」。<br>
 🚀 **打开**　刷新窗口，点左侧「任务看板」。<br>
 🔄 **升级**　先备份。有「更新」就点它，没有就卸载旧插件，再按上面的方法安装。[升级指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
 
@@ -27,7 +27,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 🚀 **打开**　轻应用 → 已安装 → Super Kanban → 使用。<br>
 🔄 **升级**　作者市场安装的，点「检查更新」。Git 导入的，请智能体帮你更新或[手动升级](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md#升级和卸载)。
 
-[下载 ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.1/super-kanban.zip) · [添加作者市场](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md#安装) · 需要 MiniMax Code 3.1.20 及以上
+[下载 ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [添加作者市场](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md#安装) · 需要 MiniMax Code 3.1.20 及以上
 
 ### 🤖 也可以直接发给智能体
 
@@ -52,11 +52,9 @@ DSH 新看板默认用本机规则扫描会话，可在「看板设置」关闭�
 <details>
 <summary>版本、兼容性与贡献</summary>
 
-只输入 `dsh-super-kanban` 有时会装到旧版，建议复制上面的完整包名。MiniMax Code 轻应用 `0.2.1` 独立更新。源码开发需要 Node.js `>=22.19.0`。[独立 CLI 要求](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)
+只输入 `dsh-super-kanban` 有时会装到旧版，建议复制上面的完整包名。MiniMax Code 轻应用 `0.2.2` 独立更新。源码开发需要 Node.js `>=22.19.0`。[独立 CLI 要求](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)
 
-已发布的插件 `0.13.0` 支持的 DSH 版本为 `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2`。
-
-**仅限未发布源码**　DSH `0.4.0-alpha.3 || 0.4.0-rc.1` 需使用本分支源码或本地构建。npm 和市场上的正式包尚不支持这两个版本。
+插件 `0.13.1` 支持的 DSH 版本为 `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1`。
 
 DSH 会在加载前检查兼容范围，预发布版也参与匹配。我们逐版验证后才加入新的预发布版。在开发目录可运行 `node scripts/check-dsh-host.mjs <官方 npm CLI 路径>`，分别查看源码和已发布条目的准入结果。
 
