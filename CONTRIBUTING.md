@@ -124,11 +124,16 @@ The source-install protection test invokes Bash with relative paths
 and an isolated fixture inside the checkout so native Windows paths do not
 cross into Bash. On Windows it uses the Bash bundled with Git for Windows
 (also present on GitHub-hosted Windows runners), rather than a WSL launcher
-that may appear first on `PATH`. The fixture is removed after the test. These offline
-checks do not establish DSH desktop UI compatibility. Full CI also prints a
-**non-blocking** coverage report on the Linux Node 22.19 job via
-`node --test --experimental-test-coverage`; it is informational, not a
-threshold, so a coverage dip does not fail the pull request.
+that may appear first on `PATH`. The fixture is removed after the test. These
+offline checks do not establish DSH desktop UI compatibility.
+
+The full and core Linux jobs check JavaScript syntax once per Node version
+through `npm run validate`. Coverage is off by default. To generate a
+**non-blocking** report, select a branch under **Actions → CI → Run workflow**
+and enable `coverage`. The Linux Node 22.19 job in that manual run adds the
+report to the run summary. To generate a report locally, run
+`node --test --experimental-test-coverage "tests/**/*.test.mjs"` from the
+repository root.
 
 ## Documentation
 
