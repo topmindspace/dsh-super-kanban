@@ -155,13 +155,17 @@ npm pack --dry-run    # 查看将发布的 tarball 内容
 
 面向 `main` 的 PR 和主线推送由[分类脚本](../scripts/ci-scope.mjs)判断范围。仅白名单根文档、`docs/` 直属 Markdown、市场索引及随索引删除的预览标记可精简。`Node 22.19` 和 `Node 24` 仍在 Linux 执行文档、隐私、版本、市场生成及历史测试，另与基线核对旧记录。MiniMax 只分类，跳过打包。
 
-本仓库普通 PR（含草稿）仅修改已有普通文件 `server/titles.mjs`（纯标题评分）或 `tests/` 下的 `titles`、`archive-empty-state`、`project-navigation`、`today` 四个 `.test.mjs` 时可走 `core`。分叉点到 PR 头和当前基线到测试合并提交两段差异必须同档。两个 Linux 检查保留语法、客户端同步、完整 Node 单测、仓库校验、隐私、文档、演示、版本、市场及 npm 验包。省去重复覆盖率、浏览器、桌面矩阵和 MiniMax 打包，跳过项仍未验。[产品合并前补齐全量](RELEASE.md#产品合并前的全量核验)。
+本仓库普通 PR（含草稿）仅修改已有普通文件 `server/titles.mjs`（纯标题评分）或 `tests/` 下的 `titles`、`archive-empty-state`、`project-navigation`、`today` 四个 `.test.mjs` 时可走 `core`。分叉点到 PR 头和当前基线到测试合并提交两段差异必须同档。两个 Linux 检查保留语法、客户端同步、完整 Node 单测、仓库校验、隐私、文档、演示、版本、市场及 npm 验包。浏览器、桌面矩阵和 MiniMax 打包仍待全量验证。[产品合并前补齐全量](RELEASE.md#产品合并前的全量核验)。
 
 工作流、发布打包、宿主集成、平台敏感、权限与数据、跨档混合、未知路径或基线不明均走全量。`main` 推送只保留原文档和市场精简，标签补跑、手动运行和可复用调用均走全量。
 
-完整 CI 在 Linux Node 22.19 和 24 执行语法、生成文件、单测、仓库校验、演示页和 npm 包检查。Windows 两版 Node 与 macOS Node 22.19 跑 `check:preview` 和包检查。浏览器保留 Linux Chromium 两个分片、macOS WebKit 和 Windows Chromium 首次使用检查。MiniMax 另验轻应用、跨端交换、打包及重启。
-其中 Linux Node 22.19 那条还会输出 **非阻塞** 的覆盖率报告
-（`node --test --experimental-test-coverage`），仅作参考，不设阈值、不因覆盖率下降失败。
+完整 CI 在 Linux Node 22.19 和 24 执行生成文件检查、`npm test`、`npm run validate`（含 JavaScript 语法检查）、演示页和 npm 包检查。Windows 两版 Node 与 macOS Node 22.19 跑 `check:preview` 和包检查。浏览器保留 Linux Chromium 两个分片、macOS WebKit 和 Windows Chromium 首次使用检查。MiniMax 另验轻应用、跨端交换、打包及重启。
+
+覆盖率默认关闭。需要报告时，在 GitHub 的 **Actions → CI → Run workflow** 选择分支并勾选 `coverage`。这次手动全量运行会在 Linux Node 22.19 的运行摘要附上 **非阻塞** 报告，仅供参考。PR、推送、标签补跑和可复用调用均跳过覆盖率。也可在仓库根目录直接运行同一条命令。
+
+```sh
+node --test --experimental-test-coverage "tests/**/*.test.mjs"
+```
 
 Linux CI 还在 Chromium 中验证便签转任务、双窗口编辑与清理、任务验收、窄屏会话关联和备份预览冲突。浏览器测试在临时 DSH 目录中运行，使用模拟宿主界面和实际看板服务。本地运行：
 

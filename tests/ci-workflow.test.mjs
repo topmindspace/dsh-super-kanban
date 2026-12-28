@@ -53,10 +53,21 @@ test("both protected Linux checks validate the fast path and cannot silently ski
     assert.ok(steps.some(step => step.includes(command) && !step.includes("if:")), command);
   }
   assert.match(linux, /mode == 'limited'\s+run: node --test tests\/market-index.test.mjs tests\/release-pin-and-docs.test.mjs/);
-  assert.match(linux, /mode != 'limited' && needs\.scope\.outputs\.mode != 'core' && matrix\.node == '22.19'\s+continue-on-error: true[\s\S]*--experimental-test-coverage/);
-  for (const command of ["node --check index.mjs", "npm run check:client", "run: npm test", "npm run validate",
+  assert.doesNotMatch(linux, /node --check/);
+  for (const command of ["npm run check:client", "run: npm test", "npm run validate",
     "npm pack --dry-run", "npm run build:demo"]) {
     assert.ok(steps.some(step => step.includes(command) && /if: needs\.scope\.outputs\.mode != 'limited'\n/.test(step)
       && !step.includes("continue-on-error")), command);
   }
+});
+
+test("Linux coverage is opt-in for direct manual runs on Node 22.19", () => {
+  const file = workflow("ci");
+  assert.match(file, /^  workflow_dispatch:\n    inputs:\n      coverage:\n        description: .+\n        type: boolean\n        default: false$/m);
+  const coverage = job(file, "test").split("\n      - name: ").find(step => step.startsWith("Unit test coverage report"));
+  assert.ok(coverage, "missing unit test coverage report");
+  assert.match(coverage, /^        if: github\.event_name == 'workflow_dispatch' && inputs\.coverage == true && matrix\.node == '22\.19'$/m);
+  assert.match(coverage, /^        continue-on-error: true$/m);
+  assert.match(coverage, /node --test --experimental-test-coverage "tests\/\*\*\/\*\.test\.mjs"/);
+  assert.match(coverage, /tail -40 coverage\.log >> "\$GITHUB_STEP_SUMMARY"/);
 });
