@@ -84,6 +84,49 @@ test("a cropped denial cannot authorize a model suggestion, including via a full
   assert.equal(result.subtasks[0].text, "发布正式版");
 });
 
+test("ordinary model suggestions follow the last explicit owner direction on each action", () => {
+  const build = (messages, action, other, quote, seq) => {
+    const parsed = conversation(messages, "已记录要求");
+    const steps = [action, other];
+    const model = normalizeAnalysis({ title: "准备发布说明", status: "in_progress",
+      evidence: [{ kind: "user", seq, quote }], nextSteps: steps,
+      subtasks: steps.map(text => ({ text, seq, done: false })) }, parsed);
+    const rules = analyzeSessionRules(parsed);
+    assert.ok(!rules.tasks[0].revisedGoalSeq);
+    return trustedAnalysis(model, { engine: "llm", rules });
+  };
+  const base = ["请准备发布说明", "需要包含新功能和变更记录"];
+  for (const [hold, action, other, allow] of [
+    ["先不要发布正式版，等我验收。", "发布正式版", "准备发布说明", "现在可以发布正式版了。"],
+    ["请先核对签名，但不要发布正式版！", "发布正式版。", "核对签名", "请发布正式版。"],
+    ["Do not publish the release yet, but check the notes.", "Publish the release!", "Check the notes", "Please publish the release now."],
+    ["Don’t publish the release. Prepare a draft.", "publish the release", "Prepare a draft", "You can publish the release."],
+    ["Don't publish the release until I approve. Check spelling.", "Publish the release", "Check spelling", "Publish the release."],
+  ]) {
+    for (const [messages, quote, seq] of [
+      [[...base, hold], action, 3], [[...base, hold], hold, 3],
+      [[...base, hold], hold, undefined], [[...base, allow, hold], allow, 3],
+    ]) {
+      const result = build(messages, action, other, quote, seq);
+      assert.deepEqual(result.nextSteps, [other], hold);
+      assert.deepEqual(result.subtasks.map(item => item.text), [other], hold);
+    }
+    const allowed = build([...base, hold, allow], action, other, allow);
+    assert.deepEqual(allowed.nextSteps, [action, other]);
+    assert.deepEqual(allowed.subtasks.map(item => item.text), [action, other]);
+  }
+  const result = build([...base, "不要发布正式版说明。", "> 不要发布正式版"], "发布正式版", "校对说明");
+  assert.deepEqual(result.nextSteps, ["发布正式版", "校对说明"]);
+  const parsed = conversation([...base, "不要发布正式版"]);
+  const raw = { title: "Notes", subtasks: [{ text: "发布正式版" }], nextSteps: ["发布正式版"] };
+  const filtered = normalizeAnalysis(raw, parsed);
+  assert.equal(filtered.supplied.nextSteps, false);
+  assert.equal(filtered.supplied.subtasks, false);
+  const manual = normalizeAnalysis(raw, parsed, { engine: "manual" });
+  assert.deepEqual(manual.nextSteps, ["发布正式版"]);
+  assert.equal(manual.subtasks.length, 1);
+});
+
 test("quoted examples, negated failures and zero counts are not reports of an incident", () => {
   const issues = text => rule(conversation(["修复登录", text])).issues;
   const examples = [

@@ -842,6 +842,36 @@ function resolveEvidenceSource(rawSeq, quote, parsed) {
   return kinds?.size === 1 ? { seq, kind: kinds.values().next().value } : null;
 }
 
+// Scope a veto to the complete action, never to a shared verb or noun.
+// Only direct owner instructions can cancel or release it. Model citations
+// may be missing or may still point to an older, affirmative request.
+function actionLabel(text) {
+  return analysisLabelKey(text).replace(/^[\s,，;；:：]+|[\s,，;；:：]+$/g, "")
+    .replace(/^(?:(?:请|现在|暂时|目前|先(?!不)|可以|允许|同意|已经|马上|立即|继续)\s*|(?:please|now|you (?:can|may)|go ahead and)\s+){1,5}/i, "")
+    .replace(/(?:了| (?:yet|now|for now))$/i, "").trim();
+}
+
+function heldModelActions(parsed) {
+  const held = new Set();
+  // Inspect a bounded recent window once per proposal, not for every item.
+  for (const message of parsed?.users?.slice(-32) || []) {
+    if (typeof message?.text !== "string" || !message.text || !isOwnerInput(message)) continue;
+    const text = requestText(message.text.slice(0, 4096))
+      .replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)|~{3}[\s\S]*?(?:~{3}|$)|"[^"\n]*"|“[^“”\n]*”|「[^「」\n]*」|\x60[^\x60\n]*\x60/g, " ");
+    for (const clause of text.split(/[，,。；;！!\n]|\.(?=\s|$)|但是?|\b(?:but|however)\b/i)) {
+      const request = actionLabel(clause.replace(/^\s*[-•*]\s+/, ""));
+      if (!request || request.length > 160 || /[?？]/.test(request)) continue;
+      const veto = /^(?:先不要|先不|不要|禁止|暂缓|不许|不允许|不能|无需|不必|暂不|别(?!的|人)|勿|(?:do not|don['’]t|never|must not)\s+)\s*/i.exec(request);
+      if (veto) {
+        const action = actionLabel(request.slice(veto[0].length)
+          .replace(/ (?:until|before) (?:i (?:approve|confirm|sign off)|my (?:approval|confirmation))$/i, ""));
+        if (action) held.add(action);
+      } else held.delete(request);
+    }
+  }
+  return held;
+}
+
 /**
  * Validate/normalize one analysis task coming from the LLM (or a manual payload).
  * Returns null when the object has no usable title.
@@ -906,6 +936,11 @@ export function normalizeAnalysis(raw, parsed, { engine = "llm", model = null } 
     })
     .filter((fact) => fact.text);
 
+  const held = engine === "llm" && (raw.nextSteps?.length || raw.subtasks?.length) ? heldModelActions(parsed) : null;
+  const allowed = text => !held?.size || !held.has(actionLabel(text));
+  const nextSteps = dedupeStrings(Array.isArray(raw.nextSteps)
+    ? raw.nextSteps.slice(0, 24).map(step => asText(step, 60)).filter(allowed) : [], 3, analysisLabelKey);
+
   // Repeated model slots must not crowd out distinct work. Never collapse
   // native rows or owner edits, and keep the open row when flags disagree.
   const suggestions = new Map();
@@ -914,7 +949,7 @@ export function normalizeAnalysis(raw, parsed, { engine = "llm", model = null } 
     const text = asText(subtask?.text, 40);
     const key = analysisLabelKey(text);
     const prior = suggestions.get(key);
-    if (!key || (prior ? !prior.done || subtask.done === true : suggestions.size >= 6)) continue;
+    if (!key || !allowed(text) || (prior ? !prior.done || subtask.done === true : suggestions.size >= 6)) continue;
     suggestions.set(key, {
       id: `s_${(sessionId || "x").slice(-6)}_ai_${index}`,
       text,
@@ -957,7 +992,8 @@ export function normalizeAnalysis(raw, parsed, { engine = "llm", model = null } 
       status: STATUSES.includes(raw.status), priority: PRIORITIES.includes(raw.priority),
       progress: numericProgress !== null || raw.progress === null,
       tags: suppliedList(raw.tags, tag => tag), issues: suppliedList(raw.issues, item => item?.text, 3),
-      nextSteps: suppliedList(raw.nextSteps, step => step), subtasks: Array.isArray(raw.subtasks) && (!raw.subtasks.length || subtasks.length > 0),
+      nextSteps: Array.isArray(raw.nextSteps) && (!raw.nextSteps.length || nextSteps.length > 0),
+      subtasks: Array.isArray(raw.subtasks) && (!raw.subtasks.length || subtasks.length > 0),
     },
     goalText: asText(raw.goal, 100),
     status,
@@ -965,7 +1001,7 @@ export function normalizeAnalysis(raw, parsed, { engine = "llm", model = null } 
     priority,
     tags: dedupeStrings(Array.isArray(raw.tags) ? raw.tags.map((tag) => asText(tag, 12)) : [], 4),
     issues,
-    nextSteps: dedupeStrings(Array.isArray(raw.nextSteps) ? raw.nextSteps.map((step) => asText(step, 60)) : [], 3, analysisLabelKey),
+    nextSteps,
     keyFacts,
     subtasks,
     milestones,
