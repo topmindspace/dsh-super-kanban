@@ -34,6 +34,8 @@ node platform/tests/upgrade-sync.mjs --reopen
 
 同版重启不覆盖跨版本迁移。另行准备可信旧版 ZIP 和同名 .sha256，用 `node platform/tests/upgrade-sync.mjs <旧版ZIP路径>` 测试不同版本间的恢复、增量与冲突处理。脚本会运行包内代码，只能使用经独立核实的可信安装包。
 
+若开发包与已发布包版本号相同，用 `node platform/tests/upgrade-sync.mjs --same-version <已发布ZIP路径>` 核对两份不同构建。脚本还会在一次性目录内故意损坏清单，核对配对隔离、回退只读和健康备份恢复。此项不能代替跨版本演练，勿在用户目录复现。
+
 ### 隔离验证更新与文件同步
 
 仅使用来源可信、校验值已独立核对的两版安装包。下列命令运行包内代码。先在终端设置 `DSH_CLI` 为官方命令的可执行文件路径，`DSH_OLD` 和 `DSH_NEW` 为分别解开两份 npm 包后的 `package` 目录，`MINI_OLD` 为旧版 ZIP 路径。CLI 自身也要满足其 Node 版本要求，能在离线状态使用所需包管理器。旧版与候选版必须都支持这一宿主。

@@ -49,7 +49,7 @@ Before upgrading, pause sync and choose **Maintenance & backup → Back up to a 
 1. Keep both files together. On macOS, run `shasum -a 256 -c super-kanban.zip.sha256` in their folder and look for `OK`. On Windows, compare the result of `Get-FileHash -Algorithm SHA256 .\super-kanban.zip` in PowerShell with the checksum. Stop if they differ.
 2. Quit the client. If upgrading, move the old `super-kanban/` folder outside `plugins/` and keep it. Stop if you cannot find the old build.
 3. Place the entire extracted `super-kanban/` folder in `plugins/` under your client data directory, including hidden files. The default manifest is `~/.minimax/plugins/super-kanban/.minimax-plugin/plugin.json`. Restart, sign in and enable it.
-4. To remove a manual install, quit the client and move the plugin folder out. To roll back, keep a fresh backup, then restore the old build and pre-upgrade backup.
+4. To remove a manual install, quit the client and move the plugin folder out. To roll back, pause sync on both sides, keep separate full backups from before and after the upgrade, and quit both apps. Install the older build in a separate user environment and restore a healthy pre-upgrade backup there. Never downgrade a recovered board in place. Older JSON exports can lose the recovery marker. Use the newer build for the post-upgrade backup and check both boards before pairing again.
 
 </details>
 

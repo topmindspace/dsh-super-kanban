@@ -1,4 +1,5 @@
 import { validDeliverySeries } from "./delivery-versions.mjs";
+import { encodeStandaloneScopes, validStandaloneScope } from "./acceptance.mjs";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { badRequest, readBody } from "./http.mjs";
@@ -143,7 +144,7 @@ const task = shape({
 }, ["id", "title", "origin", "createdAt", "updatedAt", "status"]);
 
 function snapshotTask(row) {
-  if (!task(row) || !row.title.trim()) return false;
+  if (!task(row) || !row.title.trim() || !validStandaloneScope(row)) return false;
   try {
     const { captureLinks: extras, ...primary } = row;
     const checked = captureFields(primary, true);
@@ -202,7 +203,7 @@ export function standaloneExport(state) {
   const portable = portableContent(state);
   if (!manualContent(portable)) throw invalidBackup();
   if (state.recoveryRequired) portable.recoveryRequired = "partial";
-  return { ok: true, generatedAt: new Date().toISOString(), state: portable, format: MINI_FORMAT, sessions: [] };
+  return { ok: true, generatedAt: new Date().toISOString(), state: encodeStandaloneScopes(portable), format: MINI_FORMAT, sessions: [] };
 }
 
 // The first experimental package exported an untagged DSH-shaped envelope.

@@ -610,6 +610,9 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     }
     try {
       const result = change();
+      // Only explicit adoption or a reviewed healthy replacement can leave
+      // recovery. A subsequent ordinary save cannot release the disk witness.
+      if (previous.recoveryRequired && !state.recoveryRequired) saveOptions = { ...saveOptions, releaseRecovery: true };
       if (restorePointReason) saveOptions = { ...saveOptions, restorePoint: { reason: restorePointReason, state: previous } };
       if (installCopies) saveOptions = { ...saveOptions, installCopies };
       if (!persistState({ saveOptions, rollbackOnFailure: true })) {

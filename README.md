@@ -35,7 +35,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 请按 https://github.com/topmindspace/dsh-super-kanban 的说明，帮我安装或升级 Super Kanban。先确认我用的是 DSH 还是 MiniMax Code，已有数据先备份。核对正式版和权限后再装。
 ```
 
-两端可单独使用，数据默认分开。升级前先暂停同步，导出完整备份。
+两端可单独使用，数据默认分开。升级前先暂停同步，导出完整备份。需要[回退](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#4-回滚到旧版本)时，在独立目录恢复升级前的正常备份。
 
 ## 第一次使用
 

@@ -18,7 +18,8 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import crypto from "node:crypto";
 import { deliveryVersionMap, validDeliverySeries } from "./delivery-versions.mjs";
-import { currentAcceptanceReceipt, proposalKey, reconcileAcceptance } from "./acceptance.mjs";
+import { currentAcceptanceReceipt, encodeStandaloneScopes, proposalKey, reconcileAcceptance, unpackStandaloneScope } from "./acceptance.mjs";
+import { readSidecar } from "./private-sidecar.mjs";
 import { budgetStorageError, createAiBudgetLedger } from "./ai-budget-ledger.mjs";
 import { nativeOwnershipConflict } from "./native-session-ownership.mjs";
 import { normalizeRelations, validateRelationGraph } from "./task-relations.mjs";
@@ -30,6 +31,12 @@ import { normalizeRefs, normalizeConnections, normalizeSourceScanIssues, normali
 import { normalizeSessionExclusions } from "./session-exclusions.mjs";
 
 export const STORE_VERSION = 2;
+// Only local quarantined writes use this envelope. An older v2 host sees a
+// newer board and refuses edits, transfers and scheduled snapshots. Never
+// project this envelope into a portable backup or a healthy installation.
+const recoveryFormat = "super-kanban/local-recovery-v2";
+const recoveryEnvelope = raw => raw.version === 3 && raw.recoveryFormat === recoveryFormat &&
+  ["partial", "sources", "corrupt", "migration"].includes(raw.recoveryRequired);
 export const WORKSPACE_EXCLUSION_LIMIT = 100;
 export const IDEA_LIMIT = 200;
 export const IDEA_TEXT_LIMIT = 1000;
@@ -818,7 +825,34 @@ function readableSubtask(row, complete) {
     (row.doneByUser === undefined || typeof row.doneByUser === "boolean");
 }
 
-function normalizeLoadedTask(task, projectIds, modern) {
+// Older DSH releases respect field locks but do not understand pending
+// proposals. Give them an ordinary lock on each reviewed field. This is a
+// local state.json projection only, never a user edit or a transfer.
+const proposalFields = ["title", "goal", "nextSteps", "subtasks", "keyFacts", "status", "progress"];
+function protectPendingScope(task) {
+  if (!task.scopeProposal || !task.acceptedScope) return task;
+  const locks = task.lockedFields;
+  const extra = proposalFields.filter(key => !locks.includes(key));
+  if (!extra.length) return task;
+  return { ...task, lockedFields: [...locks, ...extra],
+    scopeProposal: { ...task.scopeProposal, legacyGuard: { at: task.updatedAt, base: locks.length } } };
+}
+
+function readPendingScope(task) {
+  const guard = task?.scopeProposal?.legacyGuard;
+  const locks = task?.lockedFields;
+  // A down-level edit may have added locks of its own. If in doubt, keep
+  // them. Only peel off the exact suffix we wrote for this revision.
+  if (!guard || !task.acceptedScope || !Array.isArray(locks) || typeof guard.at !== "string" ||
+      guard.at !== task.updatedAt || !Number.isSafeInteger(guard.base) || guard.base < 0 || guard.base >= locks.length) return;
+  const original = locks.slice(0, guard.base);
+  const extra = proposalFields.filter(key => !original.includes(key));
+  if (extra.length === locks.length - guard.base && extra.every((key, i) => key === locks[guard.base + i]))
+    task.lockedFields = original;
+}
+
+function normalizeLoadedTask(task, projectIds, modern, standalone) {
+  if (standalone) unpackStandaloneScope(task);
   const project = task.projectId;
   const before = reviewedCollections.map(key => task[key]);
   // Persisted tasks have these local fields even without session evidence.
@@ -921,6 +955,12 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
   const backupsDir = path.join(dir, "backups");
   const stateFile = path.join(dir, "state.json");
   const initializedFile = path.join(dir, ".board-initialized");
+  const recoveryFile = path.join(dir, ".board-recovery");
+  const pairingFile = path.join(dir, "paired-sync.json");
+  const parkedPairing = path.join(dir, "paired-recovery.json");
+  let recoveryStamp = null;
+  let quarantined = false;
+  let quarantinedEpoch;
   const cacheFile = path.join(dir, "sessions-cache.json");
   const budgetFile = path.join(dir, "ai-budget.json");
   const budgetLedger = standalone ? null : createAiBudgetLedger({ file: budgetFile, write: record => writeJson(budgetFile, record, true) });
@@ -999,6 +1039,12 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     // Never recreate it from memory; retry only once the verified file is back.
     if (previous !== null && current === null) throw Object.assign(new Error("storage-path-unavailable"), { code: "storage-unavailable" });
     if (previous !== current) throw conflict(file);
+  }
+  function assertBoardCurrent() {
+    assertCurrent(stateFile);
+    // A second host can quarantine an unchanged document. A one-shot
+    // scheduler never loads a draft, so it must also stop at this boundary.
+    if (stamp(recoveryFile) !== recoveryStamp) throw conflict(stateFile);
   }
   function guardedBackup(file, backup) {
     try { return writeLease(() => {
@@ -1135,16 +1181,73 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
       .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
   }
 
-  function writeChecked(file, data, restorePoint, installCopies) {
+  // An older host rebuilds the board from known fields. Keep the fence
+  // outside that document and never touch its original bytes on discovery.
+  function recordRecovery(transition) {
+    writeJson(recoveryFile, { version: 1, ...transition }, true);
+    recoveryStamp = stamp(recoveryFile);
+  }
+
+  function parkPairing() {
+    // Local config only, even when MiniMax exchange access is disabled.
+    // Old ticks use this exact path. The new host can still inspect and
+    // unlink the original pairing. Never overwrite a previous secret.
+    const info = fs.lstatSync(pairingFile, { throwIfNoEntry: false });
+    if (!info?.isFile() || info.nlink !== 1) return;
+    if (stamp(parkedPairing) !== null) throw conflict(stateFile);
+    fs.renameSync(pairingFile, parkedPairing);
+  }
+
+  function clearRecovery() {
+    // If cleanup is interrupted, a matching release epoch on the committed
+    // board is enough to finish the same operation at the next startup.
+    try { fs.unlinkSync(recoveryFile); recoveryStamp = null; } catch { /* retry on load */ }
+    quarantined = false;
+  }
+
+  function protectRecovery(state, reason) {
+    recoveryStamp = stamp(recoveryFile);
+    quarantined = false;
+    if (!reason && recoveryStamp === null) return null;
+    return writeLease(() => {
+      assertBoardCurrent();
+      const prior = recoveryStamp && readSidecar(recoveryFile, 512);
+      // Either a release reached its new epoch, or an interrupted import
+      // never replaced the exact healthy file pinned before it began.
+      if (!reason && prior?.version === 1 && ((state.pairEpoch && prior.release === state.pairEpoch) ||
+          (Object.hasOwn(prior, "before") && prior.before === stamps.get(stateFile)))) {
+        clearRecovery();
+        return null;
+      }
+      try { parkPairing(); }
+      finally {
+        if (!prior || prior.release || Object.hasOwn(prior, "before")) recordRecovery();
+      }
+      quarantined = true;
+      quarantinedEpoch = state.pairEpoch;
+      return reason || "partial";
+    });
+  }
+
+  function writeChecked(file, data, restorePoint, installCopies, releaseRecovery) {
     // Local only, like the journal. Do not copy pending floors into exports,
     // sync payloads, restore points or the in-memory task model.
     const pending = file === stateFile && budgetLedger?.pendingFor(data.usage.date);
-    const json = JSON.stringify(pending?.length ? { ...data, pendingAiBudget: pending } : data);
-    const before = restorePoint && JSON.stringify({ state: restorePoint.state });
+    const local = file !== stateFile ? data : standalone ? encodeStandaloneScopes(data)
+      : { ...data, tasks: data.tasks.map(protectPendingScope) };
+    const disk = file === stateFile && data.recoveryRequired
+      ? { ...local, version: 3, recoveryFormat } : local;
+    const json = JSON.stringify(pending?.length ? { ...disk, pendingAiBudget: pending } : disk);
+    const before = restorePoint && JSON.stringify({
+      state: standalone ? encodeStandaloneScopes(restorePoint.state) : restorePoint.state,
+    });
     const fingerprint = before && restorePointFingerprint(before);
     const recovery = {};
     return writeLease(() => {
-      assertCurrent(stateFile);
+      assertBoardCurrent();
+      const releasing = file === stateFile && quarantined && !data.recoveryRequired;
+      if (releasing && (releaseRecovery !== true || !data.pairEpoch || data.pairEpoch === quarantinedEpoch))
+        throw recoveryConflict();
       let pointId, publishId;
       if (before) {
         // Pin the preimage under the very same cross-host lease as the
@@ -1163,9 +1266,27 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
       // Copy bytes first under the same lease. Publication is a single rename.
       // No imported card can become visible before its file has committed.
       const undo = installCopies?.(pending => { recovery.pending = pending; });
-      try { writeJson(file, data, false, json, file === stateFile); }
-      catch (error) { undo?.(); throw error; }
+      const entering = file === stateFile && !quarantined && data.recoveryRequired;
+      try {
+        // A release is valid only for the new random epoch minted by the
+        // reviewed replacement or explicit adoption. A failed rename leaves
+        // the old board and its independent fence in place.
+        if (releasing) recordRecovery({ release: data.pairEpoch });
+        if (entering) recordRecovery({ before: stamps.get(stateFile) });
+        writeJson(file, data, false, json, file === stateFile);
+      } catch (error) {
+        if (entering && recoveryStamp) clearRecovery();
+        undo?.();
+        throw error;
+      }
       stamps.set(file, stamp(file));
+      if (releasing) clearRecovery();
+      if (file === stateFile && data.recoveryRequired) quarantinedEpoch = data.pairEpoch;
+      if (entering) {
+        quarantined = true;
+        // The v3 gate already protects this committed rescue import.
+        try { parkPairing(); } catch { /* retry under the next startup lease */ }
+      }
       if (file === stateFile) budgetLedger?.observeBoard(data.usage, pending);
       // A failed attempt can be retried hours later. Keep one durable
       // preimage while failing, but rotate it in the successful write's hour.
@@ -1219,7 +1340,8 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     let state = createEmptyState();
     if (stateRead.data) {
       const raw = stateRead.data;
-      const version = typeof raw.version === "number" || typeof raw.version === "string" ? Number(raw.version) :
+      const version = recoveryEnvelope(raw) ? STORE_VERSION :
+        typeof raw.version === "number" || typeof raw.version === "string" ? Number(raw.version) :
         raw.version === undefined ? 1 : NaN;
       const unsafeScope = !standalone && (missingConsent(raw) || damagedScanScope(raw) || damagedLocks(raw));
       if (Object.hasOwn(raw, "recoveryRequired")) {
@@ -1233,6 +1355,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         if (version >= STORE_VERSION || lostVersion) {
           state = createEmptyState();
           const losesHistory = damagedHistory(raw);
+          if (!standalone && Array.isArray(raw.tasks)) raw.tasks.forEach(readPendingScope);
           const lostTaskData = copyFields(state, raw);
           const unsafeSources = !standalone && damagedSourceScope(raw);
           if (unsafeSources) for (const c of state.localSources) {
@@ -1289,6 +1412,13 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         state.scan.cancelling = false;
         state.scan.finishedAt = new Date().toISOString();
         state.scan.message = t("上次扫描未完成（进程重启）");
+      }
+    }
+    if (!stateWriteBlocked || (recovery && stateRead.data?.version === STORE_VERSION)) {
+      try { recovery = protectRecovery(state, recovery); }
+      catch {
+        stateWriteBlocked = true;
+        diagnostics.push({ kind: "state", message: t("无法安全读取或备份文件，已暂停写入。") });
       }
     }
     // Older DSH installations have no marker. Opening a valid board may be
@@ -1397,13 +1527,13 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     let lostTaskData = false;
     const modern = modernBoard(raw);
     for (const task of target.tasks) {
-      if (normalizeLoadedTask(task, projectIds, modern)) lostTaskData = true;
+      if (normalizeLoadedTask(task, projectIds, modern, standalone)) lostTaskData = true;
     }
     if (Array.isArray(raw.recovery)) {
       target.recovery = retainRecovery(raw.recovery.filter(recoverableEntry));
       for (const entry of target.recovery) {
         if (Object.hasOwn(entry, "batchId") && !recoveryBatchId(entry)) delete entry.batchId;
-        if (normalizeLoadedTask(entry.task, projectIds, modern)) lostTaskData = true;
+        if (normalizeLoadedTask(entry.task, projectIds, modern, standalone)) lostTaskData = true;
         // Missing or malformed provenance on older/portable recovery entries
         // never grants permission to share a source. Preserve only exact peers.
         if (entry.splitSiblings !== undefined) {
@@ -1414,7 +1544,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
                 .slice(0, RECOVERY_LIMIT).map(({ id, createdAt }) => ({ id, createdAt }))
             : [];
         }
-        if (entry.kind === "merge" && normalizeLoadedTask(entry.beforeTarget, projectIds, modern)) lostTaskData = true;
+        if (entry.kind === "merge" && normalizeLoadedTask(entry.beforeTarget, projectIds, modern, standalone)) lostTaskData = true;
       }
     }
     return lostTaskData;
@@ -1425,7 +1555,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     return budgetLedger ? budgetLedger.applyFloor(current) : current;
   }
 
-  function saveState(state, { dirtyTasks, dirtyTaskIds, restorePoint, installCopies } = {}) {
+  function saveState(state, { dirtyTasks, dirtyTaskIds, restorePoint, installCopies, releaseRecovery } = {}) {
     if (stateConflict) throw conflict(stateFile);
     if (stateWriteBlocked) throw Object.assign(new Error("state-file-unavailable"), { code: "storage-unavailable" });
     const lastSavedAt = state.savedAt;
@@ -1444,14 +1574,15 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     // Limit recovery history, never the owner’s durable native session exclusions.
     if (state.deletedLog.length > 50) state.deletedLog = state.deletedLog.slice(-50);
     state.recovery = retainRecovery(state.recovery || []);
-    try { writeChecked(stateFile, state, restorePoint, installCopies); } catch (error) { state.savedAt = lastSavedAt; throw error; }
+    try { writeChecked(stateFile, state, restorePoint, installCopies, releaseRecovery); }
+    catch (error) { state.savedAt = lastSavedAt; throw error; }
   }
 
   function reserveAiBudget(usage, limit, now = Date.now()) {
     if (standalone || stateWriteBlocked) throw budgetStorageError();
     try {
       return writeLease(() => {
-        assertCurrent(stateFile); // do not spend against another host's edited routing/limits
+        assertBoardCurrent(); // do not spend against another host's edited routing/limits
         return budgetLedger.reserve(rolloverUsage(usage, now), limit);
       });
     } catch (error) { throw budgetStorageError(error); }
@@ -1633,12 +1764,12 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
       if (standalone) ensureDirs();
       return fs.mkdtempSync(path.join(standalone ? dir : tmpdir(), "sk-transfer-"));
     },
-    assertStateCurrent: () => assertCurrent(stateFile),
+    assertStateCurrent: assertBoardCurrent,
     // A sidecar operation must see the same board revision as its caller.
     // Only synchronous callbacks can finish before the OS-backed lease closes.
     withBoardLease: writeLease,
     withCurrentBoard: work => writeLease(() => {
-      assertCurrent(stateFile);
+      assertBoardCurrent();
       if (stateWriteBlocked) throw Object.assign(new Error("state-file-unavailable"), { code: "storage-unavailable" });
       return work();
     }),

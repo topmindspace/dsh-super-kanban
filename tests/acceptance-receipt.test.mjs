@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createKanbanService } from "../server/service.mjs";
 import { createStore, createEmptyState, HISTORY_LIMIT } from "../server/store.mjs";
-import { currentAcceptanceReceipt } from "../server/acceptance.mjs";
+import { currentAcceptanceReceipt, proposalKey } from "../server/acceptance.mjs";
 import { cardFixture } from "./helpers/card-write-fixture.mjs";
 
 const id = "card-0", stamp = "2026-02-01T12:00:00.000Z";
@@ -21,6 +21,32 @@ const ok = async (f,op,p) => {
 };
 const get = (f, key=id) => f.disk().tasks.find(card => card.id === key);
 const accepts = task => task.history.filter(entry => entry.action === "accept");
+
+test("a pending DSH proposal protects the accepted fields on older readers without changing live user locks", async t => {
+  const proposal = { title: "Booth application", goal: "Book a booth", subtasks: [], nextSteps: ["Send proof"],
+    engine: "llm", sessionId: "session-0", seq: 14 };
+  proposal.id = proposalKey(proposal);
+  const locks = ["goal", "priority", "status"];
+  const f = fixture(t, 2, state => {
+    for (const card of state.tasks) Object.assign(card, { acceptedAt: stamp, completionBasis: "user", status: "done",
+      lockedFields: locks.slice() });
+    state.tasks[0].scopeProposal = proposal;
+  });
+  const stored = get(f);
+  for (const key of ["title", "goal", "status", "nextSteps", "subtasks", "progress", "keyFacts"])
+    assert.ok(stored.lockedFields.includes(key), "a pre-proposal reader can overwrite " + key);
+  assert.deepEqual(get(f, "card-1").lockedFields, locks);
+  await ok(f, "task.update", { id: "card-1", patch: { notes: "An unrelated edit" } });
+  f.restart();
+  const live = (await f.board()).data.tasks.find(row => row.id === id);
+  assert.deepEqual(live.lockedFields, locks);
+  assert.deepEqual(live.scopeProposal, proposal);
+  assert.deepEqual((await f.get("/export")).data.state.tasks.find(row => row.id === id).lockedFields, locks);
+  await ok(f, "task.resolveScope", { id, proposalId: proposal.id, action: "ignore",
+    expectedUpdatedAt: live.updatedAt, expectedCreatedAt: live.createdAt });
+  assert.deepEqual(get(f).lockedFields, locks);
+  assert.equal(get(f).acceptedAt, stamp);
+});
 
 test("manual Done is not a receipt: explicit acceptance commits once, survives bounded history, backup restore and restart", async t => {
   const f=fixture(t);

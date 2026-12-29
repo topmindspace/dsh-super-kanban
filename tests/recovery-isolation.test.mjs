@@ -124,8 +124,10 @@ test("modern boards with missing exclusions or malformed reading limits cannot f
     assert.equal(state.settings.autoScan, false);
     assert.equal(state.settings.aiEnabled, false);
   }
-  fs.writeFileSync(store.stateFile, JSON.stringify({ version: 2, tasks: [], settings: { autoScan: false } }));
-  assert.equal(store.load().state.recoveryRequired, undefined, "legacy opt-outs were optional");
+  const legacy = createStore({ dshHome: temporary(t) });
+  legacy.ensureDirs();
+  fs.writeFileSync(legacy.stateFile, JSON.stringify({ version: 2, tasks: [], settings: { autoScan: false } }));
+  assert.equal(legacy.load().state.recoveryRequired, undefined, "legacy opt-outs were optional");
 });
 
 test("a missing state with a prior ledger or saved cache cannot start a new board automatically", t => {

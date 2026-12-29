@@ -49,7 +49,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 1. 两个文件放在同一目录。macOS 运行 `shasum -a 256 -c super-kanban.zip.sha256`，应显示 `OK`。Windows 用 PowerShell 运行 `Get-FileHash -Algorithm SHA256 .\super-kanban.zip`，与校验文件逐位核对。不一致就停止。
 2. 完全退出客户端。升级时先把旧的 `super-kanban/` 移到 `plugins/` 之外保留。找不到旧版时先停下。
 3. 把解压得到的整个 `super-kanban/` 放入客户端数据目录的 `plugins/`，保留隐藏文件。默认清单为 `~/.minimax/plugins/super-kanban/.minimax-plugin/plugin.json`。重开客户端，登录并启用。
-4. 卸载手动版时退出客户端并移走插件目录。要回退，另存最新备份，再恢复旧包和升级前的备份。
+4. 卸载手动版时退出客户端并移走插件目录。要回退，先暂停两端同步，分开保存升级前后的完整备份并退出两端。用独立用户环境和数据目录安装旧包，恢复升级前的正常备份。不要给抢救中的看板原地降版，旧版导出的 JSON 可能丢失隔离标记。回到新版时用新版恢复升级后的备份，核对两端后再配对。
 
 </details>
 

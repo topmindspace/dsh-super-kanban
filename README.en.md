@@ -35,7 +35,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 Help me install or update Super Kanban using https://github.com/topmindspace/dsh-super-kanban. Confirm whether I use DSH or MiniMax Code. Back up existing data first. Check the official release and permissions before installing.
 ```
 
-Use either app independently. Their boards are separate by default. Pause sync and save a full backup before updating.
+Use either app independently. Their boards are separate by default. Pause sync and save a full backup before updating. To [roll back](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#export-restore-points-and-recovery), restore a healthy pre-upgrade backup in a separate data directory.
 
 ## First steps
 
