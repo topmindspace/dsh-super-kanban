@@ -63,7 +63,7 @@ function IgnoredSessionList({ maintenance, revision, busy, run }) {
             start, end: start + result.sessions.length, slots: result.total }, result.total, n => setPage(n + 1), false)));
 }
 
-function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanBlocked, onScanDetails, onBack, backLabel, onOpen, panelActive = true }) {
+function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanGuard, scanBlocked, onScanDetails, onBack, backLabel, onOpen, panelActive = true }) {
   const maintenance = data.maintenance || {};
   const trashSearch = React.useRef(null);
   const pending = React.useRef(false);
@@ -216,7 +216,9 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanB
     });
   };
 
-  const [goal, setGoal] = React.useState(maintenance.syncAttention ? "sync" : "full");
+  const recovery = data.storage?.recoveryRequired;
+  const [adopt, setAdopt] = React.useState(null);
+  const [goal, setGoal] = React.useState(!recovery && maintenance.syncAttention ? "sync" : "full");
   const [reviewVersion, setReviewVersion] = React.useState(0);
   const onReviewed = () => setReviewVersion(n => n + 1);
   const picker = goal !== "full" && h(React.Fragment, null,
@@ -240,6 +242,26 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanB
       h("button", { type: "button", className: "sk-btn ghost", onClick: onBack }, h(Icon, { name: "back", size: 14 }), backLabel || t("返回看板")),
       h("h2", null, t("维护与备份"))) : null,
     h("small", { className: "sk-build-id" }, t("界面版本"), " · ", standalone ? "MiniMax Code" : "DSH", " ", CLIENT_BUILD),
+    recovery && h("section", { className: "sk-management-card" },
+      h("strong", { role: "alert" }, t("看板恢复不完整，后台读取、同步和定时备份已暂停。")),
+      h("p", null, recovery === "corrupt" ? t("看板文件编码或格式损坏，当前可能是空板。")
+        : recovery === "migration" ? t("旧看板迁移失败，当前可能是空板。")
+        : recovery === "unavailable" ? t("无法安全读取或备份原件。请先检查文件权限、空间和应用版本，再重新打开看板。")
+        : t("部分记录未能完整载入，请核对任务和清单。")),
+      data.storage.partialBackup && h("p", null, t("原文件已保存在看板数据目录的 backups 文件夹。")),
+      data.storage.writable && !data.storage.requiresRestart && data.storage.recoveryToken && h(React.Fragment, null,
+        h("p", null, t("请先导出抢救结果，再从正常备份或恢复点恢复。若已核对并决定保留当前看板，可在此确认。")),
+        adopt && h("p", { role: "alert" }, t("确认后将以这 {0} 项任务为准，原同步需重新建立。请另行核对并开启自动读取。", [adopt.count])),
+        h("div", { className: "sk-inline-actions" }, adopt ? h(React.Fragment, null,
+          h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => setAdopt(null) }, t("暂不确认")),
+          h("button", { className: "sk-btn danger", type: "button", disabled: busy, onClick: () => run(async () => {
+            setAdopt(null);
+            await command("backup.acceptRecovery", adopt.payload);
+            clearPreview();
+          }, t("已确认当前看板，请核对自动读取和同步设置。")) }, t("确认使用抢救结果")))
+          : h("button", { className: "sk-btn", type: "button", disabled: busy,
+              onClick: () => setAdopt({ count: data.tasks.length, payload: { expectedSavedAt: data.storage.savedAt,
+                recoveryToken: data.storage.recoveryToken, confirmed: true } }) }, t("使用当前看板"))))),
     standalone && data.storage?.writable === false ? h("section", { className: "sk-management-card" },
       h("p", { role: "alert" }, data.storage.conflict === "state"
         ? t("其他实例已更新看板。请关闭共用此目录的实例，再重新打开看板以载入最新数据。")
@@ -311,6 +333,7 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanB
       preview ? h("div", { ref: resultRef, tabIndex: -1, role: "region", "aria-label": t("预览恢复"), className: "sk-board-notice sk-restore-preview" },
         h("div", null,
           h("strong", null, preview.filename),
+          preview.recoveryRequired && h("p", { role: "alert" }, t("这是抢救副本。恢复后仍须核对，后台读取和同步继续暂停。")),
           preview.legacyPoint && h("p", { role: "alert" }, t("无法核对这个旧版恢复点是否完整。请先备份当前看板，核对数量后再恢复。")),
           Number.isFinite(preview.generatedAt) && h("p", { className: "sub" }, t("生成于本地时间 {0}", [boardTime(preview.generatedAt)])),
           h("p", null, t("任务 {0} → {1}", [preview.current, preview.incoming]),
@@ -409,7 +432,7 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanB
               resetPlan.count > resetPlan.titles.length ? h("li", null, t("还有 {0} 项", [resetPlan.count - resetPlan.titles.length])) : null)) : null),
         h("button", { className: "sk-btn", type: "button", disabled: busy || data.scan?.state === "running", onClick: () => run(async () => {
           try {
-            await command("board.reset", { days: resetDays, rescan: true, expectedSavedAt: resetPlan.expectedSavedAt });
+            await command("board.reset", { days: resetDays, rescan: true, expectedSavedAt: resetPlan.expectedSavedAt, ...scanGuard });
           } catch (cause) {
             if (cause.code !== "revision-conflict") throw cause;
             setResetPlan((await command("board.resetPreview")).data);

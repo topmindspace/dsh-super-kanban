@@ -201,16 +201,24 @@ function portableContent(state) {
 export function standaloneExport(state) {
   const portable = portableContent(state);
   if (!manualContent(portable)) throw invalidBackup();
+  if (state.recoveryRequired) portable.recoveryRequired = "partial";
   return { ok: true, generatedAt: new Date().toISOString(), state: portable, format: MINI_FORMAT, sessions: [] };
 }
 
 // The first experimental package exported an untagged DSH-shaped envelope.
 // Its disabled settings and empty host state distinguish it from DSH exports.
 // Local recovery points are full snapshots, never accepted as portable files.
-export function standaloneBackupState(file, point) {
+export function standaloneBackupState(file, point, { allowRecovery = false } = {}) {
   const local = point !== undefined;
   if (!local && !fileHeader(file)) throw invalidBackup();
-  const raw = local ? point : file.state;
+  let raw = local ? point : file.state;
+  // Only a reviewed full replacement can bring in a rescue copy.
+  const rescue = allowRecovery && record(raw) && Object.hasOwn(raw, "recoveryRequired");
+  if (rescue) {
+    if (!["partial", "corrupt", "migration"].includes(raw.recoveryRequired)) throw invalidBackup();
+    raw = { ...raw };
+    delete raw.recoveryRequired;
+  }
   const defaults = createEmptyState();
   const settings = { ...defaults.settings, autoScan: false, aiEnabled: false, model: "", aiProvider: "", aiModel: "" };
   if (!local && file.format === MINI_FORMAT) {
@@ -237,5 +245,5 @@ export function standaloneBackupState(file, point) {
     if (!local && [raw.tasks, raw.recovery.map(row => row.task), raw.recovery.map(row => row.beforeTarget)]
       .some(rows => rows.some(row => row && (row.captureKey || row.reportedFiles)))) throw invalidBackup();
   }
-  return { ...portableContent(raw), settings };
+  return { ...portableContent(raw), settings, ...(rescue && { recoveryRequired: "partial" }) };
 }

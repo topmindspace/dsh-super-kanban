@@ -432,8 +432,9 @@ function BoardPage(props) {
   const [inboxOpen, setInboxOpen] = React.useState(false);
   const [externalOpen, setExternalOpen] = React.useState(false);
   const openExternal = standalone && !connectionExpired ? () => setExternalOpen(true) : null;
-  const feed = useSessionFeed(host, data?.tasks || [], surfaceActive && !connectionExpired, connectionExpired);
-  const openInbox = host.conversations && !connectionExpired ? () => {
+  const recovering = Boolean(data?.storage?.recoveryRequired);
+  const feed = useSessionFeed(host, data?.tasks || [], surfaceActive && !connectionExpired && !recovering, connectionExpired || recovering);
+  const openInbox = host.conversations && !connectionExpired && !recovering ? () => {
     clearToastGroup("inbox");
     clearToastGroup("created");
     setInboxOpen(true);
@@ -583,7 +584,7 @@ function BoardPage(props) {
   const [dragOrigin, setDragOrigin] = React.useState(null);
   const draggingId = dragOrigin?.id || null;
   const [scanBusy, setScanBusy] = React.useState(false);
-  const scanBlocked = scanBusy || !canCreate;
+  const scanBlocked = scanBusy || !canCreate || recovering;
   const scanMutation = React.useRef(false);
   const [dismissedScan, setDismissedScan] = React.useState(null);
   const nowTick = useBoardTime(data?.tasks, 30_000, panelActive);
@@ -1188,12 +1189,15 @@ function BoardPage(props) {
 
   // Toolbar, scoped overview and open receipts share one request at a time.
   // React's disabled state alone cannot block two activations in the same event batch.
+  const budgetEmpty = Boolean(settings.aiEnabled && usage?.date === localDateKey(nowTick) &&
+    Number.isSafeInteger(settings.dailyAiCallLimit) && settings.dailyAiCallLimit > 0 && usage.budgetUsed >= settings.dailyAiCallLimit);
+  const scanGuard = { expectedRoute: expectedModelRoute(settings, aiRoute, budgetEmpty), expectedScope: data?.scanScope };
   const runScanCommand = async (op, payload, failed, onAccepted) => {
     if (scanMutation.current || (op !== "scan.cancel" && writeBlock)) return false;
     scanMutation.current = true;
     setScanBusy(true);
     try {
-      await command(op, payload);
+      await command(op, op === "scan.cancel" ? payload : { ...payload, ...scanGuard });
       onAccepted?.();
       await reload(true);
       return true;
@@ -1508,9 +1512,7 @@ function BoardPage(props) {
   const retryOutcome = outcome.state === "error" || outcome.cancelled || outcome.discoveryIncomplete || outcome.resultKind === "partial" ||
     (outcome.state === "idle" && Boolean(outcome.startedAt));
   const scanScope = scan.workspaceTitle || t("全部工作区");
-  const budgetEmpty = Boolean(settings.aiEnabled && usage?.date === localDateKey(nowTick) &&
-    Number.isSafeInteger(settings.dailyAiCallLimit) && settings.dailyAiCallLimit > 0 && usage.budgetUsed >= settings.dailyAiCallLimit);
-  const rulesOnly = settings.aiEnabled === false || aiRoute?.ok === false || budgetEmpty;
+  const rulesOnly = !scanGuard.expectedRoute;
   const scanLabel = retryScan ? t("重试扫描") : rulesOnly ? t("从近期会话整理任务") : t("扫描会话");
   const retry = (selection) => startScan(selection.mode === "full" ? "full" : "incremental", selection.workspaceId);
   const scanTooltip = scanFailed ? t("上次扫描失败：{0} · 点击重试", [scanErrorText])
@@ -2083,7 +2085,11 @@ function BoardPage(props) {
         surface === "page" && discoveryDirectories.length ? h(ProjectSuggestions, { key: "suggestions:" + discoveryScope, active:projectHomeOpen,
           scope:discoveryScope, directories:discoveryDirectories, connections:knownConnections, supportsAutoImport, reload:() => reload(true),
           onManage:folder => setLocalScope({ scope:discoveryScope, directory:folder, manageDirectory:folder, name:selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title, manage:true }) }) : null)) : null,
-    data.storage?.partialBackup
+    recovering && mode !== "maintenance"
+      ? h("div", { className: "sk-board-notice", role: "alert" },
+          t("看板恢复不完整，后台读取、同步和定时备份已暂停。"),
+          h("button", { type: "button", className: "sk-btn", onClick: () => setMode("maintenance") }, t("核对恢复结果")))
+      : !recovering && data.storage?.partialBackup
       ? h("div", { className: "sk-board-notice", role: "alert" },
           t("看板中有无法载入的记录，原文件已保存在 backups 目录。请核对后再同步。"))
       : null,
@@ -2154,7 +2160,7 @@ function BoardPage(props) {
           } : null,
           onEdit: setProjectEditor, projectSave, today: localDateKey(Date.now()) })
       : mode === "maintenance"
-      ? h(MaintenanceView, { standalone, data, reload, pushToast, panelActive, startScan, scanBlocked, onScanDetails: setScanDetailsAt,
+      ? h(MaintenanceView, { standalone, data, reload, pushToast, panelActive, startScan, scanGuard, scanBlocked, onScanDetails: setScanDetailsAt,
           onOpen: row => {
             if (taskIndex.get(row.taskId)?.createdAt === row.createdAt) openTaskDrawer(row.taskId);
             else pushToast(t("原任务已变化，请刷新后核对。"), "info");
@@ -2326,7 +2332,7 @@ function BoardPage(props) {
             await reload(true);
           } })
       : null,
-    inboxOpen && host.conversations && surfaceActive ? h(SessionInbox, { feed, host, projects, visibleTasks: visible, tasks: data.tasks, canCreate, pushToast,
+    inboxOpen && host.conversations && surfaceActive && !recovering ? h(SessionInbox, { feed, host, projects, visibleTasks: visible, tasks: data.tasks, canCreate, pushToast,
       onExternal: openExternal || (surface === "page" && !connectionExpired && !standalone ? () => {
         setInboxOpen(false);
         setLocalScope({ scope: "new" });

@@ -139,6 +139,8 @@ For decisions across projects, use **Portfolio review**. The outline covers up t
 
 ## DSH sessions and workspaces
 
+If a scan or retry starts with local rules only, enabling AI later cannot send that scan’s chats. Switching models leaves remaining work to local rules. Refresh and check the scope before scanning again if a chat changes workspaces or its source file changes.
+
 **Is the job still running after the chat ended?** If a trusted local tool can write [job receipts](JOB-RECEIPTS.md), enable **Background jobs** in board settings. Open a task linked to a DSH session and select **Copy job link details** in its menu. Give those identifiers only to that tool. Reopen the task after it writes a matching record. A missing receipt for the current run shows as unknown. Even a passed check leaves acceptance to you.
 
 The following sections cover DSH panels, approvals, workspace scans and model settings. MiniMax Code users can refer to the [Mini App guide](../platform/minimax/README.md) or go straight to [backups and recovery](#export-restore-points-and-recovery) for both apps.
@@ -283,6 +285,10 @@ Only active entries show the host's next scheduled delivery, including its admis
 No new board column, implicit completion reset, inference by title, or automatic merge of historical cards. A session may receive several deliveries or a batch for multiple schedules; neither a session ID nor its title uniquely identifies a run. Schedule-only sessions do not automatically create cards, even on a rerun. A genuine task request later in the session remains eligible under the normal scan rules.
 
 ## Export, restore points, and recovery
+
+**Review recovered board** means background reads, sync and scheduled backups are paused. Keep the original in the data directory’s `backups/` folder and download a recovery copy in **Maintenance & backup**. Prefer restoring a healthy backup or restore point. A recovery copy still needs review after import. Check tasks, checklists and exclusions before choosing **Keep current board → Confirm recovered board**, especially if the board is empty. Verify both boards, pair again and explicitly enable the automatic access you want.
+
+DSH shows the resulting scan window, interval, AI and connection permissions in the preview. Restore keeps the shorter window, longer interval and ignored chats across projects for the same tool and directory. If automatic imports have conflicting destinations, review the connections before enabling them again.
 
 Both apps support these steps. Full backups work in the original app only. Use [migration or sync](#continue-in-another-app) to move between apps. Backups exclude originals you never saved as copies, schedule settings and brief history. Restore points revert board records only.
 

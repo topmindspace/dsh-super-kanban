@@ -22,7 +22,7 @@ import { currentAcceptanceReceipt } from "./acceptance.mjs";
 import { budgetStorageError, createAiBudgetLedger } from "./ai-budget-ledger.mjs";
 import { nativeOwnershipConflict } from "./native-session-ownership.mjs";
 import { normalizeRelations, validateRelationGraph } from "./task-relations.mjs";
-import { clipText, validSessionId } from "./http.mjs";
+import { clipText, conflict, validSessionId } from "./http.mjs";
 import { validProjectMemories, normalizeProjects, normalizeTaskPlanning, NOTES_LIMIT, PROJECT_NAME_LIMIT } from "./projects.mjs";
 
 import { normalizeRefs, normalizeConnections, normalizeSourceScanIssues, normalizeExternalExclusions, validExternalExclusion, sourceKey, REF_LIMIT, SOURCE_IGNORE_LIMIT, validSourceId, localFileRecord, FILE_LIMIT } from "./source-records.mjs";
@@ -704,6 +704,43 @@ function damagedScanScope(raw) {
     (Array.isArray(excluded) && new Set(excluded).size > WORKSPACE_EXCLUSION_LIMIT);
 }
 
+// An empty installation can use the defaults. Existing data has to carry
+// its own authorization. Older boards may predate the separate AI switch.
+function missingConsent(raw) {
+  const settings = raw.settings;
+  if (!isRecord(settings) || typeof settings.autoScan !== "boolean" ||
+      (settings.aiEnabled !== undefined && typeof settings.aiEnabled !== "boolean")) return true;
+  // The v2 schema predates several fields. Only require their presence
+  // when later fields prove that this writer already knew about them.
+  const modern = ["externalImportExclusions", "pairEpoch", "syncEpoch"].some(key => Object.hasOwn(raw, key));
+  if (modern && (!Array.isArray(raw.ignoredSessions) || !Array.isArray(raw.suppressedSessions) ||
+      !Array.isArray(settings.excludeWorkspaces))) return true;
+  const normalized = normalizeSettingsPatch(settings);
+  for (const key of ["initialDays", "scanIntervalSeconds", "maxTasksPerSession", "maxAiCallsPerScan", "dailyAiCallLimit"]) {
+    if (settings[key] === undefined && !modern) continue;
+    if (normalized[key] === undefined || normalized[key] !== Number(settings[key])) return true;
+  }
+  return ["aiBudgetMode", "aiProvider", "aiModel"].some(key =>
+    (settings[key] !== undefined || (modern && settings.aiEnabled)) && normalized[key] === undefined) ||
+    Boolean(normalized.aiProvider) !== Boolean(normalized.aiModel);
+}
+
+export function recoveryConflict() {
+  return conflict(t("看板恢复不完整，请先在「维护与备份」恢复正常备份或核对并确认当前看板。"));
+}
+
+export function suspendReaders(state) {
+  state.settings.autoScan = false;
+  state.settings.aiEnabled = false;
+  if (Object.hasOwn(state.settings, "jobReceipts")) state.settings.jobReceipts = false;
+  for (const source of state.localSources) {
+    source.paused = true;
+    delete source.autoRefresh;
+    delete source.autoImport;
+    delete source.autoImportSince;
+  }
+}
+
 function damagedLocks(raw) {
   return Array.isArray(raw.tasks) && raw.tasks.some(task => task?.lockedFields !== undefined &&
     (!Array.isArray(task.lockedFields) || task.lockedFields.some(field => typeof field !== "string" || !field)));
@@ -757,7 +794,7 @@ function normalizeLoadedTask(task, projectIds) {
   const project = task.projectId;
   const before = reviewedCollections.map(key => task[key]);
   truncateTask(task, projectIds);
-  return (project && project !== task.projectId) || before.some((rows, index) => rows != null &&
+  return (project && project !== task.projectId) || before.some((rows, index) => rows !== undefined &&
     (!Array.isArray(rows) || rows.length !== task[reviewedCollections[index]]?.length));
 }
 
@@ -941,7 +978,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     try {
       ensureDirs();
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      const target = path.join(backupsDir, `${path.basename(file)}.${stamp}.${label}`);
+      const target = path.join(backupsDir, `${path.basename(file)}.${stamp}.${crypto.randomUUID()}.${label}`);
       fs.renameSync(file, target);
       // JSON parser errors can quote the damaged document. Log only the
       // recovery location, and keep logger failures out of backup decisions.
@@ -949,9 +986,9 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
       catch { /* optional host logger */ }
       const backups = fs
         .readdirSync(backupsDir)
-        .filter((name) => /\.(corrupt|v1|migrate-failed)$/.test(name))
+        .filter((name) => name !== path.basename(target) && /\.(corrupt|v1|migrate-failed)$/.test(name))
         .sort();
-      for (const name of backups.slice(0, Math.max(0, backups.length - BACKUP_KEEP))) {
+      for (const name of backups.slice(0, Math.max(0, backups.length + 1 - BACKUP_KEEP))) {
         try {
           fs.unlinkSync(path.join(backupsDir, name));
         } catch {
@@ -970,7 +1007,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     try {
       ensureDirs();
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      const target = path.join(backupsDir, `${path.basename(file)}.${stamp}.${label}`);
+      const target = path.join(backupsDir, `${path.basename(file)}.${stamp}.${crypto.randomUUID()}.${label}`);
       fs.copyFileSync(file, target, fs.constants.COPYFILE_EXCL);
       fs.chmodSync(target, 0o600);
       const fd = fs.openSync(target, "r+");
@@ -1093,7 +1130,24 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     const diagnostics = [];
     const stateRead = readJson(stateFile, null);
     stateWriteBlocked = stateRead.blocked === true;
+    let recovery = stateRead.error ? "corrupt" : null;
+    if (!stateRead.data && !stateRead.error) {
+      // A process may exit between moving corrupt bytes and checkpointing
+      // their replacement. Even a second loader must not see a fresh install.
+      try {
+        const entries = fs.readdirSync(dir);
+        const names = entries.includes("backups") ? fs.readdirSync(backupsDir) : [];
+        const prior = ["paired-ledger.json", "paired-sync.json", "sync-ledger.json", "scheduled", "delivery-files.sqlite"];
+        if (names.some(name => name.startsWith("state.json.") || name.startsWith("point-") ||
+            name === "before-restore.json") || prior.some(name => entries.includes(name))) recovery = "corrupt";
+      } catch (error) {
+        if (error.code !== "ENOENT") stateWriteBlocked = true;
+      }
+    }
     const cacheRead = standalone ? {} : readJson(cacheFile, null);
+    // A previously checkpointed cache also proves this isn't a fresh profile.
+    // A bare, older cache without a checkpoint is still just a derived index.
+    if (!stateRead.data && !recovery && (cacheRead.data?.updatedAt || cacheRead.error)) recovery = "corrupt";
     // Filesystem errors can include local paths and JSON errors can quote
     // user content. Report the recovery outcome without retaining either.
     for (const [kind, result] of [["state", stateRead], ["cache", cacheRead]]) {
@@ -1105,12 +1159,17 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     let partialBackup = repairedState;
     let state = createEmptyState();
     if (stateRead.data) {
-      const version = Number(stateRead.data.version) || 1;
-      const unsafeScope = !standalone && (damagedScanScope(stateRead.data) || damagedLocks(stateRead.data));
+      const raw = stateRead.data;
+      const version = typeof raw.version === "number" || typeof raw.version === "string" ? Number(raw.version) :
+        raw.version === undefined ? 1 : NaN;
+      const unsafeScope = !standalone && (missingConsent(raw) || damagedScanScope(raw) || damagedLocks(raw));
+      if (Object.hasOwn(raw, "recoveryRequired")) {
+        recovery = ["corrupt", "migration", "sources"].includes(raw.recoveryRequired) ? raw.recoveryRequired : "partial";
+      }
       try {
+        if (!Number.isSafeInteger(version) || version < 1) throw new Error("invalid-board-version");
         if (version >= STORE_VERSION) {
           state = createEmptyState();
-          const raw = stateRead.data;
           const losesHistory = damagedHistory(raw);
           const lostTaskData = copyFields(state, raw);
           const unsafeSources = !standalone && damagedSourceScope(raw);
@@ -1126,13 +1185,15 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
             state.syncEpoch = stateRead.data.syncEpoch;
           if (typeof stateRead.data.pairEpoch === "string" && /^[a-f0-9-]{36}$/.test(stateRead.data.pairEpoch))
             state.pairEpoch = stateRead.data.pairEpoch;
+          const lost = unsafeScope || losesHistory || lostTaskData || lostCollectionRows(raw, state);
           if (version > STORE_VERSION) stateWriteBlocked = true;
-          else if (unsafeScope || unsafeSources || losesHistory || lostTaskData || lostCollectionRows(raw, state)) {
+          else if (lost || unsafeSources) {
             // The tolerant loader can salvage valid rows, but those rows are
             // not a safe replacement for the only copy of a damaged board.
             // Compare collections before any checkpoint can publish the draft.
             partialBackup = guardedBackup(stateFile, () => copyToBackup(stateFile, "partial"));
             stateWriteBlocked = !partialBackup;
+            recovery = lost ? "partial" : recovery || "sources";
             diagnostics.push({ kind: "state", message: partialBackup
               ? t("看板中有无法载入的记录，原文件已保存在 backups 目录。请核对后再同步。")
               : t("无法安全读取或备份文件，已暂停写入。") });
@@ -1141,21 +1202,21 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
           // Keep a pristine copy of the v1 document before rewriting it.
           if (!guardedBackup(stateFile, () => copyToBackup(stateFile, "v1"))) stateWriteBlocked = true;
           state = migrateStateV1V2(stateRead.data);
+          if (unsafeScope || lostCollectionRows(raw, state)) {
+            recovery = "partial";
+            partialBackup = !stateWriteBlocked;
+          }
           diagnostics.push({ kind: "migrate", message: t("state v{0} → v{1}（任务 {2} 个）", [version, STORE_VERSION, state.tasks.length]) });
         }
       } catch {
         // Only a successful backup allows replacement of an older board.
-        stateWriteBlocked = version > STORE_VERSION || !guardedBackup(stateFile, () => backupCorrupt(stateFile, "migrate-failed"));
+        recovery = "migration";
+        stateWriteBlocked ||= version > STORE_VERSION || !guardedBackup(stateFile, () => backupCorrupt(stateFile, "migrate-failed"));
         state = createEmptyState();
         repairedState ||= !stateWriteBlocked;
         partialBackup = !stateWriteBlocked;
         diagnostics.push({ kind: "migrate", message: stateWriteBlocked
           ? t("无法安全迁移看板，已暂停写入。") : t("迁移失败，原文件已备份，已载入默认值。") });
-      }
-      if (unsafeScope) {
-        // A lost exclusion or field lock cannot authorize background updates.
-        state.settings.aiEnabled = false;
-        state.settings.autoScan = false;
       }
       // A scan that was "running" when the process died can never finish.
       repairedState ||= version < STORE_VERSION;
@@ -1167,6 +1228,14 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         state.scan.finishedAt = new Date().toISOString();
         state.scan.message = t("上次扫描未完成（进程重启）");
       }
+    }
+    if (stateWriteBlocked) recovery = "unavailable";
+    if (recovery) {
+      state.recoveryRequired = recovery;
+      // For a known damaged connection, retain the unaffected connections
+      // for explicit scans only. The service still fences all background work.
+      if (recovery === "sources") Object.assign(state.settings, { autoScan: false, aiEnabled: false, jobReceipts: false });
+      else suspendReaders(state);
     }
     state.usage = rolloverUsage(state.usage);
     if (!standalone) {
@@ -1322,7 +1391,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     try { writeChecked(cacheFile, cache); } catch (error) { cache.updatedAt = lastUpdatedAt; throw error; }
   }
 
-  function readBackup(raw) {
+  function readBackup(raw, { native = !standalone } = {}) {
     if (!isRecord(raw) || raw.version !== STORE_VERSION || !Array.isArray(raw.tasks) || !isRecord(raw.settings)) {
       throw new TypeError(t("请选择当前看板导出的备份文件"));
     }
@@ -1359,12 +1428,12 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         new Set(raw.settings.excludeWorkspaces.filter(id => typeof id === "string")).size > WORKSPACE_EXCLUSION_LIMIT) {
       throw new TypeError(t("最多可排除 100 个工作区"));
     }
-    if (!standalone && damagedScanScope(raw)) throw new TypeError(t("备份中的会话忽略或工作区排除记录无效，请先核对原看板。"));
+    if (native && damagedScanScope(raw)) throw new TypeError(t("备份中的会话忽略或工作区排除记录无效，请先核对原看板。"));
     if (raw.localSources?.some(c => Array.isArray(c.ignored) &&
         new Set(c.ignored.filter(validSourceId)).size > SOURCE_IGNORE_LIMIT)) {
       throw new TypeError(t("每个来源最多可忽略 500 个会话。请先核对忽略名单。"));
     }
-    if (!standalone && damagedSourceScope(raw)) throw new TypeError(t("备份中的本地工具暂停或忽略记录无效，请先核对原看板。"));
+    if (native && damagedSourceScope(raw)) throw new TypeError(t("备份中的本地工具暂停或忽略记录无效，请先核对原看板。"));
     const ids = new Set();
     const linkedRefs = new Set();
     for (const task of raw.tasks) {
@@ -1395,6 +1464,10 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     const restored = createEmptyState();
     if (damagedLocks(raw) || copyFields(restored, raw, projects))
       throw new TypeError(t("备份中的任务清单、关联或保护字段无效，请先核对原看板。"));
+    if (Object.hasOwn(raw, "recoveryRequired") || (native && missingConsent(raw))) {
+      restored.recoveryRequired = "partial";
+      suspendReaders(restored);
+    }
     restored.scan = emptyScanState();
     return restored;
   }
@@ -1424,7 +1497,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     try {
       const stat = fs.fstatSync(fd);
       if (!stat.isFile() || stat.nlink !== 1) throw new Error("invalid-restore-point");
-      const json = fs.readFileSync(fd, "utf8");
+      const json = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(fd));
       const state = JSON.parse(json).state;
       const verified = id.endsWith("-" + restorePointFingerprint(json) + ".json");
       // Earlier DSH releases used random UUIDs for reset/restore. Never use

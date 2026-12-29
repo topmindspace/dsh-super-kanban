@@ -202,7 +202,7 @@ test("load: hand-edited v2 state with hostile entries is sanitized, not crashed 
   assert.equal(loaded.state.settings.autoScan, false, "damaged exclusions take precedence over the default");
   assert.equal(loaded.partialBackup, true);
   writeJsonFile(store.stateFile, { version: 2, tasks: [], settings: { autoScan: "yes" } });
-  assert.equal(store.load().state.settings.autoScan, true, "invalid boolean alone falls back to the default");
+  assert.equal(store.load().state.settings.autoScan, false, "invalid consent on an existing board cannot authorize a scan");
   assert.equal(loaded.state.settings.scanIntervalSeconds, 3600, "out-of-range interval is clamped");
   assert.equal(loaded.state.scan.state, "idle");
   assert.equal(loaded.state.usage.calls, 0);

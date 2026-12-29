@@ -3,10 +3,12 @@ import { verifyTodayAdvisor } from "./today-advisor.mjs";
 import { selectView } from "./navigation.mjs";
 // Exercise the packaged page and its real server. Only the desktop bridge is simulated.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createEmptyState } from "../../server/store.mjs";
+import { verifyRecoveryIsolation } from "../../tests/browser/recovery-isolation.mjs";
 import { packagedHost } from "./packaged-host.mjs";
 import { inboxAndBackup } from "./inbox-and-backup.mjs";
 import { verifyChatIdentity } from "./session-identity.mjs";
@@ -32,6 +34,23 @@ async function verifyScheduledBriefs(browser, home) {
         await verify(page, host.url, "en");
       } finally { await page.close(); }
     }
+  } finally { await host.dispose(); }
+}
+
+// Load a damaged board before the first permitted request to the lazy host.
+async function verifyRecoveredBoard(browser, home) {
+  const root = await mkdtemp(join(home, "recovery-"));
+  const host = await packagedHost(root);
+  try {
+    const directory = join(root, "local", "super-kanban");
+    await mkdir(directory, { recursive: true });
+    const state = createEmptyState();
+    state.tasks = [{ id: "sample", origin: "manual", title: "Print", status: "backlog", subtasks: {} }];
+    await writeFile(join(directory, "state.json"), JSON.stringify(state));
+    const page = await browser.newPage({ locale: "zh-CN", colorScheme: "dark", extraHTTPHeaders: host.headers });
+    page.setDefaultTimeout(8000);
+    try { await verifyRecoveryIsolation(page, host.url); }
+    finally { await page.close(); }
   } finally { await host.dispose(); }
 }
 
@@ -377,6 +396,7 @@ try {
   assert.deepEqual(errors, []);
   await inboxAndBackup(browser, url);
   await verifyChatIdentity(browser, url);
+  await verifyRecoveredBoard(chromiumHost, home);
   await verifyScheduledBriefs(chromiumHost, home);
   await verifyExternalSessions(chromiumHost);
   console.log("Mini App browser workflows, draft safeguards, session inbox and backup recovery passed.");

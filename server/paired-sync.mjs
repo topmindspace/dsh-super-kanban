@@ -5,6 +5,7 @@ import { randomUUID, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { t } from "./i18n.mjs";
 import { badRequest, conflict } from "./http.mjs";
+import { recoveryConflict } from "./store.mjs";
 import { regular, readSidecar, writeSidecar, unavailable } from "./private-sidecar.mjs";
 import { withRelay, validCode } from "./paired-relay.mjs";
 import { receivePairedPackage, sendPairedPackage } from "./board-package.mjs";
@@ -34,7 +35,7 @@ export function hasPairedSync(dataDir) {
 }
 
 export function createPairedSync(options) {
-  const { store, current, standalone } = options;
+  const { store, current, standalone, recovering = () => false } = options;
   const allowed = () => !standalone || exchangeEnabled(store.dir);
   const forbidden = () => denied(t("请先开启「允许同机配对」。"));
   function home() {
@@ -92,7 +93,7 @@ export function createPairedSync(options) {
     return { state, revision: me.revision, expires: record.expires, paused: me.paused,
       peerPaused: !!record.members[peer]?.paused, pending: record.pending, checked,
       received: record.received[host], sent: record.sent[host],
-      peerReceived: record.received[peer], issue };
+      peerReceived: record.received[peer], issue: recovering() ? "recovery" : issue };
   }
 
   function exchange(relay, input, local) {
@@ -100,6 +101,7 @@ export function createPairedSync(options) {
     const pending = record.pending;
     const review = input.op === "review", resolve = input.op === "resolve";
     const state = current();
+    if (state.recoveryRequired) throw recoveryConflict();
     // A reader can pin a WAL snapshot across many attachment-only commits,
     // leaving the main file untouched. Remember the stamps from before the
     // scan so a later write cannot be mistaken for part of this packet.
@@ -112,6 +114,8 @@ export function createPairedSync(options) {
     function guarded(work) {
       const run = target => {
         if (stopped || load()?.id !== local.id || !isDeepStrictEqual(record, target.record)) throw stale();
+        if (recovering() || current().savedAt !== state.savedAt) throw stale();
+        store.assertStateCurrent();
         return { record: target.record, preview: work(target) };
       };
       return held ? run(relay) : withRelay(home(), local.secret, false, run);
@@ -142,7 +146,7 @@ export function createPairedSync(options) {
         target.clear();
         lastStamp = null;
       });
-      if (applied) return finish();
+      if (applied) return store.withCurrentBoard(() => finish());
       const received = receivePairedPackage(options, channel, pending, relay.reader(),
         review ? { previewOnly: true } : resolve ? input : null, finish);
       held = false;
@@ -197,6 +201,9 @@ export function createPairedSync(options) {
 
   function perform(input) {
     const op = input?.op;
+    if (recovering() && ["invite", "join", "resume", "review", "resolve", "run", "tick"].includes(op)) {
+      throw recoveryConflict();
+    }
     if (!allowed()) {
       disarm();
       if (op === "read" || op === "tick") return off;
@@ -285,7 +292,7 @@ export function createPairedSync(options) {
     return off;
   }
   function tick() {
-    if (stopped || sending) return;
+    if (stopped || sending || recovering()) return;
     try {
       const status = command({ op: "tick" });
       if (status?.then) status.catch(reportFailure);

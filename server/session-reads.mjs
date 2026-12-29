@@ -225,14 +225,17 @@ export function createSessionReadIndex({ discover, apply, ttlMs = 2_000, now = D
       const entry = { controller: new AbortController(), waiters: 0 };
       pending = entry;
       entry.promise = Promise.resolve().then(() => discover(entry.controller.signal))
-        .then((result) => { if (!entry.controller.signal.aborted) publish(version, result); })
+        .then((result) => {
+          if (!entry.controller.signal.aborted) publish(version, result);
+          return result;
+        })
         .finally(() => { if (pending === entry) pending = null; });
     }
     const entry = pending;
     entry.waiters++;
     let onAbort;
     try {
-      await new Promise((resolve, reject) => {
+      return await new Promise((resolve, reject) => {
         onAbort = () => reject(signal.reason);
         signal.addEventListener("abort", onAbort, { once: true });
         entry.promise.then(resolve, reject);

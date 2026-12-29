@@ -587,7 +587,8 @@ test("the main toolbar keeps views and filters in one row and scan details in th
   assert.ok([...elements(toolbar)].some((node) => node.props?.["aria-label"] === "任务视图"));
   assert.ok([...elements(toolbar)].some((node) => node.type === "select" && node.props?.["aria-label"] === "按项目或工作区筛选"));
   assert.ok([...elements(toolbar)].some((node) => node.type === "select" && node.props?.["aria-label"] === "任务时间范围"));
-  const scan = [...elements(view)].find((node) => node.props?.["aria-label"] === "扫描会话");
+  const scan = [...elements(view)].find((node) => node.props?.["aria-label"] === "从近期会话整理任务");
+  assert.match(scan.props["data-sk-tip"], /只用本地规则/);
   assert.match(scan.props["data-sk-tip"], /低价值跳过 1/);
   assert.doesNotMatch(renderedText(view), /低价值跳过 1/);
 });
@@ -2687,7 +2688,29 @@ test("manual workspace scan results name their scope, retry that scope and organ
     .some((node) => node.props?.className === "sk-board-notice sk-scan-result"));
   const failed = view(background, { ...common, state:"error" }).find((node) => node.props?.className === "sk-board-notice sk-scan-result");
   await [...elements(failed)].find((node) => node.type === "button" && renderedText(node) === "重试扫描").props.onClick();
-  assert.deepEqual(requests[0], { op:"scan.start", payload:{ mode:"incremental", workspaceId:"ws" } });
+  assert.deepEqual(requests[0], { op:"scan.start", payload:{ mode:"incremental", workspaceId:"ws", expectedRoute:null } });
+});
+
+test("the scan button binds only the displayed recipient and scope, including an explicit local-only choice", async () => {
+  const route = { provider: "test-service", model: "test-model" };
+  for (const state of ["enabled", "disabled", "unavailable", "spent"]) {
+    const requests = [], now = new Date();
+    const date = [now.getFullYear(), ...[now.getMonth() + 1, now.getDate()].map(value => String(value).padStart(2, "0"))].join("-");
+    const { registrations } = loadClient({}, { view: "board", snapshot: {
+      tasks: [{ id: "test", title: "Test", status: "backlog" }], scanScope: "scope-revision",
+      aiRoute: { ...route, ok: state !== "unavailable", source: "settings" },
+      settings: { aiEnabled: state !== "disabled", dailyAiCallLimit: 10 },
+      usage: { date, budgetUsed: state === "spent" ? 10 : 0 },
+    }, fetch: async (url, options) => {
+      if (options?.body) requests.push(JSON.parse(options.body));
+      return { ok: true, json: async () => ({ ok: true, data: {} }) };
+    } });
+    const page = registrations.get("main").render({}).children[0];
+    const scan = [...elements(page.type(page.props))].find(node => node.props?.className?.includes("sk-scan-button"));
+    await scan.props.onClick();
+    assert.deepEqual(requests[0], { op: "scan.start", payload: { mode: "incremental",
+      expectedRoute: state === "enabled" ? route : null, expectedScope: "scope-revision" } });
+  }
 });
 
 test("only a new empty full page starts on Today, preserving explicit view and side pane choices", () => {

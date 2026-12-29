@@ -502,7 +502,7 @@ window.__ModuleLoader__.load({
           const reason = boardWriteBlock(previousBoardResponse.payload);
           if (reason) throw Object.assign(new Error(reason), { code: "storage-unavailable", status: 503 });
         }
-        const result = await apiRequest(op.startsWith("backup.") ? "/backup" : "/command", {
+        const result = await apiRequest(["backup.points", "backup.preview", "backup.restore"].includes(op) ? "/backup" : "/command", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ op, payload: payload || {} }),

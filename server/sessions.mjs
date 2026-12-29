@@ -922,18 +922,38 @@ function workspaceRoots(entry, environments) {
   return resources.map(item => item.path);
 }
 
+const registryRecord = value => value && typeof value === "object" && !Array.isArray(value);
+
+function validWorkspaceRegistry(raw) {
+  const global = raw?.global;
+  return registryRecord(raw) && registryRecord(raw.tables) && registryRecord(raw.tables.workspaces) &&
+    (global === undefined || (registryRecord(global) && !global.pendingMutation && global.initialized !== false &&
+      (global.workspaceIds === undefined || Array.isArray(global.workspaceIds))));
+}
+
 // Registry order is for display only. Validate explicit claims before
 // considering cwd or parent hints, including claims on unresolved roots.
 function indexWorkspaceRegistry({ global, tables }) {
-  const table = tables.workspaces || {};
-  const order = Array.isArray(global?.workspaceIds) ? new Set(global.workspaceIds) : Object.keys(table);
+  const table = tables.workspaces;
+  const order = new Set(global?.workspaceIds || []);
+  // The host may update the display list separately from an ownership
+  // transfer. An omitted row still claims its sessions (and may be excluded).
+  for (const id of Object.keys(table)) order.add(id);
   const workspaces = [], sessionWorkspace = new Map(), byDirectory = new Map();
   let ownershipInvalid = false;
   for (const id of order) {
-    if (typeof id !== "string" || !Object.hasOwn(table, id)) continue;
+    if (typeof id !== "string" || !Object.hasOwn(table, id)) {
+      ownershipInvalid = true;
+      continue;
+    }
     const entry = table[id];
-    if (!entry) continue;
-    const sessionIds = Array.isArray(entry.sessionIds) ? [...new Set(entry.sessionIds)] : [];
+    if (!entry && !id) continue;
+    if (!registryRecord(entry) || (entry.sessionIds !== undefined &&
+        (!Array.isArray(entry.sessionIds) || entry.sessionIds.some(value => typeof value !== "string" || !value)))) {
+      ownershipInvalid = true;
+      continue;
+    }
+    const sessionIds = [...new Set(entry.sessionIds)];
     const roots = workspaceRoots(entry, tables.environments);
     if (!roots.length || !id) {
       if (sessionIds.length) ownershipInvalid = true;
@@ -959,6 +979,11 @@ function indexWorkspaceRegistry({ global, tables }) {
   }
   if (ownershipInvalid) sessionWorkspace.clear();
   return { workspaces, sessionWorkspace, byDirectory, ownershipInvalid };
+}
+
+function registeredFor(registry, id, cwd) {
+  // undefined means no hint, null means multiple owners share the path.
+  return registry.sessionWorkspace.get(id) ?? (cwd ? registry.byDirectory?.get(path.resolve(cwd)) : undefined);
 }
 
 export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_LIMIT } = {}) {
@@ -990,18 +1015,24 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       }
       const signature = sessionFileSignature(stat);
       if (workspaceRegistryCache?.signature === signature) return workspaceRegistryCache.value;
-      const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (!raw || typeof raw !== "object" || Array.isArray(raw) || !raw.tables || typeof raw.tables !== "object" ||
-          Array.isArray(raw.tables) || (Array.isArray(raw.global?.workspaceIds) && raw.global.workspaceIds.length && !raw.tables.workspaces) ||
-          (Object.hasOwn(raw.tables, "workspaces") &&
-            (!raw.tables.workspaces || typeof raw.tables.workspaces !== "object" || Array.isArray(raw.tables.workspaces)))) {
+      // Cache structural failures as well. Otherwise a damaged registry
+      // would be re-read and parsed for every pending job in the scan.
+      const content = fs.readFileSync(file);
+      let raw;
+      // Replacement characters could silently change an excluded session ID.
+      try { raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(content)); } catch { raw = null; }
+      if (!validWorkspaceRegistry(raw)) {
         diagnostics.push({ kind: "workspace-registry", message: "workspace.json has an unexpected shape" });
+      } else {
+        registry = indexWorkspaceRegistry(raw);
+        if (registry.ownershipInvalid) diagnostics.push({
+          kind: "workspace-registry", message: "Cannot resolve unique workspace ownership",
+        });
+      }
+      if (sessionFileSignature(fs.lstatSync(file)) !== signature) {
+        diagnostics.push({ kind: "workspace-registry", message: "workspace.json changed during read" });
         return { workspaces: [], sessionWorkspace: new Map(), diagnostics };
       }
-      registry = indexWorkspaceRegistry(raw);
-      if (registry.ownershipInvalid) diagnostics.push({
-        kind: "workspace-registry", message: "Cannot resolve unique workspace ownership",
-      });
       workspaceRegistryCache = { signature, value: { ...registry, diagnostics } };
     } catch (error) {
       diagnostics.push({
@@ -1013,12 +1044,20 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     return { ...registry, diagnostics };
   }
 
+  function projectionDirectoryVersion() {
+    try {
+      const stat = fs.lstatSync(path.join(home, ...PROJCACHE_DIR), { throwIfNoEntry: false });
+      if (!stat) return "";
+      return stat.isDirectory() ? sessionFileSignature(stat) : null;
+    } catch { return null; }
+  }
+
   function readProjcache(sessionId) {
     const file = path.join(home, ...PROJCACHE_DIR, `${sessionId}.json`);
     try {
       const stat = fs.lstatSync(file);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4 * 1024 * 1024) return null;
-      const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4 * 1024 * 1024) return { invalid: true };
+      const raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(file)));
       const record = raw?.record || {};
       const rows = record.rows || {};
       const catalogValues = rows.subagentCatalog?.val?.head?.values;
@@ -1031,6 +1070,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
         for (const member of teamMembers) if (member?.id) children.add(String(member.id));
       }
       return {
+        signature: sessionFileSignature(stat),
         title: typeof rows.title?.val === "string" ? rows.title.val : null,
         createdAt: Number(record.identity?.createdAt) || 0,
         cwd: typeof record.identity?.cwd === "string" && record.identity.cwd ? record.identity.cwd
@@ -1043,8 +1083,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
         children: [...children],
         goal: projectedGoal(rows.goal?.val),
       };
-    } catch {
-      return null;
+    } catch (error) {
+      return error?.code === "ENOENT" ? null : { invalid: true };
     }
   }
 
@@ -1081,6 +1121,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
 
     const routed = new Set();
     const projcache = new Map();
+    const projectionVersion = projectionDirectoryVersion();
     let segmented = false;
     if (sessionDirs.some(entry => entry.name === ".segments")) {
       try {
@@ -1172,8 +1213,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     for (const childId of ambiguousParents) evidenceParents.delete(childId);
 
     // Workspace mapping: registry session list first, then cwd, then parent.
-    const byPath = registry.byDirectory || new Map();
-    const sessionWorkspace = registry.sessionWorkspace;
+    const ownership = new Map();
     const synthetic = new Map(); // path -> workspace
 
     const fallbackWorkspace = (cwd) => {
@@ -1193,9 +1233,11 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       return synthetic.get(key);
     };
 
-    const registeredFor = (id, cwd) => sessionWorkspace.get(id) || (cwd && byPath.get(path.resolve(cwd))) || null;
     const lineageFor = (sessionId, cwd) => {
-      const direct = registeredFor(sessionId, cwd);
+      const direct = registeredFor(registry, sessionId, cwd);
+      // Preserve synthetic labels for display, but a shared directory or
+      // conflicting ancestor is never permission to scan or attach evidence.
+      let ambiguous = direct === null;
       let current = sessionId, depth = 0, nearestRegistry = null, nearestCwd = null;
       const seen = new Set([current]);
       while (childToParent.has(current)) {
@@ -1205,16 +1247,20 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
           // parent card is established. Never send a child's evidence to the
           // first claimant merely because its catalog was traversed first.
           evidenceParents.delete(sessionId);
-          return { parentSession: null, depth: Math.max(1, depth), workspace: direct || fallbackWorkspace(cwd) };
+          return { parentSession: null, depth: Math.max(1, depth), direct, ambiguous,
+            workspace: direct || fallbackWorkspace(cwd) };
         }
         depth++;
         seen.add(parent);
-        const parentCwd = projcache.get(parent)?.cwd;
-        nearestRegistry ||= registeredFor(parent, parentCwd);
+        const parentCwd = discovered.get(parent)?.header?.cwd || projcache.get(parent)?.cwd;
+        const ancestor = registeredFor(registry, parent, parentCwd);
+        const owner = direct || nearestRegistry;
+        if (ancestor === null || (owner && ancestor && owner.id !== ancestor.id)) ambiguous = true;
+        nearestRegistry ||= ancestor;
         nearestCwd ||= parentCwd;
         current = parent;
       }
-      return { parentSession: childToParent.get(sessionId) || null, depth,
+      return { parentSession: childToParent.get(sessionId) || null, depth, direct, ambiguous,
         workspace: direct || nearestRegistry || fallbackWorkspace(cwd || nearestCwd) };
     };
 
@@ -1223,7 +1269,11 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       const cache = item.projcache;
       const createdAt = item.header?.createdAt ?? cache?.createdAt ?? 0;
       const cwd = item.header?.cwd || cache?.cwd || null;
-      const { parentSession, depth, workspace } = lineageFor(item.id, cwd);
+      const { parentSession, depth, workspace, direct, ambiguous } = lineageFor(item.id, cwd);
+      // Keep original claims separate from the display list below, which
+      // includes inferred members. Never persist these scan-only witnesses.
+      ownership.set(item.id, { projection: cache?.signature ?? null, ambiguous: ambiguous || Boolean(cache?.invalid),
+        explicit: registry.sessionWorkspace.has(item.id), registered: Boolean(direct) });
       return {
         id: item.id,
         file: item.file,
@@ -1270,8 +1320,41 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       workspace.sessionCount = mainCounts.get(workspace.id) || 0;
     }
     workspaces.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || a.title.localeCompare(b.title, "zh"));
-    return { workspaces, sessions, diagnostics, childToParent: evidenceParents, complete: !inaccessible && !segmented, inaccessible, segmented,
+    return { workspaces, sessions, diagnostics, ownership, projectionVersion, childToParent: evidenceParents,
+      complete: !inaccessible && !segmented, inaccessible, segmented,
       ...(verifyUniqueId ? { duplicateId } : {}) };
+  }
+
+  // Validate just this row and its bounded lineage at each dispatch and
+  // apply. The registry index is cached by file identity, not by scan.
+  // SQLite heads and migration markers are verified in the scan read lane.
+  function createScanOwnership(discovery, rows = new Map(discovery.sessions.map(row => [row.id, row]))) {
+    const missing = discovery.diagnostics.some(issue => issue.kind === "workspace-registry" && issue.missing);
+    return function currentOwner(row) {
+      try {
+        if (!row || !discovery.ownership) return false;
+        const registry = readWorkspaceRegistry();
+        if (registry.diagnostics.some(issue => !missing || !issue.missing)) return false;
+        // A previously unrelated catalog may have atomically claimed this
+        // session. Defer inferred owners until discovery rebuilds the index.
+        if (!discovery.ownership.get(row.id)?.explicit &&
+            (discovery.projectionVersion === null || projectionDirectoryVersion() !== discovery.projectionVersion)) return false;
+        for (let depth = 0; depth <= MAX_LINEAGE_DEPTH; depth++) {
+          const initial = discovery.ownership.get(row.id);
+          if (!initial || initial.ambiguous || initial.explicit !== registry.sessionWorkspace.has(row.id)) return false;
+          const owner = registeredFor(registry, row.id, row.cwd);
+          if (owner === null || initial.registered !== Boolean(owner) || (owner && (owner.id !== row.workspaceId ||
+              owner.path !== row.workspacePath || owner.title !== row.workspaceTitle))) return false;
+          const projection = fs.lstatSync(path.join(home, ...PROJCACHE_DIR, row.id + ".json"), { throwIfNoEntry: false });
+          if ((projection ? sessionFileSignature(projection) : null) !== initial.projection) return false;
+          if (row.file !== database && fileSigKey(row.file) !== row.sigKey) return false;
+          if (!row.parentSession) return !row.delegationDepth;
+          row = rows.get(row.parentSession);
+          if (!row) return false;
+        }
+      } catch { return false; }
+      return false;
+    };
   }
 
   /** Current signature of a session file ("" when unreadable). */
@@ -2079,6 +2162,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
 
   return {
     discover,
+    createScanOwnership,
     nativeArchiveReason,
     fileSigKey,
     readWorkspaceRegistry,

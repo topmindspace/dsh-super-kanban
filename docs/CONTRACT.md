@@ -178,6 +178,8 @@ type Priority = "P0" | "P1" | "P2" | "P3";
 
 ### GET `/state`
 
+`storage.recoveryRequired` 区分 `corrupt`（JSON 或编码损坏）、`migration`（迁移失败）、`partial`（部分救回）和 `unavailable`（不可安全读写或版本不支持）。真正新板仍按宿主默认设置启动。恢复期暂停后台扫描、AI 分析、外部自动读取、定时备份轮换及增量收发。可以下载 JSON 或完整包，救援文件与对应恢复点带 `recoveryRequired` 标记，恢复后仍需核对。恢复已验证的健康备份或主动确认当前板才可解除。可写时在 `POST /command` 调用 `backup.acceptRecovery`，传首次核对时的 `{expectedSavedAt, recoveryToken, confirmed:true}`，跨重启、换板或修订冲突返回 409。解除后 DSH 自动扫描、AI 与外部自动读取保持关闭，原同步关系需重新建立。
+
 发现损坏的集合并保留原件后，`storage.partialBackup: true` 提醒用户核对本地备份。DSH 英文文本投影仅在显示值发生变化时附带原文。任务的 `editText` 按需包含 `title`、`goal`（目标文本）、`acceptanceCriteria`、`notes` 或完整 `nextSteps`，问题条目的 `originalText` 用于按原文确定身份。这些字段仅供客户端核对和编辑，不作为任务修改字段，也不随任务导出。
 
 内置看板轮询使用 `GET /state?maintenance=summary`：仅返回 `maintenance.ignoredSessionCount`，不枚举忽略清单；普通 `GET /state` 保持兼容，仍含完整的 `maintenance.ignoredSessions`。两种返回分别验证 ETag。完整备份始终保存所有原生 DSH 忽略和删除决定。
@@ -380,10 +382,10 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 | `session.ignore` / `session.unignore` | `{sessionId}` | 跳过或恢复自动扫描，在会话关系与维护视图操作 |
 | `settings.update` | `{patch?: {...settings}, expectedFields?: {...reviewedScalars}, workspaceChanges?: [{id, excluded}]}` | 只更新改动字段；可使用同名标量的原值做逐字段比对（见 §6.1）。工作区差量在最新排除集合上应用。未传预期值时仍接受旧全量排除清单。 |
 | `settings.model` | `{provider, model, expectedRoute?: {provider, model}}` | 原子保存模型对，均为空串时跟随 DSH 默认。若传入的原显式模型对与当前保存值不同，返回 409 `revision-conflict`，不改路由；无关的设置更新不冲突。省略前置条件兼容旧客户端。成功返回 `{settings, aiRoute}`；缺字段、格式错误或半对返回 400。 |
-| `scan.start` | `{mode: "incremental"\|"full", workspaceId?: string}` | 增量按活跃周期扫描；全量扫描历史。传工作区 ID 时只分析该工作区且保留全局扫描周期。未知或排除范围返回 400，繁忙返回 `409 busy`。 |
+| `scan.start` | `{mode: "incremental"\|"full", workspaceId?: string, expectedScope?, expectedRoute?}` | 增量按活跃周期扫描；全量扫描历史。传工作区 ID 时只分析该工作区且保留全局扫描周期。未知或排除范围返回 400，繁忙返回 `409 busy`。 |
 | `scan.cancel` | `{}` | 取消扫描 |
 | `scan.history` / `scan.details` | `{}` / `{ startedAt }` | 最近 10 次扫描的概况，或某轮的新增 ID、更新 ID 与失败会话。当不能验证本次工作区归属时，扫描失败且不调用模型、不建任务；带 `trigger` 的记录由宿主明确标记 `manual` 或 `automatic`；`retryOf` 指向被重试的扫描。旧记录缺少标记时不推断为自动。 |
-| `scan.retry` | `{ startedAt, id? }` | 重试指定失败会话。省略 ID 时重试该轮所有失败会话。普通增量扫描不会重复打开未变化的错误日志，但仍保留本次扫描范围内的读取失败，便于重试。 |
+| `scan.retry` | `{ startedAt, id?, expectedScope?, expectedRoute? }` | 重试指定失败会话。省略 ID 时重试该轮所有失败会话。普通增量扫描不会重复打开未变化的错误日志，但仍保留本次扫描范围内的读取失败，便于重试。 |
 | `board.resetPreview` / `board.reset` | `{days?}` / `{days?, expectedSavedAt?, rescan?}` | 预览并重置自动卡片并重扫（先存恢复点，保留人工数据） |
 | `backup.points` / `storage.retry` | `{}` | 列出本机恢复点 / 重试持久化落盘 |
 
@@ -392,6 +394,8 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 人工验收写入当前凭据 `acceptedAt`（时间戳），并在任务历史中写入 `kind: "status"` 和 `action: "accept"`。手动移入完成列不生成验收凭据；重新打开任务或更改验收条件会使当前凭据失效。时间线切换显示语言时通过动作识别验收，也能识别旧记录中的中英文验收说明。
 
 清理确认只覆盖清单内的便签。清单内仍存在的便签如有更新，整批返回 `409`，用户刷新后可重新确认。重复 ID 或缺少版本返回 `400`。已删除的条目可安全重试，确认期间在其他窗口新增的完成项会保留。
+
+DSH 的 `scan.start`、`scan.retry` 和要求重扫的 `board.reset` 使用点击时的 `expectedRoute`（`null` 表示只在本机，或 `{provider, model}`）及 `expectedScope`（取自 `GET /state.scanScope`）。后者绑定看板、原生排除与忽略、活跃周期、任务数、预算、当日已用额度。范围版本过期时在发现或重置前返回 409。路由不匹配或不可用时仅运行本机规则。旧调用从受理时绑定，定时任务按当时有效授权开始。执行中仅可收窄，重试保持原扫描模式。派发、重试和写回前按当前工作区注册表、来源版本与父链复核，`global.workspaceIds` 只作展示排序，漏列的显式归属仍有效。
 
 灵感便签保存在看板本机存储中。全局看板和会话右侧看板共用同一组便签。`GET /state` 和 JSON 备份的 `state` 均含 `ideas`，每条包含 `id, text, pinned, done, createdAt, updatedAt`。最多 200 条，每条正文去除首尾空白后最多 1000 字符。旧备份缺少 `ideas` 字段时，恢复会保留当前便签。带 `expectedUpdatedAt` 的操作遇到过期版本时返回 `409`。单条删除确认固定首次核对的版本，不使用后来刷新的版本替代它。已完成的便签需要重新标为未完成后才可再转为任务。
 
@@ -759,7 +763,7 @@ if (target) ctx.get("sidebarRight").toggleFullscreen(target);
 
 ## 6. 版本与迁移
 
-- `state.version = 2`（当前）。仓库加载 v1 状态时自动迁移并落盘；迁移失败会备份原文件并重建空状态，不阻塞插件启动。
+- `state.version = 2`（当前）。仓库加载 v1 状态时自动迁移并落盘；迁移失败时保留原件并隔离恢复结果。无法安全备份时禁止覆盖原件。
 - 新增字段必须保持向后兼容：客户端对缺失字段使用默认值；服务端对未知字段宽容处理。
 - 运行时版本由 DSH profile 的 `node_modules/dsh-super-kanban` 决定；profile 依赖规格（精确版本 / 范围 / `link:`）影响升级行为，见 [INSTALL.md](INSTALL.md) 与 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)。
 - 契约变更需同步更新：本文件、`tests/` 中的契约相关断言、以及 CHANGELOG。

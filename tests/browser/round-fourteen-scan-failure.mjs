@@ -74,7 +74,9 @@ export async function verifyCachedFailureRetry(page, fixture) {
     dialog.getByRole("button", { name: "重试", exact: true }).click(),
   ]);
   assert.ok(retry.ok(), await retry.text());
-  assert.deepEqual(retry.request().postDataJSON().payload, { id, startedAt: second });
+  const { expectedScope, ...payload } = retry.request().postDataJSON().payload;
+  assert.match(expectedScope, /^[a-f0-9]{64}$/);
+  assert.deepEqual(payload, { id, startedAt: second, expectedRoute: null });
   const { startedAt } = (await retry.json()).data;
   const repaired = await awaitDone(fixture, startedAt);
   assert.equal(repaired.scan.resultKind, "complete");

@@ -80,6 +80,7 @@ import { verifyFloatingArchivedSource, verifyFloatingChecklistHandoff, verifyNat
 import { verifyTaskDraftSource, verifyBatchFilterSelection } from "./round-twenty-four-task-flow.mjs";
 import { verifyOverlayAiRecovery, verifyManualAiScanAndQuota } from "./round-twenty-five-ai-decisions.mjs";
 import { verifyColumnDraftLifetime, verifyExportResponse } from "./round-twenty-six-ux.mjs";
+import { verifyRecoveryIsolation } from "./recovery-isolation.mjs";
 import { verifyBackupGoals } from "./board-package.mjs";
 import { verifyFloatingLandingAndSearch, verifyFloatingForegroundEvents } from "./round-twenty-seven-floating.mjs";
 import { verifyCardDecisionFlow } from "./round-twenty-seven-cards.mjs";
@@ -165,6 +166,7 @@ try {
       } finally { await context.close(); }
     } finally { await fixture.close(); }
   };
+  await run("RecoveryIsolation", { extraTasks: 0, prepareState(state) { state.recoveryRequired = "partial"; } }, verifyRecoveryIsolation);
   await run("InstallGuide", { empty: true }, verifyInstallGuide);
   await run("Board", { linkedContinuation: true }, async (page, url) => {
     await page.goto(url);

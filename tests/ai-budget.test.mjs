@@ -388,6 +388,48 @@ test("shortening the active window during incremental scan stops retries but ful
   assert.equal((await runScan(service, "full")).scan.aiCalls, 1);
 });
 
+for (const stage of ["prepare", "correction", "response", "unchanged"]) {
+  test(`explicit analysis checks current workspace ownership during ${stage}`, async t => {
+    const gate = deferredScript(stage === "correction" ? okScript("bad") : okScript());
+    const host = makeHost({ scripts: [gate.script, okScript()] });
+    let preparing = false;
+    const prepared = Promise.withResolvers();
+    host.llm.prepareCall = async config => {
+      preparing = true;
+      if (stage === "prepare") await prepared.promise;
+      return { config, stream: host.llm.stream };
+    };
+    const { service, home } = await setup(t, { sessionIds: ["source", "outside"], host,
+      state: { settings: { excludeWorkspaces: ["ws-1"] } } });
+    const { id, updatedAt } = (await command(service, "task.create", { title: "Keep this title", sessionId: "source" })).json.data;
+    const pending = command(service, "task.analyze", { id, expectedUpdatedAt: updatedAt });
+    try {
+      await waitFor(() => stage === "prepare" ? preparing : host.streams.length === 1);
+      if (stage !== "unchanged") {
+        const file = path.join(home, "storages", "workspace.json");
+        const registry = JSON.parse(fs.readFileSync(file));
+        registry.tables.workspaces["ws-0"].sessionIds = [];
+        registry.tables.workspaces["ws-1"].sessionIds.push("source");
+        fs.writeFileSync(file + ".next", JSON.stringify(registry));
+        fs.renameSync(file + ".next", file);
+      }
+    } finally { prepared.resolve(); gate.resolve(); }
+    const reply = await pending;
+    const board = await getState(service);
+    assert.equal(host.streams.length, stage === "prepare" ? 0 : 1);
+    assert.equal(board.usage.budgetUsed, 1);
+    if (stage === "unchanged") {
+      assert.equal(reply.status, 200);
+      assert.equal(reply.json.data.engine, "llm");
+    } else {
+      assert.equal(reply.status, 409);
+      assert.equal(reply.json.error, "revision-conflict");
+      assert.equal(board.tasks[0].updatedAt, updatedAt);
+      assert.equal(board.tasks[0].title, "Keep this title");
+    }
+  });
+}
+
 test("an edited card stops explicit format retries and still reports a revision conflict", async t => {
   const gate = deferredScript(okScript("invalid"));
   const host = makeHost({ scripts: [gate.script, okScript()] });
@@ -985,13 +1027,175 @@ test("AI wall-clock guard defers the remaining sessions", async (t) => {
   assert.equal(host.streams.length, 0);
 });
 
-function observeScanWork() {
+function observeScanWork(beforeRead) {
   const jobs = [];
   return { jobs, makeScanReadLane(home, options) {
     const lane = createSessionReadLane(home, options);
-    return { ...lane, read(job, signal) { jobs.push(job.kind); return lane.read(job, signal); } };
+    return { ...lane, async read(job, signal) {
+      jobs.push(job.kind);
+      if (beforeRead) await beforeRead(job);
+      return lane.read(job, signal);
+    } };
   } };
 }
+
+for (const stage of ["discover", "scanRules"]) {
+  for (const change of ["enabled", "available", "provider", "model", "daily"]) {
+    test(`manual scan keeps its original permission during ${stage}: ${change}`, async t => {
+      const gate = Promise.withResolvers();
+      const meter = observeScanWork(job => job.kind === stage ? gate.promise : undefined);
+      const defaultSelection = { provider: "alpha", model: "original" };
+      const providers = [{ id: "beta" }];
+      if (change !== "available") providers.push({ id: "alpha" });
+      const host = makeHost({ scripts: [okScript()], providers, defaultSelection });
+      const { service } = await setup(t, { sessionIds: ["scope-pin"], host, serviceOptions: meter,
+        state: { settings: { aiEnabled: change !== "enabled", dailyAiCallLimit: 10 },
+          usage: { budgetUsed: change === "daily" ? 10 : 0 } } });
+      // Legacy clients have no expectedRoute. They still cannot gain a
+      // recipient, scope or budget between acceptance and the AI phase.
+      assert.equal((await command(service, "scan.start")).status, 200);
+      try {
+        await waitFor(() => meter.jobs.includes(stage));
+        if (change === "enabled" || change === "daily") {
+          const patch = change === "enabled" ? { aiEnabled: true } : { dailyAiCallLimit: 50 };
+          assert.equal((await command(service, "settings.update", { patch })).status, 200);
+        } else if (change === "available") providers.push({ id: "alpha" });
+        else defaultSelection[change] = change === "provider" ? "beta" : "new";
+      } finally { gate.resolve(); }
+      const board = await waitForScan(service);
+      assert.equal(host.streams.length, 0);
+      assert.equal(board.scan.aiBudgetUsed, 0);
+      assert.equal(aiTasks(board, "rules").length, 1);
+      assert.equal((await runScan(service, "incremental")).scan.aiCalls, 1);
+    });
+  }
+}
+
+for (const stage of ["scanDigest", "prepare", "correction", "taskCitations"]) {
+  test(`a live default change during ${stage} invalidates the old manual scan`, async t => {
+    let paused = false;
+    const gate = Promise.withResolvers();
+    const pause = () => { paused = true; return gate.promise; };
+    const meter = observeScanWork(job => job.kind === stage ? pause() : undefined);
+    const defaultSelection = { provider: "deepseek-account", model: "first" };
+    const host = makeHost({ defaultSelection, scripts: [
+      stage === "correction" ? async () => { await pause(); return okScript("bad"); } : okScript(),
+      okScript(),
+    ] });
+    if (stage === "prepare") host.llm.prepareCall = async config => {
+      await pause();
+      return { config, stream: host.llm.stream };
+    };
+    const { service } = await setup(t, { sessionIds: ["changing-route"], host, serviceOptions: meter });
+    const { scanScope } = await getState(service);
+    assert.equal((await command(service, "scan.start", { expectedRoute: defaultSelection, expectedScope: scanScope })).status, 200);
+    try {
+      await waitFor(() => paused);
+      defaultSelection.model = "second";
+    } finally { gate.resolve(); }
+    const board = await waitForScan(service);
+    const sent = ["correction", "taskCitations"].includes(stage);
+    assert.deepEqual(host.streams.map(call => call.model), sent ? ["first"] : []);
+    assert.equal(board.scan.aiBudgetUsed, stage === "scanDigest" ? 0 : 1);
+    assert.equal(board.scan.aiFailures, 0);
+    assert.equal(aiTasks(board, "rules").length, 1);
+    assert.equal(board.scan.aiDeferredReason, "settings");
+  });
+}
+
+for (const retry of [false, true]) {
+  test(`${retry ? "scan.retry" : "scan.start"} honors local-only or stale recipients from a click`, async t => {
+    const host = makeHost({ scripts: [okScript()] });
+    const { service, home } = await setup(t, { sessionIds: ["click"], host });
+    const file = path.join(home, "sessions", "escaped-demo", "click", SESSION_FILE_NAME);
+    const bytes = fs.readFileSync(file);
+    for (const expectedRoute of [null, {}, { provider: "other", model: "deepseek-flash" },
+      { provider: "deepseek-account", model: "other" }]) {
+      const payload = { expectedRoute };
+      if (retry) {
+        fs.writeFileSync(file, "fixture incomplete");
+        const { scan } = await runScan(service, "incremental");
+        assert.equal(scan.sessionReadFailures, 1);
+        fs.writeFileSync(file, bytes);
+        Object.assign(payload, { startedAt: scan.startedAt, id: "click" });
+      }
+      payload.expectedScope = (await getState(service)).scanScope;
+      assert.equal((await command(service, retry ? "scan.retry" : "scan.start", payload)).status, 200);
+      const board = await waitForScan(service);
+      assert.equal(host.streams.length, 0);
+      assert.equal(board.scan.aiBudgetUsed, 0);
+      assert.equal(board.scan.mode, "incremental");
+      assert.equal(aiTasks(board, "rules").length, 1);
+    }
+    const { scanScope, aiRoute: { provider, model } } = await getState(service);
+    assert.equal((await command(service, "scan.start", { expectedScope: scanScope, expectedRoute: { provider, model } })).status, 200);
+    assert.equal((await waitForScan(service)).scan.aiCalls, 1);
+  });
+}
+
+test("manual scan rejects a stale scope before discovery, and never widens exclusions while waiting", async t => {
+  const gate = Promise.withResolvers();
+  const meter = observeScanWork(job => job.kind === "discover" ? gate.promise : undefined);
+  const host = makeHost({ scripts: [okScript(), okScript()] });
+  const { service } = await setup(t, { sessionIds: ["allowed", "excluded", "revoked", "ignored"], host, serviceOptions: meter,
+    state: { settings: { excludeWorkspaces: ["ws-1"] } } });
+  const change = patch => command(service, "settings.update", { patch });
+  for (const patch of [{ initialDays: 20 }, { aiBudgetMode: "fixed" }, { maxAiCallsPerScan: 10 },
+    { dailyAiCallLimit: 50 }, { excludeWorkspaces: [] }]) {
+    const expectedScope = (await getState(service)).scanScope;
+    assert.equal((await change(patch)).status, 200);
+    const stale = await command(service, "scan.start", { expectedScope });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.json.error, "revision-conflict");
+  }
+  assert.equal(meter.jobs.length, 0);
+  assert.equal((await change({ excludeWorkspaces: ["ws-1"] })).status, 200);
+  assert.equal((await command(service, "scan.start")).status, 200);
+  try {
+    await waitFor(() => meter.jobs.includes("discover"));
+    assert.equal((await change({ excludeWorkspaces: ["ws-2"] })).status, 200);
+    assert.equal((await change({ excludeWorkspaces: [] })).status, 200);
+    assert.equal((await command(service, "session.ignore", { sessionId: "ignored" })).status, 200);
+    assert.equal((await command(service, "session.unignore", { sessionId: "ignored" })).status, 200);
+  } finally { gate.resolve(); }
+  const board = await waitForScan(service);
+  assert.equal(host.streams.length, 1);
+  assert.deepEqual(board.tasks.map(task => task.primarySessionId), ["allowed"]);
+});
+
+test("an explicitly local-only click with an exhausted daily allowance reports that limit", async t => {
+  const { service, host } = await setup(t, { sessionIds: ["spent"],
+    state: { settings: { dailyAiCallLimit: 10 }, usage: { budgetUsed: 10 } } });
+  const { scanScope } = await getState(service);
+  assert.equal((await command(service, "scan.start", { expectedRoute: null, expectedScope: scanScope })).status, 200);
+  const board = await waitForScan(service);
+  assert.equal(host.streams.length, 0);
+  assert.equal(board.scan.aiDeferredReason, "daily");
+  assert.equal(aiTasks(board, "rules").length, 1);
+});
+
+test("turning off automatic scans during discovery stops the pending background scan only", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const entered = Promise.withResolvers(), gate = Promise.withResolvers();
+  const meter = observeScanWork(job => {
+    if (job.kind === "discover") { entered.resolve(); return gate.promise; }
+  });
+  const host = makeHost({ scripts: [okScript()] });
+  const { service } = await setup(t, { sessionIds: ["background"], host, serviceOptions: meter });
+  assert.equal((await command(service, "settings.update", { patch: { autoScan: true } })).status, 200);
+  t.mock.timers.tick(3000);
+  await entered.promise;
+  t.mock.timers.reset();
+  try {
+    assert.equal((await command(service, "settings.update", { patch: { autoScan: false } })).status, 200);
+  } finally { gate.resolve(); }
+  const board = await waitForScan(service);
+  assert.equal(board.scan.manual, false);
+  assert.equal(board.scan.cancelled, true);
+  assert.equal(host.streams.length, 0);
+  assert.equal(board.tasks.length, 0);
+  assert.equal((await runScan(service, "incremental")).scan.aiCalls, 1);
+});
 
 for (const [code, reason] of [["MISSING_CREDENTIAL", "credential"], ["ACCOUNT_SIGN_IN_REQUIRED", "sign-in"], ["QUOTA", "quota"]]) {
   test(`a ${reason} failure stops queued dispatch without consuming the remaining board allowance`, async t => {

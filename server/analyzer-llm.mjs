@@ -288,7 +288,7 @@ export function createLlmAnalyzer({ ctx, logger, reserveUnit = () => true } = {}
    *   usage:{promptTokens:number, completionTokens:number, totalTokens:number},
    *   model:string, provider:string} | {ok:false, error:string, code:string}>}
    */
-  async function analyze({ provider, model, digest, boundTask = null, focused = false, signal, canDispatch } = {}) {
+  async function analyze({ provider, model, digest, boundTask = null, focused = false, signal, beforeDispatch, canDispatch } = {}) {
     if (signal?.aborted) return { ok: false, error: "aborted", code: "aborted" };
     const llm = llmOf(ctx);
     if (!llm) return { ok: false, error: "llm service unavailable", code: "llm-unavailable" };
@@ -307,7 +307,7 @@ export function createLlmAnalyzer({ ctx, logger, reserveUnit = () => true } = {}
       if (signal?.aborted || (canDispatch && !canDispatch())) return { ok: false, error: "aborted", code: "aborted" };
       const attemptMessages = correction ? [...messages, ...correction] : messages;
       const outcome = await streamOnce({
-        llm, provider, model, system: compact ? compactSystemPrompt() : system, messages: attemptMessages, signal, canDispatch,
+        llm, provider, model, system: compact ? compactSystemPrompt() : system, messages: attemptMessages, signal, beforeDispatch, canDispatch,
       });
       if (outcome.skipped) return { ok: false, error: "aborted", code: "aborted" };
       budget.attempts += 1;

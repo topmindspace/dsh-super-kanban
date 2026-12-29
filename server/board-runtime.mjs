@@ -31,7 +31,7 @@ const COMMANDS = new Set([
   "task.create", "task.update", "task.confirmCompleted", "task.accept", "task.move", "task.archive",
   "task.delete", "task.restoreReviewed", "task.restoreBatchReviewed", "task.merge", "task.relate", "task.pin",
   "task.batch", "task.issue", "task.unlock", "task.continuePrompt", "task.delivery",
-  "task.toggleSubtask", "task.addSubtask", "task.removeSubtask", "storage.retry",
+  "task.toggleSubtask", "task.addSubtask", "task.removeSubtask", "storage.retry", "backup.acceptRecovery",
 ]);
 
 export function standaloneRoute(method, route) {

@@ -125,6 +125,7 @@ function PairedSync({ busy, run, standalone, clearPreview, pushToast, syncAttent
   const button = (label, click, primary, disabled) => h("button", { type: "button",
     className: "sk-btn" + (primary ? " primary" : ""), disabled: busy || !!disabled, onClick: click }, label);
   const problem = {
+    recovery: t("看板恢复不完整，请先在「维护与备份」恢复正常备份或核对并确认当前看板。"),
     reset: t("看板已回退或同步记录丢失。请两端断开，核对看板后重新配对。"),
     busy: t("当前正忙。后台将自动重试。"),
     file: t("目标已有不同内容的同版副本。请先下载并核对，未覆盖任何文件。"),

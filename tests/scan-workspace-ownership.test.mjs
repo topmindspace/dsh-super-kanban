@@ -1,0 +1,289 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { createKanbanService } from "../server/service.mjs";
+import { createSessionSource } from "../server/sessions.mjs";
+import { createEmptyState, createStore } from "../server/store.mjs";
+import { cardFixture } from "./helpers/card-write-fixture.mjs";
+
+const id = "fixture-release";
+function replace(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file + ".new", typeof data === "string" || Buffer.isBuffer(data) ? data : JSON.stringify(data));
+  fs.renameSync(file + ".new", file);
+}
+
+function corruptText(file, text) {
+  const raw = fs.readFileSync(file);
+  const start = raw.indexOf(text);
+  assert.ok(start >= 0);
+  raw[start] = 0xff;
+  replace(file, raw);
+}
+
+function fixture(t, pause, excludeWorkspaces = ["b"]) {
+  const pending = Promise.withResolvers(), release = Promise.withResolvers();
+  let streams = 0, preparations = 0;
+  async function* stream() {
+    streams++;
+    if (pause === "response") { pending.resolve(); await release.promise; }
+    if (pause === "retry" && streams === 1) {
+      yield { type: "finish", reason: { kind: "max-tokens" }, usage: { totalTokens: 19 } };
+      return;
+    }
+    yield { type: "text-delta", index: 0, text: JSON.stringify({
+      tasks: [{ title: "Release checklist", status: "in_progress", progress: 40 }],
+    }) };
+    yield { type: "usage", usage: { totalTokens: 19 } };
+    yield { type: "finish", reason: { kind: "stop" } };
+  }
+  const llm = { listProviders: () => [{ id: "fixture" }], stream, async prepareCall(config) {
+    preparations++;
+    if (pause === "prepare" || (pause === "retry" && preparations === 2)) { pending.resolve(); await release.promise; }
+    return { config, stream };
+  } };
+  const f = cardFixture({ createEmptyState, createStore, createKanbanService: ({ ctx }) =>
+    createKanbanService({ ctx: { ...ctx, get(key) {
+      if (key === "llm") return llm;
+      if (key === "agentDefaultModel") return { currentSelection: () => ({ provider: "fixture", model: "offline" }) };
+    } } }) }, 0, state => Object.assign(state.settings, { aiEnabled: true, excludeWorkspaces }));
+  t.after(() => { release.resolve(); f.dispose(); });
+  const file = path.join(f.home, "storages", "workspace.json");
+  const a = { path: path.join(f.home, "alpha"), sessionIds: [id] };
+  const b = { path: path.join(f.home, "beta"), sessionIds: [] };
+  const save = (workspaceIds = ["a", "b"]) => replace(file, { global: { workspaceIds }, tables: { workspaces: { a, b } } });
+  const move = () => { a.sessionIds = []; b.sessionIds = [id]; save(); };
+  save();
+  const ts = Date.now() - 60_000;
+  const ev = (type, seq, data) => ({ type, seq, time: ts + seq, data });
+  const log = sid => path.join(f.home, "sessions", "synthetic", sid, "session.v4.jsonl");
+  const projection = sid => path.join(f.home, "storages", "session_projcache", "sessions", sid + ".json");
+  const project = (sid, cwd, children = []) => replace(projection(sid),
+    { record: { identity: { cwd }, rows: {
+      subagentCatalog: { val: { head: { values: children.map(childId => ({ childId })) } } },
+    } } });
+  const rows = [ev("session", 1, { id, cwd: a.path, createdAt: ts }), ev("session/title", 2, { title: id }),
+    ev("user/message", 3, { content: "Prepare and check the delivery plan for release" }),
+    ev("turn/start", 4, { turn: 1 }),
+    ev("assistant/message", 5, { message: { content: [{ type: "text", text: "Checked the release plan." }] } }),
+    ev("todo/write", 6, { todos: [{ content: "Release", status: "pending" }] }),
+    ev("deliverables/presented", 7, { files: [{ path: "README.md", description: "Delivery plan" }] }),
+    ev("turn/end", 8, { turn: 1, reason: { kind: "completed" } })];
+  replace(log(id), rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+  const discover = () => createSessionSource({ dshHome: f.home }).discover();
+  const start = async (workspaceId = null) => {
+    assert.equal((await f.command("scan.start", { mode: "full", workspaceId })).status, 200);
+    if (pause) await pending.promise;
+  };
+  const finish = async () => {
+    release.resolve();
+    for (;;) {
+      const { data } = await f.board();
+      if (data.scan.state !== "running") return data;
+      await new Promise(setImmediate);
+    }
+  };
+  return { home: f.home, file, a, b, save, move, project, projection, log, discover, start, finish,
+    calls: () => [preparations, streams] };
+}
+
+test("display order cannot hide an excluded explicit owner from discovery or scanning", { timeout: 12_000 }, async t => {
+  const f = fixture(t);
+  f.move();
+  f.save(["a"]);
+  f.project(id, path.join(f.home, "unregistered"));
+  await f.start();
+  const board = await f.finish();
+  assert.deepEqual({ owner: f.discover().sessions[0]?.workspaceId, calls: f.calls(), cards: board.tasks.length },
+    { owner: "b", calls: [0, 0], cards: 0 });
+});
+
+test("invalid UTF-8 in an excluded claim cannot redirect a scan to the visible directory", { timeout: 12_000 }, async t => {
+  const f = fixture(t);
+  f.move();
+  f.project(id, f.a.path);
+  corruptText(f.file, id);
+  await f.start();
+  const board = await f.finish();
+  assert.deepEqual(f.calls(), [0, 0]);
+  assert.deepEqual(board.tasks, []);
+  assert.equal(board.scan.discoveryIncomplete, true);
+});
+
+test("invalid UTF-8 in a projected workspace cannot create a synthetic scope", { timeout: 12_000 }, async t => {
+  const f = fixture(t);
+  f.a.sessionIds = [];
+  f.save();
+  f.project(id, f.b.path);
+  corruptText(f.projection(id), "beta");
+  await f.start();
+  const board = await f.finish();
+  assert.deepEqual(f.calls(), [0, 0]);
+  assert.deepEqual(board.tasks, []);
+});
+
+test("a shared directory requires an explicit owner, and a valid owner can still scan it", { timeout: 12_000 }, async t => {
+  const f = fixture(t);
+  f.b.path = f.a.path;
+  f.a.sessionIds = [];
+  f.project(id, f.a.path);
+  f.save();
+  await f.start();
+  const blocked = await f.finish();
+  assert.deepEqual(f.calls(), [0, 0]);
+  assert.deepEqual(blocked.tasks, []);
+  f.a.sessionIds = [id];
+  f.save();
+  await f.start();
+  const valid = await f.finish();
+  assert.deepEqual(f.calls(), [1, 1]);
+  assert.deepEqual(valid.tasks.map(task => task.workspaceId), ["a"]);
+  assert.equal(valid.scan.resultKind, "complete");
+});
+
+test("a child directory cannot send evidence across an explicit parent workspace boundary", { timeout: 12_000 }, async t => {
+  const f = fixture(t, null, []);
+  const child = "fixture-helper";
+  replace(f.log(child), fs.readFileSync(f.log(id), "utf8").replaceAll(id, child));
+  f.project(id, f.a.path, [child]);
+  f.project(child, f.b.path);
+  await f.start();
+  const board = await f.finish();
+  assert.deepEqual(board.tasks.map(task => task.workspaceId), ["a"]);
+  assert.deepEqual(board.tasks[0].evidence.filter(row => row.sessionId === child), []);
+});
+
+test("a newly claimed child cannot be dispatched using a previous directory-only match", { timeout: 12_000 }, async t => {
+  const f = fixture(t, "prepare");
+  const parent = "fixture-new-parent";
+  replace(f.log(parent), fs.readFileSync(f.log(id), "utf8").replaceAll(id, parent));
+  f.project(id, f.a.path);
+  f.project(parent, f.b.path);
+  f.a.sessionIds = [];
+  f.b.sessionIds = [parent];
+  f.save();
+  await f.start();
+  f.project(parent, f.b.path, [id]);
+  assert.equal(f.discover().sessions.find(row => row.id === id).parentSession, parent);
+  const board = await f.finish();
+  assert.deepEqual(f.calls(), [1, 0]);
+  assert.deepEqual(board.tasks, []);
+});
+
+for (const pause of ["prepare", "retry", "response"]) {
+  test("moving to an excluded workspace during " + pause + " invalidates the entire stale scan job", { timeout: 12_000 }, async t => {
+    const f = fixture(t, pause);
+    assert.equal(f.discover().sessions[0].workspaceId, "a");
+    await f.start();
+    f.move();
+    assert.equal(f.discover().sessions[0].workspaceId, "b");
+    const board = await f.finish();
+    const sent = pause === "prepare" ? 0 : 1;
+    assert.deepEqual({ calls: f.calls(), cards: board.tasks.map(row => row.workspaceId) },
+      { calls: [pause === "retry" ? 2 : 1, sent], cards: [] });
+    assert.equal(board.scan.tokens, sent * 19);
+    assert.equal(board.scan.resultKind, "partial");
+  });
+}
+
+test("an unchanged workspace allows model dispatch and writeback", { timeout: 12_000 }, async t => {
+  const f = fixture(t, "prepare");
+  await f.start();
+  f.b.title = "Unrelated update";
+  f.save(["b", "a"]);
+  f.project("unrelated", f.b.path);
+  const board = await f.finish();
+  assert.deepEqual(f.calls(), [1, 1]);
+  assert.deepEqual(board.tasks.map(row => row.workspaceId), ["a"]);
+  assert.equal(board.scan.resultKind, "complete");
+});
+
+test("a scoped scan cannot follow a transfer to another included workspace", { timeout: 12_000 }, async t => {
+  const f = fixture(t, "prepare", []);
+  await f.start("a");
+  f.move();
+  const board = await f.finish();
+  assert.deepEqual(f.calls(), [1, 0]);
+  assert.deepEqual(board.tasks, []);
+});
+
+test("deleting an explicit claim cannot reuse the same workspace through a directory hint", { timeout: 12_000 }, async t => {
+  const f = fixture(t, "prepare");
+  f.project(id, f.a.path);
+  await f.start();
+  f.a.sessionIds = [];
+  f.save();
+  assert.equal(f.discover().sessions[0].workspaceId, "a");
+  const board = await f.finish();
+  assert.deepEqual(f.calls(), [1, 0]);
+  assert.deepEqual(board.tasks, []);
+});
+
+test("a missing, invalid or conflicting registry cannot authorize an earlier discovery", t => {
+  const f = fixture(t);
+  const source = createSessionSource({ dshHome: f.home });
+  const before = source.discover(), row = before.sessions[0];
+  const current = source.createScanOwnership(before);
+  assert.equal(current(row), true);
+  fs.unlinkSync(f.file);
+  assert.equal(current(row), false);
+  for (const raw of ["{", { tables: {} }, { global: { workspaceIds: ["a", "b"] }, tables: { workspaces: { a: f.a } } },
+    { tables: { workspaces: { a: f.a, b: { path: f.b.path, sessionIds: id } } } },
+    { global: { pendingMutation: { operation: "delete" } }, tables: { workspaces: { a: f.a } } }]) {
+    replace(f.file, raw);
+    assert.equal(current(row), false);
+  }
+  f.b.sessionIds = [id];
+  f.save(["a"]);
+  assert.deepEqual(source.discover().sessions, []);
+  assert.equal(current(row), false);
+  f.b.sessionIds = [];
+  replace(f.file, { tables: { workspaces: { a: f.a, b: f.b } } });
+  assert.equal(current(row), true, "legacy tables can omit the display order");
+});
+
+test("a nested child cannot retain an old inherited owner after transfer or catalog replacement", t => {
+  const f = fixture(t);
+  const parent = "fixture-parent", child = "fixture-child";
+  for (const sid of [parent, child]) {
+    replace(f.log(sid), JSON.stringify({ type: "session", id: sid }) + "\n");
+  }
+  f.project(parent, f.a.path, [child]);
+  f.project(child, null, [id]);
+  f.a.sessionIds = [parent];
+  f.save();
+  const source = createSessionSource({ dshHome: f.home });
+  const before = source.discover(), row = before.sessions.find(item => item.id === id);
+  const current = source.createScanOwnership(before);
+  assert.equal(row.workspaceId, "a");
+  assert.equal(current(row), true);
+  f.a.sessionIds = [];
+  f.b.sessionIds = [parent];
+  f.save(["a"]);
+  assert.equal(source.discover().sessions.find(item => item.id === id).workspaceId, "b");
+  assert.equal(current(row), false);
+  f.b.sessionIds = [];
+  f.save();
+  assert.equal(current(row), false, "a matching parent directory cannot restore a deleted claim");
+  f.a.sessionIds = [parent];
+  f.save();
+  f.project(child, f.b.path, [id]);
+  assert.equal(current(row), false);
+});
+
+test("repeated checks reuse the workspace index without rediscovering or opening transcripts", t => {
+  const f = fixture(t);
+  const source = createSessionSource({ dshHome: f.home });
+  const before = source.discover(), current = source.createScanOwnership(before);
+  const read = fs.readFileSync, reads = [], walk = t.mock.method(fs, "readdirSync");
+  t.mock.method(fs, "readFileSync", (name, ...opts) => { reads.push(name); return read(name, ...opts); });
+  for (let i = 0; i < 200; i++) assert.equal(current(before.sessions[0]), true);
+  f.move();
+  for (let i = 0; i < 200; i++) assert.equal(current(before.sessions[0]), false);
+  replace(f.file, "{");
+  for (let i = 0; i < 200; i++) assert.equal(current(before.sessions[0]), false);
+  assert.equal(walk.mock.callCount(), 0);
+  assert.equal(reads.length, 2, "one read per changed version, including broken files");
+  assert.deepEqual(reads, [f.file, f.file]);
+});

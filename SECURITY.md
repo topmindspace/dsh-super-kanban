@@ -68,6 +68,8 @@ In DSH, the host admits the owner. In MiniMax, the [host's loopback guard](https
   update check, no remote configuration fetch and no telemetry.
 - The browser half may only fetch from the same origin; it does not load
   external fonts, images or scripts.
+- An incomplete recovery pauses background reads, scheduled backup rotation and sync across restarts. Keep the saved original private. Restore a trusted healthy backup or review the recovered board explicitly before resuming. Pair again after checking both boards.
+- Manual scans and retries bind the displayed destination and scope. A local-only run cannot start sending chats when a model becomes available. The scanner checks the source and workspace ownership again before dispatch, retry and writeback.
 - New boards use local rules for scans. Turn on network analysis in Board Settings after reviewing the provider and data scope. Restoring a backup preserves an existing opt-out and leaves analysis off if the restored route differs.
   Quick chat sends a model request only when the user submits text.
 

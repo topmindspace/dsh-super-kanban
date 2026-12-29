@@ -31,7 +31,8 @@ async function runPinned(dir, dataDir) {
     if (!snapshot) {
       snapshot = readSidecar(store.stateFile, 128 * 1024 ** 2);
       if (!snapshot) throw unavailable();
-      store.readBackup(structuredClone(snapshot));
+      const checked = store.readBackup(structuredClone(snapshot), { native: !config.standalone });
+      if (checked.recoveryRequired) throw unavailable();
     }
     return snapshot;
   } });
