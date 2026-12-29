@@ -1106,10 +1106,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
    * JSON blobs — no zstd work here (that happens lazily in loadParsed).
    */
   function discover({ verifyUniqueId, trackParents = false } = {}) {
-    if (trackParents) {
-      catalog?.watcher?.close();
-      catalog = null;
-    }
+    if (trackParents) resetCatalog();
     let duplicateId = false;
     const registry = readWorkspaceRegistry();
     const diagnostics = [...registry.diagnostics];
@@ -1349,15 +1346,36 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
   }
 
   let catalog = null;
-  function watchProjections(index) {
-    index.watcher?.close();
+  // An unreferenced watcher still owns a directory handle on Windows.
+  // Release it before replacing the index or removing a temporary profile.
+  function closeWatch(index) {
+    const watcher = index?.watcher;
+    if (!watcher) return;
     index.watcher = null;
+    watcher.close();
+  }
+
+  function resetCatalog() {
+    closeWatch(catalog);
+    catalog = null;
+  }
+
+  function close() {
+    resetCatalog();
+    parsedCache.clear();
+    workspaceRegistryCache = null;
+  }
+
+  function watchProjections(index) {
+    closeWatch(index);
     if (!index.projectionVersion) return;
     try {
       const watcher = fs.watch(path.join(home, ...PROJCACHE_DIR), { persistent: false }, () => { index.dirty = true; });
       index.watcher = watcher;
       watcher.on("error", () => {
-        watcher.close();
+        if (index.watcher === watcher) closeWatch(index);
+      });
+      watcher.on("close", () => {
         if (index.watcher === watcher) index.watcher = null;
       });
     } catch { /* Recheck metadata on every request when watching is unavailable. */ }
@@ -2271,6 +2289,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
 
   return {
     discover,
+    close,
     parentClaimsCurrent,
     createScanOwnership,
     nativeArchiveReason,

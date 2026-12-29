@@ -5887,6 +5887,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     sessionReads?.stop();
     bindingReads?.stop();
     scanReads?.stop();
+    source?.close();
     localSources?.clearCaches();
     externalImport?.clear();
     transcriptReview.clear();

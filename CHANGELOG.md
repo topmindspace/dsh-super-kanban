@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - DSH 把已验收会话中的新目标和步骤列为提案。可另建任务、重开原任务或忽略，原验收只覆盖原范围。双端同步变更已验收范围时需先核对。
 - 两端在看板损坏或只救回部分记录时暂停后台读取、同步和定时备份，重启仍有效。DSH 已保存过的看板丢失主文件后也会暂停。可导出抢救副本、恢复正常备份或核对后明确保留当前看板。
-- DSH 扫描和重试锁定点击时的接收方、范围和预算。会话归属或文件变化时停止向原目标派发或写回，工作区展示列表漏项不再绕过排除。
+- DSH 扫描和重试锁定点击时的接收方、范围和预算。会话归属或文件变化时停止向原目标派发或写回，工作区展示列表漏项不再绕过排除。读取线程退出和离线回放结束时释放目录监听，避免 Windows 清理临时目录时挂起。
 - DSH 恢复旧 JSON、完整包或恢复点时保留较窄的扫描范围和较长的间隔。预览显示生效设置。同工具、同目录的跨项目忽略继续生效，恢复不能替用户选择有冲突的自动建卡目标。
 - 两端合并任务后，同步会保留接收端已有的交付版本归属并提示核对。回收站恢复不能制造重复归属。已有冲突的文件副本仍可下载，不会列为未关联或被误清理。核对后可合并包含完全相同版本的两张卡，无法撤销为重复归属。
 - 双端同步时可分别选择清单和进度。保留手动百分比（含 0%），自动进度跟随最终清单。解除进度锁后，卡面、详情和续办提示仍显示已保存的手动值，后续勾选可重新计算进度。
@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - DSH 扫描发送前复查范围，换绑后不再把旧研判写给新卡。排除名单损坏时先暂停自动扫描和 AI，请核对名单后再启用。修正异常中止后的重试、日志替换后的忽略判断和跨时区返回近期日期的额度显示。
 - DSH 英文界面用原文核对编辑冲突、追加进展和解决问题。修复日期编辑器的 Esc、跨午夜快捷日期和窄栏布局。官网获取发布版本后才启用包名复制，失败时可重试。示例复制按钮的读屏名称包含完整可见文字。
 
-**English.** DSH shows new work on accepted tasks as a proposal. Create a separate task, reopen the original or ignore the proposal. Sync asks for review before changing accepted work. Both hosts pause background access, scheduled backups and sync after incomplete recovery. DSH also pauses if a previously saved board file disappears. It pins scan permissions and rechecks chat ownership before sending and applying results. Restore previews show the effective DSH limits. Restoring keeps the shorter scan window, slower schedule and shared import exclusions. Both hosts protect delivery ownership across merges, sync and recovery, preserve damaged board files and validate dates. You can keep a manual percentage when syncing a different checklist or unlocking progress. DSH rechecks scan scope and task ownership, preserves recent daily budget reservations and uses original text for edits. The installation page waits for a published version before enabling package-name copying.
+**English.** DSH shows new work on accepted tasks as a proposal. Create a separate task, reopen the original or ignore the proposal. Sync asks for review before changing accepted work. Both hosts pause background access, scheduled backups and sync after incomplete recovery. DSH also pauses if a previously saved board file disappears. It pins scan permissions and rechecks chat ownership before sending and applying results. DSH closes directory watchers when read workers retire or an offline replay ends to prevent hangs during Windows cleanup. Restore previews show the effective DSH limits. Restoring keeps the shorter scan window, slower schedule and shared import exclusions. Both hosts protect delivery ownership across merges, sync and recovery, preserve damaged board files and validate dates. You can keep a manual percentage when syncing a different checklist or unlocking progress. DSH rechecks scan scope and task ownership, preserves recent daily budget reservations and uses original text for edits. The installation page waits for a published version before enabling package-name copying.
 
 
 ## [0.13.1] - 2026-12-27

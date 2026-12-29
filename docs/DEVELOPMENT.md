@@ -119,6 +119,7 @@ curl -s -b "<cookie>" http://127.0.0.1:56790/super-kanban/api/state | head -c 40
 7. **状态信任规则**：AI/规则 `done` 在存在未完成手动子任务或锁定子任务清单时会被降级为 `in_progress`（见 `service.mjs` 的 trust rule）；改这块要补 `tests/service.test.mjs`，并确保历史记录里能解释原因。
 8. **`seq` 语义**：引用序号用 `positiveSeqOrNull` 归一化——正整数或 `null`（永不为 0）；新增列表字段时同样处理，UI 只在有效时显示 `#N`。
 9. **每日用量按本地日**：`todayKey` 使用用户本地日历日；改预算/用量逻辑时不要退回 UTC 日。
+10. 使用 `discover({ trackParents: true })` 或 `parentClaimsCurrent()` 的调用方负责在退出、重启和删除临时目录前调用 `source.close()`。Windows 上 `persistent: false` 仍会持有目录句柄。读取线程在空闲回收和正常停止时先关闭监听，再退出。
 
 ### 存储与版本
 

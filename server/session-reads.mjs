@@ -81,6 +81,10 @@ if (!isMainThread && workerData?.sessionReads) {
   // and validates metadata/language; a changed log or projection is re-read.
   const source = createSessionSource({ dshHome: workerData.home, parsedCacheLimit: workerData.parsedCacheLimit ?? 1 });
   parentPort.on("message", ({ task, language }) => runWithLanguage(language, () => {
+    if (task.kind === "close") {
+      try { source.close(); } finally { parentPort.close(); }
+      return;
+    }
     try {
       let value;
       switch (task.kind) {
@@ -109,12 +113,20 @@ export function createSessionReadLane(home, { timeoutMs = 30_000, idleMs = 15_00
   let worker = null, retiring = null, active = null, idle = null, stopped = false;
   const queue = [];
 
-  function retire() {
+  function retire(failed = false) {
     clearTimeout(idle);
     if (!worker) return;
     const old = worker;
     worker = null;
-    retiring = old.terminate().catch(() => {}).finally(() => { retiring = null; next(); });
+    // Normal retirement happens between reads, including after a cancelled
+    // decode returns. Let the worker close its own watcher before it exits.
+    // A failed worker cannot be relied on to process a shutdown message.
+    const exit = !failed && old instanceof Worker ? new Promise(resolve => {
+      old.once("exit", resolve);
+      old.ref();
+      old.postMessage({ task: { kind: "close" } });
+    }).catch(() => old.terminate()) : old.terminate();
+    retiring = exit.catch(() => {}).finally(() => { retiring = null; next(); });
   }
 
   function finish(job, error, value) {
@@ -144,7 +156,7 @@ export function createSessionReadLane(home, { timeoutMs = 30_000, idleMs = 15_00
     const failed = active;
     active = null;
     if (failed && !failed.cancelled) finish(failed, unavailable());
-    retire();
+    retire(true);
   }
 
   function next() {

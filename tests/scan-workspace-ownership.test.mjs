@@ -69,7 +69,12 @@ function fixture(t, pause, excludeWorkspaces = ["b"]) {
       if (key === "llm") return llm;
       if (key === "agentDefaultModel") return { currentSelection: () => ({ provider: "fixture", model: "offline" }) };
     } } }) }, 0, state => Object.assign(state.settings, { aiEnabled: true, excludeWorkspaces }));
-  t.after(() => { release.resolve(); f.dispose(); });
+  const source = createSessionSource({ dshHome: f.home });
+  t.after(() => {
+    release.resolve();
+    source.close();
+    f.dispose();
+  });
   const file = path.join(f.home, "storages", "workspace.json");
   const a = { path: path.join(f.home, "alpha"), sessionIds: [id] };
   const b = { path: path.join(f.home, "beta"), sessionIds: [] };
@@ -110,7 +115,7 @@ function fixture(t, pause, excludeWorkspaces = ["b"]) {
       await new Promise(setImmediate);
     }
   };
-  return { home: f.home, file, a, b, save, move, project, projection, log, discover, start, finish,
+  return { home: f.home, source, file, a, b, save, move, project, projection, log, discover, start, finish,
     calls: () => [preparations, streams] };
 }
 
@@ -385,7 +390,7 @@ test("a failed parent refresh cannot publish file versions without the correspon
   for (const sid of ["fixture-added-parent", "fixture-truncated"]) {
     replace(f.log(sid), JSON.stringify({ type: "session", id: sid }) + "\n");
   }
-  const source = createSessionSource({ dshHome: f.home });
+  const { source } = f;
   const [parent, broken] = source.discover({ trackParents: true }).sessions.map(row => row.id).filter(sid => sid !== id);
   const check = () => source.parentClaimsCurrent([[id, null]]);
   assert.equal(check(), true);
@@ -403,7 +408,7 @@ test("unchanged parent checks share one metadata pass per rules phase and read o
   replace(f.log(parent), JSON.stringify({ type: "session", id: parent }) + "\n");
   f.project(id, f.a.path);
   f.project(parent, f.b.path);
-  const source = createSessionSource({ dshHome: f.home });
+  const { source } = f;
   source.discover({ trackParents: true });
   const read = fs.readFileSync, stat = fs.lstatSync, reads = [], stats = [];
   t.mock.method(fs, "readFileSync", (name, ...opts) => { reads.push(name); return read(name, ...opts); });

@@ -38,7 +38,7 @@ export function scoreVerdicts(rows) {
 // and service all see one calendar. Keep the worker's copy boundary.
 function scanLane(home, { parsedCacheLimit }) {
   const source = createSessionSource({ dshHome: home, parsedCacheLimit });
-  return { stop() {}, async read(job, signal) {
+  return { stop: source.close, async read(job, signal) {
     signal.throwIfAborted();
     if (job.kind === "discover") return structuredClone(source.discover({ trackParents: true }));
     if (job.kind === "parentClaims") return source.parentClaimsCurrent(job.lineage, job.phase);
