@@ -3170,6 +3170,7 @@ button.sk-focus-index{cursor:pointer}
 
 /* The project planner shares the review dialog's scroll and focus behavior. */
 .sk-planner h3{display:block;max-height:3em;line-height:1.45;overflow:auto}
+.sk-planner h3:has(.sk-scope-prefix){flex:none}
 .sk-planner p{margin:0}
 .sk-planner label{display:grid;gap:6px;min-width:0;font-weight:550}
 .sk-planner :is(.sk-input,.sk-textarea){min-width:0;width:100%;max-width:100%;font-weight:400}

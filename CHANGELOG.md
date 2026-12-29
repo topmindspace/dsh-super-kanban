@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 修复
 
+- 在 DSH 和 MiniMax Code 中拆分同名项目时，输入和预览弹窗沿用看板上的项目编号。窄屏截短长名称时仍能看到编号。
 - DSH 扫描按会话分别显示已处理、读取失败和结果未应用的数量。会话内容或扫描范围变化时，提示核对后重扫，保留已用 AI 次数和 tokens，仅将其他待研判会话列为下次继续。
 - DSH 识别出多个主题但限建一张卡时，重启后仍按主题更新。其他主题的待办、目标和交付物不会写入原卡。
 - DSH 恢复项目时，若已连接的项目丢失归档或工作区信息，暂停相关来源读取。其他窗口撤销权限后，旧窗口停止返回工具匹配和连接建议。
@@ -16,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - DSH 全局看板切到关联会话后，若输入框已有草稿或未确认放入，回原卡点「继续此任务」可取回本窗口保留的续做稿。关闭「使用 AI 分析会话」也会禁用续做草稿润色。放弃正在润色的草稿时，看板单独请求停止本次调用。
 - 在 DSH 起草补缺追问或补验请求时，只有当前台会话与所选目标一致才会放入草稿。其他情况下保留编辑内容并提示复制，避免切换会话丢稿。
 
-**English.** DSH keeps split subjects separate after restart even when the creation limit allows just one card. Missing project access information pauses affected sources, and stale windows stop returning tool suggestions after access is revoked. PTC previews and writes use the resumed workspace root and reject conflicting file paths. Follow-up and verification drafts go directly into the current linked session only. Otherwise the editor stays open for copying. Reopen the original task in the same window to recover an unplaced continuation draft. Disabling chat analysis disables continuation polishing. Discarding a draft requests cancellation of that specific model call.
+**English.** DSH keeps split subjects separate after restart even when the creation limit allows just one card. Missing project access information pauses affected sources, and stale windows stop returning tool suggestions after access is revoked. PTC previews and writes use the resumed workspace root and reject conflicting file paths. Follow-up and verification drafts go directly into the current linked session only. Otherwise the editor stays open for copying. Reopen the original task in the same window to recover an unplaced continuation draft. Disabling chat analysis disables continuation polishing. Discarding a draft requests cancellation of that specific model call. In DSH and MiniMax Code, the Plan tasks dialog keeps the board’s number for projects with the same name. It stays visible during entry and preview, even when a narrow screen shortens the name.
 
 ## [0.14.0] - 2026-12-30
 

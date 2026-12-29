@@ -50,13 +50,14 @@ export async function verifyProjectNext(page, url, language, standalone = false)
   const fits = async () => assert.deepEqual(await page.locator(
     ".sk-projects,.sk-project-filters,.sk-project-card,.sk-project-attention,.sk-project-summary,.sk-today-row,.sk-today-view",
   ).evaluateAll(items => items.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className)), []);
-  const numbered = async heading => {
-    assert.equal(await heading.innerText(), label);
+  const numbered = async (heading, expected = label) => {
+    assert.equal(await heading.innerText(), expected);
     assert.ok(await heading.evaluate(el => {
       const prefix = el.querySelector(".sk-scope-prefix");
       const suffix = document.createRange();
       suffix.selectNodeContents(el.lastChild);
-      return prefix.scrollWidth > prefix.clientWidth && suffix.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1;
+      const bounds = el.getBoundingClientRect(), number = suffix.getBoundingClientRect();
+      return prefix.scrollWidth > prefix.clientWidth && number.right <= bounds.right + 1 && number.bottom <= bounds.bottom + 1;
     }), "the distinguishing number must stay visible when a long name is truncated");
   };
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -78,6 +79,18 @@ export async function verifyProjectNext(page, url, language, standalone = false)
   await page.locator('.sk-page[data-root-width="320"]').waitFor();
   await fits();
   await numbered(card.locator("h4"));
+  await card.locator(".sk-project-plan").click();
+  const planner = page.locator(".sk-planner"), heading = planner.locator("h3");
+  const destination = t("拆分项目") + " · " + label;
+  await numbered(heading, destination);
+  await planner.locator(".sk-planner-goal").fill("Book chairs\nCheck the lighting");
+  await planner.getByRole("button", { name: t("逐行列任务"), exact: true }).click();
+  await planner.locator(".sk-planner-row").nth(1).waitFor();
+  await numbered(heading, destination);
+  assert.ok(await heading.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+  await page.keyboard.press("Escape");
+  await planner.getByRole("button", { name: t("放弃草稿"), exact: true }).click();
+  await planner.waitFor({ state: "hidden" });
   assert.equal(await card.locator(".sk-column-pager span").innerText(), "2 / 2");
   await check(lead, "Review program", ".sk-acceptance-heading > h3");
   await card.locator(".sk-project-open").press("Enter");

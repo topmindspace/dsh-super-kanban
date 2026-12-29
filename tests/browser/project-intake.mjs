@@ -53,8 +53,11 @@ export async function verifyProjectIntake(page, url, fixture, language = "zh") {
   await page.locator(".sk-project-card").filter({ hasText: project.name }).locator(".sk-project-plan").click();
   await page.setViewportSize({ width: 360, height: 780 });
   const planner = page.locator(".sk-planner");
+  const heading = t("拆分项目") + " · " + project.name;
+  assert.equal(await planner.locator("h3").innerText(), heading);
   await planner.locator(".sk-planner-goal").fill("Inspect signs\nCheck the entrance");
   await button(planner, "逐行列任务").click();
+  assert.equal(await planner.locator("h3").innerText(), heading);
   const details = planner.locator(".sk-planner-details").nth(1);
   await details.locator("summary").click();
   await details.getByLabel(t("任务目标 {0}", 2), { exact: true }).fill("Step-free route");

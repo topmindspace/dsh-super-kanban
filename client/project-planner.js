@@ -361,6 +361,8 @@ function ProjectPlanner({ project: destination, board, tasks = [], route, host, 
   const button = (label, click, primary = false, disabled = false) =>
     h("button", { type: "button", className: cx("sk-btn", primary && "primary"), onClick: click, disabled }, label);
   const title = t("拆分项目");
+  // The opening card carries the board label. A revision recheck reloads the raw project.
+  const heading = title + " · " + (destination.displayName || project.name);
   const frozen = saving || !!retry;
   const start = () => h(React.Fragment, null,
     h("label", null, t("项目目标或任务清单"),
@@ -451,8 +453,8 @@ function ProjectPlanner({ project: destination, board, tasks = [], route, host, 
     }, true, !available || !input)];
   };
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "" },
-    h("section", { className: "sk-modal sk-retro sk-planner", role: "dialog", "aria-label": title, "aria-modal": "true", ref: panel },
-      h("h3", null, title, " · ", project.name),
+    h("section", { className: "sk-modal sk-retro sk-planner", role: "dialog", "aria-label": destination.displayName ? heading : title, "aria-modal": "true", ref: panel },
+      h("h3", { title: heading }, destination.displayName ? scopeHeadingText(heading) : heading),
       h("div", { className: "sk-modal-body", tabIndex: -1 },
         saved ? receipt() : discard ? h("p", null, retry ? t("原请求可能已保存，关闭后请到项目中核对。") :
           t("关闭后会丢失这次计划的草稿。")) : consent ? h(React.Fragment, null,
