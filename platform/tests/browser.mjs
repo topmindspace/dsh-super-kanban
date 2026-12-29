@@ -45,7 +45,9 @@ async function verifyRecoveredBoard(browser, home) {
     const directory = join(root, "local", "super-kanban");
     await mkdir(directory, { recursive: true });
     const state = createEmptyState();
-    state.tasks = [{ id: "sample", origin: "manual", title: "Print", status: "backlog", subtasks: {} }];
+    const stamp = new Date().toISOString();
+    state.tasks = [{ id: "t_0000000000000001", createdAt: stamp, updatedAt: stamp,
+      origin: "manual", title: "Print", status: "backlog", subtasks: {} }];
     await writeFile(join(directory, "state.json"), JSON.stringify(state));
     const page = await browser.newPage({ locale: "zh-CN", colorScheme: "dark", extraHTTPHeaders: host.headers });
     page.setDefaultTimeout(8000);

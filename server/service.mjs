@@ -3399,6 +3399,9 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         if (error?.message === "session-identity-mismatch") throw badRequest(t("日志与会话 ID 不一致，请检查日志是否放错目录后重试"));
         throw badRequest(`session-parse-failed: ${String(error?.message || error)}`);
       }
+      // The projection worker verifies the selected log. A parent that
+      // supplied its workspace can have a different, independently moving head.
+      if (original?.parentSession && !await currentVersions(original, rows, signal, sessionReads)) stale = true;
       signal.throwIfAborted();
       check();
       if (result.changed) sessionChanged();
@@ -4586,10 +4589,13 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         let ignored = false;
         const selectedTask = target.check();
         const splitPeers = splitReviewPeers(selectedTask, meta.id);
+        let routeChanged = false;
         const checkRecipient = () => {
           const current = aiSelection(llmService());
-          if (!current.ok || aiRouteKey(current) !== aiRouteKey(route))
-            throw Object.assign(new Error(t("模型已变更，未发送。请确认当前模型后再发送。")), { code: "route-changed" });
+          if (routeChanged || !current.ok || aiRouteKey(current) !== aiRouteKey(route)) {
+            routeChanged = true;
+            throw Object.assign(new Error(t("研判设置已更新，请重试")), { code: "route-changed" });
+          }
         };
         if (aiEnabled) {
           checkRecipient();

@@ -132,6 +132,32 @@ for (const change of ["source", "other"]) {
   });
 }
 
+test("an explicit review cannot commit across a SQLite parent change during inference", async t => {
+  let streams = 0;
+  const llm = {
+    listProviders: () => [{ id: "fixture" }],
+    async *stream() {
+      streams++;
+      append("parent", 4, "user/message", { content: "Reconsider the deployment scope" });
+      yield { type: "text-delta", index: 0, text: JSON.stringify({ tasks: [{ title: "Stale result" }] }) };
+      yield { type: "finish", reason: { kind: "stop" } };
+    },
+  };
+  const { f, example, append, source } = fixture(t, llm);
+  example("parent");
+  example("child");
+  const projections = path.join(f.home, "storages", "session_projcache", "sessions");
+  fs.mkdirSync(projections, { recursive: true });
+  fs.writeFileSync(path.join(projections, "parent.json"), JSON.stringify({ record: { identity: { cwd: f.home },
+    rows: { subagentCatalog: { val: { head: { values: [{ childId: "child" }] } } } } } }));
+  assert.equal(source.discover().sessions.find(row => row.id === "child").parentSession, "parent");
+  const { id, updatedAt } = (await f.command("task.create", { title: "Keep", sessionId: "child" })).data.data;
+  const result = await f.command("task.analyze", { id });
+  assert.equal(streams, 1);
+  assert.equal(result.status, 409);
+  assert.equal((await f.board()).data.tasks[0].updatedAt, updatedAt);
+});
+
 test("SQLite fork cuts must match the last inherited marker, with no gaps, cold payloads or foreign headers", t => {
   const { source, create, append, example, db, legacy } = fixture(t);
   for (const id of ["branch", "bad-cut"]) {

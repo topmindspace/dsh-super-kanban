@@ -67,6 +67,12 @@ export function createPairedSync(options) {
         const { record } = relay;
         if (invite) record.expires = Date.now() + 600000;
         else if (!record.members[peer] || record.members[host] || record.closed || record.expires <= Date.now()) throw expired();
+        const state = current();
+        if (state.recoveryRequired) throw recoveryConflict();
+        // Pairing may be the first action on an empty installation. Persist
+        // that board before its ledger so a restart can distinguish an empty
+        // board from a previously paired board whose state went missing.
+        if (!fs.lstatSync(store.stateFile, { throwIfNoEntry: false })) store.saveState(state);
         store.withCurrentBoard(() => {
           if (load()) throw stale();
           openPairedLedger(store.dir, current(), relay.channel);
@@ -201,13 +207,13 @@ export function createPairedSync(options) {
 
   function perform(input) {
     const op = input?.op;
-    if (recovering() && ["invite", "join", "resume", "review", "resolve", "run", "tick"].includes(op)) {
-      throw recoveryConflict();
-    }
     if (!allowed()) {
       disarm();
       if (op === "read" || op === "tick") return off;
       throw forbidden();
+    }
+    if (recovering() && ["invite", "join", "resume", "review", "resolve", "run", "tick"].includes(op)) {
+      throw recoveryConflict();
     }
     const local = load();
     if (!local) {
