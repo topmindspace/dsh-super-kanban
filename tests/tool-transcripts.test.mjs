@@ -64,6 +64,69 @@ for (const tool of ["codex", "claude", "opencode"]) test(tool + " projects confi
   }
 });
 
+test("Codex joins text fragments verbatim across native and legacy events without duplicating turns", async t => {
+  const f = sample(t, "codex");
+  const blocks = (type, text) => [text.slice(0, 3), text.slice(3, 13), text.slice(13)].map(text => ({ type, text }));
+  f.rows[4].payload.item.content = blocks("text", request);
+  f.rows[6].payload.item.content = blocks("Text", reply);
+  f.replace(f.rows);
+  await acceptBoth(f);
+  f.rows.splice(7, 0, f.event("agent_message", { message: reply }));
+  f.rows.splice(5, 0, f.event("user_message", { message: request }));
+  f.replace(f.rows);
+  await acceptBoth(f);
+  resumeTool("codex", f, [followUp]);
+  const row = await f.row(), input = { tool: row.tool, directory: row.directory, ids: [row.nativeId] };
+  assert.deepEqual(f.read(row), followUp);
+  assert.deepEqual(f.history(row), [{ request, reply }, followUp]);
+  const { insight } = await readExternalTurn({ row, input, language: "en", history: true }, readLocalIndex, { home: f.home, env: {} });
+  assert.equal(insight.progress, 82);
+  assert.ok(!JSON.stringify(insight).includes(secret));
+});
+
+test("Codex never upgrades an ineligible structured answer through its legacy echo", async t => {
+  const f = sample(t, "codex");
+  for (const patch of [{ phase: "commentary" }, { isHidden: true }, { isSynthetic: true }, { isMeta: true },
+    { content: [{ type: "Text", text: reply, ignored: true }] }]) {
+    const rows = structuredClone(f.rows);
+    Object.assign(rows[6].payload.item, patch);
+    rows.splice(7, 0, f.event("agent_message", { message: reply }));
+    f.replace(rows);
+    await rejectBoth(f);
+  }
+  const echo = f.event("agent_message", { message: secret });
+  const final = f.event("agent_message", { message: reply, phase: "final_answer" });
+  f.replace([...f.rows.slice(0, 6), echo, ...f.rows.slice(6)]);
+  await acceptBoth(f);
+  f.replace([...f.rows.slice(0, 6), echo, final, f.rows.at(-1)]);
+  await acceptBoth(f);
+  f.replace([...f.rows.slice(0, 4), f.event("user_message", { message: request }),
+    f.event("agent_message", { message: reply }), f.rows.at(-1)]);
+  await acceptBoth(f);
+});
+
+test("Codex excludes internal and delegated sources before discovery, paging, intake and transcript checks", async t => {
+  const f = sample(t, "codex"), original = await f.row();
+  const read = args => readLocalIndex({ tool: "codex", ...args }, { home: f.home, env: {} });
+  const setSource = f.db.prepare("UPDATE threads SET source=?, thread_source=?");
+  for (const [source, kind] of [
+    ['{"internal":"guardian"}', "user"], ['{"internal":"memory_consolidation"}', "user"],
+    ["internal_guardian", null], ['"subagent_review"', null], ["subagent_thread_spawn_parent_d1", null],
+    ["cli", "memory_consolidation"],
+  ]) {
+    setSource.run(source, kind);
+    assert.deepEqual((await read({ discover: true })).directories, []);
+    assert.deepEqual((await read({ matchDirectories: [f.directory] })).directories, []);
+    assert.equal((await read({ directory: f.directory, matchOnly: true })).matched, false);
+    for (const q of [{}, { ids: [f.id] }, { importSince: original.at, page: { filter: "new" } }])
+      assert.deepEqual((await read({ directory: f.directory, ...q })).rows, []);
+    assert.throws(() => f.read(original), /changed/);
+    assert.throws(() => f.history(original), /changed/);
+  }
+  setSource.run("exec", "user");
+  await acceptBoth(f);
+});
+
 test("Codex turn events supersede older text and do not trust role=user context or raw assistant output", async t => {
   const f = sample(t, "codex");
   const ref = await f.row();
@@ -109,6 +172,12 @@ test("Codex verifies the current index, origin and exact path before using a rol
 test("Codex rejects foreign attribution and hidden messages even when only the latest turn is requested", async t => {
   const f = sample(t, "codex");
   for (const mutate of [
+    rows => { rows[3].payload.root_turn_id = "another"; },
+    rows => { rows[6].payload.turn_attribution = { parent_turn_id: "another" }; },
+    rows => { rows[4].payload.item.role = "assistant"; },
+    rows => { rows[6].payload.item.role = "user"; },
+    rows => { rows[0].payload.agent_type = "review"; },
+    rows => { rows[0].payload.attached_thread = true; },
     rows => { rows[1].payload.thread_id = "foreign"; },
     rows => { rows[1].payload.turn_attribution = { root_turn_id: "parent" }; },
     rows => { rows[3].payload.thread_id = "foreign"; },
@@ -225,6 +294,59 @@ test("Claude validates nested identity and visibility before either preview", as
     await rejectBoth(f);
   }
   f.rows.at(-2).message.content.push({ type: "text", isHidden: true, text: secret });
+  f.replace(f.rows);
+  await acceptBoth(f);
+});
+
+test("Claude never derives a main directory, title or answer from nested agents", async t => {
+  const f = sample(t, "claude");
+  const read = args => readLocalIndex({ tool: "claude", ...args }, { home: f.home, env: {} });
+  const other = path.join(f.home, "work-test");
+  const child = { ...f.rows[2], cwd: other, agentId: "worker" };
+  const rename = { type: "custom-title", sessionId: f.id, customTitle: "Payments" };
+  f.replace([child, ...f.rows, rename, { ...rename, agentId: "worker", customTitle: secret }]);
+  assert.deepEqual((await read({ discover: true })).directories.map(r => r.directory), [f.directory]);
+  assert.deepEqual((await read({ matchDirectories: [other, f.directory] })).directories, [f.directory]);
+  assert.equal((await read({ directory: other, matchOnly: true })).matched, false);
+  assert.deepEqual((await read({ directory: other, ids: [f.id] })).rows, []);
+  assert.equal((await f.row()).title, "Payments");
+  await acceptBoth(f);
+  for (const patch of [{ isSidechain: true }, { agentId: "worker" }, { parent_tool_use_id: "call" }]) {
+    const rows = structuredClone(f.rows);
+    Object.assign(rows[5].message, patch);
+    f.replace(rows);
+    await rejectBoth(f);
+  }
+});
+
+test("Claude pairs parallel tools across separate user records and requires a unique matching chain", async t => {
+  const f = sample(t, "claude");
+  f.rows[3].message.content = ["call-a", "call-b"].map(id => ({ type: "tool_use", id, input: secret }));
+  const result = (id, parent, uuid) => ({
+    ...f.line("user", [{ type: "tool_result", tool_use_id: id, content: [{ type: "text", text: secret }] }], parent, uuid),
+    sourceToolAssistantUUID: "call",
+  });
+  const a = result("call-a", "first-result", "result"), b = result("call-b", "call", "first-result");
+  const write = second => f.replace([...f.rows.slice(0, 4), b, second, ...f.rows.slice(5)]);
+  write(a);
+  await acceptBoth(f);
+  const cycle = { ...b, uuid: "call" };
+  f.replace([...f.rows.slice(0, 4), cycle, { ...a, parentUuid: "call" }, ...f.rows.slice(5)]);
+  await rejectBoth(f);
+  for (const bad of [result("call-b", "first-result", "result"), result("call-a", "call", "result"),
+    { ...a, sourceToolAssistantUUID: "another" }, { ...a, message: { ...a.message, content: [...a.message.content, { type: "text", text: secret }] } }]) {
+    write(bad);
+    await rejectBoth(f);
+  }
+});
+
+test("Claude keeps tool-originated user text and delegated text blocks out of the visible pair", async t => {
+  const f = sample(t, "claude");
+  f.replace([...f.rows.slice(0, 2), { ...f.rows[2], sourceToolAssistantUUID: "other" }, ...f.rows.slice(3)]);
+  await rejectBoth(f);
+  const childText = { type: "text", text: secret, agentId: "child" };
+  f.rows[2].message.content = [{ type: "text", text: request }, childText];
+  f.rows[5].message.content.push({ ...childText, isSidechain: true });
   f.replace(f.rows);
   await acceptBoth(f);
 });

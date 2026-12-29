@@ -94,6 +94,34 @@ test("planned and missing files never become delivered merely because they have 
   assert.notEqual(propose({ text: "用户已验收整项任务。\n- [ ] \x60npm test\x60" }).status, "done");
 });
 
+test("explicit examples cannot supply facts, progress, pending work or files to a real answer", () => {
+  const { turnInsight } = createSessionInsights(x => x);
+  for (const header of ["## 示例", "**Examples**", "例如："]) {
+    const reply = "已完成。\n" + header + "\n- 进度：80%\n- 交付物：`example.pdf`\n- [ ] sample task\n### Details\nPriority: P0";
+    const result = turnInsight({ request: "做简报", reply });
+    assert.equal(result.progress, null, header);
+    assert.deepEqual(result.artifacts, []);
+    assert.deepEqual(result.nextSteps, []);
+    assert.equal(excerpt(reply), "已完成。");
+    const real = turnInsight({ request: "做简报", reply: reply + "\n## Results\nProgress: 35%\nDeliverables: `actual.pdf`" });
+    assert.equal(real.progress, 35);
+    assert.deepEqual(real.artifacts.map(file => file.ref), ["actual.pdf"]);
+  }
+});
+
+test("planned and acceptance sections cover plain lines and lists until actual delivery", () => {
+  const { turnInsight } = createSessionInsights(x => x);
+  for (const plan of ["## 下一步\n请补充 `reports/appendix.pdf`", "**后续计划**\n- 输出 `new.pdf`",
+    "## Remaining work\n- Attach `proof.pdf`", "验收标准：\n请核对 `future.pdf`",
+    "**Definition of done**\nRead [the guide](future.md)", "Next steps:\n\nCheck https://docs.example.org/future"]) {
+    const reply = plan + "\n\n- Another [item](later.md)\n## 交付物\n- `done.pdf`\n- `../private.pdf`";
+    for (const result of [turnInsight({ request: "做简报", reply }), propose({ text: reply })]) {
+      assert.deepEqual(local(result.artifacts).map(item => item.ref), ["done.pdf"], plan);
+      assert.ok(result.nextSteps.length || result.criteria);
+    }
+  }
+});
+
 test("an unsuccessful export cannot offer its destination as a delivered file, while an unsent export still exists", () => {
   const { turnInsight } = createSessionInsights(key => key);
   for (const reply of ["海报导出失败：print.pdf。", "尚未导出 print.pdf。", "I couldn't export print.pdf.",

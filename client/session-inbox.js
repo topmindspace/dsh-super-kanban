@@ -313,6 +313,9 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
   }
   const projectLabel = item => destinations.get(item.projectId) || t("未归属");
   const list = () => h(React.Fragment, null,
+    defaultProjectId && note(projects.some(project => project.id === defaultProjectId && !project.archived)
+      ? t("新任务默认归入「{0}」，保存前可改选。已关联的任务保留原归属。", [destinations.get(defaultProjectId)])
+      : t("原项目已不可用。请选择其他项目，或选择“未归属”。")),
     note(inboxHelp()),
     h("div", { className: "sk-inbox-line sk-inbox-start" },
       standalone && !expired && button(t("提取当前会话"), () => read(), true, !!busy),

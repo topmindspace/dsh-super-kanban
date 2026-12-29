@@ -796,6 +796,23 @@ function latestNodeReport(parsed, floor) {
   return receipt;
 }
 
+// The last sentence often qualifies the opening claim. Take complete
+// sentences from the already masked window, never an arbitrary suffix that
+// could turn "do not publish" into "publish". Keep room for the opening.
+function digestTail(text, maxChars, bytes) {
+  if (bytes < 32) return "";
+  const window = text.slice(-Math.floor(maxChars * 0.75));
+  let result = "";
+  for (const stop of window.matchAll(/(?:[。！？!?；;]|\.(?=\s))\s*(?=\S)/gu)) {
+    const tail = window.slice(stop.index + stop[0].length);
+    const width = Buffer.byteLength(tail);
+    if (width > bytes * 0.75) continue;
+    result = tail;
+    if (width <= bytes / 2 && tail.length <= maxChars / 2) break;
+  }
+  return result;
+}
+
 /** Preserve intent and current evidence within the existing 1.5KB privacy
  * budget. Per-section byte ceilings keep long CJK/emoji excerpts from starving
  * another speaker. A caller can request a smaller ceiling, never a larger one. */
@@ -806,8 +823,9 @@ export function buildDigest(
   const pieces = [];
   const budget = Math.max(0, Math.min(DIGEST_MAX_BYTES, Number.isFinite(maxBytes) ? Math.floor(maxBytes) : DIGEST_MAX_BYTES));
   let used = 0;
-  const add = (label, value, maxItemChars = 240, sectionBytes = budget) => {
-    const text = analysisText(String(value || "").slice(0, 4096)).replace(/\s+/g, " ").trim().toWellFormed();
+  const add = (label, value, maxItemChars = 240, sectionBytes = budget, keepEnding = false) => {
+    const raw = String(value || "");
+    const text = analysisText(raw.slice(0, 4096)).replace(/\s+/g, " ").trim().toWellFormed();
     if (!text) return;
     const bytes = Math.min(sectionBytes, budget - used) - Buffer.byteLength(label) - (pieces.length ? 1 : 0);
     if (bytes < 4) return;
@@ -820,9 +838,16 @@ export function buildDigest(
     }
     if (truncated) {
       // Drop whole Unicode characters (never one half of an emoji).
+      const tail = keepEnding && raw.length <= 4096 ? digestTail(text, maxItemChars, bytes) : "";
       const points = [...excerpt];
-      while (points.length && n + 3 > bytes) n -= Buffer.byteLength(points.pop());
-      excerpt = points.join("") + "…";
+      let chars = excerpt.length + 1 + tail.length;
+      n += 3 + Buffer.byteLength(tail);
+      while (points.length && (n > bytes || chars > maxItemChars)) {
+        const point = points.pop();
+        n -= Buffer.byteLength(point);
+        chars -= point.length;
+      }
+      excerpt = points.join("") + "…" + tail;
     }
     if (excerpt === "…" || !excerpt) return;
     const line = label + excerpt;
@@ -852,7 +877,7 @@ export function buildDigest(
     endKind + (Number.isSafeInteger(endSeq) ? `[${endSeq}]` : "") + (parsed.goal?.status === "done" ? " | goal:done" : ""), goal]);
   add("", header, 240, 340);
   if (latestIntent?.images && latestIntent !== latestUser) add("", `OWNER_IMAGE[${latestIntentSeq}] not included`);
-  if (latestUser && latestUser.seq >= scopeStart) add(`U[${latestUser.seq}] `, latestUser.text, 200, firstUser === latestUser ? 440 : 340);
+  if (latestUser && latestUser.seq >= scopeStart) add(`U[${latestUser.seq}] `, latestUser.text, 200, firstUser === latestUser ? 440 : 340, true);
   if (firstUser && firstUser !== latestUser) {
     if (!revision) add(`ORIGIN U[${firstUser.seq}] `, firstUser.text, 120, 235);
     else if (revision.seq !== latestUser.seq && revision.seq !== parsed.goalChangeSeq) {
@@ -868,7 +893,7 @@ export function buildDigest(
   // Keep trace locations, not potentially sensitive command output or provider error messages.
   if (errors.length) add(t("错误:"), errors.map((e) => `[${e.seq}] ${e.source === "turn" ? "turn-error" : "tool-error"}`).join(" "));
   const latestAssistant = parsed.assistants?.at(-1);
-  if (latestAssistant && latestAssistant.seq > Math.max(latestIntentSeq, scopeStart)) add(`A[${latestAssistant.seq}] `, latestAssistant.text, 200, 335);
+  if (latestAssistant && latestAssistant.seq > Math.max(latestIntentSeq, scopeStart)) add(`A[${latestAssistant.seq}] `, latestAssistant.text, 200, 335, true);
 
   const lastTodo = parsed.todoSnapshots?.at(-1);
   if ((lastTodo?.todos?.length || lastTodo?.incomplete) && (!scopeStart || lastTodo.seq > scopeStart)) {

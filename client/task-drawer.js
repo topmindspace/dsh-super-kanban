@@ -1251,13 +1251,15 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
 
   const startContinue = (target, purpose) => { if (beforeLeave()) onContinue?.(target, purpose, purpose === "verify" ? primaryArtifact?.sessionId : undefined); };
 
-  const draftIssue = (issue) => {
+  const draftItem = (item, checklist = false) => {
     if (!beforeLeave()) return;
-    const source = issue.sessionId;
+    const source = item.sessionId;
     const linked = source && (source === session.sessionId || task.sessions?.some(item => item.id === source));
     onContinue?.(session.sessionId ? "session" : "newSession", "continue", linked ? source : undefined,
-      { issue, title: task.title, createdAt: task.createdAt, updatedAt: task.updatedAt });
+      { ...(checklist ? { subtask: { id: item.id, text: item.text } } : { issue: item }),
+        title: task.title, createdAt: task.createdAt, updatedAt: task.updatedAt });
   };
+  const draftIssue = issue => draftItem(issue);
 
   const openTerminal = async () => {
     if (!session.sessionId || !beforeLeave()) return;
@@ -1370,7 +1372,9 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
     ),
     bareExternal ? h("p", null, t("这里只带入了会话标题和活动时间，没有导入对话正文。")) : null) : null;
 
-  const subtaskRows = (subtasksExpanded ? subtasks : subtasks.slice(0, 8)).map((item) =>
+  const draftableSteps = onContinue && !task.archived && task.status !== "done" && !bounded?.historical &&
+    Array.isArray(task.subtasks) && task.createdAt && task.updatedAt;
+  const subtaskRows = (subtasksExpanded ? subtasks : subtasks.slice(0, 8)).map((item, index) =>
     h(
       "div",
       { key: item.id, className: cx("sk-subtask", item.done && "done") },
@@ -1388,6 +1392,9 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
         h("span", { className: "sk-subtask-box" }, item.done ? h(Icon, { name: "check", size: 10 }) : null),
         h("span", { className: "sk-subtask-text" }, item.text),
       ),
+      draftableSteps && !item.done && task.subtasks[index]?.id === item.id &&
+        h("button", { type: "button", className: "sk-text sk-subtask-draft", disabled: !canUpdateProgress || Boolean(subtaskBusy),
+          "aria-label": t("只续办这一项「{0}」", [item.text]), onClick: () => draftItem(task.subtasks[index], true) }, t("续办")),
       h(
         "button",
         { type: "button", className: "sk-subtask-del", disabled: Boolean(subtaskBusy), title: t("删除子任务"), "aria-label": t("删除子任务：{0}", [item.text]), onClick: () => removeSubtask(item) },

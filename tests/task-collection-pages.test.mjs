@@ -80,6 +80,16 @@ const get = (tree, label) => {
   assert.ok(found, label); return found;
 };
 
+test("project priority list keeps the actionable item first and excludes done and archived cards", () => {
+  const { ctx } = harness();
+  vm.runInContext(source("today.js"), ctx);
+  const tasks = [task(0), task(1, { pinned: true }), task(2, { priority: "P0", archived: true }),
+    task(3, { pinned: true, status: "done" }), task(4, { priority: "P1" })];
+  const signals = new Map([[tasks[4].id, { rank: 1 }]]);
+  const result = ctx.taskCollectionRows(tasks, "flat", "priority", signals, Date.now());
+  assert.deepEqual(result.rows.map(row => row.id), [tasks[4].id, tasks[1].id]);
+});
+
 test("1,000 list rows page without breaking cross-page selection, ranges, search scope or total counts", () => {
   const tasks = fixtures(1000), render = view({ tasks });
   let tree = render();

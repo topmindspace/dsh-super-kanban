@@ -14,14 +14,19 @@ export function pastedToolLog(text, selected) {
     Object.keys(obj).every(key => keys.includes(key));
   // ACP can attach provenance to the event, the update or an individual
   // content block. Reject unsupported nested metadata instead of flattening
-  // it into a visible parent. Never take a host or subagent prompt as a user.
+  // it into a visible parent. Keep the Grok exclusions in agent-log-index's
+  // notMain here too: pasted logs have no external session descriptor.
   const hidden = x => x.hidden || x.isHidden || x.is_hidden || x.internal || x.isInternal || x.is_internal ||
     x.synthetic || x.isSynthetic || x.is_synthetic || x.syntheticPrompt || x.synthetic_prompt ||
     x.isMeta || x.is_meta || x.ignored || x.isIgnored || x.is_ignored ||
     x.visible === false || x.isVisible === false || x.is_visible === false || x.display === false ||
     x.hideFromScrollback || x.hide_from_scrollback || x.hostTurn || x.host_turn || x.interjection ||
-    x.parentToolCallId || x.parent_tool_call_id || x.parentSessionId || x.parent_session_id ||
-    x.subagentId || x.subagent_id || x.subAgentId || x.sub_agent_id || x.isSidechain || x.is_sidechain;
+    x.parentToolCallId || x.parent_tool_call_id || x.parentSessionId != null || x.parent_session_id != null ||
+    x.subagentId || x.subagent_id || x.subAgentId || x.sub_agent_id || x.isSidechain || x.is_sidechain ||
+    x.session_kind != null || x.sessionKind != null || x.subagent_depth || x.forked_at != null ||
+    x.fork_context_source != null || x.fork_parent_prompt_id != null || x.inherited_prefix_len ||
+    x.is_archived || x.isArchived || x.archived || x.deleted || x.is_deleted || x.isDeleted ||
+    x.is_background || x.isBackground;
   const unsafeMeta = x => x != null && (typeof x !== "object" || Array.isArray(x) || hidden(x) || "_meta" in x);
   const pairs = [];
   function plain(value) {

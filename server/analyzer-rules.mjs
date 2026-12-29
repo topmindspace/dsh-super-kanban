@@ -1,4 +1,5 @@
 import { createSessionInsights } from "./session-insights.mjs";
+import { analysisLabelKey } from "./analysis-text.mjs";
 import { clipText } from "./http.mjs";
 import { t } from "./i18n.mjs";
 /**
@@ -68,13 +69,14 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, Math.round(number)));
 }
 
-function dedupeStrings(items, limit) {
+function dedupeStrings(items, limit, keyOf = value => value) {
   const seen = new Set();
   const result = [];
   for (const item of items) {
     const value = String(item || "").trim();
-    if (!value || seen.has(value)) continue;
-    seen.add(value);
+    const key = keyOf(value);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
     result.push(value);
     if (result.length >= limit) break;
   }
@@ -105,18 +107,22 @@ export function titleSimilarity(left, right) {
   return union === 0 ? 0 : overlap / union;
 }
 
-/** Keep a substantial initial request unless the owner explicitly replaces it. */
+const CONTINUE_ONLY = /^(?:请?继续(?:吧|一下)?|(?:please )?(?:continue|proceed|go ahead|go on|keep going))[\s。.!！]*$/iu;
+function requestText(text) {
+  return String(text || "").replace(/^[ \t]*>[^\n]*/gm, "").trim();
+}
+
+/** Keep the first actual request, even if a later correction is longer. */
 function pickGoal(parsed) {
   const revision = parsed.goalRevision || latestGoalRevision(parsed.users);
   if (revision) return { text: clip(revision.text, 80), seq: revision.seq, revised: true };
-  const candidates = [];
   for (const message of parsed.users) {
-    if (!isOwnerInput(message) || !message.text?.trim() || CASUAL_MESSAGES.test(message.text.trim())) continue;
-    candidates.push(message);
-    if (candidates.length === 4) break;
+    if (!isOwnerInput(message) || isSocialMessage(message)) continue;
+    const text = requestText(message.text);
+    if (!text || CONTINUE_ONLY.test(text) || discussionRequest(text)) continue;
+    return { text: normalizeGoal(text), seq: message.seq };
   }
-  const source = candidates.find(({ text }) => text.replace(/\s+/g, " ").trim().length >= 24) || candidates[0];
-  return { text: normalizeGoal(source?.text || parsed.title, 80), seq: source?.seq };
+  return { text: normalizeGoal(parsed.title) };
 }
 
 /**
@@ -191,10 +197,14 @@ function hasOwnerHold(parsed) {
 }
 
 const DISCUSS = /^(?:请|先|我们|只|就|暂时|仅|来|一起|想|[ \t])*(?:讨论|探讨|聊一下|聊聊|头脑风暴)|(?:只聊|仅讨论|先不(?:动手|实施|实现|写代码|改代码)|不要(?:动手|实施|实现|写代码|改代码))|^(?:please |let['’]s |can we |could we |just |only |first )*(?:discuss|brainstorm|talk (?:about|through))\b|\b(?:discussion only|no (?:implementation|changes|code) (?:yet|please))\b/i;
-const REQUEST_OUTPUT = /(?:请|帮我|并|再|后|直接|需要|务必|最后|然后|顺便|给我|同时|，|。|、)\s*(?:动手|实现|实施|修改|修复|写出?|整理|输出|给出|生成|提供|交付|提交|做成|跑|执行|验证|创建)|(?:给我|给出|输出|交付|撰写|整理成|生成)(?:一份|一个)?[^，。！？\n]{0,10}(?:报告|方案|清单|文档|意见|建议)|\b(?:and|then|please|also|to)\s+(?:write|produce|deliver|draft|prepare|create|implement|fix|submit|provide|return|summari[sz]e|run)\b/i;
+const REFERENCE_ONLY = /^(?:(?:仅|只)(?:作|做|供)(?:参考|示例)|for reference only\b)/im;
+const REQUEST_OUTPUT = /(?:^|请|帮我|并|再|后|直接|需要|务必|最后|然后|顺便|给我|同时|、)\s*(?:分析|列出|评审|检查|对比|动手|实现|实施|修改|修复|写出?|整理|输出|给出|生成|提供|交付|提交|做成|跑|执行|验证|创建)|(?:给我|给出|输出|交付|撰写|整理成|生成)(?:一份|一个)?[^，。！？\n]{0,10}(?:报告|方案|清单|文档|意见|建议)|(?:^|\b(?:and|then|please|also|to)\s+)(?:review|analy[sz]e|write|produce|deliver|draft|prepare|create|implement|fix|submit|provide|return|summari[sz]e|run)\b/im;
 
 function discussionRequest(text) {
-  return DISCUSS.test(text) && !REQUEST_OUTPUT.test(text.replace(/(?:不要|不用|别|不需要|暂不)(?:实施|实现|修改|动手|写代码)|\b(?:do not|don['’]t|how to)\s+(?:write|implement|fix|create)/gi, ""));
+  if (!DISCUSS.test(text) && !REFERENCE_ONLY.test(text)) return false;
+  const current = replySignals(text).text;
+  return (DISCUSS.test(current) || REFERENCE_ONLY.test(current)) &&
+    !REQUEST_OUTPUT.test(current.replace(/\bhow to\s+(?:write|implement|fix|create)/gi, ""));
 }
 
 function currentTurnSignals(parsed) {
@@ -217,7 +227,7 @@ function currentTurnSignals(parsed) {
     !parsed.deliverables?.some(item => item.seq > floor) &&
     !parsed.toolCalls?.some(item => item.seq > floor && /^(?:write|edit|apply_patch)$/.test(item.name));
   const discussionOnly = discussionTurn && !parsed.goal?.text && !parsed.deliverables?.length &&
-    parsed.users.every(item => !item.images && (!isOwnerInput(item) || CASUAL_MESSAGES.test(item.text) || discussionRequest(item.text.trim())));
+    parsed.users.every(item => !item.images && (!isOwnerInput(item) || isSocialMessage(item) || discussionRequest(item.text.trim())));
   return { signals, summary: { verificationPending, partialWork, discussionTurn, discussionOnly } };
 }
 
@@ -374,15 +384,18 @@ const FAILURE_FEATURE = /(?:兜底|重试|错误处理|错误提示|报错提示
 const RETRY_POLICY = /(?:报错|失败|错误)(?:时|后)(?:则|就|自动)?(?:重试|回滚|提示|记录|返回)/u;
 const OBSERVED_FAILURE = /(?:报错|失败|崩溃|坏|不行|不对)了[呀啊呢嘛]?$/u;
 const BARE_FAILURE_FEATURE = /^(?:请|顺便|麻烦|帮我)*(?:处理|完善)(?:报错|错误|失败)$/u;
-const NEGATED_FAILURE = /(?:不再|没有再?|没再|未(?:再|出现)?|无)(?:出现|发生)?(?:报错|错误|失败|问题)|(?:\bno\s+(?:regression|rollback)\b)/giu;
+const NEGATED_FAILURE = /(?:不再|没(?:有)?再?|未再?|无)(?:出现|发生)?(?:报错|错误|失败|问题)|(?:不要|无需|不用|不必|禁止|别|没(?:有)?)再?(?:回滚|重做)|\b(?:no|not (?:a |a new )?)\s*(?:regression|rollback)\b/giu;
+const ZERO_FAILURE = /(?<![\d.])0\s*[个项次]?\s*(?:失败|错误|报错)|(?:失败|错误|报错)\s*[:：]\s*0(?![\w.])/gu;
 
 function feedbackSeverity(text) {
   let severity = null;
-  for (const raw of text.split(FEEDBACK_CLAUSE)) {
+  // Use the same quoted/example boundaries as status inference, before
+  // folding line breaks in Markdown block quotes and code fences.
+  for (const raw of replySignals(text).text.split(FEEDBACK_CLAUSE)) {
     // The condition itself is not a claim. A report *before* it is:
     // "the export still fails if I refresh".
     const [beforeCondition] = raw.split(HYPOTHETICAL_FEEDBACK, 1);
-    const clause = beforeCondition.trim().replace(NEGATED_FAILURE, " ").replace(RETRY_POLICY, " ");
+    const clause = beforeCondition.trim().replace(NEGATED_FAILURE, " ").replace(ZERO_FAILURE, " ").replace(RETRY_POLICY, " ");
     const request = FEATURE_REQUEST.exec(clause);
     if (BARE_FAILURE_FEATURE.test(clause) || (request &&
         FAILURE_FEATURE.test(clause.slice(request[0].length)) && !OBSERVED_FAILURE.test(clause))) continue;
@@ -408,7 +421,7 @@ function negativeFeedbackIssues(parsed, decision, since = 0, limit = 3) {
   for (const message of recentUsers) {
     const text = String(message.text || "").replace(/\s+/g, " ").trim();
     if (text.length > 200) continue; // long text = requirement/context, not feedback
-    const severity = feedbackSeverity(text);
+    const severity = feedbackSeverity(message.text || "");
     const strong = severity === "high";
     if (!severity || (!strong && text.length > 120)) continue;
     issues.push({
@@ -534,8 +547,9 @@ function buildKeyFacts(parsed, { goal, subtasks, issues, artifacts, decision }) 
   }
   const lastIntent = latestOwnerIntentSeq(parsed);
   const lastUser = parsed.users.findLast(message => message.seq === lastIntent);
-  if (lastUser?.text && lastUser.seq !== goal.seq && (!goal.revised || lastUser.seq > goal.seq)) {
-    push("decision", t("用户最新要求：{0}", [lastUser.text]), lastUser.seq);
+  const latest = requestText(lastUser?.text);
+  if (latest && !isSocialMessage(lastUser) && !CONTINUE_ONLY.test(latest) && lastUser.seq !== goal.seq && (!goal.revised || lastUser.seq > goal.seq)) {
+    push("decision", t("用户最新要求：{0}", [latest]), lastUser.seq);
   }
   if (parsed.lastAssistantText && (!decision.pendingUserSeq || parsed.lastAssistantText.seq > decision.pendingUserSeq)) push("status", parsed.lastAssistantText.text, parsed.lastAssistantText.seq);
   return facts.slice(0, 5);
@@ -543,9 +557,15 @@ function buildKeyFacts(parsed, { goal, subtasks, issues, artifacts, decision }) 
 
 const CASUAL_REPLIES = /^(?:在的|我在|不客气|不用谢|很高兴见到(?:你|您)|有什么(?:我)?可以帮(?:助)?(?:你|您)的(?:吗)?|(?:你|您)需要什么帮助|nice to meet you|you(?:'|’)re welcome|(?:how can i help you|what can i do for you)(?: today)?|i(?:'|’)m here)$/iu;
 
-function isCasualReply({ text, images }) {
+const ACKNOWLEDGMENT = /^(?:好(?:的|吧)?|收到(?:了)?|知道了|明白(?:了)?|了解了|嗯+|ok(?:ay)?|got it|understood|sounds good)$/iu;
+
+function isSocialMessage({ text, images }, reply = false) {
+  if (images || !text) return false;
+  if (CASUAL_MESSAGES.test(text.trim())) return true;
+  if (text.length > 200) return false;
   const sentences = text.split(/[。！？!?，,]+|\.(?=\s|$)/u).map((part) => part.trim()).filter(Boolean);
-  return !images && sentences.length > 0 && sentences.every((part) => CASUAL_MESSAGES.test(part) || CASUAL_REPLIES.test(part));
+  return sentences.length > 0 && sentences.every(part =>
+    CASUAL_MESSAGES.test(part) || ACKNOWLEDGMENT.test(part) || (reply && CASUAL_REPLIES.test(part)));
 }
 
 function isOwnerInput({ text, images }) {
@@ -559,14 +579,12 @@ function isOwnerInput({ text, images }) {
 export function isSmallForAutoAi(parsed, meta) {
   let ownerCount = 0, hasWork = false, longRequest = false;
   for (const message of parsed.users || []) {
-    if (!isOwnerInput(message)) continue;
+    if (!isOwnerInput(message) || isSocialMessage(message)) continue;
     const { text, images } = message;
-    ++ownerCount;
-    if (images || !CASUAL_MESSAGES.test(text)) {
-      hasWork = true;
-      if (text?.length >= 120) longRequest = true;
-    }
-    if (hasWork && ownerCount >= 2) return false;
+    hasWork = true;
+    if (!images && CONTINUE_ONLY.test(text.trim())) continue;
+    if (++ownerCount >= 2) return false;
+    if (text?.length >= 120) longRequest = true;
   }
   if (!hasWork) return true;
   if (longRequest || meta.eventCount >= 60 || meta.deliverableCount || meta.errorCount) return false;
@@ -586,8 +604,8 @@ export function isCasualConversation(parsed) {
     !parsed.goal?.text &&
     ![parsed.toolCalls, parsed.toolResults, parsed.todoSnapshots, parsed.deliverables, parsed.errors, parsed.workspaceChanges, parsed.signals]
       .some((items) => items?.length) &&
-    parsed.users.every(({ text, images }) => !images && CASUAL_MESSAGES.test(text.trim())) &&
-    parsed.assistants.every(isCasualReply);
+    parsed.users.every(message => isSocialMessage(message)) &&
+    parsed.assistants.every(message => isSocialMessage(message, true));
 }
 
 /**
@@ -720,6 +738,16 @@ function normalizeNeedle(quote) {
   return foldWhitespace(quote).replace(/…+$/, "").trim();
 }
 
+// A verbatim substring can reverse the speaker's intent. Keep the negation
+// with its predicate, including common intervening modifiers. Do not veto a
+// separate request later in the sentence or discard a full negative quote.
+const OMITTED_NEGATION = /(?:(?:不要|不许|不必|不应|不能|不允许|禁止|暂停|暂缓|无需|(?<!分|特|识|个|区)别|勿|未|没(?:有)?|不)(?:再|先|直接|立即|现在|马上|正式|对外|实际|成功|继续|自动|擅自|自行|能){0,3}|\b(?:not|never|cannot|no need to|(?:do|does|did|ca|could|should|would|has|have|is|was|were)n['’]t)(?: (?:yet|ever|just|immediately|actually|already|directly|automatically|been|able to)){0,3}\s)\s*$/i;
+
+function supportsLiteral(source, text) {
+  const index = source.lastIndexOf(text);
+  return index >= 0 && !OMITTED_NEGATION.test(source.slice(Math.max(0, index - 80), index));
+}
+
 function timelineOf(parsed) {
   if (!parsed || typeof parsed !== "object") return EMPTY_TIMELINE;
   const cached = TIMELINE_CACHE.get(parsed);
@@ -798,6 +826,11 @@ function resolveEvidenceSource(rawSeq, quote, parsed) {
   const exact = new Set(), contained = new Map();
   for (const event of timelineOf(parsed)) {
     if (!event.text.includes(needle)) continue;
+    if (event.kind && !supportsLiteral(event.text, needle)) {
+      // Never repair a misleading citation by pointing it at another turn.
+      if (event.seq === supplied) return null;
+      continue;
+    }
     if (!contained.has(event.seq)) contained.set(event.seq, new Set());
     if (event.kind) contained.get(event.seq).add(event.kind);
     if (event.text === needle) exact.add(event.seq);
@@ -873,16 +906,24 @@ export function normalizeAnalysis(raw, parsed, { engine = "llm", model = null } 
     })
     .filter((fact) => fact.text);
 
-  const subtasks = (Array.isArray(raw.subtasks) ? raw.subtasks : [])
-    .slice(0, 6)
-    .map((subtask, index) => ({
+  // Repeated model slots must not crowd out distinct work. Never collapse
+  // native rows or owner edits, and keep the open row when flags disagree.
+  const suggestions = new Map();
+  const candidates = Array.isArray(raw.subtasks) ? raw.subtasks.slice(0, 24) : [];
+  for (const [index, subtask] of candidates.entries()) {
+    const text = asText(subtask?.text, 40);
+    const key = analysisLabelKey(text);
+    const prior = suggestions.get(key);
+    if (!key || (prior ? !prior.done || subtask.done === true : suggestions.size >= 6)) continue;
+    suggestions.set(key, {
       id: `s_${(sessionId || "x").slice(-6)}_ai_${index}`,
-      text: asText(subtask?.text, 40),
+      text,
       done: subtask?.done === true,
       source: "ai",
       seq: resolveAnalysisSeq(subtask?.seq, asText(subtask?.text, 240), parsed),
-    }))
-    .filter((subtask) => subtask.text);
+    });
+  }
+  const subtasks = [...suggestions.values()];
 
   const evidence = (Array.isArray(raw.evidence) ? raw.evidence : [])
     .filter((item) => EVIDENCE_KINDS.includes(item?.kind))
@@ -916,7 +957,7 @@ export function normalizeAnalysis(raw, parsed, { engine = "llm", model = null } 
       status: STATUSES.includes(raw.status), priority: PRIORITIES.includes(raw.priority),
       progress: numericProgress !== null || raw.progress === null,
       tags: suppliedList(raw.tags, tag => tag), issues: suppliedList(raw.issues, item => item?.text, 3),
-      nextSteps: suppliedList(raw.nextSteps, step => step), subtasks: suppliedList(raw.subtasks, item => item?.text, 6),
+      nextSteps: suppliedList(raw.nextSteps, step => step), subtasks: Array.isArray(raw.subtasks) && (!raw.subtasks.length || subtasks.length > 0),
     },
     goalText: asText(raw.goal, 100),
     status,
@@ -924,7 +965,7 @@ export function normalizeAnalysis(raw, parsed, { engine = "llm", model = null } 
     priority,
     tags: dedupeStrings(Array.isArray(raw.tags) ? raw.tags.map((tag) => asText(tag, 12)) : [], 4),
     issues,
-    nextSteps: dedupeStrings(Array.isArray(raw.nextSteps) ? raw.nextSteps.map((step) => asText(step, 60)) : [], 3),
+    nextSteps: dedupeStrings(Array.isArray(raw.nextSteps) ? raw.nextSteps.map((step) => asText(step, 60)) : [], 3, analysisLabelKey),
     keyFacts,
     subtasks,
     milestones,
@@ -949,7 +990,7 @@ function revisedGoalAnalysis(analysis, rules) {
   quotes.push({ seq: rules.revisedGoalSeq, text: foldWhitespace(rules.goalText) });
   const supported = item => {
     const text = normalizeNeedle(typeof item === "string" ? item : item?.text);
-    return text && quotes.some(row => (!item.seq || row.seq === item.seq) && row.text.includes(text));
+    return text && quotes.some(row => (!item.seq || row.seq === item.seq) && supportsLiteral(row.text, text));
   };
   const extraIssues = (analysis.issues || []).filter(supported);
   const extraFacts = (analysis.keyFacts || []).filter(item => !["goal", "progress"].includes(item.kind) && supported(item));
@@ -966,7 +1007,7 @@ function revisedGoalAnalysis(analysis, rules) {
     reason: blocked ? analysis.reason : rules.reason, confidence: blocked ? analysis.confidence : rules.confidence,
     issues: [...(rules.issues || []), ...extraIssues],
     keyFacts: [...(rules.keyFacts || []), ...extraFacts],
-    nextSteps: dedupeStrings([...(rules.nextSteps || []), ...extraSteps], 3),
+    nextSteps: dedupeStrings([...(rules.nextSteps || []), ...extraSteps], 3, analysisLabelKey),
     subtasks: [...(rules.subtasks || []), ...suggestions],
     milestones: rules.milestones,
     supplied: { ...analysis.supplied, status: true, progress: true, issues: true, nextSteps: true, subtasks: true },
@@ -1018,10 +1059,12 @@ export function trustedAnalysis(analysis, options, previous = null) {
   // measured progress from native counts even when the model fills all slots.
   const nativeFacts = rules.keyFacts || [];
   const measured = nativeFacts.filter(fact => fact.kind === "progress");
-  const otherFacts = (analysis.keyFacts || []).filter(fact => fact.kind !== "progress");
+  const knownGoal = !options.multipleSubjects && nativeFacts.some(fact => fact.kind === "goal");
+  const otherFacts = (analysis.keyFacts || []).filter(fact => fact.kind !== "progress" && !(knownGoal && fact.kind === "goal"));
   const facts = new Map();
   for (const fact of [...measured, ...otherFacts, ...nativeFacts]) {
-    if (!facts.has(fact.text)) facts.set(fact.text, fact);
+    const key = analysisLabelKey(fact.text);
+    if (key && !facts.has(key)) facts.set(key, fact);
   }
   analysis = {
     ...analysis,

@@ -433,16 +433,19 @@ function BoardPage(props) {
   const projectList = React.useRef(null);
   const scheduleCache = React.useRef(null);
   const panelActive = React.useSyncExternalStore(subscribePanelVisibility, panelVisible) && surfaceActive && !connectionExpired;
-  const [inboxOpen, setInboxOpen] = React.useState(false);
+  // Pin the project at the user's click. Project cards don't change the
+  // underlying board filter, and an existing inbox draft owns its own target.
+  const [inboxOpen, setInboxOpen] = React.useState(null);
   const [externalOpen, setExternalOpen] = React.useState(false);
   const openExternal = standalone && !connectionExpired ? () => setExternalOpen(true) : null;
   const recovering = Boolean(data?.storage?.recoveryRequired);
   const feed = useSessionFeed(host, data?.tasks || [], surfaceActive && !connectionExpired && !recovering, connectionExpired || recovering);
-  const openInbox = host.conversations && !connectionExpired && !recovering ? () => {
+  const openInboxFor = host.conversations && !connectionExpired && !recovering ? project => {
     clearToastGroup("inbox");
     clearToastGroup("created");
-    setInboxOpen(true);
+    setInboxOpen({ projectId: project && !project.archived ? project.id : "" });
   } : null;
+  const openInbox = openInboxFor && (() => openInboxFor(selectedProject));
   const writeBlock = boardWriteBlock(data, connectionExpired, error);
   const canCreate = !writeBlock;
   const onRetryWrite = connectionExpired ? null : () => reload(true);
@@ -492,7 +495,8 @@ function BoardPage(props) {
   const attentionFilters = React.useMemo(() => taskViewFilters(savedFilters, "attention", standalone), [savedFilters, standalone]);
   const filters = React.useMemo(() => mode === "timeline" ? savedFilters : taskViewFilters(attentionFilters, mode, false),
     [savedFilters, attentionFilters, mode]);
-  const selectedProject = data?.projects?.find((project) => project.id === filters.project);
+  const projects = React.useMemo(() => labeledProjects(data?.projects || []), [data?.projects]);
+  const selectedProject = projects.find(project => project.id === filters.project);
   const collapseKey = `dsh-super-kanban:done-collapsed:${surface}`;
   const [doneCollapsed, setDoneCollapsed] = React.useState(() => {
     try { return localStorage.getItem(collapseKey) === "true"; } catch { return false; }
@@ -503,9 +507,9 @@ function BoardPage(props) {
   const filterPanelId = React.useId();
   const [quickContinue, setQuickContinue] = React.useState(null);
   const continuationTrigger = React.useRef(null);
-  const beginContinuation = (task, purpose, target = "session", sessionId, fromDrawer = false, issueFocus) => {
+  const beginContinuation = (task, purpose, target = "session", sessionId, fromDrawer = false, itemFocus) => {
     continuationTrigger.current = document.activeElement;
-    setQuickContinue({ task, purpose, target, sessionId, fromDrawer, issueFocus });
+    setQuickContinue({ task, purpose, target, sessionId, fromDrawer, itemFocus });
   };
   const [newTaskDraft, setNewTaskDraft] = React.useState(null);
   const receiptStore = createdReceiptStoreFor(surface);
@@ -744,7 +748,6 @@ function BoardPage(props) {
     if (filterOpen && isNarrow && mode !== "artifacts") searchRef.current?.focus({ preventScroll: true });
   }, [filterOpen, isNarrow, mode]);
 
-  const projects = React.useMemo(() => labeledProjects(data?.projects || []), [data?.projects]);
   // Native statuses change through the host subscription. Only a live
   // estimate from a host without that subscription needs to age on ticks.
   const hasEstimates = React.useMemo(() => typeof ctxProps.sessionStatuses?.get !== "function" &&
@@ -1068,10 +1071,13 @@ function BoardPage(props) {
   const runningCount = visible.filter(taskRunningLabel).length;
   const emptyProject = selectedProject && !selectedProject.archived &&
     !tasks.some((task) => task.projectId === selectedProject.id);
-  const openScope = (scope, nextMode, activity, grouping = "flat") => {
+  const openScope = (scope, nextMode, activity) => {
+    const grouping = ["schedule", "hierarchy"].includes(nextMode) ? nextMode : "flat";
+    const preset = nextMode === "priority" ? "priority" : "";
+    if (grouping !== "flat" || preset) nextMode = "list";
     if (nextMode === "list") {
       setListGroup(grouping);
-      setListPreset("");
+      setListPreset(preset);
     }
     setScanTaskIds(null);
     setFilters(current => ({ ...EMPTY_FILTERS, ...scope, activity, hiddenTags: current.hiddenTags, onlyHidden: current.onlyHidden }));
@@ -1079,20 +1085,8 @@ function BoardPage(props) {
     setColumnChoice(null);
     setMode(nextMode);
   };
-  const openProject = (id, mode = "board", activity = "recent") => {
-    if (mode === "schedule" || mode === "hierarchy") {
-      openScope({ project: id }, "list", activity, mode);
-      return;
-    }
-    openScope({ project: id }, mode, activity);
-  };
-  const openWorkspaceProject = (id, mode = "board", activity = "recent") => {
-    if (mode === "schedule" || mode === "hierarchy") {
-      openScope({ workspace: id }, "list", activity, mode);
-      return;
-    }
-    openScope({ workspace: id }, mode, activity);
-  };
+  const openProject = (id, mode = "board", activity = "recent") => openScope({ project: id }, mode, activity);
+  const openWorkspaceProject = (id, mode = "board", activity = "recent") => openScope({ workspace: id }, mode, activity);
   const clearScope = () => setFilters((value) => ({ ...value, workspace: "", project: "" }));
   const openAttentionSession = async (id, sourceTask) => {
     if (archiveSessionState(host, id) === "archived") {
@@ -2066,6 +2060,9 @@ function BoardPage(props) {
           projectStripSummary.attention.length > (projectHomeOpen ? 1 : 0) ? h("button", { type: "button", className: "sk-btn sk-overview-attention",
             onClick: () => setMode("attention") },
             t("{0} 项待处理", [projectStripSummary.attention.length])) : null,
+          selectedProject && !selectedProject.archived && canCreate && openInbox &&
+            h("button", { type: "button", className: "sk-btn", "aria-haspopup": "dialog", onClick: openInbox },
+              h(Icon, { name: "chat", size: 14 }), t("从会话建卡")),
           selectedProject && !selectedProject.archived && canCreate && data?.capabilities?.projectPlan &&
             h("button", { type: "button", className: "sk-btn", "aria-haspopup": "dialog", onClick: () => setPlanningProject(selectedProject) },
               h(Icon, { name: "spark", size: 14 }), t("拆分项目")),
@@ -2158,7 +2155,7 @@ function BoardPage(props) {
           onNew: canCreate && !selectedProject?.archived ? () => openNewTask("backlog") : null })
       : mode === "projects"
       ? h(ProjectsView, { standalone, onExternal: openExternal, memoryInventory, onMemory: setMemoryId, onExample: () => setReviewPlan(sampleProjectReview()), searchFieldRef: searchRef, pageHeading: surface === "page", onScan: !standalone && !tasks.length ? () => startScan("incremental") : null, scanBusy:scanBlocked || scanRunning, onSources: standalone || surface === "side" ? null : setLocalScope, connections: data?.localSources, projects, workspaces, tasks: projectInventory, historicalIds, signals: projectSignals, onOpen: openProject, onWorkspace: openWorkspaceProject, onNew: canCreate ? () => setProjectEditor("new") : null,
-          listCache: projectList, inspecting: Boolean(drawerId), recovering,
+          listCache: projectList, inspecting: Boolean(drawerId), recovering, onInbox: canCreate ? openInboxFor : null,
           onLinked: async match => {
             const fresh = await reload(true);
             pushToast(fresh ? t("已关联 {0}，打开项目即可查看会话。", [match.tools.map(toolNameOf).join(" · ")]) :
@@ -2287,7 +2284,7 @@ function BoardPage(props) {
           canReviewReferences: surfaceActive && canCreate && !filters.tools?.length,
           missingSource: drawerTaskMissing, onDraftStatus: drawer.rememberDraft, onDiscardDraft: drawer.discard,
           onVersion: taskActions.version,
-          continueOpen: Boolean(quickContinue?.fromDrawer), onContinue: (target, purpose, sessionId, issueFocus) => beginContinuation(drawerTask, purpose, target, sessionId, true, issueFocus),
+          continueOpen: Boolean(quickContinue?.fromDrawer), onContinue: (target, purpose, sessionId, itemFocus) => beginContinuation(drawerTask, purpose, target, sessionId, true, itemFocus),
           onClose: closeTaskDrawer, onChanged: () => reload(true),
           onAskChat: standalone ? null : (task) => openChat({ reference: taskChatReference(task) }, task), pushToast })
       : null,
@@ -2298,7 +2295,7 @@ function BoardPage(props) {
       canReview: surfaceActive && canCreate, reload, onClose: () => setVersionReview(null) }) : null,
     // Keep the editor outside the live drawer/row so a board refresh cannot unmount the user's text.
     continueSource ? h(ContinueTaskModal, {
-      ...continueSource, initialTarget: quickContinue.target, initialPurpose: quickContinue.purpose, initialSessionId: quickContinue.sessionId, issueFocus: quickContinue.issueFocus,
+      ...continueSource, initialTarget: quickContinue.target, initialPurpose: quickContinue.purpose, initialSessionId: quickContinue.sessionId, itemFocus: quickContinue.itemFocus,
       ctxProps, workspaces, pushToast, returnFocus: continuationTrigger,
       expectedRoute: expectedModelRoute(settings, aiRoute, budgetEmpty), onRefreshRoute: () => reload(true),
       onDone: () => { if (quickContinue.fromDrawer) closeTaskDrawer(); void reload(true); },
@@ -2347,17 +2344,17 @@ function BoardPage(props) {
       : null,
     inboxOpen && host.conversations && surfaceActive && !recovering ? h(SessionInbox, { feed, host, projects, visibleTasks: visible, tasks: data.tasks, canCreate, pushToast,
       onExternal: openExternal || (surface === "page" && !connectionExpired && !standalone ? () => {
-        setInboxOpen(false);
+        setInboxOpen(null);
         setLocalScope({ scope: "new" });
       } : null),
       onRefresh: () => reload(true),
       stepLimit: data.capabilities?.sessionChecklistLimit,
-      defaultProjectId: selectedProject && !selectedProject.archived ? selectedProject.id : "",
-      onClose: () => setInboxOpen(false),
-      onOpen: id => { setInboxOpen(false); openTaskDrawer(id, false); },
+      defaultProjectId: inboxOpen.projectId,
+      onClose: () => setInboxOpen(null),
+      onOpen: id => { setInboxOpen(null); openTaskDrawer(id, false); },
       expired: connectionExpired,
       onSave: async (task, updating, linked) => {
-        setInboxOpen(false);
+        setInboxOpen(null);
         if (updating) {
           await reload(true);
           pushToast(linked ? t("已关联并更新「{0}」", [clip(task.title, 60)]) : t("已更新「{0}」", [clip(task.title, 60)]), "info", 3200, "inbox");
@@ -2366,16 +2363,16 @@ function BoardPage(props) {
       } }) : null,
     externalOpen && standalone && surfaceActive ? h(ExternalSessionPicker, {
       projects, tasks, canCreate, expired: connectionExpired,
-      defaultProjectId: selectedProject && !selectedProject.archived ? selectedProject.id : "",
+      defaultProjectId: inboxOpen?.projectId ?? (selectedProject && !selectedProject.archived ? selectedProject.id : ""),
       onClose: () => setExternalOpen(false), onRefresh: () => reload(true),
       onOpen: task => {
         setExternalOpen(false);
-        setInboxOpen(false);
+        setInboxOpen(null);
         openTaskDrawer(task.id, false, null, null, task);
       },
       onDeleted: () => {
         setExternalOpen(false);
-        setInboxOpen(false);
+        setInboxOpen(null);
         setMode("maintenance");
         requestAnimationFrame(() => {
           const trash = rootRef.current?.querySelector(".sk-recovery-list");

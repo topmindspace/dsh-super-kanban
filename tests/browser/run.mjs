@@ -14,6 +14,8 @@ import { verifyDailyWork, verifyProjectTaskDestination } from "./daily-work.mjs"
 import { verifySessionInbox } from "./session-inbox.mjs";
 import { verifyBoardWriteAccess } from "./board-write-access.mjs";
 import { verifyTaskTags } from "./task-tags.mjs";
+import { verifyProjectFocus } from "./project-focus.mjs";
+import { verifyProjectIntake } from "./project-intake.mjs";
 import { verifyProjectWorkspace } from "./project-workspace.mjs";
 import { verifyDeadlineShortcut } from "./deadlines.mjs";
 import { drainFixtureRoutes, startFixture, multiToolCase, multiDayCase } from "./fixture.mjs";
@@ -194,6 +196,8 @@ try {
       await run("SessionInbox", { extraTasks: 0, linkedContinuation: true }, (page, url, fixture) => verifySessionInbox(page, url, fixture, language));
       await run("TaskTags", { extraTasks: 2 }, (page, url, fixture) => verifyTaskTags(page, url, fixture, language));
       await run("DeadlineShortcut", { extraTasks: 2, overdueTasks: true }, (page, _url, fixture) => verifyDeadlineShortcut(page, fixture, language));
+      await run("ProjectFocus", { prepareState: seedWorkbenchNavigation }, (page, url, fixture) => verifyProjectFocus(page, url, fixture, language));
+      await run("ProjectIntake", { extraTasks: 0 }, (page, url, fixture) => verifyProjectIntake(page, url, fixture, language));
       await run("ProjectWorkspace", { extraTasks: 3, chatAnswer: "Offline project findings" }, (page, url, fixture) => verifyProjectWorkspace(page, url, fixture, language));
       await run("PortfolioMock", { extraTasks: 2, chatAnswer: "T1: Confirm release timing\nT1: Duplicate\nT99: Unknown\n[Click](https://invalid.example)" },
         async (page, url, fixture) => {

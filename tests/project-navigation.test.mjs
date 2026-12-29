@@ -6,7 +6,7 @@ import { assembleClient } from "../scripts/build-client.mjs";
 // Keep the shipped agenda, signals, paging and action handlers. No directory
 // lookups, timers, stored settings or external services are needed.
 const board = new vm.Script(assembleClient({ web: true }) +
-  "\n;({ ProjectsView, ProjectOverview, projectSnapshot, taskSignal })");
+  "\n;({ ProjectsView, ProjectOverview, projectSnapshot, taskSignal, taskCollectionRows })");
 const today = "2026-03-16";
 const project = (id, props = {}) => ({ id, name: id, ...props });
 const card = (id, projectId, props = {}) => ({ id, projectId, title: id, status: "backlog", priority: "P2", ...props });
@@ -53,7 +53,8 @@ function fixture() {
     return api.ProjectOverview({ tasks, today, total: 1, historicalOpen: 0, ...extra,
       summary: api.projectSnapshot(tasks, signals(tasks)), onOpen: (id, section) => opened.push(["task", id, section]) });
   };
-  return { render, overview, opened };
+  const priorityRows = tasks => api.taskCollectionRows(tasks, "list", "priority", signals(tasks), Date.parse(today)).rows;
+  return { render, overview, opened, priorityRows };
 }
 
 test("project-wide deadlines still apply when a filter hides the open tasks, without exposing those tasks", () => {
@@ -114,6 +115,146 @@ test("risk order is calendar-based, followed by blockers; the highlighted task i
   click(filter(view(), "全部"));
   assert.deepEqual(headings(view()), projects.map(p => p.name));
   assert.deepEqual(opened, [["task", "oldest", null]]);
+});
+
+test("focused projects rank workspaces and named projects together, even when their ids match", () => {
+  const { render, opened } = fixture();
+  const projects = [project("same", { name: "Custom" })];
+  const workspaces = [{ id: "same", title: "Workspace" }];
+  const tasks = [card("blocked", "", { workspaceId: "same", status: "blocked" }),
+    card("late", "same", { dueDate: "2026-03-14" })];
+  const view = () => render(projects, tasks, { workspaces });
+  assert.deepEqual(headings(view()), ["Workspace", "Custom"]);
+  click(filter(view(), "有风险"));
+  const risks = view();
+  assert.deepEqual(headings(risks), ["Custom", "Workspace"]);
+  for (const item of nodes(risks).filter(node => node.props.className?.includes("sk-project-card"))) {
+    click(find(item, "sk-project-open"));
+  }
+  assert.deepEqual(opened, [["project", "same", "board"], ["workspace", "same", "board"]]);
+});
+
+test("a displayed project label is searchable and the matching project alone owns the preview", () => {
+  const { render, opened } = fixture();
+  const projects = ["a", "b"].map((id, i) => project(id, { name: "Twin", displayName: "Twin · #" + (i + 1) }));
+  const view = () => render(projects, projects.map(p => card("task-" + p.id, p.id, { status: "blocked" })));
+  nodes(view()).find(n => n.type === "input" && n.props.placeholder).props.onChange({ target: { value: "Twin · #2" } });
+  const match = view();
+  assert.deepEqual(headings(match), ["Twin · #2"]);
+  assert.equal(text(filter(match, "有风险")), "有风险1");
+  click(find(match, "sk-project-attention"));
+  assert.deepEqual(opened, [["task", "task-b", null]]);
+  const workspace = { id: "w", title: "Twin", displayTitle: "工作区：Twin" };
+  const show = () => render(projects, [card("workspace-task", "", { workspaceId: "w", status: "blocked" })], { workspaces: [workspace] });
+  nodes(show()).find(n => n.type === "input" && n.props.placeholder).props.onChange({ target: { value: workspace.displayTitle } });
+  assert.deepEqual(headings(show()), [workspace.displayTitle]);
+  click(find(show(), "sk-project-open"));
+  assert.deepEqual(opened.at(-1), ["workspace", "w", "board"]);
+});
+
+test("a high-priority project leads to its pinned or P0/P1 tasks even without an attention signal", () => {
+  const { render, opened } = fixture();
+  const projects = [project("mixed"), project("empty")];
+  const view = () => render(projects, [card("pinned", "mixed", { pinned: true }), card("urgent", "mixed", { priority: "P0" }),
+    card("routine", "mixed"), card("retired", "empty", { priority: "P1", status: "done" })]);
+  const initial = view();
+  assert.equal(text(filter(initial, "高优先级")), "高优先级1");
+  assert.match(text(find(initial, "sk-project-attention")), /2 项高优先级任务.*已置顶.*pinned/);
+  click(filter(initial, "高优先级"));
+  assert.deepEqual(headings(view()), ["mixed"]);
+  click(find(view(), "sk-project-attention"));
+  assert.deepEqual(opened, [["project", "mixed", "priority"]]);
+});
+
+test("the focused lead, ordering, and count match the priority list without burying a reply or a due date", () => {
+  const { render, opened, priorityRows } = fixture();
+  const projects = ["dated", "empty", "mixed", "old", "retired"].map(id => project(id, { archived: id === "retired" }));
+  const mixed = [
+    card("pin", "mixed", { pinned: true }), card("plain", "mixed"), card("urgent", "mixed", { priority: "P0" }),
+    card("reply", "mixed", { priority: "P1", attention: "waiting_user" }),
+    card("done", "mixed", { priority: "P1", status: "done" }), card("archive", "mixed", { priority: "P0", archived: true }),
+  ];
+  assert.deepEqual(Array.from(priorityRows(mixed), task => task.id), ["reply", "pin", "urgent"]);
+  const tasks = [...mixed, card("due", "dated", { dueDate: today, priority: "P0" }),
+    card("old", "old", { priority: "P0" }), card("hidden", "retired", { priority: "P0" })];
+  const view = () => render(projects, tasks, { historicalIds: new Set(["old"]) });
+  click(filter(view(), "高优先级"));
+  const focused = view();
+  assert.deepEqual(headings(focused), ["mixed", "dated"]);
+  assert.equal(text(filter(focused, "高优先级")), "高优先级2");
+  const [queue, single] = nodes(focused).filter(node => node.props.className === "sk-project-attention");
+  assert.match(text(queue), /3 项高优先级任务.*P1.*reply/);
+  assert.match(text(single), /今天到期.*P0.*due/);
+  click(queue);
+  click(single);
+  assert.deepEqual(opened, [["project", "mixed", "priority"], ["task", "due", null]]);
+});
+
+test("a blocked late task counts once and its preview reaches the issue instead of a priority backlog", () => {
+  const { render, opened } = fixture();
+  const projects = [project("release"), project("empty")];
+  const tasks = [card("late", "release", { priority: "P0", dueDate: "2026-03-01", status: "blocked", issues: [{ text: "Fix" }] }),
+    card("blocked", "release", { status: "blocked" }), card("pin", "release", { pinned: true })];
+  click(filter(render(projects, tasks), "有风险"));
+  const focused = render(projects, tasks);
+  assert.match(text(find(focused, "sk-project-metrics")), /2 项有风险/);
+  const lead = find(focused, "sk-project-attention");
+  assert.match(text(lead), /查看问题.*2026-03-01.*late/);
+  click(lead);
+  assert.deepEqual(opened, [["task", "late", "issues"]]);
+});
+
+test("both open-board triggers use history only for projects with no recent tasks", () => {
+  for (const workspace of [false, true]) {
+    const { render } = fixture();
+    const previous = "Previous quarter";
+    const closed = card("Closed account", workspace ? "" : previous, { status: "done", workspaceId: workspace ? previous : "" });
+    const opened = [], open = (id, mode, activity = "recent") => opened.push([id, mode, activity]);
+    const view = tasks => render(workspace ? [] : [project(previous)], tasks, {
+      workspaces: workspace ? [{ id: previous, title: previous }] : [], historicalIds: new Set([closed.id]),
+      onOpen: open, onWorkspace: open,
+    });
+    const history = view([closed]);
+    click(find(history, "sk-project-open"));
+    click(find(history, "sk-project-card"));
+    click(nodes(history).find(node => node.type === "button" && text(node).includes("查看历史任务")));
+    click(find(view([closed, { ...closed, id: "new" }]), "sk-project-open"));
+    click(find(view([]), "sk-project-open"));
+    assert.deepEqual(opened, [
+      [previous, "board", "history"], [previous, "board", "history"], [previous, "list", "history"],
+      [previous, "board", "recent"], [previous, "board", "recent"],
+    ]);
+  }
+});
+
+test("only an active named project can open the inbox and a refreshed menu honors lost access", () => {
+  const { render } = fixture();
+  const source = project("selected", { createdAt: "before" });
+  const chosen = [], onInbox = project => chosen.push(project.id);
+  const view = (project = source, grant = true) => render([project], [], {
+    workspaces: [{ id: "another", title: "Workspace" }], onInbox: grant ? onInbox : null,
+  });
+  const open = (tree, index) => nodes(tree).filter(n => n.type?.name === "QuickMenuButton")[index].props.onOpen({ trigger: {} });
+  const item = tree => nodes(tree).find(n => n.type?.name === "QuickMenu")?.props.items.find(action => action?.label === "从会话建卡");
+  open(view(), 0);
+  assert.equal(item(view()), undefined);
+  open(view(), 1);
+  item(view()).run();
+  assert.deepEqual(chosen, ["selected"]);
+  assert.equal(item(view(source, false)), undefined);
+  assert.equal(item(view({ ...source, archived: true })), undefined);
+  assert.equal(item(view({ ...source, createdAt: "replacement" })), undefined);
+});
+
+test("standalone project summaries and the destination list both cover historical work", () => {
+  const { render, opened } = fixture();
+  const old = card("old", "solo", { status: "blocked" });
+  const view = standalone => render([project("solo")], [old], { historicalIds: new Set([old.id]), standalone });
+  assert.match(text(view(false)), /暂无近期任务.*查看历史任务/);
+  const all = view(true);
+  assert.doesNotMatch(text(all), /历史任务|暂无近期/);
+  click(find(all, "sk-project-attention"));
+  assert.deepEqual(opened, [["task", "old", null]]);
 });
 
 test("single-task previews and the project board open the same actionable section without granting approvals", () => {

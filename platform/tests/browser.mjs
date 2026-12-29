@@ -13,6 +13,8 @@ import { packagedHost } from "./packaged-host.mjs";
 import { inboxAndBackup } from "./inbox-and-backup.mjs";
 import { verifyChatIdentity } from "./session-identity.mjs";
 import { verifyExternalSessions } from "./external-sessions.mjs";
+import { verifyProjectFocusUI } from "../../tests/browser/project-focus.mjs";
+import { verifyProjectIntake } from "../../tests/browser/project-intake.mjs";
 
 const { chromium } = createRequire(new URL("../../tests/browser/package.json", import.meta.url))("playwright");
 
@@ -53,6 +55,27 @@ async function verifyRecoveredBoard(browser, home) {
     page.setDefaultTimeout(8000);
     try { await verifyRecoveryIsolation(page, host.url, { archiveDir: directory }); }
     finally { await page.close(); }
+  } finally { await host.dispose(); }
+}
+
+async function verifyProjectWork(browser, home) {
+  const host = await packagedHost(await mkdtemp(join(home, "projects-")));
+  try {
+    const page = await browser.newPage({ locale: "zh-CN", extraHTTPHeaders: host.headers });
+    page.setDefaultTimeout(8000);
+    try {
+      await verifyProjectIntake(page, host.url);
+      const cmd = async (op, payload) => {
+        const res = await page.request.post(host.url + "/super-kanban/api/command", {
+          headers: { Origin: host.url }, data: { op, payload },
+        });
+        assert.ok(res.ok(), await res.text());
+        return (await res.json()).data;
+      };
+      await page.unroute("**/super-kanban/api/state*");
+      await page.setViewportSize({ width: 1280, height: 850 });
+      await verifyProjectFocusUI(page, cmd, "zh", true);
+    } finally { await page.close(); }
   } finally { await host.dispose(); }
 }
 
@@ -399,6 +422,7 @@ try {
   await inboxAndBackup(browser, url);
   await verifyChatIdentity(browser, url);
   await verifyRecoveredBoard(chromiumHost, home);
+  await verifyProjectWork(chromiumHost, home);
   await verifyScheduledBriefs(chromiumHost, home);
   await verifyExternalSessions(chromiumHost);
   console.log("Mini App browser workflows, draft safeguards, session inbox and backup recovery passed.");

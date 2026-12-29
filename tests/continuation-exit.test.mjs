@@ -52,7 +52,7 @@ async function mount({ target = "session", placeDraft, prepareSession, onCommand
   const renderComponent = vm.runInContext(source + "\nContinueTaskModal", env);
   const paint = () => {
     index = 0; effects = []; layout = [];
-    root = renderComponent({ task, unavailable, issueFocus, initialTarget: target, ctxProps: { host: { placeDraft, prepareSession } },
+    root = renderComponent({ task, unavailable, itemFocus: issueFocus, initialTarget: target, ctxProps: { host: { placeDraft, prepareSession } },
       workspaces: [{ id: "ws", title: "Test" }], pushToast: (...args) => state.toasts.push(args), onClose: () => { state.closed++; }, onDone: () => { state.done++; } });
     for (const n of walk(root)) if (n.props.ref) {
       n.props.ref.current = { focus() { state.focus = n.props["aria-label"] || n.children[0]; } };

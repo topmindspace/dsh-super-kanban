@@ -78,6 +78,17 @@ function attentionSectionTitle(key) {
   return t("其他跟进");
 }
 
+function comparePriorityTasks(a, b, signals) {
+  const first = signals.get(a.id), second = signals.get(b.id);
+  if (first && second) return compareAttentionTasks(a, first, b, second);
+  return first ? -1 : second ? 1 : compareTasks(a, b);
+}
+
+function priorityTasks(tasks, signals) {
+  return tasks.filter(task => !task.archived && task.status !== "done" && todayPriority(task))
+    .sort((a, b) => comparePriorityTasks(a, b, signals));
+}
+
 function taskCollectionRows(tasks, mode, preset, signals, now) {
   if (mode === "attention") {
     const rows = tasks.filter(task => signals.has(task.id))
@@ -92,6 +103,7 @@ function taskCollectionRows(tasks, mode, preset, signals, now) {
     return { rows, attention };
   }
   let matches = tasks;
+  if (preset === "priority") matches = priorityTasks(tasks, signals);
   if (preset === "scope") matches = tasks.filter(hasScopeProposal);
   if (preset === "review") matches = tasks.filter(isReviewCard);
   if (preset === "open") matches = tasks.filter((task) => !task.archived && task.status !== "done");
@@ -100,7 +112,7 @@ function taskCollectionRows(tasks, mode, preset, signals, now) {
     const schedule = taskSchedule(matches, now, preset === "due");
     return { rows: Object.values(schedule).flat(), schedule };
   }
-  const sorted = matches.slice().sort(compareTasks);
+  const sorted = preset === "priority" ? matches : matches.slice().sort(compareTasks);
   if (mode === "project") {
     // A task can have a parent from a different project. Always use the
     // task's own project ID, never the parent's workspace or display name.
@@ -519,6 +531,9 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
       })) : null,
     h("div", { className: "sk-batchbar", style: { margin: 0 } },
       dueFilter,
+      preset === "priority" && h("label", { className: "sk-inline-actions" },
+        h("input", { type: "checkbox", checked: true, disabled: busy, onChange: () => togglePreset("priority", false) }),
+        t("只看高优先级（{0}）", [sorted.length])),
       reviewFilter,
       scopeFilter,
       openFilter,
@@ -724,14 +739,15 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
   const attentionUnlinked = mode === "attention" ? unlinkedPending : [];
   if (!sorted.length && !attentionUnlinked.length) {
     if (otherMatches) return h("div", { className: "sk-collection" }, otherMatches);
-    const title = preset === "scope" ? t("当前筛选下没有待核对的新范围") :
+    const title = preset === "priority" ? t("当前筛选下没有高优先级任务") :
+      preset === "scope" ? t("当前筛选下没有待核对的新范围") :
       preset === "casual" ? t("当前范围没有闲聊任务") :
       preset === "review" ? t("当前范围没有待确认任务") :
       mode === "attention" && tasks.length ? t("当前没有待处理事项") : emptyText;
     return h("div", { className: "sk-collection" }, listHeaderBar,
       h(TaskEmptyState, { title, help: title === emptyText ? emptyHelp : null,
-        onAction: preset === "scope" ? () => togglePreset("scope", false) : !preset ? onClear : null,
-        label: preset === "scope" ? t("退出新范围筛选") : clearLabel },
+        onAction: ["scope", "priority"].includes(preset) ? () => togglePreset(preset, false) : !preset ? onClear : null,
+        label: preset === "priority" ? t("退出高优先级筛选") : preset === "scope" ? t("退出新范围筛选") : clearLabel },
         !isListMode ? h(React.Fragment, null, reviewFilter, openFilter, casualFilter) : null));
   }
   if (effectiveMode === "hierarchy" || effectiveMode === "project") {

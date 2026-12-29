@@ -123,7 +123,7 @@ export function createSessionInsights(t) {
       .replace(/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)/gi, "\n");
     text = withoutInternalBlocks(text);
     if (truncated) text = text.slice(0, Math.max(0, text.lastIndexOf("\n")));
-    let fence = "", skipValue = false, planned = false, pending = false;
+    let fence = "", skipValue = false, pending = false, planLevel = null, exampleLevel = null;
     for (const raw of text.split("\n")) {
       const line = raw.trim();
       if (!line) { lines.push(""); continue; }
@@ -135,9 +135,26 @@ export function createSessionInsights(t) {
       if (opening) { fence = opening[1]; continue; }
       if (skipValue) { skipValue = false; continue; }
       if (line.length > 8192) { truncated = true; continue; }
-      if (/^>|^(?:示例|例如|假设|如果|若|example\b|for example\b|if\b)/i.test(line)) continue;
-      if (/^(?:[-+*•]\s*)?\[\s*\]/.test(line)) pending = true;
+      if (line.startsWith(">")) continue;
       if (INSIGHT_SECRET.some(rule => rule.test(line))) { skipValue = /[:=：]\s*$/.test(line); continue; }
+      // A list, blank line or paragraph is not a section boundary. Example
+      // sections cannot supply fields (even a checkbox or a withdrawal).
+      const level = /^(#{1,6})\s+/.exec(line)?.[1].length || 0;
+      const heading = line.slice(level).replace(/\*\*|__/g, "").trim().replace(/\s+#+$/, "");
+      const example = /^(?:示例|例如|举例|样例|examples?|for example|samples?)\s*[:：]?\s*$/i.test(heading);
+      const delivery = /^(?:实际交付(?:物)?|交付物|交付文件|已完成|产出|结果|deliverables?|files?|results?|delivered|completed|outputs?)\s*(?:[:：]|$)/i.test(heading);
+      const plan = /^(?:下一步|待办|计划|后续(?:步骤|计划)?|目标|任务目标|验收条件|验收标准|参考资料|next(?: steps?| actions?)?|remaining work|to-?do|goals?|objective|plans?|planned|references|acceptance criteria|definition of done)\s*(?:[:：]|$)/i.test(heading);
+      if (exampleLevel !== null) {
+        const peer = level && level <= (exampleLevel || 2);
+        if (!peer && !(exampleLevel === 0 && (level || /^\*\*|^__/.test(line)) && (delivery || plan))) continue;
+        exampleLevel = null;
+      }
+      if (example) { exampleLevel = level; continue; }
+      if (/^(?:示例|例如|假设|如果|若|examples?\b|for example\b|if\b)/i.test(heading)) continue;
+      if (plan) planLevel = level;
+      else if ((level && (!planLevel || level <= planLevel)) || delivery ||
+          /^(?:已(?:经)?(?:生成|保存|导出|交付)|(?:created|saved|exported|delivered)\b)/i.test(heading)) planLevel = null;
+      if (/^(?:[-+*•]\s*)?\[\s*\]/.test(line)) pending = true;
       if (INSIGHT_UNSAFE.some(rule => rule.test(line))) continue;
       const revoked = /(?:已(?:经)?|请)?(?:删除|移除|撤回|作废|废弃|弃用)|(?:文件|报告)已失效|\b(?:deleted|removed|withdrawn|revoked|superseded|obsolete|discarded)\b/i.test(line);
       const add = (rawRef, label = "") => {
@@ -158,10 +175,7 @@ export function createSessionInsights(t) {
       };
       // Never promote a reference inside a command, unmatched fence, quoted
       // example or failed file operation. Keep link destinations out of prose.
-      const heading = line.replace(/^[#*\s]+/, "");
-      if (/^(?:下一步|待办|计划|后续|目标|验收条件|验收标准|参考资料|next(?: steps?| actions?)?|to-?do|goals?|planned|references|acceptance criteria)(?:\s*[:：*]|$)/i.test(heading)) planned = true;
-      else if (!/^(?:[-+*•]|\d{1,3}[.)、])\s/.test(line)) planned = false;
-      const ignoreRefs = planned || /\[\s*\]|不存在|not found|missing file/i.test(line) ||
+      const ignoreRefs = planLevel !== null || /\[\s*\]|不存在|not found|missing file/i.test(line) ||
         /(?:生成|写入|创建|保存|导出)(?:失败|未成功)|(?:计划|准备|需要|将会?|未能?|没有|还没|没能|无法|正在|待)(?:生成|创建|保存|写入|导出)/.test(line) ||
         /\b(?:failed to|unable to|could not|couldn['’]t|cannot|can['’]t|did not|didn['’]t|will|plan to|yet to) (?:create|write|save|generate|export)\b/i.test(line) ||
         /\b(?:(?:not|wasn['’]t|hasn['’]t|haven['’]t) (?:yet )?(?:been )?(?:created|written|saved|generated|exported)|export failed)\b/i.test(line);
@@ -210,6 +224,12 @@ export function createSessionInsights(t) {
   const actionZh = /(?:发送|发出|发给|发放|送达|提交|递交|上传|发布|刊登|导出|打印|交付|付款|支付|预约|预订|预定|订票|订房|订购|订好|下单|购买|办理|安排)/.source;
   const actionEn = /(?:send|submit|upload|publish|export|print|deliver|pay|book|reserve|order|buy|purchase|schedule|arrange|finali[sz]e|(?:place|make) (?:an? |the )?(?:order|booking|reservation|appointment|payment))/.source;
   const completedEn = /(?:sent|submitted|uploaded|published|exported|printed|delivered|paid|booked|reserved|ordered|bought|purchased|scheduled|arranged|placed|finali[sz]ed|confirmed)/.source;
+  // A checked plan can precede the actual work. Only treat a commitment
+  // to perform a specific action as pending, not a mention of a plan.
+  const plannedAction = new RegExp([
+    "^(?:接下来|下一步|稍后|随后|明天|然后)?(?:我(?:们)?)?(?:将会?|会|准备|打算|计划|即将)(?:明天|稍后|先|尽快|继续|开始|再|去|为你|帮你){0,3}(?:" + actionZh + "|修复|实现|测试|验证|复测|核对|检查|修改|生成|创建|整理)",
+    "^(?:(?:next|then|later|tomorrow) )?(?:i|we)(?:['’]ll| will| plan to| (?:am|are) going to) (?:also |first |then |now )?(?:" + actionEn + "|fix|implement|test|verify|check|review|create|prepare|write|run (?:the )?(?:tests?|checks?))\\b",
+  ].join("|"), "i");
   const failedAction = new RegExp([
     actionZh + "(?:操作)?(?:失败|未成功)(?!提示|文案|时|后|的?问题已|已解决|次数|[:：]\\s*0)",
     "(?:无法|没能|未能|不能)(?:成功|正常)?" + actionZh,
@@ -273,7 +293,7 @@ export function createSessionInsights(t) {
         (blocked.test(clause.replace(resolvedAccess, "")) &&
         !/阻塞(?:的问题|问题)?(?:已|现已)(?:修复|解决|解除)|^(?:blocker|blocked)\s*:\s*(?:no|none)$|\bno permission denied errors?\b/i.test(clause))),
       partial: raw.length > 65_536 || current.some(clause =>
-        partial.test(clause) || missingAction.test(clause) || pendingStep(clause)),
+        partial.test(clause) || missingAction.test(clause) || plannedAction.test(clause) || pendingStep(clause)),
     };
   }
 
@@ -566,7 +586,9 @@ export function createSessionInsights(t) {
     if (direct && !/[?？]/.test(direct)) return insightClip(direct, INSIGHT_LIMITS.goal);
     let result = "";
     for (const sentence of request.split(/[。！!\n]|\.(?=\s|$)/)) {
-      const line = sentence.trim();
+      // Strip only an affirmative lead-in to an old/new pair. A bare
+      // continuation, quoted copy or a change to a label is not a reset.
+      const line = sentence.trim().replace(/^(?:请?继续吧?|(?:please )?(?:continue|go ahead|keep going))\s*[,，;；:：]\s*/i, "");
       if (/[?？“”"「」]|(?:如果|假设|假如|除非|也许|或许|是否|考虑)|\b(?:if|unless|maybe|perhaps|hypothetically)\b/i.test(line)) continue;
       const match = /^(?:请)?(?:放弃|弃用|不再采用|取消|不用|不做)([^，,；;]{1,60}?)了?[，,；;]\s*(?:请|现在)?(?:改为|改用|改成|改做|换成|切换到)([^，,；;]{1,160})(?=$|[，,；;])/.exec(line) ||
         /^(?:请|麻烦)?(?:把|将)([^，,；;]{1,60}?)(?:改为|改成|换成)([^，,；;]{1,160})/.exec(line) ||
@@ -588,7 +610,7 @@ export function createSessionInsights(t) {
       if (at < 0 || at !== brief.toLowerCase().lastIndexOf(old.toLowerCase())) return "";
       const before = brief.slice(0, at), after = brief.slice(at + old.length);
       if (/[。！？；;\n]|\.(?:\s|$)/.test(before) ||
-          /(?:配色|颜色|字号|字体|按钮|边框|间距|背景|标题|图标|\b(?:colou?r|font|button|margin|spacing|background|title|icon)\b)/i.test(before + old)) return "";
+          /(?:配色|颜色|字号|字体|按钮|边框|间距|背景|标题|图标|文案|标签|提示语|\b(?:colou?r|font|button|margin|spacing|background|title|icon|label|caption|copy)\b)/i.test(before + old)) return "";
       if (/^[a-z]/i.test(old) && (/[a-z0-9]$/i.test(before) || /^[a-z0-9]/i.test(after))) return "";
       const prefix = before.replace(/(?:先尝试|先试试|先用|(?:try|start with) )$/i, "");
       result = prefix + next + after.replace(/^ first\b/i, "");

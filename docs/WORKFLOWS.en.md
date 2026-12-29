@@ -77,9 +77,9 @@ Reminders appear inside the board and remain visible when you return. They do no
 ## From a conversation to a finished task
 
 1. **Choose a project.** Find it in **Projects**, open it and switch to **Today**. For a quick to-do, use **New task** on a custom project card. Your search stays in place. Switching projects updates the suggested workspace and keeps any workspace you chose yourself.
-2. **Capture the work.** Choose **Session inbox → Find recent chats**. Pick a chat and check the title and project. To add it to an existing task, select that task first. When more chats need attention, choose **Create and continue**, **Update and continue** or **Link and continue**. Pick the next chat yourself. A single save closes the inbox.
+2. **Capture the work.** In the development build, choose **Create from chat** on the project board or in a custom project’s menu. Opening the inbox does not extract a new chat. Choose **Find recent chats** and select one, or extract the current chat in MiniMax Code. Check or change the suggested project before saving. To add it to an existing task, select that task first. When more chats need attention, choose **Create and continue**, **Update and continue** or **Link and continue**. Pick the next chat yourself. A single save closes the inbox.
 3. **Plan the day.** Select up to three targets in order and check the count on the draft button. Valid picks survive trips to Tasks and Projects. They survive a refresh on the same site and board in this browser. Within seven days, review the project and current status of your last unfinished picks before bringing them forward. Due dates stay the same. **Skip** only removes the picks in the current filter. Clear filters first to bring picks from several projects into today.
-4. **Resume work.** Open the task and choose **Continue this task**. In DSH, check **Destination** before choosing **Place in session**. In MiniMax Code, select **Add to chat** and verify the destination in the host confirmation. Copy the draft when no chat is connected. Review the composer and send the message yourself.
+4. **Resume work.** Open the task and choose **Continue this task**. In the development build, choose **Continue** beside an open checklist item to draft a message with just the task title and that step. The board checks the item again before placement. If another window completed or edited the task, copy the draft and check the task again. In DSH, check **Destination** before choosing **Place in session**. In MiniMax Code, select **Add to chat** and verify the destination in the host confirmation. Copy the draft when no chat is connected. Review the composer and send the message yourself.
 5. **Review the work.** Request changes if needed, then record the revised file. **Accept this version → Confirm acceptance** applies only to that file version. Choose **Accept** in task details when the whole task meets its criteria.
 
 ## Continue in another app
@@ -104,7 +104,8 @@ Initial sync includes portable records and linked copies. Later syncs send only 
 
 ## Working with a large board (development build)
 
-- Projects appear in groups of 12 per page. Search covers all pages, including archived projects. Clear the search to return to the previous page.
+- Projects appear in groups of 12 per page. Search covers all pages, including archived projects. Clear the search to return to the previous page. For duplicate names, search for the displayed label including its number. A project with only older tasks opens in history.
+- **At risk** puts the earliest overdue work first, then blockers. **High priority** shows open pinned, P0 or P1 tasks, with items needing attention first. Filter buttons count projects. Cards count tasks. Follow the action to a single task or its matching list.
 - In the DSH inbox, discover recent conversations first. Enter a query and choose **Search local titles, workspaces or IDs** for older sessions. Narrow the query if you reach 50 index results. Select a session to preview recent replies. The Mini App only lists recent conversations.
 - Numbers of up to five digits match content, dates and business references. Paste a full generated task or session ID to search by that identifier.
 - If a search is empty, follow the prompt to older archives. Include archived tasks and choose **Archived only**. Restored tasks can move to the recent list. Use **Show active matches** to keep your query. **Undo archive** immediately restores just the tasks newly archived in that batch. Review the archive if any of them have changed.
@@ -235,6 +236,8 @@ In the demo project **Aurora**, the homepage motion task has 5/8 subtasks done a
 When creating a task in the session sidebar, the form shows the conversation in which you started the draft. Switching conversations won’t change its source. Uncheck the session to create a standalone card without re-entering your draft.
 
 ### Scan, organize, and merge tasks
+
+In the development build, an explicit change such as “Continue, replace Export PDF with Export CSV” updates the goal. Editing button copy or quoting an old error does not replace it. Greetings and short acknowledgements do not count as extra requests for automatic AI analysis. Within the existing limits, a long exchange can keep a full closing sentence such as “Do not publish yet.”
 
 Select the overdue or due-today count in the main board header to group open tasks by due date. The board keeps your project, query and date range. The shortcut selects **Overdue and due today only**. Move an overdue task to today or tomorrow directly from its row. A task moved to tomorrow leaves the filtered list. Clear the checkbox or choose **Show full schedule** in the empty list to see upcoming and undated tasks. Completed and archived cards are excluded. On smaller screens, open **List** and choose **By due date**.
 

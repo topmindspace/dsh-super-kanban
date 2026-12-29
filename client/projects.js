@@ -13,9 +13,10 @@ function projectAgenda(project, tasks, summary, total, open, today) {
   // Use the oldest overdue task for both the risk preview and its destination.
   // A newer blocker may otherwise obscure the date that put the project first.
   const late = schedule.overdue.find(task => task !== milestone);
-  const riskItem = late ? summary.attention.find(({ task }) => task === late) :
-    summary.attention.find(({ task, signal }) => task.status === "blocked" || attentionSection(signal) === "unblock");
-  return { deadline, overdue, nearest, riskItem, risk: Boolean(riskItem || schedule.overdue.length),
+  const blockers = summary.attention.filter(({ task, signal }) => task.status === "blocked" || attentionSection(signal) === "unblock");
+  const riskItem = late ? summary.attention.find(({ task }) => task === late) : blockers[0];
+  const riskCount = overdue + blockers.filter(({ task }) => deadlineKind(task, today) !== "overdue").length;
+  return { deadline, overdue, nearest, riskItem, riskCount, risk: Boolean(riskCount || deadline === "overdue"),
     riskSince: schedule.overdue[0]?.dueDate, soon: upcoming[0]?.dueDate, follow: summary.attention.length > 0 };
 }
 
@@ -1129,7 +1130,36 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
           onClick: () => onBoard(scope) }, t("打开项目看板")) : null)));
 }
 
-function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, onPlan, onExample, onMemory, memoryInventory, searchFieldRef, pageHeading = false, onSources, onExternal, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onInspect, inspecting, onEdit, onNew, projectSave, today, onScan, scanBusy }) {
+// One preview per project. The first item and the count must come from the
+// same queue. In All, an open request or a deadline outranks optional work.
+function projectPreview({ snapshot, priorities, nearest, riskItem }, focus, signals, today, inspect) {
+  const waiting = snapshot.attention;
+  const mode = focus === "all" ? (waiting.length ? "follow" : nearest ? "soon" : "priority") : focus;
+  const task = mode === "priority" ? priorities[0] : mode === "soon" ? nearest :
+    mode === "risk" ? riskItem?.task : waiting[0]?.task;
+  if (!task) return null;
+  const signal = signals.get(task.id);
+  const queue = mode === "priority" ? priorities.length : mode === "follow" ? waiting.length : 1;
+  const direct = Boolean(inspect && queue === 1);
+  let action = projectTaskAction(task, signal);
+  const running = taskRunningLabel(task);
+  const working = running || hasPendingSessionTurn(task);
+  const remaining = direct && !signal && !working && unfinishedSubtasks(task);
+  if (remaining) action = { section: "remaining", label: t("查看剩余 {0} 项子任务", [remaining]) };
+  const headline = mode === "soon" ? t("下次到期 · {0}", [task.dueDate]) : direct ? action.label :
+    mode === "priority" ? t("查看 {0} 项高优先级任务", [queue]) : t("查看 {0} 项待处理任务", [queue]);
+  const reason = [];
+  if (mode !== "soon" && deadlineKind(task, today)) reason.push(dueLabel(task, today));
+  if (mode === "risk" && task.status === "blocked" && signal && attentionSection(signal) !== "unblock") reason.push(t("受阻"));
+  if (signal && signal.kind !== "due") reason.push(signal.kind === "blocked" ? t("受阻") : signal.label);
+  if (mode === "priority") reason.push(task.pinned ? t("已置顶") : priorityOption(task.priority));
+  if (working && !signal) reason.push(running || t("核对任务进展"));
+  const preview = [...reason, task.title].filter(Boolean).join(" · ");
+  const destination = mode === "priority" ? "priority" : mode === "soon" ? "schedule" : "attention";
+  return { task, direct, headline, preview, destination, action };
+}
+
+function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, onPlan, onInbox, onExample, onMemory, memoryInventory, searchFieldRef, pageHeading = false, onSources, onExternal, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onInspect, inspecting, onEdit, onNew, projectSave, today, onScan, scanBusy }) {
   const [query, setQuery] = React.useState(listCache?.current?.query || "");
   const [focus, setFocus] = React.useState(listCache?.current?.focus || "all");
   const [paging, setPaging] = React.useState(listCache?.current?.paging || {});
@@ -1230,20 +1260,24 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
   }, [cardMenu, folderChoices, query]);
   const describe = (project, isWorkspace = false) => {
     const group = (isWorkspace ? byWorkspace : byProject).get(project.id) || [];
-    const members = group.filter((task) => !historicalIds.has(task.id));
+    // The standalone list has no Recent/History selector and includes both.
+    const members = standalone ? group : group.filter((task) => !historicalIds.has(task.id));
     const historical = group.length - members.length;
     const done = group.filter((task) => task.status === "done").length;
     const snapshot = projectSnapshot(members, signals);
-    return { project, isWorkspace, group, members, historical, done, snapshot,
+    const priorities = project.archived ? [] : priorityTasks(members, signals);
+    return { project, isWorkspace, group, members, historical, done, snapshot, priorities, priority: priorities.length > 0,
       ...projectAgenda(project, members, snapshot, group.length, group.length - done, today) };
   };
-  const card = ({ project, isWorkspace, group, members, historical, done, snapshot, deadline, nearest, riskItem, overdue }) => {
+  const card = item => {
+    const { project, isWorkspace, group, members, historical, done, snapshot, deadline, riskCount, overdue } = item;
     const displayName = project.displayName || project.name;
     const progressPct = group.length > 0 ? Math.round((done / group.length) * 100) : 0;
-    const waiting = snapshot.attention.length;
+    const historyOnly = historical > 0 && !members.length;
     const pendingMemory = !isWorkspace && !project.archived && project.memories?.length
       ? projectMemoryPending(project, group, today, memoryInventory) : 0;
     const open = (mode, activity) => (isWorkspace ? onWorkspace : onOpen)(project.id, mode, activity);
+    const openBoard = () => open("board", historyOnly ? "history" : "recent");
     const scope = (isWorkspace ? "ws:" : "project:") + project.id;
     const saved = connections.filter((c) => c.scope === scope);
     const connectedTools = [...new Set(saved.filter((c) => !c.paused).map((c) => toolNameOf(c.tool)))];
@@ -1256,23 +1290,14 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
       historical ? t("历史 {0}", [historical]) : "",
     ].filter(Boolean).join(" · ");
     const coreMetrics = [
+      filtered && !standalone ? isWorkspace ? t("工作区") : t("自建项目") : "",
       members.length ? standalone ? t("{0} 项", [members.length]) : t("近期 {0} 项", [members.length]) : group.length ? t("暂无近期任务") : t("暂无任务"),
       !project.archived && snapshot.running ? t("{0} 项运行中", [snapshot.running]) : "",
-      overdue ? t("{0} 项逾期", [overdue]) : "",
+      focus === "risk" && riskCount ? t("{0} 项有风险", [riskCount]) : overdue ? t("{0} 项逾期", [overdue]) : "",
     ].filter(Boolean).join(" · ");
-    const nextAttention = !project.archived && (focus === "risk" ? riskItem : focus !== "soon" && snapshot.attention[0]);
-    const upcoming = !nextAttention && focus !== "risk" && nearest;
-    const task = upcoming || nextAttention?.task;
-    const direct = Boolean(onInspect && task && (upcoming || waiting === 1 || focus === "risk"));
-    const signal = upcoming ? signals.get(task.id) : nextAttention?.signal;
-    const action = direct && projectTaskAction(task, signal);
-    const overdueLabel = task && deadlineKind(task, today) === "overdue" && dueLabel(task, today);
-    const headline = upcoming ? t("下次到期 · {0}", [upcoming.dueDate]) :
-      !direct ? t("{0} 项待处理", [waiting]) : action.section ? action.label :
-        signal.kind === "due" && overdueLabel ? overdueLabel : signal.label;
-    const reason = overdueLabel && (direct || focus === "risk") ? overdueLabel :
-      !upcoming && !(direct && signal?.kind === "issue") && signal?.label;
-    const preview = task && (reason && reason !== headline && reason !== task.title ? reason + " · " + task.title : task.title);
+    const next = !project.archived && projectPreview(item, focus, signals, today, onInspect);
+    const { task, direct, headline, preview, destination, action } = next || {};
+    const upcoming = destination === "schedule";
     if (direct) previews.set(scope, { task, section: action.section, pageKey });
     const inspect = event => {
       const current = livePreviews.current?.get(scope);
@@ -1282,8 +1307,7 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
       lastPreview.current = { trigger, card: trigger.closest(".sk-project-card"), list: trigger.closest(".sk-projects") };
       onInspect(current.task, action.section);
     };
-    const historyOnly = historical && !members.length;
-    const projectNote = !nextAttention && !upcoming && !historyOnly && !project.dueDate && project.notes?.replace(/\s+/g, " ").trim();
+    const projectNote = !task && !historyOnly && !project.dueDate && project.notes?.replace(/\s+/g, " ").trim();
     const menuItems = [
       !project.archived && { label: t("项目今日任务"), icon: "board", run: () => open("today") },
       { label: t("时间线"), icon: "clock", run: () => open("timeline") },
@@ -1296,17 +1320,17 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
           onSources({ scope, directory: ws?.path || "", name: displayName });
         },
       },
-      historical > 0 && { label: t("历史 {0}", [historical]), icon: "archive", run: () => open("list", "history") },
+      historical > 0 && !historyOnly && { label: t("历史 {0}", [historical]), icon: "archive", run: () => open("list", "history") },
       !isWorkspace && onMemory && { label: t("项目记忆"), icon: "clock", run: () => onMemory(project.id) },
       !isWorkspace && { label: t("编辑"), icon: "edit", run: () => onEdit(project.id) },
     ];
     return h("article", {
-      key: project.id,
+      key: scope,
       ref: !isWorkspace && project.id === projectSave?.id ? savedCard : undefined,
       className: cx("sk-project-card", group.length === 0 && "is-empty-project"),
       onClick: (event) => {
         if (event.target?.closest?.("button,a,input,details,.sk-quick-trigger")) return;
-        open("board");
+        openBoard();
       },
     },
       h("div", { className: "sk-project-title" },
@@ -1321,12 +1345,12 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
       h("div", { className: "sk-project-body" },
         h("p", { className: "sk-project-metrics", title: aiTooltip || coreMetrics }, coreMetrics),
         projectDeadline(project, deadline, onNew && onEdit && (() => onEdit(project.id))),
-        nextAttention || upcoming ? h("button", {
+        task ? h("button", {
           type: "button", className: cx("sk-project-attention", upcoming && "sk-project-upcoming"),
-          title: direct ? action.label + " · " + preview : upcoming ? t("查看项目日程 {0}", [displayName]) : preview,
+          title: (direct ? action.label : upcoming ? t("查看项目日程 {0}", [displayName]) : headline) + " · " + preview,
           "aria-haspopup": direct ? "dialog" : undefined,
-          onClick: direct ? inspect : () => open(upcoming ? "schedule" : "attention"),
-        }, h(Icon, { name: upcoming ? "calendar" : "alert", size: 13 }),
+          onClick: direct ? inspect : () => open(destination),
+        }, h(Icon, { name: upcoming ? "calendar" : destination === "priority" ? "pin" : "alert", size: 13 }),
           h("strong", null, headline),
           h("span", { className: "sk-project-attention-preview" }, preview),
           h(Icon, { name: "chevron", size: 12, className: "sk-project-attention-chevron" })) : null,
@@ -1354,7 +1378,7 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
           }, "+ " + (single ? t("接入 {0}", [detectedToolsText]) : t("接入工具（{0} 个目录）", [detectedList.length]))) : null) : null),
       h("div", { className: "sk-inline-actions sk-project-foot" },
         h("button", { type: "button", className: "sk-project-open sk-text", "aria-label": t("查看项目看板 {0}", [displayName]),
-          onClick: () => open("board") }, t("打开项目"), h(Icon, { name: "arrow", size: 13 })),
+          onClick: openBoard }, t("打开项目"), h(Icon, { name: "arrow", size: 13 })),
         !isWorkspace && !project.archived && onPlan && h("button", {
           type: "button", className: "sk-text sk-project-plan", "aria-haspopup": "dialog",
           "aria-label": t("拆分项目「{0}」", [displayName]), onClick: () => onPlan(project),
@@ -1370,37 +1394,50 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
         h(QuickMenuButton, {
           label: t("更多项目操作：{0}", [displayName]),
           expanded: !folderMenu && cardMenu?.id === scope,
-          onOpen: (anchor) => setCardMenu(anchor ? { id: scope, name: displayName, anchor, items: menuItems } : null),
+          onOpen: (anchor) => setCardMenu(anchor ? { id: scope, name: displayName, anchor, items: menuItems,
+            inbox: !isWorkspace && !project.archived && onInbox ? { id: project.id, createdAt: project.createdAt } : null } : null),
         })));
   };
   const term = query.trim().toLowerCase();
-  const matches = (name) => !term || String(name || "").toLowerCase().includes(term);
+  const matches = project => !term || [project.name, project.displayName].some(name => String(name || "").toLowerCase().includes(term));
   const filtered = focus !== "all";
   const workspacesInBoard = workspaces.filter((workspace) => workspace.included !== false);
-  // Count matching scopes before the selected tab and pagination. Keep the
-  // default order stable; only the focused queues prioritize the next action.
-  const counts = { risk: 0, soon: 0, follow: 0 };
+  const defaults = workspacesInBoard.map(ws => ({ id: ws.id, name: ws.title, displayName: ws.displayTitle }))
+    .filter(matches).map(project => describe(project, true));
+  const custom = projects.filter(p => !p.archived && matches(p)).map(p => describe(p));
+  const archived = filtered ? [] : projects.filter(p => p.archived && matches(p));
+  // Keep the original two groups in All. Focused results share a page and
+  // one ordering, so a workspace cannot hide a more urgent custom project.
+  const counts = { risk: 0, soon: 0, follow: 0, priority: 0 };
+  const focused = [];
+  for (const item of [...defaults, ...custom]) {
+    if (item.risk) counts.risk++;
+    if (item.soon) counts.soon++;
+    if (item.follow) counts.follow++;
+    if (item.priority) counts.priority++;
+    if (filtered && item[focus]) focused.push(item);
+  }
   const byAttention = (a, b) => compareAttentionTasks(a.task, a.signal, b.task, b.signal);
-  const select = (items) => {
-    for (const item of items) {
-      if (item.risk) counts.risk++;
-      if (item.soon) counts.soon++;
-      if (item.follow) counts.follow++;
-    }
-    if (!filtered) return items;
-    const result = items.filter(item => item[focus]);
-    if (focus === "soon") result.sort((a, b) => a.soon.localeCompare(b.soon));
-    if (focus === "risk") result.sort((a, b) => {
-      if (a.riskSince && b.riskSince) return a.riskSince.localeCompare(b.riskSince);
-      if (a.riskSince || b.riskSince) return a.riskSince ? -1 : 1;
-      return a.riskItem && b.riskItem ? byAttention(a.riskItem, b.riskItem) : 0;
-    });
-    if (focus === "follow") result.sort((a, b) => byAttention(a.snapshot.attention[0], b.snapshot.attention[0]));
-    return result;
-  };
-  const defaults = select(workspacesInBoard.filter(ws => matches(ws.title)).map(ws => describe({ id: ws.id, name: ws.title, displayName: ws.displayTitle }, true)));
-  const custom = select(projects.filter(p => !p.archived && matches(p.name)).map(p => describe(p)));
-  const archived = filtered ? [] : projects.filter(p => p.archived && matches(p.name));
+  if (focus === "soon") focused.sort((a, b) => a.soon.localeCompare(b.soon));
+  if (focus === "risk") focused.sort((a, b) => {
+    if (a.riskSince && b.riskSince) return a.riskSince.localeCompare(b.riskSince);
+    if (a.riskSince || b.riskSince) return a.riskSince ? -1 : 1;
+    return byAttention(a.riskItem, b.riskItem);
+  });
+  if (focus === "follow") focused.sort((a, b) => byAttention(a.snapshot.attention[0], b.snapshot.attention[0]));
+  if (focus === "priority") focused.sort((a, b) => comparePriorityTasks(a.priorities[0], b.priorities[0], signals));
+  const filters = [
+    ["all", t("全部")],
+    ["risk", t("有风险"), t("项目或任务已逾期，或有任务受阻"), t("先看最早逾期，再看受阻任务")],
+    ["soon", t("即将到期"), t("今天及未来 7 天到期的项目或任务"), t("按到期日从近到远排列")],
+    ["follow", t("待跟进"), standalone ? t("待处理") : t("近期有待处理任务"), t("待处理任务按回应、排障、核对、跟进排序")],
+    ["priority", t("高优先级"), t("置顶、P0 或 P1 的未完成任务，待处理优先")],
+  ];
+  const [, focusLabel, description, order] = filters.find(([key]) => key === focus);
+  // A menu may stay open across a refresh or restore. Bind chat capture
+  // only while both the project identity and the live grant still match.
+  const inboxProject = onInbox && cardMenu?.inbox && (filtered ? focused : custom).find(({ project, isWorkspace }) =>
+    !isWorkspace && project.id === cardMenu.inbox.id && project.createdAt === cardMenu.inbox.createdAt)?.project;
   // Limit the mounted cards independently in each section. A title search
   // still sees the whole collection, including collapsed archived projects.
   const pageSize = 12;
@@ -1437,10 +1474,11 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
     const saved = projects.find(project => project.id === projectSave.id);
     // A superseded read can still show the old name under the same ID.
     if (!saved || saved.updatedAt !== projectSave.revision) return;
-    if (!matches(saved.name)) { setQuery(""); return; }
-    if (filtered && !custom.some(item => item.project.id === saved.id)) { setFocus("all"); return; }
-    const key = saved.archived ? "archived" : "custom";
-    const index = saved.archived ? archived.indexOf(saved) : custom.findIndex(item => item.project.id === saved.id);
+    if (!matches(saved)) { setQuery(""); return; }
+    const key = filtered ? "focused" : saved.archived ? "archived" : "custom";
+    const index = filtered ? focused.findIndex(item => !item.isWorkspace && item.project.id === saved.id) :
+      saved.archived ? archived.indexOf(saved) : custom.findIndex(item => item.project.id === saved.id);
+    if (filtered && index < 0) { setFocus("all"); return; }
     if (index >= 0 && Math.floor(index / pageSize) !== (pages[key] || 0)) {
       setPaging({ ...pages, [key]: Math.floor(index / pageSize) });
       return;
@@ -1469,23 +1507,21 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
       lookupErrors.map((message) => h("p", { key:message }, message))) : null,
     filtered || workspacesInBoard.length + projects.filter(p => !p.archived).length > 1
       ? h("div", { className: "sk-project-filters", role: "group", "aria-label": t("项目筛选") },
-        [
-          ["all", t("全部")],
-          ["risk", t("有风险"), t("项目或任务已逾期，或有任务受阻")],
-          ["soon", t("即将到期"), t("今天及未来 7 天到期的项目或任务")],
-          ["follow", t("待跟进"), t("近期有待处理任务")],
-        ].map(([key, label, title]) => h("button", { key, type: "button", "aria-pressed": focus === key, title,
+        filters.map(([key, label, title]) => h("button", { key, type: "button", "aria-pressed": focus === key, title,
           "aria-label": label, "aria-description": key !== "all" ? t("匹配项目数 · {0}", [counts[key]]) : undefined,
           onClick: () => { setCardMenu(null); setFocus(key); } }, label,
           key !== "all" && h("span", { "aria-hidden": true }, counts[key])))) : null,
-    defaults.length ? h("section", { className: "sk-project-section" }, h(groupHeading, null, t("工作区项目"), h("span", null, t("按 DSH 工作区自动生成"))),
+    filtered && focused.length ? h("section", { className: "sk-project-section", "aria-label": focusLabel },
+      h(groupHeading, { className: "sk-project-focus-note" }, order || description),
+      grid("focused", focusLabel, focused)) : null,
+    !filtered && defaults.length ? h("section", { className: "sk-project-section" }, h(groupHeading, null, t("工作区项目"), h("span", null, t("按 DSH 工作区自动生成"))),
       grid("workspaces", t("工作区项目"), defaults)) : null,
-    ((!term && !filtered) || custom.length > 0) && h("section", { className: "sk-project-section" }, h(groupHeading, null, t("我的项目"), !standalone && h("span", null, t("手动创建，可跨工作区"))),
+    !filtered && (!term || custom.length > 0) && h("section", { className: "sk-project-section" }, h(groupHeading, null, t("我的项目"), !standalone && h("span", null, t("手动创建，可跨工作区"))),
       custom.length ? grid("custom", t("我的项目"), custom)
         : h("p", { className: "sk-project-metrics" }, standalone ? t("建一个项目，把相关任务和截止日期放在一起。") : t("需要跨工作区归组时，再新建项目。"))),
     archived.length ? h("details", { className: "sk-project-archive", open: term ? true : undefined },
       h("summary", null, t("已归档项目（{0}）", [archived.length])), grid("archived", t("已归档项目"), archived, project => card(describe(project)))) : null,
-    (term || filtered) && !defaults.length && !custom.length && !archived.length ? h("div", { className: "sk-empty-v3" },
+    (filtered ? !focused.length : term && !defaults.length && !custom.length && !archived.length) ? h("div", { className: "sk-empty-v3" },
       h("span", { role: "status" }, filtered ? t("没有符合当前筛选的项目") : standalone ? t("没有匹配的项目") : t("没有匹配的项目或工作区")),
       h("button", { type: "button", className: "sk-text", onClick: () => { setFocus("all"); setQuery(""); projectSearch.current?.focus(); } }, filtered ? t("清空筛选") : t("清除搜索"))) : null,
     cardMenu && (!folderMenu || folderChoices?.length > 1) ? h(QuickMenu, {
@@ -1496,7 +1532,7 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
         label: h("span", { className: "sk-source-match-row" },
           h("strong", null, match.tools.map(toolNameOf).join(" · ")), h("small", { dir: "auto" }, match.directory)),
         run: () => openMatch(cardMenu.id, cardMenu.name, match),
-      })) : cardMenu.items,
+      })) : [...cardMenu.items, inboxProject && { label: t("从会话建卡"), icon: "chat", run: () => onInbox(inboxProject) }],
       onClose: () => setCardMenu(null),
     }) : null);
 }

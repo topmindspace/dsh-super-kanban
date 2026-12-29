@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { sqliteAdapters } from "./sqlite-adapters.mjs";
+import { claudeChild } from "./claude-index.mjs";
 import { indexDirectory, validSourceId } from "./source-records.mjs";
 
 const UUID = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
@@ -127,14 +128,20 @@ function codexOrigin(rows, { nativeId, directory }) {
   const first = rows.next().value;
   const p = first?.payload;
   if (first?.type !== "session_meta" || p?.id !== nativeId || indexDirectory(p.cwd) !== directory ||
-      (p.session_id && p.session_id !== nativeId) || p.agent_role || p.attached_thread_parent_id ||
+      different(p.session_id, nativeId) || p.agent_role || p.agent_type || p.attached_thread || p.attached_thread_parent_id ||
       p.parent_thread_id || p.forked_from_id ||
       (p.thread_source && p.thread_source !== "user") || (p.source && !["cli", "exec", "vscode", "appServer", "app_server"].includes(p.source))) fail("changed");
 }
-function onlyText(blocks, type) {
+function onlyText(blocks, type, separator, omit = hidden) {
   if (!Array.isArray(blocks)) return "";
-  return blocks.filter(x => x?.type === type && !hidden(x) && typeof x.text === "string")
-    .map(x => x.text).join("\n");
+  return blocks.filter(x => x?.type === type && !omit(x) && typeof x.text === "string")
+    .map(x => x.text).join(separator);
+}
+function foreignTurn(value, turnId, threadId) {
+  const attr = value?.turn_attribution;
+  return different(value?.thread_id, threadId) || different(value?.turn_id, turnId) ||
+    different(value?.root_turn_id, turnId) || (attr != null && (!record(attr) || attr.parent_turn_id != null ||
+      attr.initiating_agent_path != null || different(attr.turn_id, turnId) || different(attr.root_turn_id, turnId)));
 }
 function codexTurn(rows, { nativeId, directory }, history) {
   let turn, seenHeader = false, completed = 0;
@@ -150,57 +157,62 @@ function codexTurn(rows, { nativeId, directory }, history) {
       if (turn || seenHeader || p?.id !== nativeId) fail("changed");
       seenHeader = true;
     } else if (row.type === "event_msg" && p?.type === "task_started") {
-      const attr = p.turn_attribution;
       if (history) {
         if (turn) history.add(complete());
         if (seen.has(p.turn_id) || (p.started_at != null && p.started_at < completed)) fail();
         seen.add(p.turn_id);
       }
       turn = { id: p.turn_id, started: p.started_at, pending: new Map(),
-        invalid: !validSourceId(p.turn_id) || hidden(row) || hidden(p) || different(p.thread_id, nativeId) ||
-          (p.started_at != null && !positive(p.started_at)) || different(p.root_turn_id, p.turn_id) ||
-          !!attr?.parent_turn_id || !!attr?.initiating_agent_path || different(attr?.turn_id, p.turn_id) ||
-          different(attr?.root_turn_id, p.turn_id) };
+        invalid: !validSourceId(p.turn_id) || hidden(row) || hidden(p) || foreignTurn(p, p.turn_id, nativeId) ||
+          (p.started_at != null && !positive(p.started_at)) };
     } else if (!turn) {
       if (history) fail();
       continue;
     } else if (row.type === "turn_context") {
-      if (turn.done || p?.turn_id !== turn.id || different(p.thread_id, nativeId) || indexDirectory(p.cwd) !== directory) turn.invalid = true;
+      if (turn.done || p?.turn_id !== turn.id || foreignTurn(p, turn.id, nativeId) || indexDirectory(p.cwd) !== directory) turn.invalid = true;
     } else if (row.type === "response_item") {
       // Raw role=user includes environment, developer and injected context.
       // Only identity-bound user events below are suitable as a request.
       if (turn.done) turn.invalid = true;
       if (["function_call", "custom_tool_call"].includes(p?.type)) {
-        if (!validSourceId(p.call_id) || turn.pending.has(p.call_id) || different(p.turn_id, turn.id) ||
-            different(p.thread_id, nativeId)) turn.invalid = true;
+        if (!validSourceId(p.call_id) || turn.pending.has(p.call_id) || foreignTurn(p, turn.id, nativeId)) turn.invalid = true;
         // A preamble with no phase is not the reply after the tool returns.
         turn.final = null;
         turn.pending.set(p.call_id, p.type + "_output");
       } else if (["function_call_output", "custom_tool_call_output"].includes(p?.type)) {
-        if (turn.pending.get(p.call_id) !== p.type || different(p.turn_id, turn.id) ||
-            different(p.thread_id, nativeId)) turn.invalid = true;
+        if (turn.pending.get(p.call_id) !== p.type || foreignTurn(p, turn.id, nativeId)) turn.invalid = true;
         turn.pending.delete(p.call_id);
       }
     } else if (row.type === "event_msg") {
-      if (!p || typeof p.type !== "string" || different(p.thread_id, nativeId) || different(p.turn_id, turn.id) ||
-          different(p.root_turn_id, turn.id) ||
+      if (!p || typeof p.type !== "string" || foreignTurn(p, turn.id, nativeId) ||
           (turn.done && p.type !== "token_count") ||
           ["turn_aborted", "task_failed", "error", "thread_rolled_back"].includes(p.type)) {
         turn.invalid = true;
         continue;
       }
       const item = p.type === "item_completed" && p.item;
-      if (item && (!p.thread_id || p.turn_id !== turn.id || different(item.thread_id, nativeId) ||
-          different(item.turn_id, turn.id))) turn.invalid = true;
+      if (item && (!p.thread_id || p.turn_id !== turn.id || foreignTurn(item, turn.id, nativeId))) turn.invalid = true;
+      // Codex UserMessageItem::message and AgentMessageItem::source_text
+      // concatenate text fragments verbatim, including any original breaks.
       if (p.type === "user_message" || item?.type === "UserMessage") {
-        if (hidden(row) || hidden(p) || hidden(item)) turn.invalid = true;
-        const text = item ? onlyText(item.content, "text") : p.message;
+        if (hidden(row) || hidden(p) || hidden(item) || different(p.role, "user") || different(item?.role, "user")) turn.invalid = true;
+        const text = item ? onlyText(item.content, "text", "") : p.message;
         if (typeof text !== "string" || !text.trim() || (turn.request && turn.request !== text) || turn.final) turn.invalid = true;
         turn.request = text;
       } else if (p.type === "agent_message" || item?.type === "AgentMessage") {
         const message = item || p;
-        turn.final = hidden(row) || hidden(p) || hidden(item) || turn.pending.size || different(message.phase, "final_answer")
-          ? null : item ? onlyText(item.content, "Text") : p.message;
+        if (different(p.role, "assistant") || different(item?.role, "assistant")) turn.invalid = true;
+        const text = item ? onlyText(item.content, "Text", "") : p.message;
+        const excluded = hidden(row) || hidden(p) || hidden(item) || turn.pending.size;
+        // An unphased legacy echo can only confirm a native answer. A
+        // separate, explicitly final message may still follow commentary.
+        if (item) {
+          turn.structured = true;
+          turn.commentary = !excluded && message.phase === "commentary" && text;
+        }
+        const separateFinal = turn.commentary && message.phase === "final_answer" && text !== turn.commentary;
+        const conflict = !item && turn.structured && text !== turn.final && !separateFinal;
+        turn.final = excluded || different(message.phase, "final_answer") || conflict ? null : text;
       } else if (p.type === "task_complete") {
         if (p.completed_at != null) {
           if (!positive(p.completed_at) || p.completed_at < (turn.started ?? (history ? completed : 0))) turn.invalid = true;
@@ -241,28 +253,19 @@ function codex(row, { home, env }, history) {
 
 function claudeOrigin(rows, { nativeId, directory }) {
   for (const entry of rows) {
-    if (entry.isSidechain || entry.sessionId !== nativeId || !entry.cwd) continue;
+    if (claudeChild(entry) || entry.sessionId !== nativeId || !entry.cwd) continue;
     if (indexDirectory(entry.cwd) !== directory) fail("changed");
     return;
   }
   fail("unsupported");
 }
 
-// Older logs can omit IDs for a single tool exchange. More than one call
-// needs an explicit, unique result per call, even in the latest-turn view.
-function matchedResults(calls, results) {
-  if (!calls?.length || results.length !== calls.length || results.some(b => b?.type !== "tool_result")) return false;
-  if (calls.length === 1 && calls[0].id == null && results[0].tool_use_id == null) return true;
-  const pending = new Set(calls.map(call => call.id));
-  return pending.size === calls.length && calls.every(call => validSourceId(call.id)) &&
-    results.every(result => pending.delete(result.tool_use_id));
-}
-
 function claudeTurn(rows, { nativeId, directory }, history) {
   let turn, queue, lastTime = 0;
   const seen = new Set();
+  const visibleText = content => onlyText(content, "text", "\n", block => hidden(block) || claudeChild(block));
   function complete() {
-    if (!turn || turn.invalid || turn.calls?.length) fail();
+    if (!turn || turn.invalid || turn.pending.size) fail();
     return pair(turn.request, turn.reply);
   }
   function interrupt() {
@@ -271,8 +274,8 @@ function claudeTurn(rows, { nativeId, directory }, history) {
   }
   for (const row of rows) {
     if (row.sessionId && row.sessionId !== nativeId) fail("changed");
-    if (row.isSidechain === true) continue;
-    if (row.isSidechain) fail();
+    if (row.isSidechain && row.isSidechain !== true) fail();
+    if (claudeChild(row)) continue;
     if (!["user", "assistant"].includes(row.type)) {
       if (history && row.type === "queue-operation") {
         // Queued text is not a user message. A new request must follow both
@@ -288,50 +291,57 @@ function claudeTurn(rows, { nativeId, directory }, history) {
       }
       continue;
     }
-    if (row.sessionId !== nativeId || indexDirectory(row.cwd) !== directory || !validSourceId(row.uuid) ||
+    if (row.sessionId !== nativeId || indexDirectory(row.cwd) !== directory || !validSourceId(row.uuid) || seen.has(row.uuid) ||
         row.type !== row.message?.role || hidden(row) || hidden(row.message) || row.isApiErrorMessage || row.error ||
         different(row.message.sessionId, nativeId) || different(row.message.parentUuid, row.parentUuid) ||
         (row.userType && row.userType !== "external") || row.message.error || row.message.model === "<synthetic>") {
       interrupt();
       continue;
     }
+    seen.add(row.uuid);
     if (history) {
-      if (seen.has(row.uuid) || (queue && (row.type !== "user" || queue !== "dequeue"))) fail();
+      if (queue && (row.type !== "user" || queue !== "dequeue")) fail();
       if (row.timestamp != null) {
         const current = Date.parse(row.timestamp);
         if (!positive(current) || current < lastTime) fail();
         lastTime = current;
       }
-      seen.add(row.uuid);
       queue = undefined;
     }
     const { content, stop_reason: reason } = row.message;
     if (row.type === "user") {
-      // During tool execution Claude writes role=user tool_result blocks.
-      // These establish parentage, never a new human request.
+      // Parallel results can arrive in separate role=user rows. Consume
+      // each call once, preserving the parent chain across those rows.
       if (Array.isArray(content) && content.some(b => b?.type === "tool_result")) {
-        if (!turn || row.parentUuid !== turn.leaf || !matchedResults(turn.calls, content)) interrupt();
-        else { turn.leaf = row.uuid; turn.calls = undefined; }
+        if (!turn || row.parentUuid !== turn.leaf || different(row.sourceToolAssistantUUID, turn.caller) ||
+            !content.every(b => b?.type === "tool_result" && turn.pending.delete(b.tool_use_id ?? null))) interrupt();
+        else turn.leaf = row.uuid;
         continue;
       }
-      const request = typeof content === "string" ? content : onlyText(content, "text");
+      const request = typeof content === "string" ? content : visibleText(content);
       if (history) {
         if (turn ? row.parentUuid !== turn.leaf : row.parentUuid !== null) fail();
         if (turn) history.add(complete());
       }
-      if (!request.trim() || row.isCompactSummary || row.toolUseResult ||
+      if (!request.trim() || row.isCompactSummary || row.toolUseResult || row.sourceToolAssistantUUID != null ||
           /^\s*(?:<|\[Request interrupted by user)/.test(request)) interrupt();
-      else turn = { request, leaf: row.uuid };
+      else turn = { request, leaf: row.uuid, pending: new Set() };
     } else if (turn) {
-      if (row.parentUuid !== turn.leaf || turn.reply || !Array.isArray(content) || turn.calls?.length) {
+      if (row.parentUuid !== turn.leaf || turn.reply || !Array.isArray(content) || turn.pending.size) {
         interrupt();
         continue;
       }
       turn.leaf = row.uuid;
-      turn.calls = content.filter(b => b?.type === "tool_use");
-      if (reason === "end_turn" && !turn.calls.length) turn.reply = onlyText(content, "text");
-      else if (reason == null && onlyText(content, "text")) turn.invalid = true;
-      else if (reason != null && !(reason === "tool_use" && turn.calls.length)) turn.invalid = true;
+      const calls = content.filter(b => b?.type === "tool_use");
+      turn.caller = row.uuid;
+      for (const call of calls) {
+        // Only a single exchange in an older log may omit both IDs.
+        if (call.id == null ? calls.length !== 1 : !validSourceId(call.id) || turn.pending.has(call.id)) turn.invalid = true;
+        turn.pending.add(call.id ?? null);
+      }
+      if (reason === "end_turn" && !calls.length) turn.reply = visibleText(content);
+      else if (reason == null && visibleText(content)) turn.invalid = true;
+      else if (reason != null && !(reason === "tool_use" && calls.length)) turn.invalid = true;
     } else if (history) fail();
   }
   if (queue) fail();
