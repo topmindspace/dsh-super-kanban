@@ -121,7 +121,8 @@ function fixture(t, pause, excludeWorkspaces = ["b"]) {
     }
   };
   return { home: f.home, source, file, a, b, save, move, project, projection, log, transcript, discover, start, finish,
-    command: f.command, calls: () => [preparations, streams] };
+    command: f.command, english: async () => (await f.get("/state?locale=en")).data.scan.message,
+    calls: () => [preparations, streams] };
 }
 
 test("explicit analysis cannot lose an excluded owner when the workspace registry disappears", { timeout: 12_000 }, async t => {
@@ -543,6 +544,57 @@ for (const pause of ["prepare", "retry", "response"]) {
   });
 }
 
+test("scan notice after a paid response moves out of scope keeps usage without promising another call",
+  { timeout: 12_000 }, async t => {
+    const f = fixture(t, "response");
+    await f.start("a");
+    f.move();
+    assert.equal(f.discover().sessions[0].workspaceId, "b");
+    const { scan, tasks, usage } = await f.finish();
+    assert.deepEqual([scan.resultKind, scan.processed, scan.applyFailures, tasks.length], ["partial", 1, 1, 0]);
+    assert.deepEqual([scan.aiCalls, scan.tokens, usage.budgetUsed, scan.aiPending], [1, 19, 1, 1]);
+    const en = await f.english();
+    // The board's Retry scan button repeats the original scope, not the obsolete target.
+    await f.start("a");
+    const again = await f.finish();
+    assert.deepEqual([again.scan.resultKind, again.scan.processed, again.scan.total, again.tasks.length,
+      again.usage.budgetUsed, f.calls()], ["complete", 0, 0, 0, 1, [1, 1]]);
+    assert.match(again.scan.message, /0\/0/);
+    assert.deepEqual([scan.message, en], [
+      "扫描未完成 · 1 个会话的结果未应用 · AI 1 次/19 tokens · 会话内容或扫描范围可能已变，请核对后重新扫描。",
+      "Scan incomplete · Results not applied for 1 session · AI 1 call/19 tokens · Check the session content and scan scope for changes, then scan again.",
+    ]);
+    // A retry from the details dialog still addresses the failed row, never workspace B.
+    assert.equal((await f.command("scan.retry", { startedAt: scan.startedAt, id, expectedScope: again.scanScope,
+      expectedRoute: { provider: "fixture", model: "offline" } })).status, 200);
+    const retry = await f.finish();
+    assert.deepEqual([retry.scan.resultKind, retry.scan.sessionReadFailures, retry.tasks.length,
+      retry.usage.budgetUsed, f.calls()], ["partial", 1, 0, 1, [1, 1]]);
+    assert.match(retry.scan.message, /^Scan incomplete · Could not read 1 session/);
+  });
+
+test("mixed scan notice separates processed sessions, read errors and unapplied results",
+  { timeout: 12_000 }, async t => {
+    const f = fixture(t, "response");
+    const good = "fixture-unchanged", bad = "fixture-invalid";
+    f.a.sessionIds.push(good, bad);
+    f.save();
+    f.transcript(good, f.a.path);
+    replace(f.log(bad), "invalid synthetic session");
+    await f.start("a");
+    f.a.sessionIds = [good, bad];
+    f.b.sessionIds = [id];
+    f.save();
+    const { scan, tasks } = await f.finish();
+    assert.deepEqual([scan.resultKind, scan.processed, scan.sessionReadFailures, scan.applyFailures],
+      ["partial", 3, 1, 1]);
+    assert.deepEqual(tasks.map(task => task.primarySessionId), [good]);
+    const en = await f.english();
+    assert.match(scan.message, /^扫描部分完成 · 已处理 1 个会话 · 1 个会话读取失败 · 1 个会话的结果未应用/);
+    assert.match(en, /^Scan partially complete · 1 session processed · Could not read 1 session · Results not applied for 1 session/);
+    assert.doesNotMatch(scan.message + en, /未失败|个失败|下次扫描继续|without errors|next scan|fixture-|session-changed/);
+  });
+
 test("an unchanged workspace allows model dispatch and writeback", { timeout: 12_000 }, async t => {
   const f = fixture(t, "prepare");
   await f.start();
@@ -553,6 +605,11 @@ test("an unchanged workspace allows model dispatch and writeback", { timeout: 12
   assert.deepEqual(f.calls(), [1, 1]);
   assert.deepEqual(board.tasks.map(row => row.workspaceId), ["a"]);
   assert.equal(board.scan.resultKind, "complete");
+  await f.start("a");
+  const { scan } = await f.finish();
+  assert.deepEqual([scan.resultKind, scan.newTasks, scan.updatedTasks, f.calls()], ["complete", 0, 0, [1, 1]]);
+  assert.match(scan.message, /^扫描完成：1\/1 个会话/);
+  assert.doesNotMatch(scan.message, /失败|未应用|重新扫描/);
 });
 
 test("a scoped scan cannot follow a transfer to another included workspace", { timeout: 12_000 }, async t => {

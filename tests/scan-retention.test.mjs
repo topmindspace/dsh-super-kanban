@@ -175,6 +175,24 @@ test("a newer log is not judged using an older digest; next incremental scan pic
   assert.equal(again.tasks.some(t => t.primarySessionId === f.ids[3] && t.sessions[0].seqEnd === 11), true);
 });
 
+test("scan notice keeps genuine budget deferrals separate from a changed version and a broken log", async t => {
+  const f = seed(t, { count: 9, settings: { aiBudgetMode: "fixed", maxAiCallsPerScan: 5 },
+    // Wait for the first two calls to finish. Their results still await writeback.
+    onAsk(n, { ids, write }) { if (n === 3) write(ids[0], true); } });
+  fs.writeFileSync(f.file(f.ids[8]), "invalid synthetic session");
+  const { scan, usage } = await f.scan();
+  assert.deepEqual([scan.resultKind, scan.sessionReadFailures, scan.applyFailures, scan.aiDeferredReason],
+    ["partial", 1, 1, "budget"]);
+  assert.deepEqual([scan.aiCalls, scan.tokens, scan.aiPending, usage.budgetUsed], [5, 500, 4, 5]);
+  assert.match(scan.message, /已处理 7 个会话 · 1 个会话读取失败 · 1 个会话的结果未应用/);
+  assert.match(scan.message, /AI 5 次\/500 tokens/);
+  assert.match(scan.message, /核对后重新扫描/);
+  assert.match(scan.message, /剩余 3 个会话下次扫描继续/);
+  const again = await f.scan("incremental");
+  assert.equal(again.scan.aiCalls, 4, "a changed but still eligible session can be analyzed along with the three deferred ones");
+  assert.equal(again.scan.aiPending, 0);
+});
+
 function allowNewAnalysis(f) {
   f.write(f.ids[0], true);
   f.restart(() => {
@@ -309,6 +327,8 @@ test("ambiguous split review keeps cards and their successful checkpoint; only e
   const meta=()=>JSON.parse(fs.readFileSync(path.join(f.home,"storages","super-kanban","sessions-cache.json"))).sessions[f.ids[0]].meta;
   const checkpoint=meta().aiLastSeq, partial=await f.scan("incremental");
   assert.equal(partial.scan.resultKind,"partial"); assert.equal(partial.scan.aiCalls,1);
+  assert.match(partial.scan.message,/扫描未完成 · 1 个会话的结果未应用 · AI 1 次\/100 tokens/);
+  assert.doesNotMatch(partial.scan.message,/扫描范围|下次扫描继续/);
   const visible=task=>[task.id,task.title,task.goal.text,task.ai,task.issues,task.tags];
   assert.deepEqual(partial.tasks.map(visible),initial.tasks.map(visible));
   assert.equal(meta().aiLastSeq,checkpoint); assert.notEqual(meta().aiIgnored,true);

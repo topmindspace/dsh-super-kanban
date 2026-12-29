@@ -2183,7 +2183,7 @@ window.__ModuleLoader__.load({
       }, [startedAt]);
       const ids = detail ? [...new Set([...detail.createdIds, ...detail.updatedIds])] : [];
       const selected = ids.map((id) => tasks.get(id)).filter(Boolean);
-      const reasons = { "session-changed": t("会话日志已更新，请重新扫描"),
+      const reasons = { "session-changed": t("会话内容或扫描范围可能已变，请核对后重新扫描。"),
         "session-identity-mismatch": t("日志与会话 ID 不一致，请检查日志是否放错目录后重试"),
         "session-log-too-large": t("日志超出读取大小上限"), "empty-session-log": t("日志中没有可读取的会话事件"),
         "invalid-session-file": t("会话日志格式无效"), "zstd-decompress-failed": t("会话日志解压失败"),
@@ -2208,7 +2208,7 @@ window.__ModuleLoader__.load({
             h("p", null, detail.scan.message),
             scanAiIssue(detail.scan) && onAiSettings ? h("button", {type:"button", className:"sk-text",
               onClick:onAiSettings}, t("查看分析设置")) : null,
-            detail.failures.length ? h("section", null, h("h4", null, t("{0} 个失败会话", [detail.failures.length])),
+            detail.failures.length ? h("section", null, h("h4", null, detail.failures.length === 1 ? t("1 个失败会话") : t("{0} 个失败会话", [detail.failures.length])),
               detail.failures.slice(0, limit).map((failure) => h("div", { className: "sk-management-row", key: failure.id },
                 h("span", null, failure.title, h("small", { className: "sk-note-tiny" }, " · ", reasons[failure.reason] || reasons.unreadable)),
                 h("button", { type: "button", className: "sk-text", onClick: () => openSession(failure.id) }, t("打开会话")),

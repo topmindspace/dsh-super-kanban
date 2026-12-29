@@ -538,48 +538,53 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     unavailableRoute = null,
     aiDeferredReason = null,
     aiBudget = 0,
-    aiPending = 0,
+    aiContinuing = 0,
     providerStopCode = null,
   } = {}) {
-    const failures = state.scan.sessionReadFailures + state.scan.applyFailures;
+    const { sessionReadFailures, applyFailures, processed, total, aiCalls, tokens } = state.scan;
+    const failures = scanDetails.failures.size;
+    const completed = processed - failures;
     const sourceIssues = state.scan.externalSourceIssues;
-    const parts = [failures
-      ? t("扫描部分完成：{0} 个会话未失败 · {1} 个失败", [Math.max(0, state.scan.processed - failures), failures])
-      : sourceIssues.length
-        ? t("扫描部分完成：{0}/{1} 个会话", [state.scan.processed, state.scan.total])
-        : t("扫描完成：{0}/{1} 个会话", [state.scan.processed, state.scan.total])];
+    const parts = [];
+    if (failures) {
+      if (completed <= 0) parts.push(t("扫描未完成"));
+      else parts.push(completed === 1 ? t("扫描部分完成 · 已处理 1 个会话") : t("扫描部分完成 · 已处理 {0} 个会话", [completed]));
+      if (sessionReadFailures) parts.push(sessionReadFailures === 1 ? t("1 个会话读取失败") : t("{0} 个会话读取失败", [sessionReadFailures]));
+      if (applyFailures) parts.push(applyFailures === 1 ? t("1 个会话的结果未应用") : t("{0} 个会话的结果未应用", [applyFailures]));
+    } else {
+      parts.push(sourceIssues.length ? t("扫描部分完成：{0}/{1} 个会话", [processed, total]) : t("扫描完成：{0}/{1} 个会话", [processed, total]));
+    }
     if (sourceIssues.length) {
       const count = (status) => sourceIssues.reduce((n, issue) => n + (issue.status === status ? issue.count : 0), 0);
       parts.push(t("外部来源未全部刷新：{0} 个失败，{1} 个待重试", [count("failed"), count("deferred")]));
     }
     const usedAfter = state.usage.budgetUsed;
     const dailyLimit = Number(state.settings.dailyAiCallLimit) || DEFAULT_SETTINGS.dailyAiCallLimit;
-    const pending = Math.max(0, Math.round(Number(aiPending) || 0));
-    if (state.scan.aiCalls > 0) parts.push(t("AI {0} 次/{1} tokens", [state.scan.aiCalls, state.scan.tokens]));
+    if (aiCalls > 0) parts.push(aiCalls === 1 ? t("AI 1 次/{0} tokens", [tokens]) : t("AI {0} 次/{1} tokens", [aiCalls, tokens]));
     else if (state.settings.aiEnabled && !state.scan.aiBudgetUsed) parts.push(t("本次无 AI 调用"));
+    if (scanDetails.failures.values().some(failure => failure.reason === "session-changed")) {
+      parts.push(t("会话内容或扫描范围可能已变，请核对后重新扫描。"));
+    }
     if (lowValueSkipped > 0) parts.push(t("低价值跳过 {0}", [lowValueSkipped]));
-    if (state.scan.sessionReadFailures > 0) parts.push(t("{0} 个会话读取失败", [state.scan.sessionReadFailures]));
-    if (state.scan.applyFailures > 0) parts.push(t("{0} 个会话未能更新任务", [state.scan.applyFailures]));
     if (state.scan.conversationSkipped > 0) parts.push(t("跳过 {0} 个闲聊会话", [state.scan.conversationSkipped]));
     if (unavailableRoute) parts.push(aiRouteFailureMessage(unavailableRoute, t));
     if (providerStopCode) parts.push(t("{0} 本轮其余会话使用本地规则。", [modelFailureAdvice(providerStopCode, t)]));
     if (aiDeferredReason === "daily") {
       parts.push(t("今日 AI 预算已用完（{0}/{1}）", [usedAfter, dailyLimit]));
-      if (pending > 0) parts.push(t("剩余 {0} 个会话可在看板每日额度重置后扫描（本次其余仅规则）", [pending]));
     } else if (aiDeferredReason === "time") {
       parts.push(t("本次 AI 阶段已达 10 分钟上限"));
-      if (pending > 0) parts.push(t("剩余 {0} 个会话下次扫描继续", [pending]));
     } else if (aiDeferredReason === "settings") {
       parts.push(t("研判设置已更新，剩余会话使用本地规则"));
-      if (pending > 0) parts.push(t("剩余 {0} 个会话下次扫描继续", [pending]));
     } else if (aiDeferredReason === "storage") {
       parts.push(t("无法保存或读取 AI 额度记录，剩余会话使用本地规则。请检查本地存储后重试。"));
-      if (pending > 0) parts.push(t("剩余 {0} 个会话下次扫描继续", [pending]));
     } else if (aiDeferredReason === "budget") {
       parts.push(t("本次 AI 预算已用完（{0} 次）其余仅规则", [Math.max(0, Math.round(Number(aiBudget) || 0))]));
-      if (pending > 0) parts.push(t("剩余 {0} 个会话下次扫描继续", [pending]));
-    } else if (pending > 0) {
-      parts.push(t("剩余 {0} 个会话下次扫描继续", [pending]));
+    }
+    if (aiContinuing > 0) {
+      if (aiDeferredReason === "daily") parts.push(aiContinuing === 1
+        ? t("剩余 1 个会话可在看板每日额度重置后扫描（本次其余仅规则）")
+        : t("剩余 {0} 个会话可在看板每日额度重置后扫描（本次其余仅规则）", [aiContinuing]));
+      else parts.push(aiContinuing === 1 ? t("剩余 1 个会话下次扫描继续") : t("剩余 {0} 个会话下次扫描继续", [aiContinuing]));
     }
     if (state.scan.aiFailures > 0) parts.push(t("{0} 个会话研判失败{1}", [state.scan.aiFailures,
       providerStopCode || aiDeferredReason === "daily" ? "" : t("，最早可在 5 分钟后重新扫描")]));
@@ -2496,6 +2501,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     };
     checkScanRoute(currentRoute);
     const aiJobs = analysisJobs.filter((job) => job.needsAi && isAiCandidate(job)).sort(compareAiJobs);
+    // Keep the identities behind the count until the final source check.
+    let pendingAiJobs = aiJobs;
     state.scan.aiDue = aiJobs.length;
     if (aiJobs.length > 0) {
       const dailyRemaining = Math.min(scanAccess.remaining, dailyAiRemaining());
@@ -2680,7 +2687,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
           state.scan.aiDailyUsed = state.usage.budgetUsed;
           state.scan.aiAttempts = budgetAfter.attempts;
           state.scan.tokens = budgetAfter.tokens;
-          state.scan.aiPending = state.settings.aiEnabled ? aiJobs.filter((job) => !job.llm && isAiCandidate(job)).length : 0;
+          pendingAiJobs = state.settings.aiEnabled ? aiJobs.filter((job) => !job.llm && isAiCandidate(job)) : [];
+          state.scan.aiPending = pendingAiJobs.length;
           if (!aiDeferredReason && state.scan.aiPending && dailyAiRemaining() <= 0) aiDeferredReason = "daily";
           else if (!aiDeferredReason && aiBudgetExhausted) aiDeferredReason = dailyCapped ? "daily" : "budget";
           state.scan.aiDeferredReason = aiDeferredReason;
@@ -2709,6 +2717,12 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     }
     // Results from a finished call can still be queued when another batch changes route.
     checkScanRoute();
+    const deferVerdict = job => {
+      if (job.llm && state.settings.aiEnabled && isAiCandidate(job)) {
+        pendingAiJobs.push(job);
+        state.scan.aiPending += 1;
+      }
+    };
     let addedReviews = 0;
     yieldAt = performance.now() + SCAN_SLICE_MS;
     for (const job of analysisJobs) {
@@ -2723,9 +2737,9 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       if (!scanBoardCurrent()) break;
       if (job.llm) checkScanRoute();
       if (job.llm && scanModelAbort?.signal.aborted) {
+        deferVerdict(job);
         job.llm = null;
         state.scan.aiDeferredReason = "settings";
-        if (state.settings.aiEnabled && isAiCandidate(job)) state.scan.aiPending += 1;
       }
       state.scan.applyProcessed += 1;
       broadcastScan();
@@ -2738,7 +2752,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         const entry = cache.sessions[meta.id];
         if (entry && entry.sigKey === meta.sigKey) entry.pendingApply = true;
         if (!scanDetails.failures.has(meta.id)) recordScanFailure(meta, "apply", "session-changed");
-        if (job.llm && state.settings.aiEnabled && isAiCandidate(job)) state.scan.aiPending += 1;
+        deferVerdict(job);
         continue;
       }
       let changes;
@@ -2748,7 +2762,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         if (!hintStillCurrent(job, bound)) {
           // Keep deterministic evidence and usage. Neither a verdict nor a
           // failure cooldown from the previous owner applies to this one.
-          if (job.llm && state.settings.aiEnabled && isAiCandidate(job)) state.scan.aiPending += 1;
+          deferVerdict(job);
           job.llm = null;
           job.failedRoute = null;
         }
@@ -2862,12 +2876,16 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     if (scanCancel) {
       setScanMessage((t) => t("扫描已取消"));
     } else {
+      // A changed source still owes a verdict, but a fresh scan may exclude it.
+      // Count only the overlap: unrelated read failures must not hide budget debt.
+      const recheck = scanDetails.failures.size
+        ? pendingAiJobs.filter(job => scanDetails.failures.get(job.meta.id)?.reason === "session-changed").length : 0;
       setScanMessage((t) => buildScanMessage(t, {
         lowValueSkipped,
         unavailableRoute,
         aiDeferredReason,
         aiBudget: state.scan.aiBudget,
-        aiPending: state.scan.aiPending,
+        aiContinuing: state.scan.aiPending - recheck,
         providerStopCode,
       }) + (discovery.segmented ? t(" · 部分 SQLite 会话无法读取，请在 DSH 中打开冷归档或检查存储后重试") : "")
          + (discovery.inaccessible ? t(" · 部分会话目录无法读取，请检查后重试") : ""));

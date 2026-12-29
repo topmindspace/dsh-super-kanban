@@ -244,7 +244,7 @@ DSH 首次正式保存看板或首次读取有效的旧版看板时，持写锁�
     "aiDailyUsed": 15,                       // 本轮 AI 阶段实时同步的当日已用预算单位
     "aiDailyLimit": 150,                     // 本轮 AI 阶段实时同步的当日预算上限
     "aiAttempts": 3,                         // 本次实际 provider attempt 次数（含内部重试）
-    "aiPending": 2,                          // 本次未拿到 AI 结论、下次继续的会话数（含失败待重试）
+    "aiPending": 2,                          // 本次未拿到可用 AI 结论的会话数（含失败待重试和需重新核对的会话）
     "aiDeferredReason": null,                // null|"budget"|"time"|"daily"|"settings"
     "message": "扫描完成：10/10 个会话 · AI 3 次/5120 tokens · 剩余 2 个会话下次扫描继续",
     "error": null
@@ -297,7 +297,8 @@ DSH 首次正式保存看板或首次读取有效的旧版看板时，持写锁�
 `scan.message` 的口径（Host 保证）：
 
 - 扫描结论的「已用/上限」使用扫描后的 `usage.budgetUsed`；
-- 只要本轮仍有会话没拿到 AI 结论，就必须出现「剩余 N 个会话…继续」；`N` 与 `scan.aiPending` 一致；
+- 会话全部失败时显示「扫描未完成」，部分失败时显示已处理数。读取失败、结果未应用分别计数，均保留 `resultKind: "partial"` 和实际用量。已处理数不代表有同等数量的任务发生变化。
+- 「剩余 N 个会话…继续」中的 N 为 `scan.aiPending` 扣除其中会话内容或范围需要重新核对的数量。此类会话提示核对后重新扫描，按届时有效范围处理。N 为零时省略继续提示，其他读取失败不抵扣待研判数量。
 - 文案不包含 session id / 会话标题，是给人看的自然语言，不承诺机器可解析；
 - `scan.aiCalls` = 成功调用数（与 message 的「AI N 次」一致）；`scan.aiAttempts` = 实际 attempt 数（含内部重试）。
 
