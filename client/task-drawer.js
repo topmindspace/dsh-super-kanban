@@ -918,10 +918,9 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
   React.useEffect(() => {
     if (initialSection === "issues") openIssues();
     if (initialSection === "trace") focusTaskDisclosure(tracePanel.current);
-    if (initialSection === "dependencies" || initialSection === "reply" ||
-        initialSection === "next" || initialSection === "followup") {
-      const selector = { dependencies: ".sk-task-impact", reply: ".sk-approval-list, .sk-session-actions",
-        next: ".sk-drawer-next", followup: ".sk-followup-trigger" }[initialSection];
+    const selector = { dependencies: ".sk-task-impact", reply: ".sk-approval-list, .sk-session-actions",
+      next: ".sk-drawer-next", followup: ".sk-followup-trigger", deadline: ".sk-date-trigger", progress: ".sk-add-progress" }[initialSection];
+    if (selector) {
       const target = dialogRef.current?.querySelector(selector);
       if (!target && initialSection === "dependencies") return focusTaskDisclosure(linksPanel.current);
       const entry = target || dialogRef.current?.querySelector(".sk-add-progress");
@@ -1031,7 +1030,7 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
     resetDraft();
     setEditing(false);
   };
-  const progressDialog = progressOpen && h(TaskProgressDialog, { task, handoffBoard, tasks: memoryTasks, host,
+  const progressDialog = progressOpen && h(TaskProgressDialog, { task, handoffBoard, sessionFeed, tasks: memoryTasks, host,
     draft: progressDraft, setDraft: setProgressDraft, picker: replyPicker, projects, standalone, pushToast,
     writable: canUpdateProgress && !missing, trigger: progressTrigger, onWaitOpen: setProgressWaitOpen,
     onClose: () => setProgressDraft(null), onChanged });
@@ -1748,7 +1747,8 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
         archivedCompletion ? h("p", { className: "sk-note-tiny" }, t("任务已归档且已完成。请先恢复任务，再新增子任务或取消勾选。")) : null,
         !editing ? h(React.Fragment, null,
           !task.archived && task.projectId && h(TaskMemorySuggestions, {
-            key: task.projectId, task, tasks: memoryTasks, project: visibleProjects.find(item => item.id === task.projectId), pushToast,
+            key: JSON.stringify([handoffBoard?.storage?.boardId, task.projectId, task.id]), task,
+            boardId: handoffBoard?.storage?.boardId, tasks: memoryTasks, project: visibleProjects.find(item => item.id === task.projectId),
           }),
           h("details", { className: "sk-drawer-sec sk-drawer-fold sk-props-fold" },
             h("summary", null, t("任务属性")),

@@ -79,15 +79,33 @@ export async function handoffMemory(page, url, language = "zh", mini = false) {
     assert.equal(await preview.inputValue(), reviewed);
     await modal.getByText(t("浏览器拦截了剪贴板，请手动选择文本复制"), { exact: true }).waitFor();
 
-    // Keep the rendered snapshot one poll behind the second window.
-    const hold = route => route.request().headers()["if-none-match"] ? route.fulfill({ status: 304 }) : route.continue();
+    // Keep conditional polls one real snapshot behind. WebKit cannot fulfill
+    // a synthetic 304. The explicit pre-copy read must still reach the server.
+    const endpoint = api + "state?maintenance=summary";
+    const snapshot = await page.request.get(endpoint);
+    assert.equal(snapshot.status(), 200);
+    const hold = route => {
+      const headers = route.request().headers();
+      return headers["if-none-match"] || headers["if-modified-since"]
+        ? route.fulfill({ response: snapshot }) : route.continue();
+    };
     await page.route("**/super-kanban/api/state*", hold);
     try {
       await command("task.update", { id: source.id, expectedCreatedAt: source.createdAt, expectedUpdatedAt: source.updatedAt,
         patch: { title: "New map" } });
       const fresh = await (await page.request.get(api + "state")).json();
       assert.equal(fresh.projects.find(p => p.id === project.id).updatedAt, latest.updatedAt);
+      assert.equal(fresh.tasks.find(task => task.id === source.id).title, "New map");
+      // Exercise the intercepted path even on hosts with a slow polling clock.
+      const staleTitle = await page.evaluate(async ({ endpoint, id, etag }) => {
+        const response = await fetch(endpoint, { headers: { "If-None-Match": etag } });
+        return (await response.json()).tasks.find(task => task.id === id).title;
+      }, { endpoint, id: source.id, etag: snapshot.headers().etag || "*" });
+      assert.equal(staleTitle, source.title);
+      const verify = page.waitForRequest(request => request.url() === endpoint &&
+        !request.headers()["if-none-match"] && !request.headers()["if-modified-since"]);
       await button("复制交接稿").click();
+      await verify;
       await modal.getByRole("alert").waitFor();
       assert.deepEqual(await page.evaluate(() => window.copies), [reviewed]);
       assert.equal(await draft.inputValue(), manual);

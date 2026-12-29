@@ -21,6 +21,9 @@ import { handoffMemory } from "./handoff-memory.mjs";
 import { replyEvidence } from "./reply-evidence.mjs";
 import { replyPlacement } from "./reply-placement.mjs";
 import { projectAction } from "./project-action.mjs";
+import { projectRisk } from "./project-risk.mjs";
+import { progressReconcile } from "./progress-reconcile.mjs";
+import { lessonSuggestion } from "./lesson-suggestion.mjs";
 import { acceptanceLesson } from "./acceptance-lesson.mjs";
 import { caseDependencyImpact } from "./dependency-impact.mjs";
 import { verifyProjectIntake } from "./project-intake.mjs";
@@ -215,6 +218,9 @@ try {
         prepareState(state) { state.tasks[0].createdAt = state.projects[0].updatedAt = state.tasks[0].updatedAt; } },
         (page, url) => replyPlacement(page, url, language));
       await run("CardFlow-ProjectAction-" + language, { empty: true }, (page, url) => projectAction(page, url, language));
+      await run("ProgressReconcile-" + language, { empty: true }, (page, url, fixture) => progressReconcile(page, url, language, false, fixture));
+      await run("ProjectRisk-" + language, { empty: true }, (page, url) => projectRisk(page, url, language));
+      await run("LessonSuggestion-" + language, { empty: true }, (page, url) => lessonSuggestion(page, url, language));
       await run("CardFlow-AcceptanceLesson-" + language, { empty: true }, (page, url) => acceptanceLesson(page, url, language));
       await run("DependencyImpact-" + language, { empty: true }, (page, url) => caseDependencyImpact(page, url, language));
       await run("ProjectIntake", { extraTasks: 0 }, (page, url, fixture) => verifyProjectIntake(page, url, fixture, language));

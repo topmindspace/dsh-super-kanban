@@ -599,7 +599,9 @@ export function createSessionInsights(t) {
   }
   // History is a local, optional review. Never infer present status from a
   // percentage or a success statement in an earlier answer.
-  const stepKey = value => value.trim().normalize("NFKC").replace(/[。.!！]+$/, "").replace(/\s+/g, " ").toLowerCase();
+  // File names and addresses remain case sensitive in saved and proposed fields.
+  const stepKey = value => /[\\/@\x60]|\.\w/.test(value) ? value.trim() :
+    value.trim().normalize("NFKC").replace(/[。.!！]+$/, "").replace(/\s+/g, " ").toLowerCase();
 
   // The native inbox writes next steps as labelled note paragraphs. A
   // reviewed transcript stores them as individual fields. Use the same
@@ -607,14 +609,15 @@ export function createSessionInsights(t) {
   function reviewAdditions(task, summary, steps, retire = []) {
     const blocks = value => (value || "").replace(/\r\n?/g, "\n").split(/\n\s*\n/).map(text => text.trim()).filter(Boolean);
     const known = new Set(blocks(task?.notes));
+    const paragraphs = new Set([...known].map(stepKey));
+    const lines = new Set([...known].flatMap(text => text.split("\n").map(stepKey)));
     const existing = (task?.nextSteps || []).filter(item => !retire.includes(item));
     const seen = new Set(existing.map(stepKey));
     // A late reply from another tool can suggest a step already checked
     // on the card. Never use it to reopen work or consume another slot.
     const checked = new Set();
-    const checklistKey = text => /[\\/@\x60]|\.\w/.test(text) ? text.trim() : stepKey(text);
     for (const item of task?.subtasks || []) {
-      if (item?.done === true && typeof item.text === "string") checked.add(checklistKey(item.text));
+      if (item?.done === true && typeof item.text === "string") checked.add(stepKey(item.text));
     }
     for (const block of known) {
       const [label, ...items] = block.split(/\r?\n/);
@@ -624,14 +627,24 @@ export function createSessionInsights(t) {
     let skipped = 0;
     for (const text of task ? blocks(summary) : [summary.trim()]) {
       if (!text) continue;
-      if (known.has(text)) { skipped++; continue; }
-      known.add(text);
-      additions.push(text);
+      const key = stepKey(text) || text;
+      if (paragraphs.has(key)) { skipped++; continue; }
+      paragraphs.add(key);
+      // A combined reply may repeat one full result and add a second one.
+      // Keep all other lines together. Do not strip a structural header.
+      const kept = text.split("\n").filter(line => {
+        const fact = stepKey(line);
+        if (!fact || /[:：]\s*$/.test(line) || /^(?:下一步|next(?: steps?| actions?)?)$/i.test(line)) return true;
+        if (lines.has(fact)) { skipped++; return false; }
+        lines.add(fact);
+        return true;
+      });
+      if (kept.length) additions.push(kept.join("\n"));
     }
     const extra = [];
     for (const text of steps) {
       const key = stepKey(text);
-      if (!key || seen.has(key) || checked.has(checklistKey(text))) continue;
+      if (!key || seen.has(key) || checked.has(key)) continue;
       seen.add(key);
       extra.push(text.trim());
     }
@@ -749,6 +762,19 @@ export function createSessionInsights(t) {
         explicitGoal = true;
       } else if (!currentGoal && proposal.goal) currentGoal = proposal.goal;
       if (proposal.namedTitle && !handoff?.conflict) currentTitle = proposal.title;
+      // Retain a contradictory reply as evidence only. Its files, unfinished
+      // work and withdrawals cannot change the owner's current request.
+      if (handoff?.conflict) {
+        timeline.push({
+          round, changed: !!reset, ambiguousHandoff: true, request: insightClip(request, 300), reply: insightClip(reply, 700),
+          clipped: proposal.clipped || request.length > 300 || reply.length > 700,
+          goal: proposal.goal, title: proposal.namedTitle ? proposal.title : "", summary: proposal.summary,
+          progress: proposal.progress, status: proposal.status, files: proposal.artifacts.map(file => file.ref),
+          nextSteps: proposal.nextSteps, withdrawn: [], finished: [],
+        });
+        latest = proposal;
+        continue;
+      }
       if (proposal.criteria) criteria = proposal.criteria;
       const finished = [];
       if (open.size) reviewConfirmation(turn, request, open, confirmed, finished);
@@ -802,7 +828,8 @@ export function createSessionInsights(t) {
       ...(closure === "hold" && latest.review && { review: false, reason: t("待确认进度") }),
       goal: currentGoal, criteria, timeline, start,
       ...(explicitGoal && { explicitGoal: true }),
-      ...(handoff?.conflict && { ambiguousHandoff: true }),
+      ...(handoff?.conflict && { ambiguousHandoff: true, summary: "", progress: null, review: false,
+        status: "in_progress", reason: t("目标变化") }),
       // Earlier work is not silently added to the user's new to-do list.
       nextSteps: current.map(item => item.text),
       earlierSteps: outstanding.filter(item => item.round !== turns.length),
@@ -817,7 +844,7 @@ export function createSessionInsights(t) {
   function parsePasted(text) {
     if (!text?.trim() || text.length > 65536) return null;
     if (looksLikeLog(text)) return pastedAntigravity(text);
-    const pairs = [];
+    const pairs = [], speakers = [];
     let current, role = "", fence = "", preamble = false;
     const plain = withoutInternalBlocks(text.replace(/\r\n?/g, "\n"));
     for (const raw of plain.split("\n")) {
@@ -840,13 +867,14 @@ export function createSessionInsights(t) {
         role = "request";
       } else {
         if (role !== "request" || !current.request.trim()) return null;
+        speakers.push(marker[1]);
         current.reply = marker[2];
         role = "reply";
       }
     }
     if (fence || !plain.trim()) return null;
     if (!role) return { reply: plain };
-    return role === "reply" && current.reply.trim() && pairs.length <= 100 ? { pairs } : null;
+    return role === "reply" && current.reply.trim() && pairs.length <= 100 ? { pairs, speakers } : null;
   }
   function pastedHistory(text) {
     return parsePasted(text)?.pairs || null;
@@ -858,7 +886,7 @@ export function createSessionInsights(t) {
     const input = parsePasted(text);
     if (!input) return null;
     const past = historyInsight(input.pairs || [{ request: "", reply: input.reply }]);
-    if (!past) return null;
+    if (!past || past.ambiguousHandoff) return null;
     const items = past.timeline.slice(past.start - 1);
     const changes = {};
     const namedTitle = items.findLast(item => item.title)?.title;

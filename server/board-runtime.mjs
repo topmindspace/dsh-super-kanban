@@ -29,7 +29,7 @@ const COMMANDS = new Set([
   "external.folders", "external.sessions", "external.create",
   "project.create", "project.retryCreate", "project.update", "project.applyPlan",
   "idea.add", "idea.update", "idea.delete", "idea.clearDone", "idea.promote",
-  "task.create", "task.update", "task.confirmCompleted", "task.accept", "task.move", "task.archive",
+  "task.create", "task.update", "task.reconcileProgress", "task.confirmCompleted", "task.accept", "task.move", "task.archive",
   "task.delete", "task.restoreReviewed", "task.restoreBatchReviewed", "task.merge", "task.relate", "task.pin",
   "task.batch", "task.issue", "task.unlock", "task.continuePrompt", "task.delivery",
   "task.toggleSubtask", "task.addSubtask", "task.removeSubtask", "storage.retry", "backup.acceptRecovery",
@@ -71,7 +71,7 @@ export function standaloneCommand(op, payload, route = "/command") {
 // Audited synchronous edits: only the addressed task (and board metadata/order)
 // may change. New, relational, batch, scan and restore operations default to a full draft.
 const SINGLE_TASK_EDITS = new Set([
-  "task.update", "task.accept", "task.acknowledgeReview", "task.move", "task.archive", "task.pin",
+  "task.update", "task.reconcileProgress", "task.accept", "task.acknowledgeReview", "task.move", "task.archive", "task.pin",
   "task.issue", "task.unlock", "task.toggleSubtask", "task.addSubtask", "task.removeSubtask", "task.delivery",
 ]);
 
@@ -93,7 +93,8 @@ export function commandPlan(op, payload, standalone) {
   if (op === "source.apply") return { mode: "apply" };
   if (SESSION_READS.has(op)) return { mode: "session" };
   if (op === "task.polishPrompt" || op.startsWith("external.") || op.startsWith("transcript.")) return { mode: "cancellable" };
-  if (op === "task.relink" || op === "task.captureSession" || (op === "task.linkSession" && payload.remove !== true) ||
+  if (op === "task.relink" || op === "task.captureSession" || (!standalone && op === "task.reconcileProgress") ||
+      (op === "task.linkSession" && payload.remove !== true) ||
       (!standalone && op === "task.update" && payload.patch &&
         (Object.hasOwn(payload.patch, "inboxStamp") || Object.hasOwn(payload.patch, "inboxVersion")))) return { mode: "bind" };
   if (op === "task.create" || op === "idea.promote") return { mode: "create" };

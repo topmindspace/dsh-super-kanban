@@ -982,6 +982,7 @@ window.__ModuleLoader__.load({
     }
 
     /* include:handoff-wait.js */
+    /* include:lesson-suggestion.js */
     /* include:handoff-memory.js */
     /* include:continuation.js */
 
@@ -1703,6 +1704,7 @@ window.__ModuleLoader__.load({
     /* include:project-memory.js */
     /* include:acceptance-lesson.js */
     /* include:project-match.js */
+    /* include:project-risk.js */
     /* include:project-action.js */
     /* include:projects.js */
 
@@ -2242,6 +2244,7 @@ window.__ModuleLoader__.load({
     /* include:today.js */
     /* include:personal-workspace.js */
     /* include:session-insights.js */
+    /* include:progress-reconcile.js */
     /* include:session-history.js */
     /* include:session-feed.js */
     /* include:session-review.js */

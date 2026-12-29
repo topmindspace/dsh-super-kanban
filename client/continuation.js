@@ -184,9 +184,9 @@ function ContinueTaskModal({ task, handoffBoard, memoryTasks, unavailable = fals
   const copyOnly = unavailable || lostSource.current || linkConflict || itemUnverified || itemChanged;
   const owner = portable && !copyOnly && sameTaskChoice(handoff.owner, task) && task.projectId === handoff.owner.projectId &&
     task.updatedAt === handoff.owner.updatedAt ? handoff.owner : null;
-  const memoryDay = owner?.projectId && localDateKey(Date.now());
+  const memoryDay = owner?.projectId && localDateKey(Date.now()), memoryLocale = displayLocale();
   const available = React.useMemo(() => owner ? handoffMemoryOptions(owner, handoffBoard, memoryTasks) : null,
-    [owner, handoffBoard, memoryTasks, memoryDay]);
+    [owner, handoffBoard, memoryTasks, memoryDay, memoryLocale]);
   const combined = picked && composeHandoffMemory(handoff.text, available, picked);
   const invalidMemory = picked && (memoryFailure || !combined || (picked.preview && picked.preview !== combined));
   const preview = !invalidMemory && picked?.preview;
@@ -576,7 +576,7 @@ function ContinueTaskModal({ task, handoffBoard, memoryTasks, unavailable = fals
               } })),
           invalidMemory ? h("p", { role: "alert", className: "sk-note-tiny" },
             t("无法核对任务或项目记忆，未复制。移除引用后可继续编辑原稿。")) :
-            available && !preview && h(HandoffMemoryPicker, { options: available, picked, onChange: changeMemories }),
+            available && !preview && h(HandoffMemoryPicker, { options: available, draft: handoff.text, picked, onChange: changeMemories }),
           !preview && h("p", { className: "sub" }, task.status !== "done" && !task.archived && task.createdAt && (task.projectId || !task.workspaceId)
             ? t("收到回复后，回到原卡，点“补充进展 → 粘贴 AI 回复”核对后保存。")
             : t("收到回复后，可用“补充进展”追加备注。")),

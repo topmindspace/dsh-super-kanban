@@ -36,7 +36,7 @@ function useTurnPicker() {
 // overwrite manual edits or silently bring back a deleted paragraph.
 function progressAddition(draft, item) {
   const { timeline, start } = draft.insight;
-  if (!item.summary || item.round < start || item.round >= timeline.length) return null;
+  if (!item.summary || item.ambiguousHandoff || item.round < start || item.round >= timeline.length) return null;
   const body = draft.summary, bounded = "\n" + body + "\n";
   const position = text => bounded.indexOf("\n" + text + "\n");
   if (position(item.summary) >= 0) return null;
@@ -101,7 +101,7 @@ function turnProgressMatch(summary) {
   const long = incoming.join(" ").length >= 16;
   return (task, sameGoal) => {
     if (!incoming.length || (!long && !sameGoal)) return false;
-    const notes = new Set(blocks(task.notes));
+    const notes = new Set(blocks(task.editText?.notes ?? task.notes));
     return incoming.every(item => notes.has(item));
   };
 }
@@ -124,14 +124,21 @@ function turnDestinations(tasks, draft, projectId, scope, activeProjects) {
   const { goal, title: handedOff, matches } = turnIdentity(draft);
   const title = stepKey(draft.title || "");
   const progressMatches = turnProgressMatch(draft.summary);
+  // A closed original still owns its progress. Removing it from the picker
+  // must not turn a same-title replacement into a recommendation.
+  const recordedElsewhere = tasks.some(task => {
+    if (!(task.archived || task.status === "done") || !turnInScope(task, projectId, scope, activeProjects)) return false;
+    const taskGoal = stepKey(task.editText?.goal ?? goalInfoOf(task)?.text ?? "");
+    return matches(taskGoal) && progressMatches(task, goal && goal === taskGoal);
+  });
   const choices = [];
   for (const task of tasks) {
     if (task.archived || task.status === "done" || !task.createdAt || !task.updatedAt ||
         !turnInScope(task, projectId, scope, activeProjects)) continue;
     // Keep every manual choice, but neither half of a contradictory handoff
     // can identify the destination, even if just one card is in scope.
-    const taskGoal = stepKey(goalInfoOf(task)?.text || "");
-    if (!matches(taskGoal)) {
+    const taskGoal = stepKey(task.editText?.goal ?? goalInfoOf(task)?.text ?? "");
+    if (recordedElsewhere || !matches(taskGoal)) {
       choices.push({ task, reason: "", rank: 0 });
       continue;
     }
@@ -201,13 +208,27 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const destinations = React.useMemo(() => draft && !owner && (!connecting || choice.scope)
     ? turnDestinations(tasks, draft, projectId, choice.scope, activeProjects) : [],
     [tasks, owner, draft?.title, draft?.goal, draft?.summary, draft?.insight, projectId, connecting, choice.scope, activeProjects]);
-  const change = draft && turnChanges(draft, target || draft.append || latest);
+  const reviewedCard = target || draft?.append || latest;
+  const change = draft && turnChanges(draft, reviewedCard);
+  const locked = key => reviewedCard?.lockedFields?.includes(key);
+  const keepStatus = locked("status") || reviewedCard?.attention === "acceptance" || reviewedCard?.review;
+  const compared = React.useMemo(() => {
+    if (!draft || !reviewedCard || conflict) return [];
+    const label = manual ? t("粘贴的回复") : [TOOL_NAMES[choice.tool], choice.title].filter(Boolean).join(" · ");
+    return compareProgress(reviewedCard, transcriptProgressSources(draft.insight, label, !manual && choice.at));
+  }, [draft?.insight, reviewedCard, conflict, manual, choice]);
+  const needsReview = !draft?.comparison?.mismatch && compared.some(row => !row.source.earlier &&
+    (row.conflict === "goal" || row.conflict === "verification"));
   const disabled = saving || !!saved || expired || placing;
   const update = patch => setDraft(current => ({ ...current, ...patch, dirty: true }));
   function propose(insight, current, lastReply) {
     if (!insight) return setError(t("未找到可提取的文字，请粘贴完整的最终回复。"));
     const existing = current?.editText?.nextSteps || current?.nextSteps;
-    const steps = insight.nextSteps.filter(step => !existing?.some(s => stepKey(s) === stepKey(step)));
+    // A contradictory handoff stays visible in the evidence only.
+    if (insight.ambiguousHandoff) insight = { ...insight, nextSteps: [], artifacts: [], criteria: "",
+      summary: "", progress: null, status: "in_progress", review: false, reason: t("目标变化") };
+    const steps = (tasks.find(item => sameTaskChoice(current, item)) || current)?.lockedFields?.includes("nextSteps") ? [] :
+      insight.nextSteps.filter(step => !existing?.some(s => stepKey(s) === stepKey(step)));
     const handoff = turnHandoff(insight);
     const title = handoff && !insight.namedTitle && handoff.request.startsWith(insight.title) ?
       prefillTaskTitle(handoff.title) : insight.title;
@@ -278,7 +299,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     (change?.steps.length || 0) + (owner?.nextSteps?.length || 0) - (draft?.retire.length || 0) > 5 || steps.some(step => step.length > 160)
     ? t("下一步合计最多 5 条，每条最多 160 字。") :
     draft && draft.progress !== "" && draft.progress !== owner?.progress && !/^\d{1,2}$/.test(String(draft.progress)) ? t("进度请填 0 到 99，完成后请在任务中验收。") : "";
-  const scopeBlocked = draft?.comparison?.mismatch && !draft.scopeConfirmed;
+  const scopeBlocked = (draft?.comparison?.mismatch && !draft.scopeConfirmed) || (needsReview && !draft.conflictsReviewed);
   async function save() {
     if (pending.current || invalid || expired || scopeBlocked || placing || placement.current?.pending) return;
     pending.current = true;
@@ -287,9 +308,9 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     let receipt = saved;
     try {
       if (!receipt) {
-        const { title, goal, criteria, summary, status } = draft;
+        const { title, goal, criteria, status } = draft;
         const append = target || draft.append;
-        const fields = { ...(!owner && { title: title.trim(), goal, criteria }), summary, status,
+        const fields = { ...(!owner && { title: title.trim(), goal, criteria }), summary: owner ? change.additions.join("\n\n") : draft.summary, status,
           progress: change.progress, files: change.files, steps: change.steps, ...(draft.retire.length && { retire: draft.retire }) };
         const result = await command("transcript.apply", { ticket: preview.ticket, fields,
           ...(append && { appendTo: turnTargetReceipt(append) }),
@@ -310,7 +331,8 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   }, name);
   const field = (label, key, maxLength, rows) => h("label", { className: "sk-field" }, label,
     h(rows ? "textarea" : "input", { className: "sk-input", value: draft[key], maxLength, rows,
-      disabled, "aria-label": label, onChange: e => update({ [key]: e.target.value }) }));
+      disabled: disabled || !!(key === "steps" && locked("nextSteps")), "aria-label": label,
+      onChange: e => update({ [key]: e.target.value, conflictsReviewed: false }) }));
   const note = text => h("p", { className: "sub" }, text);
   const heading = owner ? t("核对任务进展") : manual ? t("粘贴回复提取") : t("从正文提取");
   const insight = draft?.insight;
@@ -320,9 +342,10 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     setError("");
     setSearch("");
     setLimit(50);
-    update(task ? { append: task, newStatus: draft.status, newProgress: draft.progress,
+    update(task ? { append: task, newStatus: draft.status, newProgress: draft.progress, conflictsReviewed: false,
+      ...(task.lockedFields?.includes("nextSteps") && { newSteps: draft.steps, steps: "" }),
       status: task.status, progress: task.progress ?? "" } :
-      { append: null, status: draft.newStatus, progress: draft.newProgress, retire: [] });
+      { append: null, status: draft.newStatus, progress: draft.newProgress, retire: [], steps: draft.newSteps ?? draft.steps, newSteps: undefined });
   };
   const pickTask = () => {
     if (owner) {
@@ -425,13 +448,16 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     if (target && isPortableEcho(lastReply)) return setError(t("粘贴的是交接指令，请换成实际回复后再提取。"));
     const result = input.pairs ? historyInsight(input.pairs, choice.title) :
       turnInsight({ reply: input.reply, title: choice.title });
+    if (result && input.speakers) result.speakers = input.speakers;
     propose(input.excerpt && result ? { ...result, excerpt: true, logSource: input.source } : result, owner, lastReply);
   };
   const historyPanel = () => {
     const { timeline, start, earlierSteps, resolvedSteps } = insight;
     if (!timeline) return null;
     const addProgress = item => {
-      const patch = progressAddition(draft, item);
+      const candidates = compared.filter(row => row.source.round === item.round && row.kind === "summary");
+      const patch = progressAddition(draft, candidates.length ?
+        { ...item, summary: candidates.filter(progressSelectable).map(row => row.text).join("\n") } : item);
       if (!patch) return null;
       return patch.summary.length > 600 ? note(t("摘要放不下这条进展，请先精简至合计 600 字以内。")) :
         button(t("补入这条进展"), () => update(patch), false, disabled);
@@ -455,7 +481,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
           item.finished.length > 0 && note(t("已处理或取消") + " · " + item.finished.join(" · ")),
           item.clipped && note(t("仅显示部分内容。")),
           addProgress(item)))),
-      older.length > 0 && h("details", null, h("summary", null, t("早期可能未完成的事项（{0}）", [older.length])),
+      !locked("nextSteps") && older.length > 0 && h("details", null, h("summary", null, t("早期可能未完成的事项（{0}）", [older.length])),
         note(t("旧事项默认不加入，确认仍需处理再勾选。")),
         older.map(({ text, round }) => {
           const match = line => stepKey(line) === stepKey(text);
@@ -464,13 +490,20 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
               onChange: e => update({ steps: (e.target.checked ? [...steps, text] : steps.filter(s => !match(s))).join("\n") }) }),
             t("第 {0} 轮", [round]) + " · " + text);
         })),
-      retired.length > 0 && !manual && h("details", null,
+      !locked("nextSteps") && retired.length > 0 && !manual && h("details", null,
         h("summary", null, t("核对原卡上已处理的事项（{0}）", [retired.length])),
         note(t("只从原卡的下一步中移除勾选项。")),
         retired.map(step => h("label", { className: "sk-inbox-check", key: step },
           h("input", { type: "checkbox", checked: draft.retire.includes(step), disabled,
             onChange: e => update({ retire: e.target.checked ? [...draft.retire, step] : draft.retire.filter(x => x !== step) }) }), step))));
   };
+  // Enrich only a still-untouched draft. Handwritten changes and earlier
+  // explicit selections always stay in the user's control.
+  const collected = [...new Set(compared.map(row => row.source))].reverse()
+    .map(source => compared.filter(row => row.source === source && row.kind === "summary" && progressSelectable(row))
+      .map(row => row.text).join("\n")).filter(Boolean).join("\n\n");
+  const canCollect = insight?.timeline && collected && collected.length <= 600 &&
+    draft.summary === insight.summary && collected !== draft.summary;
   const edit = () => h(React.Fragment, null,
     !manual && !draft.dirty && button(history ? t("只看最近一轮") : t("梳理全部轮次"), toggleHistory, false, disabled),
     manual && !draft.dirty && button(insight.fromFile ? t("重新选择日志") : t("修改粘贴内容"), () => {
@@ -492,20 +525,25 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
       t("这个位置已有同名任务。请核对标题，继续创建会保留两张卡。") :
       t("这里已有相同进展的任务「{0}」。继续创建会保留两张卡。", [titles.get(duplicate.id) || duplicate.title])),
     pickTask(),
+    owner && !conflict && h(ProgressComparison, { rows: compared },
+      canCollect && button(t("仅补入未记录的进展"), () => update({ summary: collected, conflictsReviewed: false }), false, disabled)),
+    needsReview && h("label", { className: "sk-inbox-check" },
+      h("input", { type: "checkbox", checked: !!draft.conflictsReviewed, disabled,
+        onChange: e => update({ conflictsReviewed: e.target.checked }) }), t("已核对冲突，仍要保存本次修改")),
     target ? h(ReplyEvidence, { draft, update, disabled: disabled || !!conflict,
       placement: host && ((value, _disabled, field) => h(ReplyPlacement, { host, choice, value, field,
         blocked: !!(saved || saving || expired || conflict || scopeBlocked), busy: placing, setBusy: setPlacing, receipt: placement })),
       onReturn: () => setDiscard("card") }) : note(insight.reason),
     h("div", { className: "sk-turn-status" },
       h("label", { className: "sk-field" }, t("状态"),
-        h("select", { className: "sk-select", value: draft.status, disabled, onChange: e => update({ status: e.target.value }) },
+        h("select", { className: "sk-select", value: draft.status, disabled: disabled || !!keepStatus, onChange: e => update({ status: e.target.value }) },
           ["backlog", "in_progress", "blocked"].map(key => h("option", { key, value: key }, STATUS_META[key].label)))),
       h("label", { className: "sk-field" }, t("进度（%）"),
         h("input", { className: "sk-input", inputMode: "numeric", placeholder: t("未设置"), value: draft.progress,
-          maxLength: 3, disabled, onChange: e => update({ progress: e.target.value }) }))),
+          maxLength: 3, disabled: disabled || !!locked("progress"), onChange: e => update({ progress: e.target.value }) }))),
     owner && note(t("已保留卡片原状态和已有进度。建议状态：{0}", [STATUS_META[insight.status].label +
       (insight.progress === null ? "" : " · " + insight.progress + "%")])),
-    owner && (insight.status !== draft.status || (insight.progress !== null && insight.progress !== draft.progress)) &&
+    owner && !keepStatus && !locked("progress") && !needsReview && (insight.status !== draft.status || (insight.progress !== null && insight.progress !== draft.progress)) &&
       button(t("采用建议状态和进度"), () => update({ status: insight.status, progress: insight.progress ?? draft.progress }), false, disabled),
     !owner && field(t("目标"), "goal", 280, 2),
     field(owner ? t("追加进展") : t("进展摘要"), "summary", 600, 3),

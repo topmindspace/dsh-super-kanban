@@ -361,6 +361,7 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 | `task.nativeArchivePreview` | `{id, sessionId, expectedUpdatedAt, withTask?}` | 只读核对 DSH 主会话。`withTask: true` 为未归档卡片预览，其他情况要求卡片已归档。卡片保存后用新修订号再次核对，由 DSH 宿主执行会话归档。 |
 | `task.delete` | `{id, expectedCreatedAt?, expectedUpdatedAt?}` | 删除并写入 `recovery`；从其他卡片移除指向本卡的关系，保存恢复所需信息 |
 | `task.captureSession` | `{id, sessionId, expectedUpdatedAt, patch}` | DSH 收件箱把回复关联到未完成、未归档任务。patch 中的 sessionId 必须和外层一致。先核对任务与来源版本，再关联并更新摘录，不能在此操作中标为完成。 |
+| `task.reconcileProgress` | `{id, boardId, expectedCreatedAt, expectedUpdatedAt, projectId, workspaceId, expectedProjectUpdatedAt, sources, addition}` | 双端仅追加用户核对的进展到原卡备注。无项目或工作区时对应标识和项目版本传空串。1 至 10 条已有的唯一关联。DSH 每项传 `sessionId, inboxStamp, inboxVersion`，提交前复查本机来源。MiniMax 每项传 `captureKey, captureStamp`，按宿主已提供的提取版本、事件和本机关联核对，不重新读取会话。卡片或项目版本变化、锁定备注、待核对范围、已完成、已归档或重复内容均拒绝整笔写入。保留原有已读时间、关联、进度和验收。 |
 | `task.relink` | `{id, sessionIds: string[]}` | 手动改来源会话（**Host 接口已支持，当前 UI 未暴露**，保留给后续版本） |
 | `task.unlock` | `{id, fields?: string[], expectedUpdatedAt?}` | 仅解除指定的保护。省略 fields 表示全部解除，空数组、未知字段和错误类型返回 400。解锁不触发研判 |
 | `task.analyze` | `{id, expectedUpdatedAt?, expectedRoute?}` | 只重判主来源会话（`primarySessionId`，旧卡回退 `sessions[0]`）。一次最多 1 个预算单位。与扫描和其他 AI 命令互斥，模型不可用或超预算时使用本地规则 |

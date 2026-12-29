@@ -62,7 +62,7 @@ function taskProgressHints(task, tasks, addition) {
     dependent: dependent?.title };
 }
 
-function TaskProgressDialog({ task, handoffBoard, onWaitOpen, tasks, draft, setDraft, writable, trigger, onClose, onChanged, picker, projects, standalone, host, pushToast }) {
+function TaskProgressDialog({ task, handoffBoard, sessionFeed, onWaitOpen, tasks, draft, setDraft, writable, trigger, onClose, onChanged, picker, projects, standalone, host, pushToast }) {
   const [review, setReview] = React.useState(null);
   const [discard, setDiscard] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -164,6 +164,8 @@ function TaskProgressDialog({ task, handoffBoard, onWaitOpen, tasks, draft, setD
             h("textarea", { ref: !discard ? focus : null, className: "sk-textarea", value: draft,
               "data-sk-initial-focus": true, disabled: discard, placeholder: t("粘贴一条消息，或写下刚完成的事和下一步。"),
               onChange: event => setDraft(event.target.value) }))),
+        sessionFeed && !discard && !review && task.status !== "done" && !task.archived && h(ReconcileProgress, {
+          feed: sessionFeed, boardId: handoffBoard?.storage?.boardId, projects, target: task, disabled: !writable || busy, onRefresh: onChanged }),
         !saved && plan.before && h("details", { className: "sk-progress-before" },
           h("summary", null, t("保留原有备注")), h("p", { className: "sk-preserve-lines" }, plan.before)),
         !saved && plan.skipped > 0 && plan.addition && h("p", { className: "sub" }, t("已跳过 {0} 段重复进展。", [plan.skipped])),

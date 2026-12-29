@@ -2,7 +2,7 @@
 // user-authored edits are used as evidence of a previous assistant turn.
 function replySnapshot(insight, stamp) {
   if (!insight) return null;
-  return { stamp, summary: insight.summary, status: insight.status, reason: insight.reason,
+  return { stamp, summary: insight.summary, goal: insight.goal, status: insight.status, reason: insight.reason,
     review: insight.review, nextSteps: insight.nextSteps, refs: insight.artifacts.map(item => item.ref), dueDate: insight.dueDate };
 }
 
@@ -35,6 +35,7 @@ function mergeSessionRows(previous, incoming, replace = false) {
       workspaceTitle: value.workspaceTitle || (value.event ? old?.workspaceTitle : ""),
       hostStamp: value.event ? old?.hostStamp : value.stamp,
       hidden: !changed && old.hidden, seen: !changed && old.seen,
+      ...(keep && value.stamp === old.stamp && { version: old.version, extractedFor: old.extractedFor }),
       last: value.last || old?.last, prior, proposal: value.proposal || (keep ? old?.proposal : null) });
   }
   // A full cache of unrelated, more recent rows must not evict a requested

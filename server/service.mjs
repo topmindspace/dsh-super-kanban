@@ -11,7 +11,7 @@ import { createBriefSchedule } from "./brief-schedule.mjs";
 import { createHandoffWaits } from "./handoff-wait.mjs";
 import { commandPlan, standaloneCommand, standaloneDataDir, standaloneRoute } from "./board-runtime.mjs";
 import { isSimpleTodo, sessionStepChoices } from "./session-plan.mjs";
-import { captureFields, applyCaptureFields, assertCaptureOwner, mergedCapturesMatch, assertInboxVersion, inboxVersion } from "./session-capture.mjs";
+import { captureFields, applyCaptureFields, assertCaptureOwner, mergedCapturesMatch, assertInboxVersion, inboxVersion, reviewedProgress } from "./session-capture.mjs";
 import { createIdeaCommands } from "./ideas.mjs";
 import { createSseHub } from "./sse.mjs";
 import { boundedTodoProgress } from "./todo-progress.mjs";
@@ -3644,6 +3644,20 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
 
   async function bindNativeSources(op, payload, signal) {
     const initial = requireTask(payload);
+    if (op === "task.reconcileProgress") {
+      if (state.recoveryRequired) throw recoveryConflict();
+      reviewedProgress(state, initial, payload, boardId, false);
+      const ids = payload.sources.map(row => row.sessionId);
+      const discovery = await bindingReads.read({ kind: "discover" }, signal);
+      signal.throwIfAborted();
+      const metas = observedBindingMetas(discovery, ids);
+      for (const source of payload.sources) {
+        const meta = metas.get(source.sessionId);
+        if (!meta || isMachineDelegatedSession(meta)) throw conflict(t("任务或关联已变化。请关闭并重新核对。"));
+        assertInboxVersion(source, meta);
+      }
+      return commitState(() => ops[op](payload), "task", { singleTaskId: initial.id });
+    }
     if ((op === "task.captureSession" || op === "task.update") && !payload.expectedUpdatedAt) throw badRequest("revision-required");
     checkRevision(initial, payload.expectedUpdatedAt);
     const revision = initial.updatedAt;
@@ -3968,6 +3982,16 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       pushHistory(task, sourceTrigger === "auto" ? { kind: "create", by: "source", note: t("从已授权的本地工具自动加入") } :
         { kind: "create", by: "user", note: sourceTrigger === "manual" ? t("从本地工具手动加入") : t("手动创建任务") });
       state.tasks.push(task);
+      return task;
+    },
+
+    "task.reconcileProgress"(payload) {
+      if (state.recoveryRequired) throw recoveryConflict();
+      const task = requireTask(payload);
+      task.notes = reviewedProgress(state, task, payload, boardId, standalone);
+      pushHistory(task, { kind: "edit", by: "user", note: t("用户编辑任务") });
+      if (task.origin === "auto") task.origin = "auto+edited";
+      touchTask(task);
       return task;
     },
 

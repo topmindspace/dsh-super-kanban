@@ -75,12 +75,13 @@ function recoverSessionEdits(draft) {
 
 // Store metadata and bounded proposals in memory only. Serializing event
 // reduction keeps a slow digest from reordering a fast start / reply / finish.
-function useSessionFeed(host, tasks, active, expired = false) {
+function useSessionFeed(host, tasks, active, expired = false, boardId) {
   const source = host.conversations;
   // Owned by this board instance, not by the transient dialog. Keep only one
   // reviewed source and destination. Never serialize replies or user edits.
   const [review, setReview] = React.useState(null);
   const [rows, setRows] = React.useState([]);
+  const [reconciliation, setReconciliation] = React.useState(null);
   const [watching, setWatching] = React.useState(null);
   const [notice, setNotice] = React.useState("");
   const [check, setCheck] = React.useState(null);
@@ -101,20 +102,22 @@ function useSessionFeed(host, tasks, active, expired = false) {
   const reset = (recover = false) => {
     pause();
     setReview(recover ? recoverSessionEdits : null);
+    setReconciliation(null);
     setRows([]);
     setListed(false);
     setCheck(null);
     setNotice("");
   };
   React.useLayoutEffect(() => {
-    if (expired || (state.source && state.source !== source)) reset(true);
+    if (expired || (state.source && state.source !== source) || state.boardId && state.boardId !== boardId) reset(true);
     else if (!active) {
       pause();
       setReview(current => current && { ...current, recheck: true });
     }
     state.source = source;
+    state.boardId = boardId;
     return () => { state.epoch++; state.stop?.(); state.stop = null; };
-  }, [active, source, expired]);
+  }, [active, source, expired, boardId]);
   const denied = err => {
     if (err?.code !== "PERMISSION_DENIED" && err?.status !== 401 && err?.status !== 403) return false;
     if (state.source === source) {
@@ -180,7 +183,8 @@ function useSessionFeed(host, tasks, active, expired = false) {
       const last = !pending && value.text ? replySnapshot(insight, row.stamp) : null;
       const previous = value.previous?.text ? replySnapshot(sessionInsight(value.previous), value.previous.updatedAt) : null;
       const prior = last && (previous || priorReply({ last }, old));
-      merge([{ ...row, selected: true, proposal: insight, last, prior }]);
+      const extractedFor = task && { ...taskChoice(task), projectId: task.projectId, workspaceId: task.workspaceId };
+      merge([{ ...row, selected: true, proposal: insight, last, prior, extractedFor }]);
       const excerpt = sessionInsightText(value.text);
       return { row, insight, excerpt, input: JSON.stringify({ title: insight.title, reply: excerpt }), shared: state.owner.shared(row),
         task, prior, priorFromHost: !!previous, requestId: newCreationIntentId() };
@@ -230,9 +234,11 @@ function useSessionFeed(host, tasks, active, expired = false) {
       setWatching(id || "*");
     } catch (err) { end(err); }
   }
-  function mark(row, hidden = false) {
+  function mark(row, hidden = false, receipt) {
+    if (hidden) setReconciliation(current => current?.group.sources.some(source => source.item.id === row.id) ? null : current);
     setRows(all => all.map(item => item.id === row.id && item.order <= row.order ?
-      { ...item, hidden, seen: true } : item));
+      { ...item, hidden, seen: true, ...(receipt && { extractedFor: {
+        ...taskChoice(receipt), projectId: receipt.projectId, workspaceId: receipt.workspaceId } }) } : item));
   }
   const items = rows.map(row => {
     const task = owner(row), shared = owner.shared(row);
@@ -243,6 +249,16 @@ function useSessionFeed(host, tasks, active, expired = false) {
   });
   const tracking = watching === "*" ? t("正在自动发现") : watching ?
     t("跟踪中 · {0}", [items.find(item => item.id === watching)?.title || t("未命名会话")]) : "";
-  return { items, tracking, check, linked, count: items.filter(item => item.unread).length, listed, watching, notice,
+  // A host listener can revoke a grant before React rerenders the list.
+  // Check the current generation, owner and exact extracted reply at send time.
+  const epoch = state.epoch;
+  const canReconcile = sources => active && !expired && state.source === source && state.epoch === epoch &&
+    sources.every(({ item }) => {
+      const current = state.rows.find(row => row.id === item.id);
+      return current && !current.hidden && current.order === item.order && current.key === item.key &&
+        current.stamp === item.stamp && current.version === item.version && current.proposal === item.proposal &&
+        sameTaskChoice(item.task, state.owner(current)) && item.task.updatedAt === state.owner(current).updatedAt;
+    });
+  return { items, tracking, check, linked, reconciliation, setReconciliation, canReconcile, count: items.filter(item => item.unread).length, listed, watching, notice,
     pause, watch, list, read, mark, reset, denied, review, setReview };
 }

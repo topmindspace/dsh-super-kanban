@@ -8,25 +8,38 @@ function scopeHeadingText(label) {
 
 // Reuse Schedule's local calendar window and ordering. Historical work affects
 // completion of the project itself, but does not generate fresh task alerts.
-function projectAgenda(project, tasks, summary, total, open, today) {
+function projectAgenda(project, tasks, summary, total, open, today, choices = {}) {
   if (project?.archived) return {};
-  const milestone = project?.dueDate && (!total || open) ? project : null;
+  const milestone = reviewDate(project?.dueDate) && (!total || open) ? project : null;
   const deadline = milestone ? deadlineKind(milestone, today) : "";
-  const dated = tasks.filter(task => task.dueDate);
+  const index = projectActionIndex(tasks, choices);
+  const dated = [...index.values()].filter(task => reviewDate(task.dueDate));
   if (milestone) dated.push(milestone);
   const schedule = taskSchedule(dated, today + "T12:00:00");
   const upcoming = schedule.today.concat(schedule.week);
   const nearest = upcoming.find(task => task !== milestone);
-  // Use calendar order first, then blockers in attention order. A blocked
-  // overdue task has just one slot, even after the user switches previews.
+  const signals = new Map(summary.attention.map(({ task, signal }) => [task.id, signal]));
+  const { early, covered } = projectEarlyRisks(index, signals, today, choices, milestone);
+  // Preserve existing urgent work. When the issue is a prerequisite's
+  // schedule, page to that card once instead of listing each waiting card.
   const risks = schedule.overdue.filter(task => task !== milestone);
   const overdue = risks.length;
+  const routine = [];
   for (const { task, signal } of summary.attention) {
-    if ((task.status === "blocked" || attentionSection(signal) === "unblock") &&
-        deadlineKind(task, today) !== "overdue") risks.push(task);
+    if (!index.has(task.id) || early.has(task.id) || (covered.has(task.id) && signal.kind === "dependency") ||
+        (reviewDate(task.dueDate) && task.dueDate < today)) continue;
+    if (task.status !== "blocked" && attentionSection(signal) !== "unblock") continue;
+    const urgent = attentionSection(signal) === "reply" || todayCriticalIssue(task, signal) || task.dueDate === today ||
+      task.priority === "P0" || task.pinned;
+    (urgent ? risks : routine).push(task);
   }
+  const urgentRisk = risks.length > overdue;
+  const alerts = [...early.values()].sort((a, b) => a.deadline.localeCompare(b.deadline) || compareTasks(a.task, b.task));
+  for (const alert of alerts) risks.push(alert.task);
+  for (const task of routine) risks.push(task);
   const riskItem = summary.attention.find(({ task }) => task === risks[0]);
-  return { deadline, overdue, nearest, week: schedule.week, riskItem, risks, riskCount: risks.length, risk: Boolean(risks.length || deadline === "overdue"),
+  return { deadline, overdue, nearest, week: schedule.week, signals, early, urgentRisk, riskItem, risks, riskCount: risks.length,
+    risk: Boolean(risks.length || deadline === "overdue"), riskDate: early.get(risks[0]?.id)?.deadline,
     riskSince: schedule.overdue[0]?.dueDate, soon: upcoming[0]?.dueDate, follow: summary.attention.length > 0 };
 }
 
@@ -63,7 +76,7 @@ function projectNextStep(task) {
 }
 
 function projectDeadline(project, deadline, onEdit) {
-  if (!project?.dueDate) return null;
+  if (!reviewDate(project?.dueDate)) return null;
   const editable = !project.archived && onEdit;
   return h(editable ? "button" : "div", {
     className: "sk-project-deadline", "data-deadline": deadline || undefined,
@@ -76,9 +89,9 @@ function projectDeadline(project, deadline, onEdit) {
 function ProjectOverview({ summary, project, projectChoices, tasks = [], total, totalOpen, today, historicalOpen = 0, onEdit, onOpen, onHistory, onApproval }) {
   // The deadline belongs to the entire project. The recommendation and
   // empty state describe only the tasks the user can currently see.
-  const { deadline, week } = projectAgenda(project, tasks, summary, total, totalOpen ?? (summary.open + historicalOpen), today);
-  const signals = new Map(summary.attention.map(({ task, signal }) => [task.id, signal]));
-  const next = !project?.archived && projectRecommendation(tasks, signals, today, projectChoices, week);
+  const { deadline, week, early, signals } = projectAgenda(project, tasks, summary, total,
+    totalOpen ?? (summary.open + historicalOpen), today, projectChoices);
+  const next = !project?.archived && projectRecommendation(tasks, signals, today, projectChoices, { week, early });
   const hasTasks = summary.open || summary.done;
   const quiet = totalOpen != null
     ? (hasTasks ? t("当前范围没有待处理事项") : t("当前范围没有任务"))
@@ -1097,11 +1110,13 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
 
 // Explicit filters keep their queue, counts and paging. The default
 // preview goes straight to the same action as the board and local review.
-function projectPreview({ snapshot, priorities, nearest, members, week }, mode, signals, today, inspect, selected, choices, visible) {
-  if (mode === "all") {
-    const next = projectRecommendation(members.filter(task => visible.has(task.id)), signals, today, choices, week);
+function projectPreview({ snapshot, priorities, nearest, members, week, early }, mode, signals, today, inspect, selected, choices, visible) {
+  if (mode === "all" || (mode === "risk" && early.has(selected?.id))) {
+    const next = mode === "risk" ? early.get(selected.id)
+      : projectRecommendation(members.filter(task => visible.has(task.id)), signals, today, choices, { week, early });
     if (!next?.task) return next;
-    return { task: next.task, direct: Boolean(inspect), action: next.action, headline: next.heading,
+    return { task: next.task, direct: Boolean(inspect), action: next.action, early: next.early,
+      headline: next.early ? (mode === "risk" ? next.action.label : next.heading + " · " + next.action.label) : next.heading,
       preview: [next.task.title, next.reason].filter(Boolean).join(" · "), destination: "board" };
   }
   const waiting = snapshot.attention;
@@ -1257,7 +1272,8 @@ function ProjectsView({ standalone, projectChoices, recovering, onLinked, listCa
     const reviews = snapshot.attention.filter(({ signal }) => attentionSection(signal) === "review" || signal.versions?.length);
     return { project, isWorkspace, group, members, historical, done, snapshot, priorities, priority: priorities.length > 0,
       reviews, review: reviews.length > 0,
-      ...projectAgenda(project, members, snapshot, group.length, group.length - done, today) };
+      ...projectAgenda(project, isWorkspace ? members.filter(task => !task.projectId) : members,
+        snapshot, group.length, group.length - done, today, projectChoices) };
   };
   const card = item => {
     const { project, isWorkspace, group, members, historical, done, snapshot, deadline, riskCount, overdue } = item;
@@ -1296,11 +1312,11 @@ function ProjectsView({ standalone, projectChoices, recovering, onLinked, listCa
       projectChoices, impact.index);
     const { task, direct, headline, preview, destination, action } = next || {};
     const upcoming = destination === "schedule";
-    if (direct) previews.set(scope, { task, section: action.section, pageKey });
+    if (direct) previews.set(scope, { task, section: action.section, pageKey, preview });
     const inspect = event => {
       const current = livePreviews.current?.get(scope);
       if (!current || current.pageKey !== pageKey || !sameTaskChoice(task, current.task) ||
-          current.task.updatedAt !== task.updatedAt || current.section !== action.section) return;
+          current.task.updatedAt !== task.updatedAt || current.section !== action.section || current.preview !== preview) return;
       const trigger = event.currentTarget;
       trigger.focus?.({ preventScroll: true });
       lastPreview.current = { trigger, card: trigger.closest(".sk-project-card"), list: trigger.closest(".sk-projects") };
@@ -1350,7 +1366,7 @@ function ProjectsView({ standalone, projectChoices, recovering, onLinked, listCa
         task ? h("button", {
           type: "button", className: cx("sk-project-attention", upcoming && "sk-project-upcoming"),
           title: (direct ? action.label : upcoming ? t("查看项目日程 {0}", [displayName]) : headline) + " · " + preview,
-          "aria-haspopup": direct ? "dialog" : undefined,
+          "aria-haspopup": direct ? "dialog" : undefined, "data-early-risk": next.early || undefined,
           onClick: direct ? inspect : () => open(destination),
         }, h(Icon, { name: upcoming ? "calendar" : focus === "review" ? "file" : destination === "priority" ? "pin" : "alert", size: 13 }),
           h("strong", null, headline),
@@ -1426,6 +1442,9 @@ function ProjectsView({ standalone, projectChoices, recovering, onLinked, listCa
   if (focus === "risk") focused.sort((a, b) => {
     if (a.riskSince && b.riskSince) return a.riskSince.localeCompare(b.riskSince);
     if (a.riskSince || b.riskSince) return a.riskSince ? -1 : 1;
+    if (a.urgentRisk !== b.urgentRisk) return a.urgentRisk ? -1 : 1;
+    if (a.riskDate && b.riskDate) return a.riskDate.localeCompare(b.riskDate);
+    if (a.riskDate || b.riskDate) return a.riskDate ? -1 : 1;
     return byAttention(a.riskItem, b.riskItem);
   });
   if (focus === "follow") focused.sort((a, b) => byAttention(a.snapshot.attention[0], b.snapshot.attention[0]));
@@ -1433,7 +1452,7 @@ function ProjectsView({ standalone, projectChoices, recovering, onLinked, listCa
   if (focus === "priority") focused.sort((a, b) => comparePriorityTasks(a.priorities[0], b.priorities[0], signals));
   const filters = [
     ["all", t("全部")],
-    ["risk", t("有风险"), t("项目或任务已逾期，或有任务受阻"), t("先看最早逾期，再看受阻任务")],
+    ["risk", t("有风险"), t("逾期、日期冲突或进度受阻"), t("先看逾期和紧急事项，再看交付风险和其他阻碍")],
     ["soon", t("即将到期"), t("今天及未来 7 天到期的项目或任务"), t("按到期日从近到远排列")],
     ["follow", t("待跟进"), standalone ? t("待处理") : t("近期有待处理任务"), t("待处理任务按回应、排障、核对、跟进排序")],
     ...(counts.review || focus === "review" ? [["review", t("待核对"), t("逐项核对结果、范围提案和交付版本")]] : []),
@@ -1511,7 +1530,7 @@ function ProjectsView({ standalone, projectChoices, recovering, onLinked, listCa
       onChange:(e) => toggleDiscovery(e.target.checked) }), " ", t("自动发现同目录工具")) : null,
     auto && onSources && lookupErrors.length ? h("details", { className:"sk-projects-guide" }, h("summary", null, t("部分工具未能检查")),
       lookupErrors.map((message) => h("p", { key:message }, message))) : null,
-    filtered || counts.review || active.some(item => item.riskCount && item.snapshot.attention.length > 1) ||
+    filtered || counts.review || active.some(item => item.early.size || (item.riskCount && item.snapshot.attention.length > 1)) ||
         workspacesInBoard.length + projects.filter(p => !p.archived).length > 1
       ? h("div", { className: "sk-project-filters", role: "group", "aria-label": t("项目筛选") },
         filters.map(([key, label, title]) => h("button", { key, type: "button", "aria-pressed": focus === key, title,

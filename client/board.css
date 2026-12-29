@@ -3442,3 +3442,22 @@ button.sk-focus-index{cursor:pointer}
 .sk-match blockquote{margin:4px 0 0;border-inline-start:2px solid var(--sk-line);padding-inline-start:8px;color:var(--sk-ink-2)}
 .sk-match .sk-input{width:100%;min-width:0;margin-block:8px}
 .sk-match>.sk-text{margin-top:8px;max-width:100%;white-space:normal}
+/* Show both dates even in a narrow project card or a local review. */
+.sk-project-attention[data-early-risk] .sk-project-attention-preview,.sk-overview-next[data-early-risk] small{-webkit-line-clamp:unset}
+.sk-handoff-memory .sk-lesson-suggestion{padding:8px 10px;border-radius:8px;background:var(--sk-surface-2)}
+.sk-lesson-suggestion .sk-memory-reason{display:block;margin:2px 0}
+.sk-btn.sk-reconcile-open,.sk-progress-merge .sk-btn{max-width:100%;min-height:32px;height:auto;padding:8px 10px;white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+.sk-btn.sk-reconcile-open{align-items:flex-start;flex-direction:column;text-align:start;gap:3px}
+.sk-reconcile-open small,.sk-progress-fact small{font-size:12px;color:var(--sk-ink-2)}
+.sk-progress-compare{min-width:0;overflow-wrap:anywhere;font-size:13px;line-height:1.5}
+.sk-progress-merge{border:1px solid var(--sk-line);padding:10px;border-radius:9px}
+.sk-progress-compare section,.sk-progress-merge .sk-inbox-line{border-top:1px solid var(--sk-line);margin-top:8px;padding-top:8px}
+.sk-progress-compare p{margin:4px 0}
+.sk-progress-fact{display:flex;gap:8px;padding-block:4px;align-items:flex-start}
+label.sk-progress-fact{cursor:pointer}
+.sk-progress-fact>span{min-width:0}
+.sk-progress-fact input{accent-color:var(--sk-accent);flex:none;margin:4px 0}
+.sk-progress-fact small{display:block}
+.sk-progress-fact[data-state="new"] small{color:var(--sk-green)}
+.sk-progress-fact[data-state="conflict"] small{font-weight:600;color:color-mix(in srgb,var(--sk-amber) 75%,var(--sk-ink))}
+.sk-progress-compare .sk-progress-addition{margin-top:8px}

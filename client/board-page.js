@@ -439,7 +439,8 @@ function BoardPage(props) {
   const [externalOpen, setExternalOpen] = React.useState(false);
   const openExternal = standalone && !connectionExpired ? () => setExternalOpen(true) : null;
   const recovering = Boolean(data?.storage?.recoveryRequired);
-  const feed = useSessionFeed(host, data?.tasks || [], surfaceActive && !connectionExpired && !recovering, connectionExpired || recovering);
+  const feed = useSessionFeed(host, data?.tasks || [], surfaceActive && !connectionExpired && !recovering,
+    connectionExpired || recovering, data?.storage?.boardId);
   const openInboxFor = host.conversations && !connectionExpired && !recovering ? project => {
     clearToastGroup("inbox");
     clearToastGroup("created");
@@ -2375,7 +2376,7 @@ function BoardPage(props) {
             await reload(true);
           } })
       : null,
-    inboxOpen && host.conversations && surfaceActive && !recovering ? h(SessionInbox, { feed, host, projects, visibleTasks: visible, tasks: data.tasks, canCreate, pushToast,
+    inboxOpen && host.conversations && surfaceActive && !recovering ? h(SessionInbox, { feed, host, projects, boardId: data.storage?.boardId, visibleTasks: visible, tasks: data.tasks, canCreate, pushToast,
       onExternal: openExternal || (surface === "page" && !connectionExpired && !standalone ? () => {
         setInboxOpen(null);
         setLocalScope({ scope: "new" });
@@ -2414,7 +2415,7 @@ function BoardPage(props) {
         });
       },
     }) : null,
-    memoryId ? h(ProjectMemoryModal, { key: memoryId, project: projects.find(project => project.id === memoryId),
+    memoryId ? h(ProjectMemoryModal, { key: memoryId, boardId: data?.storage?.boardId, project: projects.find(project => project.id === memoryId),
       inventory: memoryInventory, tasks: mode === "projects" ? projectInventory : visible,
       onFilters: () => {
         setMemoryId(null);

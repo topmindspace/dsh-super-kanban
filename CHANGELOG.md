@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 改进
 
+- 会话收件箱可一起核对同一张卡已提取的多条会话，区分新增、已记、重复、更早和冲突内容。只把选中的进展追加到原备注，不改已读时间。
+- 项目可提前发现前置或跟进日期晚于交付、临近交付仍受阻等风险，点建议可直达需要核对的位置。
+- 换工具续做时可选用同项目已验收任务的一条相关经验，先看依据和出处，手写稿保持原样。
+
+**English.** Compare extracted chats on the same task and append selected updates without marking chats as read. Projects flag late prerequisites, follow-ups scheduled after delivery and blockers near a deadline. When switching tools, you can include one relevant lesson from another accepted task in the project without changing your draft.
+
 - 粘贴回复后可按原卡目标、验收条件和未完成项查看原句、失败与缺项。范围有出入时须先核对。可改写追问稿，复制或放进宿主输入框，自行决定是否发送。
 - 项目卡、概览和复盘会说明当前先看哪项、为什么，点开可直达回复、问题、依赖或待核对的结果。安排在以后的跟进会显示等待原因。
 - 在自建项目中，整项人工验收后可编辑并确认保存一条有来源的项目经验，换工具时可选用。修复混合测试结果误判、验证结果被吞入验收条件及交接稿泄露短会话标识的问题。
@@ -40,6 +46,10 @@ Filter projects by risk, deadline, attention or high priority. Search by the num
 **English.** In DSH, search or filter pending proposals, compare them with accepted work and choose when to open a separate task or review the next proposal. Both apps can focus the next unresolved conflict and keep local values for the remaining choices. Review results use confirmed data. Manual exports show the available package number and type and offer a full sync for the next export. Recovery links lead to rescue export, backup preview and local restore points. Pairing history and disconnect remain available.
 
 ### 修复
+
+- 同名任务有不同归属时，旧回复不再推荐给另一张卡。目标切换时隔离旧步骤和文件，重复核对会忽略普通句末标点差异。复制项目记忆前会复核当前看板。
+
+**English.** A late reply matching another task no longer suggests a namesake. Comparisons isolate steps and files across goal changes and recognize repeated sentences despite trailing punctuation. Copying project memory rechecks the current board.
 
 - 项目复盘展开逐项核对时才加载任务行，折叠时仍可从编号对照核对新范围和原验收。调整窗口后立即打开项目菜单，迟到的同尺寸通知不会再关闭菜单。
 

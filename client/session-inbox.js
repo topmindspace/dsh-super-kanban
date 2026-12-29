@@ -23,7 +23,7 @@ function EarlierReplyFields({ draft, disabled, update }) {
         t("未找到可补入的标题、目标或验收条件，请直接编辑下方字段。"))));
 }
 
-function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjectId, canCreate, stepLimit, expired, onClose, onOpen, onSave, onRefresh, onExternal, pushToast }) {
+function SessionInbox({ feed, boardId, host, projects, tasks, visibleTasks, defaultProjectId, canCreate, stepLimit, expired, onClose, onOpen, onSave, onRefresh, onExternal, pushToast }) {
   const ref = React.useRef(null), controller = React.useRef(null);
   const { review, setReview: setDraft } = feed;
   const recovery = review?.recovery;
@@ -77,12 +77,15 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
   const visibleCards = React.useMemo(() => choices.length && visibleTasks ?
     new Map(visibleTasks.map(item => [item.id, item])) : null, [visibleTasks, choices]);
   const suggested = draft && !task && !uncertain && !busy && !expired && !newer && !conflict && !missingProject &&
-    !running && canCreate && suggestedSessionTarget(choices, visibleCards, draft.title, draft.projectId, draft.goal, insight.goal);
+    !running && canCreate && suggestedSessionTarget(choices, visibleCards, draft.title, draft.projectId, draft.goal, insight.goal,
+      insight.summary, tasks);
+  const summaryMatch = suggested && !similarSessionTitles(sessionTitleKey(draft.title), sessionTitleKey(suggested.title));
   const destination = React.useRef(null);
   const choose = selected => {
     update({ task: selected, dismissReview: false, applyDate: false, selectedSteps: [], status: selected?.status || (insight.status === "done" ? "in_progress" : insight.status) });
   };
-  const update = values => setDraft(current => current && current.requestId === draft.requestId ? { ...current, ...values, dirty: true } : current);
+  const update = values => setDraft(current => current && current.requestId === draft.requestId ?
+    { ...current, conflictsReviewed: false, ...values, dirty: true } : current);
   function undoRefinement() {
     update({ ...sessionWording(draft, draft.model, insight, draft.modelKeys), model: null, modelKeys: null,
       includeSummary: false, includeSteps: false });
@@ -219,7 +222,18 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
       }
     }
   }
-  const disabled = !!selecting || !!busy || uncertain || unverified || !canCreate || running || newer || conflict || missingProject || change?.tooLong || change?.noWrite || (!task && draft && !draft.title.trim());
+  const compared = React.useMemo(() => {
+    if (!boardId || !task || conflict || newer || expired || running || uncertain) return [];
+    const same = nativeProgressSources(feed.items, task);
+    if (!same.some(source => source.item.id === row.id)) {
+      same.push({ native: true, item: row, insight, stamp: row.stamp, label: row.title || t("未命名会话") });
+      same.sort((a, b) => Number(!!a.earlier) - Number(!!b.earlier) || b.stamp - a.stamp);
+    }
+    return compareProgress(task, same);
+  }, [boardId, task, conflict, newer, expired, running, uncertain, feed.items, row, insight]);
+  const requiresReview = compared.some(item => item.source.item.id === row.id && !item.source.earlier && item.conflict);
+  const keepStatus = task?.lockedFields?.includes("status") || task?.attention === "acceptance" || !!task?.review;
+  const disabled = (requiresReview && !draft.conflictsReviewed) || !!selecting || !!busy || uncertain || unverified || !canCreate || running || newer || conflict || missingProject || change?.tooLong || change?.noWrite || (!task && draft && !draft.title.trim());
   const linking = task && !draft.fixed;
   async function save(nextId) {
     if (disabled) return;
@@ -252,7 +266,7 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
       setMessage("");
     }
     // Other subjects may still have an older watermark for this turn.
-    if (!shared || shared.every(item => sameTaskChoice(item, data) || sameReviewTime(item, row))) feed.mark(row);
+    if (!shared || shared.every(item => sameTaskChoice(item, data) || sameReviewTime(item, row))) feed.mark(row, false, data);
     setDraft(current => current?.requestId === draft.requestId ? null : current);
     if (!nextId) await onSave(data, !!task, !!linking);
   }
@@ -268,7 +282,7 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
         update({ steps: value, selectedSteps: draft.selectedSteps.filter(text => remaining.has(text)) });
       } }));
   const select = (label, key, entries) => h("label", { className: "sk-field" }, label,
-    h("select", { className: "sk-select", "aria-label": label, value: draft[key], disabled: !!busy,
+    h("select", { className: "sk-select", "aria-label": label, value: draft[key], disabled: !!busy || !!(key === "status" && keepStatus),
       onChange: event => update({ [key]: event.target.value }) },
     entries.map(([value, text]) => h("option", { key: value, value }, text))));
   const term = query.trim();
@@ -333,6 +347,7 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
       button(t("开启自动发现"), () => feed.watch(null), false, !!busy),
       note(t("轻应用运行时提醒新动态。只为已关联或跟踪的会话整理建议。关闭收件箱后仍继续，可随时暂停。"))),
     tracking,
+    boardId && h(ReconcileProgress, { feed, boardId, projects, disabled: !canCreate || expired || !!busy, onRefresh }),
     feed.check && h("section", { className: "sk-catchup", role: "status" },
       h("strong", null, t("已核对 {0} 个关联会话 · {1} 个有更新", [feed.check.seen, feed.check.newer])),
       (feed.check.missing || feed.check.uncertain) ? note(t("{0} 个未在最近列表中，{1} 个时间不明。", [feed.check.missing, feed.check.uncertain])) : null,
@@ -398,11 +413,17 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
       showChanges && row.stamp > 0 && row.stamp < Date.parse(task.updatedAt) && !sameReviewTime(task, row) &&
         note(t("这条会话早于卡片的最近更新。请先对照原备注和下一步，以免恢复旧安排。")),
       !conflict && !newer && h("div", null, insight.reason),
-      showChanges && insight.status !== task.status && insight.status !== "backlog" && insight.status !== "done" &&
+      showChanges && !requiresReview && !keepStatus && insight.status !== task.status && insight.status !== "backlog" && insight.status !== "done" &&
         h("div", { className: "sk-inbox-line" },
           button(t("采用建议状态 · {0}", [STATUS_META[insight.status].label]), () => update({ status: insight.status }), false,
             !!busy || draft.status === insight.status || conflict || newer))),
     showChanges && h(SessionDiff, { draft, change }),
+    compared.length > 0 && h(ProgressComparison, { rows: compared }),
+    showChanges && change.skipped > 0 && change.additions.length > 0 &&
+      note(t("已跳过 {0} 段重复进展。", [change.skipped])),
+    showChanges && requiresReview && !change.noWrite && h("label", { className: "sk-inbox-check" },
+      h("input", { type: "checkbox", disabled: !!busy, checked: !!draft.conflictsReviewed,
+        onChange: event => update({ conflictsReviewed: event.target.checked }) }), t("已核对冲突，仍要保存本次修改")),
     showChanges && h(SessionRevisit, { draft, change, update, busy }),
     tracking,
     choices.length > 0 && h("label", { className: "sk-field" }, t("保存到"),
@@ -414,7 +435,7 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
           " · " + [titles.get(item.id), item.workspaceTitle, item.goal?.text?.slice(0, 35),
             count && t("{0} 个会话", [count])].filter(Boolean).join(" · "))))),
     suggested && h("div", { className: "sk-inbox-match", key: JSON.stringify([draft.requestId, taskChoiceKey(suggested), suggested.updatedAt]) },
-      h("span", null, t("标题相近"), " · ", projectLabel(suggested), h("strong", null, titles.get(suggested.id))),
+      h("span", null, summaryMatch ? t("进展相同") : t("标题相近"), " · ", projectLabel(suggested), h("strong", null, titles.get(suggested.id))),
       button(t("选用已有任务"), event => {
         if (!event.currentTarget.isConnected || !destination.current || destination.current.value) return;
         choose(suggested);
