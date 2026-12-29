@@ -26,7 +26,7 @@ import { normalizeRelations, validateRelationGraph } from "./task-relations.mjs"
 import { clipText, conflict, validSessionId } from "./http.mjs";
 import { validProjectMemories, normalizeProjects, normalizeTaskPlanning, NOTES_LIMIT, PROJECT_NAME_LIMIT } from "./projects.mjs";
 
-import { normalizeRefs, normalizeConnections, normalizeSourceScanIssues, normalizeExternalExclusions, validExternalExclusion, sourceKey, REF_LIMIT, SOURCE_IGNORE_LIMIT, validSourceId, localFileRecord, FILE_LIMIT } from "./source-records.mjs";
+import { importStart, importTarget, normalizeRefs, normalizeConnections, normalizeSourceScanIssues, normalizeExternalExclusions, validExternalExclusion, sourceKey, REF_LIMIT, SOURCE_IGNORE_LIMIT, validSourceId, localFileRecord, FILE_LIMIT } from "./source-records.mjs";
 
 import { normalizeSessionExclusions } from "./session-exclusions.mjs";
 
@@ -735,8 +735,18 @@ function damagedScanScope(raw) {
     (Array.isArray(excluded) && new Set(excluded).size > WORKSPACE_EXCLUSION_LIMIT);
 }
 
-function modernBoard(raw) {
+function hasModernMarker(raw) {
   return ["externalImportExclusions", "pairEpoch", "syncEpoch"].some(key => Object.hasOwn(raw, key));
+}
+
+// Automatic intake and the global unlink/delete list shipped together.
+// Any project's grant dates the entire board, including native exclusions.
+function hasImportGrant(raw) {
+  return Array.isArray(raw.localSources) && raw.localSources.some(importStart);
+}
+
+function modernBoard(raw) {
+  return hasModernMarker(raw) || hasImportGrant(raw);
 }
 
 // An empty installation can use the defaults. Existing data has to carry
@@ -784,19 +794,34 @@ function damagedLocks(raw) {
 // Intake shares opt-outs across projects for the same tool and directory.
 // Missing keys are normal on older boards. A malformed value must never
 // silently re-enable a paused reader or admit an excluded session.
-const sourceTarget = c => JSON.stringify([c.tool, c.directory]);
 function damagedSourceScope(raw) {
   const excluded = raw.externalImportExclusions;
-  const modern = modernBoard(raw);
-  const all = excluded !== undefined && (!Array.isArray(excluded) || !excluded.every(validExternalExclusion));
+  const missingGlobal = excluded === undefined && hasImportGrant(raw);
+  const invalidGlobal = excluded !== undefined && (!Array.isArray(excluded) || !excluded.every(validExternalExclusion));
+  const marked = hasModernMarker(raw);
+  let invalid = invalidGlobal;
   const targets = new Set();
   for (const c of Array.isArray(raw.localSources) ? raw.localSources : []) {
     if (typeof c?.tool !== "string" || typeof c.directory !== "string") continue;
     if ((c.paused !== undefined && typeof c.paused !== "boolean") ||
-        ((modern || c.ignored !== undefined) && (!Array.isArray(c.ignored) || !c.ignored.every(validSourceId) ||
-          new Set(c.ignored).size > SOURCE_IGNORE_LIMIT))) targets.add(sourceTarget(c));
+        ((marked || c.ignored !== undefined) && (!Array.isArray(c.ignored) || !c.ignored.every(validSourceId) ||
+          new Set(c.ignored).size > SOURCE_IGNORE_LIMIT))) {
+      invalid = true;
+      targets.add(importTarget(c));
+    } else if (missingGlobal && c.ignored === undefined) targets.add(importTarget(c));
   }
-  return all || targets.size ? { all, targets } : null;
+  const all = missingGlobal || invalidGlobal;
+  return all || targets.size ? { all, targets, invalid } : null;
+}
+
+function restrictSourceScope(state, damage) {
+  for (const c of state.localSources) {
+    const affected = damage.targets.has(importTarget(c));
+    if (affected) c.paused = true;
+    // Global unlink/delete exclusions govern intake only. Preserve
+    // separately authorized refreshes of already linked sessions.
+    if (affected || damage.all) { delete c.autoImport; delete c.autoImportSince; }
+  }
 }
 
 function damagedHistory(raw) {
@@ -1383,13 +1408,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
           const losesHistory = damagedHistory(raw);
           const lostTaskData = copyFields(state, raw);
           const unsafeSources = !standalone && damagedSourceScope(raw);
-          if (unsafeSources) for (const c of state.localSources) {
-            const affected = unsafeSources.targets.has(sourceTarget(c));
-            if (affected) c.paused = true;
-            // Global unlink/delete exclusions govern intake only. Preserve
-            // separately authorized refreshes of already linked sessions.
-            if (affected || unsafeSources.all) { delete c.autoImport; delete c.autoImportSince; }
-          }
+          if (unsafeSources) restrictSourceScope(state, unsafeSources);
           // Local only. Importing a backup must not revive a previous sync cursor.
           if (typeof stateRead.data.syncEpoch === "string" && /^[a-f0-9-]{36}$/.test(stateRead.data.syncEpoch))
             state.syncEpoch = stateRead.data.syncEpoch;
@@ -1624,7 +1643,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     try { writeChecked(cacheFile, cache); } catch (error) { cache.updatedAt = lastUpdatedAt; throw error; }
   }
 
-  function readBackup(raw, { native = !standalone } = {}) {
+  function readBackup(raw, { native = !standalone, scheduled = false } = {}) {
     if (!isRecord(raw) || raw.version !== STORE_VERSION || !Array.isArray(raw.tasks) || !isRecord(raw.settings)) {
       throw new TypeError(t("请选择当前看板导出的备份文件"));
     }
@@ -1666,7 +1685,11 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         new Set(c.ignored.filter(validSourceId)).size > SOURCE_IGNORE_LIMIT)) {
       throw new TypeError(t("每个来源最多可忽略 500 个会话。请先核对忽略名单。"));
     }
-    if (native && damagedSourceScope(raw)) throw new TypeError(t("备份中的本地工具暂停或忽略记录无效，请先核对原看板。"));
+    const unsafeSources = native && damagedSourceScope(raw);
+    // A reviewed restore may salvage previously readable omissions with
+    // intake disabled. Never rotate a healthy snapshot out for that salvage.
+    if (unsafeSources && (scheduled || unsafeSources.invalid))
+      throw new TypeError(t("备份中的本地工具暂停或忽略记录无效，请先核对原看板。"));
     const ids = new Set();
     const linkedRefs = new Set();
     for (const task of raw.tasks) {
@@ -1697,6 +1720,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     const restored = createEmptyState();
     if (damagedLocks(raw) || copyFields(restored, raw, projects, !native))
       throw new TypeError(t("备份中的任务清单、关联或保护字段无效，请先核对原看板。"));
+    if (unsafeSources) restrictSourceScope(restored, unsafeSources);
     if (Object.hasOwn(raw, "recoveryRequired") || (native && missingConsent(raw))) {
       restored.recoveryRequired = "partial";
       suspendReaders(restored);

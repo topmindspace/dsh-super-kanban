@@ -130,6 +130,33 @@ test("modern boards with missing exclusions or malformed reading limits cannot f
   assert.equal(legacy.load().state.recoveryRequired, undefined, "legacy opt-outs were optional");
 });
 
+for (const key of ["ignoredSessions", "suppressedSessions", "excludeWorkspaces"]) {
+  test("an intake grant proves native consent is missing without board markers: " + key, t => {
+    const dshHome = temporary(t);
+    const store = createStore({ dshHome });
+    store.ensureDirs();
+    const raw = createEmptyState();
+    raw.settings.aiEnabled = true;
+    raw.localSources = [{ tool: "opencode", scope: "ws:a", directory: dshHome, ignored: [],
+      autoRefresh: true, autoImport: true, autoImportSince: 1 }];
+    delete raw.externalImportExclusions;
+    delete raw.pairEpoch;
+    delete raw.syncEpoch;
+    if (key === "excludeWorkspaces") delete raw.settings[key];
+    else delete raw[key];
+    const bytes = Buffer.from(JSON.stringify(raw));
+    fs.writeFileSync(store.stateFile, bytes);
+    for (const state of [store.load().state, createStore({ dshHome }).load().state, store.readBackup(structuredClone(raw))]) {
+      assert.equal(state.settings.autoScan, false);
+      assert.equal(state.settings.aiEnabled, false);
+      assert.equal(state.recoveryRequired, "partial");
+      assert.equal(state.localSources[0].paused, true);
+      assert.equal(state.localSources[0].autoImport, undefined);
+    }
+    assert.deepEqual(fs.readFileSync(store.stateFile), bytes);
+  });
+}
+
 test("a missing modern connection ignore list isolates the same source across scopes", t => {
   const dshHome = temporary(t);
   const store = createStore({ dshHome });
@@ -152,9 +179,21 @@ test("a missing modern connection ignore list isolates the same source across sc
   assert.deepEqual(fs.readFileSync(store.stateFile), bytes);
   assert.ok(fs.readdirSync(store.backupsDir).some(name => fs.readFileSync(join(store.backupsDir, name)).equals(bytes)));
   assert.throws(() => store.readBackup(structuredClone(raw)));
-  const legacy = structuredClone(raw);
-  delete legacy.externalImportExclusions;
-  assert.equal(store.readBackup(legacy).recoveryRequired, undefined);
+  const stripped = structuredClone(raw);
+  delete stripped.externalImportExclusions;
+  delete stripped.pairEpoch;
+  delete stripped.syncEpoch;
+  const downgraded = store.readBackup(structuredClone(stripped));
+  assert.equal(downgraded.recoveryRequired, undefined);
+  assert.deepEqual(downgraded.localSources.map(c => [!!c.paused, !!c.autoImport]),
+    [[true, false], [true, false], [false, false]]);
+  // Before automatic intake existed, refreshing existing links was optional.
+  const legacy = structuredClone(stripped);
+  for (const c of legacy.localSources) { delete c.autoImport; delete c.autoImportSince; }
+  const readable = store.readBackup(legacy);
+  assert.equal(readable.recoveryRequired, undefined);
+  assert.equal(readable.localSources[0].autoRefresh, true);
+  assert.equal(readable.localSources[0].paused, undefined);
   store.saveState(loaded.state);
   const after = createStore({ dshHome }).load().state;
   assert.equal(after.recoveryRequired, "sources");
@@ -584,6 +623,14 @@ test("scheduled and one-shot backups keep all seven healthy files until a review
   rejected.tasks[0].subtasks = [{ id: "proof", text: null, source: "manual", done: false }];
   fs.writeFileSync(f.disk, JSON.stringify(rejected));
   await assert.rejects(runDueBackup(dir));
+  const stripped = JSON.parse(original);
+  delete stripped.externalImportExclusions;
+  delete stripped.pairEpoch;
+  delete stripped.syncEpoch;
+  stripped.localSources = [{ scope: "ws:a", directory: dir, tool: "opencode", autoImport: true, autoImportSince: 1 }];
+  fs.writeFileSync(f.disk, JSON.stringify(stripped));
+  await assert.rejects(runDueBackup(dir));
+  assert.deepEqual(clock.read().history, history);
   fs.writeFileSync(f.disk, original);
   damage(f);
   await f.cmd("task.create", { title: "Rescue note" });

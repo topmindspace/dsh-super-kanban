@@ -87,7 +87,7 @@ async function discover(f) {
   return { w, key, registry, register };
 }
 
-test("a missing ignore list after a real opt-out cannot re-import it on the next timer", async t => {
+for (const stripped of [false, true]) test("a missing ignore list after a real opt-out cannot re-import it on the next timer, stripped=" + stripped, async t => {
   const f = fixture(t);
   const { key } = await discover(f);
   const { token } = await f.cmd("source.preview", { ...key, autoImport: true });
@@ -98,11 +98,24 @@ test("a missing ignore list after a real opt-out cannot re-import it on the next
   const raw = JSON.parse(fs.readFileSync(f.disk));
   assert.deepEqual(new Set(raw.localSources[0].ignored), new Set(["new", "private"]));
   delete raw.localSources[0].ignored;
-  fs.writeFileSync(f.disk, JSON.stringify(raw));
+  if (stripped) {
+    delete raw.externalImportExclusions;
+    delete raw.pairEpoch;
+    delete raw.syncEpoch;
+  }
+  assert.equal(raw.localSources[0].autoImport, true);
+  assert.ok(raw.localSources[0].autoImportSince > 0);
+  const original = Buffer.from(JSON.stringify(raw));
+  fs.writeFileSync(f.disk, original);
+  const dir = path.join(path.dirname(f.disk), "backups");
   for (let i = 0; i < 2; i++) {
     const isolated = await f.timer();
-    assert.equal(isolated.storage.recoveryRequired, "partial");
     assert.deepEqual({ calls: f.calls, count: isolated.tasks.length }, { calls: [], count: 0 });
+    assert.equal(isolated.storage.recoveryRequired, "partial");
+    assert.equal(isolated.localSources[0].paused, true);
+    assert.equal(isolated.localSources[0].autoImport, undefined);
+    assert.deepEqual(fs.readFileSync(f.disk), original);
+    assert.ok(fs.readdirSync(dir).some(name => fs.readFileSync(path.join(dir, name)).equals(original)));
   }
 });
 

@@ -182,7 +182,7 @@ DSH 首次正式保存看板或首次读取有效的旧版看板时，持写锁�
 
 `storage.recoveryRequired` 区分 `corrupt`（JSON 或编码损坏）、`migration`（迁移失败）、`partial`（部分救回）和 `unavailable`（不可安全读写或版本不支持）。真正新板仍按宿主默认设置启动。恢复期暂停后台扫描、AI 分析、外部自动读取、定时备份轮换及增量收发。可以下载 JSON 或完整包，救援文件与对应恢复点带 `recoveryRequired` 标记，恢复后仍需核对。恢复已验证的健康备份或主动确认当前板才可解除。可写时在 `POST /command` 调用 `backup.acceptRecovery`，传首次核对时的 `{expectedSavedAt, recoveryToken, confirmed:true}`，跨重启、换板或修订冲突返回 409。解除后 DSH 自动扫描、AI 与外部自动读取保持关闭，原同步关系需重新建立。
 
-开发版在首次正常写入前，先在同一写锁下保存新板的空基线，再发布无变化的首收游标或创建首次恢复点。初始化失败不发布游标或快照。后续缺失已有主文件仍按损坏处理。带有 `externalImportExclusions`、`pairEpoch` 或 `syncEpoch` 的 DSH 看板要求连接包含有效的 `ignored` 数组，缺失时隔离相同工具和目录下的连接。旧板缺省该字段仍兼容。仅来源受损时，手动核对指定工具的 `source.preview` 仍可用，自动发现和轮询命令 `source.matches`、`source.suggest`、`source.activity` 返回 409。
+开发版在首次正常写入前，先在同一写锁下保存新板的空基线，再发布无变化的首收游标或创建首次恢复点。初始化失败不发布游标或快照。后续缺失已有主文件仍按损坏处理。DSH 看板只要有 `externalImportExclusions`、`pairEpoch`、`syncEpoch` 或任一连接的有效建卡授权（`autoImport: true` 且 `autoImportSince` 有效），就要求全板保留原生会话忽略、抑制和工作区排除清单。缺少其中一项时暂停全部后台读取。连接缺少 `ignored` 时隔离同工具同目录的所有项目。存在建卡授权却缺失全局解除关联和删除排除清单时，停用全板工具自动建卡，保留其他连接单独获准的关联刷新。启动时保留原件，定时备份暂停轮换。之前允许导入的缺字段备份仍可预览并按降权结果确认恢复，保留当前已知排除。仅有 `autoRefresh` 的旧板仍兼容。仅来源受损时，手动核对指定工具的 `source.preview` 仍可用，自动发现和轮询命令 `source.matches`、`source.suggest`、`source.activity` 返回 409。
 
 发现损坏的集合并保留原件后，`storage.partialBackup: true` 提醒用户核对本地备份。DSH 英文文本投影仅在显示值发生变化时附带原文。任务的 `editText` 按需包含 `title`、`goal`（目标文本）、`acceptanceCriteria`、`notes` 或完整 `nextSteps`，问题条目的 `originalText` 用于按原文确定身份。这些字段仅供客户端核对和编辑，不作为任务修改字段，也不随任务导出。
 

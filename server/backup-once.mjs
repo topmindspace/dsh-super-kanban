@@ -34,7 +34,8 @@ async function runPinned(dir, dataDir) {
       // DSH writes extra locks solely to guard proposals on older hosts.
       // Export the decoded board, as the live scheduler does. MiniMax must
       // also pass its exact, unmodified on-disk shape to standaloneExport.
-      const checked = store.readBackup(config.standalone ? structuredClone(disk) : disk, { native: !config.standalone });
+      const checked = store.readBackup(config.standalone ? structuredClone(disk) : disk,
+        { native: !config.standalone, scheduled: true });
       if (checked.recoveryRequired) throw unavailable();
       snapshot = config.standalone ? disk : checked;
     }
