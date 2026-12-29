@@ -158,7 +158,7 @@ test("budgeted jobs recover citations after the read phase; deferred jobs retain
   assert.equal(b.scan.aiCalls, 5); assert.equal(b.scan.aiPending, 4);
   assert.equal(b.tasks.length, 14);
   for (const task of b.tasks) {
-    assert.ok(task.subtasks.some(x => x.text === "Inspect the fixture"));
+    assert.equal(task.subtasks.some(x => x.text === "Inspect the fixture"), task.ai.engine === "rules");
     if (task.ai.engine === "llm") {
       const ref = task.evidence.find(e => e.quote === quote);
       assert.deepEqual([ref?.seq, ref?.time, ref?.kind, ref?.text], [5, f.now + 5, "assistant", quote]);

@@ -1070,7 +1070,8 @@ function revisedGoalAnalysis(analysis, rules) {
 
 /** Apply native evidence before card creation and updates, independent of storage and locks. */
 export function trustedAnalysis(analysis, options, previous = null) {
-  const rules = options.rules?.tasks?.[0];
+  // Still withhold unverified Done and completed steps on split results.
+  const rules = options.multipleSubjects ? { status: "in_progress" } : options.rules?.tasks?.[0];
   if (!rules || options.engine !== "llm") return analysis;
   const missingStatus = analysis.supplied?.status === false;
   // A direct owner replacement is stronger than a model paraphrase of the

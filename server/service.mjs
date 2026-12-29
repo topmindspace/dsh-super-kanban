@@ -1053,10 +1053,10 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
 
   /** Keep deterministic fields fresh, replacing a verdict only on new evidence. */
   function refreshTaskDeterministic(task, meta, context, rules, taskIndex) {
-    if (!task || task.archived) return false;
+    // A session-level snapshot has no subject, even after a status unlock.
+    if (!task || task.archived || splitReviewPeers(task, meta.id, taskIndex)) return false;
     if (protectTaskScope(task, meta)) return reviewAcceptedWork(task, rules.tasks[0], meta, { engine: "rules", context });
-    // A session-wide outcome cannot be assigned to one of several subjects.
-    if (hasNewNativeVerdict(task, meta, context) && !splitReviewPeers(task, meta.id, taskIndex)) {
+    if (hasNewNativeVerdict(task, meta, context)) {
       const before = task.updatedAt;
       updateTaskFromAnalysis(task, rules.tasks[0], meta, { engine: "rules", context, rules });
       return task.updatedAt !== before;
@@ -1283,6 +1283,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
 
   function pinTurn(task, turn) {
     const { sessionId, seq } = turn;
+    if (splitReviewPeers(task, sessionId)) return;
     if (seq && ((Object.hasOwn(state.reviewSeen, sessionId) && state.reviewSeen[sessionId] >= seq) ||
         (task.review?.sessionId === sessionId && task.review.seq >= seq))) return;
     if (markTaskReview(task, turn)) {
@@ -1646,7 +1647,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
    * Scan-side turn-end bookkeeping. The first sighting of an old session only
    * seeds the ledger; a later turn-end on the same session pins a review card.
    */
-  function markScanReview(meta, findReviewOwner) {
+  function markScanReview(meta, taskIndex) {
     const sessionId = meta?.id;
     const seq = Number(currentTurnEnd(meta)?.seq) || 0;
     if (!sessionId || !seq) return false;
@@ -1665,8 +1666,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       recordReviewSeen(sessionId, seq);
       return false;
     }
-    const task = findReviewOwner(sessionId);
-    if (!task) {
+    const task = taskIndex.reviewOwner(sessionId);
+    if (!task || splitReviewPeers(task, sessionId, taskIndex)) {
       recordReviewSeen(sessionId, seq);
       return false;
     }
@@ -1838,11 +1839,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     if (!bound || bound.archived) return null;
     if (isSupportingSession(bound, parentId) || bound.origin === "manual" ||
         bound.sessions?.some(s => s.id === parentId && s.linkedByUser)) return bound;
-    const slot = resolveGeneratedTask(parentId, 0, taskIndex);
-    // Do not substitute a split sibling for a deleted or archived slot zero.
-    if (!slot.task && state.recovery.some(entry => entry.task.id === slot.id && recordedSibling(entry, bound))) return null;
-    const owner = splitPrimary(slot.task) === parentId ? slot.task : bound;
-    return owner.archived ? null : owner;
+    return splitReviewPeers(bound, parentId, taskIndex) ? null : bound;
   }
 
   async function refreshChildEvidence(groups, discoveredById, taskIndex, currentCutoff, workspaceId) {
@@ -2731,7 +2728,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         if (job.failedRoute) markAiError(meta, job.failedRoute);
         if (isSupportingSession(bound, meta.id) || (bound && meta.discussionTurn)) {
           const analysis = rules.tasks[0];
-          if (updateSupportingSession(bound, meta, context, analysis?.evidence || [])) changes = { updated: [bound.id] };
+          if (!splitReviewPeers(bound, meta.id, taskIndex) &&
+              updateSupportingSession(bound, meta, context, analysis?.evidence || [])) changes = { updated: [bound.id] };
         } else if (job.llm?.ignore || (!job.llm && job.cachedIgnore)) {
           if (bound && recheckIgnoredResult(bound, meta, context) && refreshTaskDeterministic(bound, meta, context, rules, taskIndex)) {
             changes = { updated: [bound.id] };
@@ -2741,14 +2739,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         } else if (job.llm) {
           const llmModel = job.llm.model || "";
           const llmProvider = job.llm.provider || null;
-          const normalized = job.llm.tasks
-            .slice(0, 10)
-            .filter(Boolean)
-            .map((analysis) => ({
-              ...analysis,
-              evidence: mergeTaskEvidence(analysis.evidence, rules.tasks?.[0]?.evidence || []),
-              keyFacts: mergeKeyFacts(analysis.keyFacts, rules.tasks?.[0]?.keyFacts || []),
-            }));
+          const normalized = job.llm.tasks.slice(0, 10).filter(Boolean);
           if (normalized.length > 0) {
             changes = applyAnalysisList(normalized, meta, {
               engine: "llm",
@@ -2801,7 +2792,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       }
       // A turn that ended since the last scan pins its review card, whether or
       // not the analysis produced a field change. Accepted cards are skipped.
-      if (!scanCancel && markScanReview(meta, taskIndex.reviewOwner)) {
+      if (!scanCancel && markScanReview(meta, taskIndex)) {
         addedReviews += 1;
         schedulePersist();
       }
@@ -2920,19 +2911,35 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     return true;
   }
 
+  // Only a single-subject result can inherit the native checklist, files,
+  // verdict and evidence. A subject match identifies a model row only.
+  function subjectOptions(options) {
+    return { ...options, multipleSubjects: true, rules: null, context: {} };
+  }
+
+  function withNativeEvidence(analysis, options) {
+    const rules = options.rules?.tasks?.[0];
+    if (!rules || options.engine !== "llm") return analysis;
+    return { ...analysis,
+      evidence: mergeTaskEvidence(analysis.evidence, rules.evidence || []),
+      keyFacts: mergeKeyFacts(analysis.keyFacts, rules.keyFacts || []),
+    };
+  }
+
   function applyAnalysisList(analyses, meta, options, taskIndex) {
     const multipleSubjects = analyses.length > 1;
     const updated = [];
     const created = [];
     const limit = Math.max(1, Math.min(10, scanAccess.maxTasks || 3));
     const bound = taskIndex.bySession(meta.id);
+    if (bound && options.engine !== "llm" && splitReviewPeers(bound, meta.id, taskIndex)) return { created, updated };
     const explicit = isSupportingSession(bound, meta.id) ||
       bound?.origin === "manual" || bound?.sessions?.some((session) => session.id === meta.id && session.linkedByUser);
     // A new subject in a later response needs an owner decision. Never
     // allocate another slot on behalf of an already accepted single card.
     if (bound && protectTaskScope(bound, meta) && multipleSubjects && !splitReviewPeers(bound, meta.id, taskIndex)) {
       const candidate = analyses.find(item => item.goalText && item.goalText !== bound.goal?.text) || analyses[0];
-      if (reviewAcceptedWork(bound, candidate, meta, options)) updated.push(bound.id);
+      if (reviewAcceptedWork(bound, candidate, meta, subjectOptions(options))) updated.push(bound.id);
       return { created, updated };
     }
     const deletedSlots = new Set();
@@ -2984,10 +2991,11 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         }
       }
     }
-    if (multipleSubjects || destinations) options = { ...options, multipleSubjects: true };
+    if (multipleSubjects || destinations) options = subjectOptions(options);
     const selected = destinations ? analyses : analyses.slice(0, explicit ? 1 : limit);
-    selected.forEach((analysis, index) => {
+    selected.forEach((result, index) => {
       if (destinations && !destinations[index]) return;
+      const analysis = withNativeEvidence(result, options);
       const slot = resolveGeneratedTask(meta.id, index, taskIndex);
       if (!destinations && !slot.task && deletedSlots.has(slot.id)) return;
       // Restoring slot 0 can place it after its siblings in board order.
@@ -3185,7 +3193,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       // requests and superseded citations never evict the reviewed evidence.
       // A placeholder can still acquire its real session title when the
       // accepted goal is independently recorded.
-      const renamed = !pending && task.goal?.text && task.title === sessionPlaceholderTitle(meta.id) &&
+      const renamed = !options.multipleSubjects && !pending && task.goal?.text && task.title === sessionPlaceholderTitle(meta.id) &&
         syncTaskTitleFromSession(task, meta);
       const additions = model && goal && !task.scopeProposal
         ? (analysis.evidence || []).filter(row => row.seq > prior && row.kind !== "user") : [];
@@ -3246,7 +3254,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
 
     const titleBefore = task.title;
     if (canAnalysisUpdateTitle(task, meta, options)) setField("title", clipText(analysis.title, TITLE_TEXT_LIMIT));
-    syncTaskTitleFromSession(task, meta);
+    if (!options.multipleSubjects) syncTaskTitleFromSession(task, meta);
     if (task.title !== titleBefore) otherChanged = true;
     if (supplied("priority") && setField("priority", PRIORITIES.includes(analysis.priority) ? analysis.priority : undefined)) otherChanged = true;
     if (supplied("tags") && setField("tags", Array.isArray(analysis.tags) ? analysis.tags.slice(0, TAG_LIMIT) : undefined)) otherChanged = true;
@@ -3276,7 +3284,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       }
     }
 
-    if (!locked.has("goal") && !locked.has("goalObject")) {
+    if (!locked.has("goal") && !locked.has("goalObject") && (!options.multipleSubjects || analysis.goalText)) {
       const nextGoal = context.sessionGoal?.text
         ? goalObjectFor(analysis, context, analysis.status)
         : task.goal?.source === "session" || !task.goal ? { text: "", status: "none", source: "task" } : { ...task.goal };
@@ -4919,12 +4927,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
             if (ignored) {
               engine = "llm"; model = result.model || route.model; provider = result.provider || route.provider;
             }
-            const normalized = (checked.analyses || [])
-              .map((analysis) => ({
-                ...analysis,
-                evidence: mergeTaskEvidence(analysis.evidence, rules.tasks?.[0]?.evidence || []),
-                keyFacts: mergeKeyFacts(analysis.keyFacts, rules.tasks?.[0]?.keyFacts || []),
-              }));
+            const normalized = checked.analyses || [];
             if (normalized.length > 0 && !result.ignore) {
               analyses = normalized;
               jobEngine = "llm";
@@ -4954,7 +4957,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         const currentPeers = splitReviewPeers(selected, meta.id);
         const focusedReview = Boolean(splitPeers || currentPeers);
         const needsMatch = focusedReview || analyses.length > 1 || ambiguousSubjects;
-        const plan = needsMatch && !ambiguousSubjects
+        const plan = needsMatch && jobEngine === "llm" && !ambiguousSubjects
           ? matchSplitSubjects(analyses, [selected, ...(currentPeers || [])], true) : null;
         const matched = plan?.indexOf(selected) ?? -1;
         const primary = !needsMatch ? analyses[0] : matched < 0 ? null : { ...analyses[matched], title: selected.title };
@@ -4978,15 +4981,16 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         } else verdict = commitState(() => {
           const current = target.check();
           if (primary) {
-            updateTaskFromAnalysis(current, primary, meta, {
+            const options = {
               engine: jobEngine,
               explicit: true,
-              multipleSubjects: needsMatch,
               model: jobModel,
               provider: jobProvider,
               rules,
               context,
-            });
+            };
+            const scoped = needsMatch ? subjectOptions(options) : options;
+            updateTaskFromAnalysis(current, withNativeEvidence(primary, scoped), meta, scoped);
           }
           current.origin = current.origin === "auto" ? "auto+edited" : current.origin;
           touchTask(current);

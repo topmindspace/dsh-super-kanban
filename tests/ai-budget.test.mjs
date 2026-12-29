@@ -2136,6 +2136,70 @@ test("scan batches spanning midnight keep dispatch-day reservations separate fro
   assert.equal(board.usage.calls, 3); assert.equal(board.usage.attempts, 3); assert.equal(board.usage.tokens, 4500);
 });
 
+for (const mode of ["released", "accepted", "open", "archived sibling", "deleted sibling", "matching model", "same title"]) {
+  test("split subjects never inherit session-wide work: " + mode, async t => {
+    const id = "shared-source", first = mode === "same title" ? "会话 0" : "Prepare guide", second = "Check diagrams";
+    const part = title => ({ ...TASK_PAYLOAD(title).tasks[0], goal: title,
+      subtasks: [{ text: title + " draft", done: false }] });
+    const matched = mode === "matching model";
+    const host = makeHost({ scripts: [okScript({ tasks: [part(first), part(second)] }),
+      okScript({ tasks: [{ ...part(second), nextSteps: ["Adjust diagram contrast"] }] })] });
+    const { home, service } = await setup(t, { sessionIds: [id], host });
+    const op = async (name, payload) => {
+      const result = await command(service, name, payload);
+      assert.equal(result.status, 200, name + " " + result.json.message);
+      return result.json.data;
+    };
+    const cards = async () => (await call(service, { route: "/export" })).json.state.tasks;
+    await runScan(service);
+    const [a, b] = await cards();
+    assert.deepEqual([a.title, b.title], [first, second]);
+    for (const card of [a, b]) {
+      assert.deepEqual(card.subtasks.map(row => row.text), [card.title + " draft"]);
+      assert.deepEqual([card.artifacts, card.evidence, card.keyFacts], [[], [], []]);
+    }
+    if (mode !== "open") {
+      for (const item of a.subtasks.filter(row => !row.done))
+        await op("task.toggleSubtask", { id: a.id, subtaskId: item.id, done: true });
+      assert.ok((await op("task.accept", { id: a.id })).acceptedAt);
+      if (mode !== "accepted") await op("task.unlock", { id: a.id, fields: ["status"] });
+    }
+    if (mode === "archived sibling") await op("task.archive", { id: b.id, archived: true });
+    if (mode === "deleted sibling") await op("task.delete", { id: b.id });
+    if (!matched) await op("settings.update", { patch: { aiEnabled: false } });
+    const before = await cards();
+    const events = [
+      ["user/message", { content: [{ type: "text", text: "Only work on Check diagrams in this turn." }] }],
+      ["turn/start", { turn: 2 }],
+      ["todo/write", { todos: [{ content: "Adjust diagram contrast", status: "pending" }] }],
+      ["deliverables/presented", { files: [{ path: "diagram.svg", description: "Diagram proof" }] }],
+      ["assistant/message", { message: { content: [{ type: "text", text: "Diagram draft only." }] } }],
+      ["turn/end", { turn: 2, reason: { kind: "completed" } }],
+    ].map(([type, data], i) => event(type, 11 + i, T0 + 60_000 + i, data));
+    fs.writeFileSync(path.join(home, "workspace-0", "diagram.svg"), "fixture");
+    fs.appendFileSync(path.join(home, "sessions", "escaped-demo", id, SESSION_FILE_NAME),
+      zlib.zstdCompressSync(Buffer.from(events.map(row => JSON.stringify(row)).join("\n") + "\n")));
+    const clock = Date.now;
+    t.mock.method(Date, "now", () => clock() + 240_000);
+    const scanned = await runScan(service);
+    assert.equal(scanned.scan.state, "done");
+    if (mode === "same title") {
+      const local = await op("task.analyze", { id: a.id });
+      assert.equal(local.unchanged, true);
+      assert.equal(local.aiCalls, 0);
+    }
+    const after = await cards();
+    assert.equal(host.streams.length, matched ? 2 : 1);
+    assert.equal(after[0].status, before[0].status);
+    assert.deepEqual(after[0].scopeProposal, before[0].scopeProposal);
+    assert.deepEqual(after[0], before[0]);
+    if (matched) {
+      assert.deepEqual(after[1].nextSteps, ["Adjust diagram contrast"]);
+      for (const name of ["subtasks", "artifacts", "evidence", "keyFacts"]) assert.deepEqual(after[1][name], before[1][name], name);
+    } else assert.deepEqual(after, before);
+  });
+}
+
 test("model requests do not disclose neighbouring cards; an explicit split review updates only a unique matching subject", async t => {
   const sid = "scope-case", one = "Prepare guide", two = "Check diagrams";
   const parts = (items) => ({ignore:false,tasks:items.map(([title,goal])=>({...TASK_PAYLOAD(title).tasks[0],goal}))});
