@@ -90,6 +90,58 @@ test("check results by platform and preserve caveats for unrun, incomplete or co
   assert.equal(clipped.rows[2].state, "unclear");
 });
 
+test("partial or zero passes leave a follow-up and never turn an interim delivery into a review", () => {
+  const task = { title: "Map", acceptanceCriteria: "Windows 测试通过" };
+  const wrong = [];
+  for (const result of [
+    "Windows 测试通过率为 0%。", "Windows 测试通过 0 项。", "Windows 测试通过了一半。",
+    "Windows 测试 ０ 项通过。", "Windows 测试通过 2/5。", "Windows 测试通过率为 99.9%。",
+    "Windows tests passed: 0.", "Windows tests passed 50%.", "Only half of Windows tests passed.",
+    "0 Windows tests passed.", "Windows tests passed 2 of 3.", "Windows tests partially passed.",
+    "Windows test pass rate: 0%.", "Windows tests passed 0/0.", "Windows 测试通过，另 2 项失败。",
+  ]) {
+    const text = "Delivered. " + result;
+    const { rows } = compare(task, text);
+    if (rows[0].state === "reported" || !app.question(rows).includes(task.acceptanceCriteria) ||
+        app.turnInsight({ reply: text, title: task.title }).review) wrong.push(result);
+  }
+  assert.deepEqual(wrong, []);
+  for (const result of ["Windows 测试通过率为 100%。", "Windows tests passed 3 of 3.",
+    "Windows tests passed, 0 failed.", "Windows 测试通过，0 项失败。", "Windows tests passed with 50% coverage."]) {
+    const reply = "Delivered. " + result;
+    assert.equal(compare(task, reply).rows[0].state, "reported", result);
+    assert.ok(app.turnInsight({ reply, title: task.title }).review, result);
+  }
+  for (const result of ["Windows 测试通过 4/4。", "Windows tests passed on 2/5.", "Windows 10/11 tests passed."]) {
+    assert.ok(app.turnInsight({ reply: "Delivered. " + result, title: task.title }).review, result);
+  }
+});
+
+test("pass fractions remain visible as claims only when all checks pass, without exposing paths", () => {
+  for (const criteria of ["Windows tests pass", "Windows 测试通过"]) {
+    const task = { title: "Map", acceptanceCriteria: criteria };
+    for (const reply of ["Windows tests passed: 0 of 8", "Windows tests passed: 1 out of 8",
+      "Windows tests passed: 3/4", "Windows tests passed: 9/9, 1 skipped", "Windows 测试通过：0/8。",
+      "Windows 测试通过：3/4，1 项失败。", "Windows 测试通过率：0%。", "Windows 测试通过 9 项；1 项失败。",
+      "Windows tests passed: 9, failed: 1", "Windows tests passed: 9; 1 failed"]) {
+      const { rows } = compare(task, reply);
+      assert.notEqual(rows[0].state, "reported", reply);
+      assert.ok(app.question(rows).includes(criteria), reply);
+    }
+    for (const reply of ["Windows tests passed: 9/9", "Windows tests passed: 9 of 9, 0 failed",
+      "Windows tests passed: 9/9 | 0 failed", "Windows tests passed:9/9.", "Windows 测试通过：9/9。",
+      "Windows 测试通过 9/9，0 项失败。", "Windows 测试通过率：100%。", "Windows tests passed: 9, failed: 0"]) {
+      const { rows } = compare(task, reply);
+      assert.equal(rows[0].state, "reported", reply);
+      assert.equal(app.question(rows), "");
+    }
+    for (const reply of ["Windows tests passed: 9/9/private", "Windows tests passed: private/9/9",
+      "Windows tests passed: 9/9/private.txt", "Windows tests passed: /9/9"]) {
+      assert.equal(compare(task, reply).rows[0].state, "missing", reply);
+    }
+  }
+});
+
 test("filtered lines, old steps, internal identifiers and contact details stay out of evidence and follow-ups", () => {
   const card = { title: "Exhibit", primarySessionId: "QF321", sessionContext: { sessionId: "QF321", previousChecklist: true },
     subtasks: [{ text: "Old checklist", source: "todo", sessionId: "QF321" }], goal: "Mark the north lift",

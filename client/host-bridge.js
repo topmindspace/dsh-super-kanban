@@ -616,6 +616,33 @@ function apply(ctx) {
         return false;
       }
     },
+    // Explicit checks only. Use the same session and location contract as
+    // native open, without selecting a conversation or opening anything.
+    async statProofFile(sessionId, path, signal) {
+      const unknown = { state: "unknown" };
+      if (!validSessionId(sessionId) || typeof path !== "string" || !path || path.includes("\0") ||
+          path.split(/[/\\]/).includes("..") || signal.aborted) return unknown;
+      const handled = nativeFiles(), target = workspaceFileTarget(sessionId, path);
+      if (!target || target.hostId || typeof handled?.files?.stat !== "function") return unknown;
+      const file = await handled.files.stat(sessionId, target, signal);
+      const current = workspaceFileTarget(sessionId, path);
+      if (signal.aborted || handled.route !== activeFiles() || !current || current.hostId ||
+          (current.path || current) !== (target.path || target)) return { state: "stale" };
+      if (file?.ok !== true) {
+        switch (file?.error?.code) {
+          case "workspace-file/not-found": return { state: "missing" };
+          case "workspace-file/not-regular-file": return { state: "irregular" };
+          case "workspace-file/host-not-authorized":
+          case "workspace-file/outside-workspace": return { state: "denied" };
+          case "workspace-file/changed": return { state: "stale" };
+          default: return unknown;
+        }
+      }
+      const { absolutePath, version, bytes } = file.value || {};
+      if (typeof absolutePath !== "string" || !isHostAbsolutePath(absolutePath) ||
+          typeof version !== "string" || !version) return unknown;
+      return { state: "present", version: JSON.stringify([absolutePath, version]), bytes };
+    },
     async openNativeFile(path, action, sessionId) {
       if (typeof path !== "string" || !path || path.includes("\0") || path.split(/[/\\]/).includes("..") ||
           !["open", "reveal"].includes(action)) return false;
@@ -796,9 +823,15 @@ function dshConversations() {
       const body = legacy ? (last?.kind === "assistant" ? last.text : "") : turnText(events, current);
       const status = session.isLive ? "running" : current?.status || (legacy ? "completed" : "pending");
       const priorText = turnText(events, previous);
+      // A newer tool, checklist or session update cannot date an earlier
+      // promise. Only use the event that supplied this turn's actual words.
+      const answer = current ? events.findLast(event => event.kind === "assistant" &&
+        event.seq > current.after && event.seq < current.before) : last?.kind === "assistant" && last;
       return { id, title: session.title, workspaceTitle: session.workspaceTitle, updatedAt: session.lastActivityAt, version: session.reviewVersion,
         status: !body && status === "completed" ? "pending" : status,
         text: !body || session.isLive ? "" : [session.goalText && t("目标：") + session.goalText, body].filter(Boolean).join("\n"),
+        ...(status === "completed" && answer?.text && !answer.text.endsWith("…") &&
+          { utterance: { text: answer.text, spokenAt: answer.time } }),
         ...(priorText && { previous: { status: previous.status, updatedAt: previous.updatedAt, text: priorText } }) };
     },
   };

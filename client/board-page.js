@@ -2116,7 +2116,8 @@ function BoardPage(props) {
           onOpen: openReviewTask, onApproval: setApprovalKey, onHistory: () => {
             setFilters(value => ({ ...value, activity: "history", showArchived: false, onlyArchived: false }));
             setListGroup("flat"); setListPreset("open"); setMode("list");
-          } }),
+          } }, !recovering && projectHomeOpen && !selectedProject?.archived && h(ProjectPhaseOverview, {
+            scope: discoveryScope, tasks: projectTasks, signals, now: nowTick, onOpen: openReviewTask })),
         !recovering && projectHomeOpen && visibleConnections.length ? h(ProjectActivity, { key:"activity:" + discoveryScope, scope:discoveryScope, connections:visibleConnections,
           tasks, onSource:setLocalScope, pushToast, onCreated: finishCreatedCard }) : null,
         !visibleConnections.length && scopedConnections.length ? h("p", { className: "sk-overview-paused" }, t("此项目的工具连接已暂停。")) : null,
@@ -2376,7 +2377,7 @@ function BoardPage(props) {
             await reload(true);
           } })
       : null,
-    inboxOpen && host.conversations && surfaceActive && !recovering ? h(SessionInbox, { feed, host, projects, boardId: data.storage?.boardId, visibleTasks: visible, tasks: data.tasks, canCreate, pushToast,
+    inboxOpen && host.conversations && surfaceActive && !recovering ? h(SessionInbox, { feed, host, projects, handoffBoard: data, boardId: data.storage?.boardId, visibleTasks: visible, tasks: data.tasks, canCreate, pushToast,
       onExternal: openExternal || (surface === "page" && !connectionExpired && !standalone ? () => {
         setInboxOpen(null);
         setLocalScope({ scope: "new" });

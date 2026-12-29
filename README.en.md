@@ -56,6 +56,8 @@ Entering only `dsh-super-kanban` can install an older version. Copy the full pac
 
 Plugin `0.13.1` supports DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1`.
 
+**Unreleased source only** DSH `0.4.0-rc.2 || 0.4.1-alpha.1`. The published 0.13.1 package excludes these hosts. Both official CLIs require Node.js `^24.22.3 || >=26.13.1`.
+
 DSH checks compatibility before loading a plugin and includes prereleases in range matching. We add individual prereleases after testing. From a checkout, run `node scripts/check-dsh-host.mjs <path-to-official-npm-cli>` to compare admission for the source and the indexed release.
 
 [Releases](https://github.com/topmindspace/dsh-super-kanban/releases) · [Changelog](https://github.com/topmindspace/dsh-super-kanban/blob/main/CHANGELOG.md) · [Contributing](https://github.com/topmindspace/dsh-super-kanban/blob/main/CONTRIBUTING.md) · [Development and tests](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/DEVELOPMENT.md) · [Submission and releases](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/RELEASE.md)

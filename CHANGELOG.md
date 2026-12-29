@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 改进
 
+- 在项目概览和复盘查看近七天的阶段成果。按原卡核对验收、交付、已解决问题和待补项，预览后可复制阶段汇报。
+- 从选定的回复、进展对账或原卡更新中识别可能未兑现的承诺。确认人、事项和日期后，保存到本机的交接等待。
+- 验收前可在原卡逐项对照要求、验证记录、交付版本和问题。按需核对原文件或版本副本，复制只含编号与状态的核对摘要。
+- 未发布源码增加 DSH `0.4.0-rc.2` 和 `0.4.1-alpha.1` 两个精确版本。可识别 PTC 中已确认成功的本机嵌套写入，按调用标识核对待批详情。市场包保持原范围。
+
+**English.** Review the last seven days of project results, trace each item to its task and copy a progress report. Turn a specific promise in a selected reply into a local follow-up after checking the person, action and date. Compare acceptance requirements with reported tests, versions and issues. Check an original or a saved copy on demand and copy a checklist of item numbers and statuses. Unreleased source adds exact DSH pins for `0.4.0-rc.2` and `0.4.1-alpha.1`, recognizes confirmed local writes inside PTC programs and matches pending approval details by call ID. The published range stays unchanged.
+
 - 检查关联会话更新后，可一次提取列出的同卡会话并对账。可单独选取或一起勾选明确新增的进展。只追加到原备注，不改已读时间。
 - 项目可提前发现前置或跟进日期晚于交付、临近交付仍受阻等风险，点建议可直达需要核对的位置。正常推进的任务使用中性图标，警告三角形只标记有风险的任务。
 - 换工具续做时可选用同项目已验收任务的一条相关经验，先看依据和出处，手写稿保持原样。
@@ -46,6 +53,10 @@ Filter projects by risk, deadline, attention or high priority. Search by the num
 **English.** In DSH, search or filter pending proposals, compare them with accepted work and choose when to open a separate task or review the next proposal. Both apps can focus the next unresolved conflict and keep local values for the remaining choices. Review results use confirmed data. Manual exports show the available package number and type and offer a full sync for the next export. Recovery links lead to rescue export, backup preview and local restore points. Pairing history and disconnect remain available.
 
 ### 修复
+
+- 验证结果为零通过、部分通过或同时报告失败时，保留待核实的提示。MiniMax 回归用例分别验证手动状态锁定和显式解锁后的采纳。
+
+**English.** Zero passes, partial passes and mixed failures still require review. MiniMax regression coverage checks both a protected manual status and adoption after an explicit unlock.
 
 - 同名任务有不同归属时，旧回复不再推荐给另一张卡。目标切换时隔离旧步骤和文件，重复核对会忽略普通句末标点差异。复制项目记忆前会复核当前看板。
 

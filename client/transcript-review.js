@@ -169,7 +169,7 @@ function turnChanges(draft, task) {
   return { additions, steps, files, progress, changed: !!changed };
 }
 
-function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone, host, projects = [], tasks = [] }) {
+function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone, host, projects = [], tasks = [], handoffBoard, onCommitment }) {
   const { choice, back, exit } = picker;
   // A drawer review is bound from the first click. Never infer a replacement
   // target from the current list, the pasted goal, or a refreshed board.
@@ -233,6 +233,9 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     const title = handoff && !insight.namedTitle && handoff.request.startsWith(insight.title) ?
       prefillTaskTitle(handoff.title) : insight.title;
     setDraft({ insight, retire: [], ...(target && { comparison: replyComparison(target, insight, lastReply) }),
+      ...(target && onCommitment && !insight.clipped && !insight.ambiguousHandoff && {
+        commitments: insight.timeline ? datedCommitments(insight.commitments || []) : replyCommitments(lastReply),
+      }),
       title: choice.editedTitle || title || prefillTaskTitle(choice.title),
       goal: turnGoal(insight, handoff, insight.goal), criteria: insight.criteria, summary: insight.summary, steps: steps.join("\n"),
       status: current?.status || insight.status, files: [], progress: (current ? current.progress : insight.progress) ?? "" });
@@ -527,6 +530,10 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     pickTask(),
     owner && !conflict && h(ProgressComparison, { rows: compared },
       canCollect && button(t("仅补入未记录的进展"), () => update({ summary: collected, conflictsReviewed: false }), false, disabled)),
+    target && !conflict && !invalid && !needsReview && !draft.comparison?.mismatch && draft.commitments?.length > 0 &&
+      h(CommitmentList, { board: handoffBoard, task: target, disabled, onPick: onCommitment,
+        items: availableCommitments(draft.commitments, target).map(item => ({ ...item,
+          label: insight.timeline && t("第 {0} 轮", [item.round]) })) }),
     needsReview && h("label", { className: "sk-inbox-check" },
       h("input", { type: "checkbox", checked: !!draft.conflictsReviewed, disabled,
         onChange: e => update({ conflictsReviewed: e.target.checked }) }), t("已核对冲突，仍要保存本次修改")),

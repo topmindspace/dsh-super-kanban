@@ -56,6 +56,8 @@ DSH 新看板默认用本机规则扫描会话，可在「看板设置」关闭�
 
 插件 `0.13.1` 支持的 DSH 版本为 `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1`。
 
+**仅限未发布源码** DSH `0.4.0-rc.2 || 0.4.1-alpha.1`。已发布的 0.13.1 市场包不含这两个版本。两版官方 CLI 均要求 Node.js `^24.22.3 || >=26.13.1`。
+
 DSH 会在加载前检查兼容范围，预发布版也参与匹配。我们逐版验证后才加入新的预发布版。在开发目录可运行 `node scripts/check-dsh-host.mjs <官方 npm CLI 路径>`，分别查看源码和已发布条目的准入结果。
 
 [已发布版本](https://github.com/topmindspace/dsh-super-kanban/releases) · [更新记录](https://github.com/topmindspace/dsh-super-kanban/blob/main/CHANGELOG.md) · [贡献指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/CONTRIBUTING.md) · [开发与测试](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/DEVELOPMENT.md) · [投稿与发布](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/RELEASE.md)

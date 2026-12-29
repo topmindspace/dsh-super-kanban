@@ -3,6 +3,7 @@ import { createSessionInsights } from "./session-insights.mjs";
 import { validSessionId } from "./http.mjs";
 import { readSqliteSession, segmentRoute, sqliteCatalog, sqliteHasSession, sqliteSignature } from "./session-sqlite.mjs";
 import { changedGoal, projectedGoal } from "./session-goal.mjs";
+import { createPtcTurn } from "./ptc-dispatch.mjs";
 import { currentLanguage, t } from "./i18n.mjs";
 /**
  * Super Kanban — session source.
@@ -518,6 +519,9 @@ export function extractArtifacts(parsed, { workspacePath = null, max = LOCAL_ART
       : null;
   const candidates = [];
   const failedCalls = failedToolCalls(parsed);
+  // Unlike ordinary imported paths, a PTC write is pinned to the exact
+  // execution directory observed at the start, even after a worktree switch.
+  for (const item of parsed.ptcWrites || []) candidates.push({ ...item, description: "", priority: 1 });
   for (const item of parsed.deliverables || []) {
     if (Object.hasOwn(item, "hostId")) continue;
     for (const file of item.files || []) {
@@ -539,6 +543,10 @@ export function extractArtifacts(parsed, { workspacePath = null, max = LOCAL_ART
     if (seen.has(candidate.absPath)) continue;
     // Only advertise artifacts that still exist on disk (DSH preview must open).
     try {
+      if (candidate.cwd) {
+        const relative = path.relative(fs.realpathSync(candidate.cwd), fs.realpathSync(candidate.absPath));
+        if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) continue;
+      }
       if (!fs.statSync(candidate.absPath, { throwIfNoEntry:false })?.isFile()) continue;
     } catch {
       continue;
@@ -1749,6 +1757,12 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     const initialCwd = typeof sessionInfo.cwd === "string" ? sessionInfo.cwd : meta.cwd;
     let root = { cwd: typeof initialCwd === "string" && path.isAbsolute(initialCwd) ? initialCwd : null };
     let hasHostRoot = false;
+    let ptc;
+    const ptcWrites = [];
+    function closeProgramTurn() {
+      if (ptc) ptcWrites.push(...ptc.writes());
+      ptc = null;
+    }
 
     for (let index = 0; index < events.length; index++) {
       const event = events[index];
@@ -1758,9 +1772,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       if (event.type === "workspace-root/change") {
         root = workspaceRootContext(data);
         hasHostRoot = true;
-      } else if (!hasHostRoot && event.type === "working-directory/change" &&
-                 typeof data.cwd === "string" && path.isAbsolute(data.cwd)) {
-        root = { cwd: data.cwd };
+      } else if (!hasHostRoot && event.type === "working-directory/change") {
+        root = workspaceRootContext(data);
       }
       if (index < start) continue;
       // buildForkSeed closes the inherited open turn *after* its cut. These
@@ -1768,6 +1781,12 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       if (sessionInfo.isSeeded === true && event.type === "tool/result" && typeof data.message?.source?.callId === "string" &&
           data.message?.id === `forked-tool-result-${data.message?.source?.callId}-${event.seq}`) continue;
       if (fork && event.type === "turn/end" && data.reason?.kind === "forked") continue;
+      if (event.type === "turn/start" || event.type === "turn/end" || event.type === "session/end-seed") closeProgramTurn();
+      if (event.type === "tool/call" && data.name === "run_code" && !ptc) ptc = createPtcTurn(extractToolCallDetail);
+      if (ptc && (event.type === "tool/call" || event.type === "tool/result" ||
+          event.type === "tool/ptc-dispatch-start" || event.type === "tool/ptc-dispatch")) {
+        ptc.observe(event, hasHostRoot || sessionInfo.cwd ? root : null);
+      }
       if (event.time > lastActivityAt) lastActivityAt = event.time;
       lastEvent = event;
       const day = isoDay(event.time);
@@ -1951,6 +1970,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       }
     }
 
+    const ptcPreviews = ptc?.previews();
+    closeProgramTurn();
     toolCalls.sort((a, b) => a.seq - b.seq);
     // seq → wall-clock time, used to enrich LLM evidence citations (which only
     // know seq numbers) when mapping into the task model.
@@ -2041,6 +2062,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       signals,
       timeBySeq,
       assistants,
+      ...(ptcWrites.length && !diagnostics.length ? { ptcWrites } : {}),
+      ...(ptcPreviews?.size && !diagnostics.length ? { ptcPreviews } : {}),
       toolCalls,
       toolResults,
       todoSnapshots,
@@ -2373,6 +2396,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
   /** Locate one correlated tool call by callId in a parsed session log. */
   function findToolCall(parsed, callId) {
     if (!parsed || typeof callId !== "string" || !callId) return null;
+    if (parsed.ptcPreviews?.has(callId)) return parsed.ptcPreviews.get(callId);
     for (let index = (parsed.toolCalls || []).length - 1; index >= 0; index -= 1) {
       const call = parsed.toolCalls[index];
       if (call?.callId === callId) {

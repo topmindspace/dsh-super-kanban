@@ -239,7 +239,7 @@ function selectedProgress(group, selected) {
 
 // The feed owns the frozen selection. A refresh, a different project or a
 // later host event can invalidate it, never redirect it or add new content.
-function ReconcileProgress({ feed, boardId, projects, target, disabled, onRefresh }) {
+function ReconcileProgress({ feed, boardId, projects, target, disabled, onRefresh, handoffBoard, onCommitment }) {
   const { reconciliation: draft, setReconciliation: change } = feed;
   const tasks = new Map();
   for (const item of feed.items) {
@@ -310,6 +310,9 @@ function ReconcileProgress({ feed, boardId, projects, target, disabled, onRefres
     saved ? h("p", { role: "status" }, t("进展已追加到备注")) :
       h(React.Fragment, null, h("p", null, comparisonTitle(group.rows)),
         h("p", { className: "sub" }, t("只列出已提取的关联会话。勾选要追加到原卡备注的内容，冲突项留给你核对。")),
+        !stale && onCommitment && h(CommitmentList, { board: handoffBoard, task: group.task,
+          items: progressCommitments(group.rows, group.task), disabled: blocked, onPick: onCommitment,
+          check: () => feed.canReconcile(group.sources) }),
         fresh.length > 1 && h("button", { type: "button", className: "sk-btn", disabled: blocked, onClick: toggleFresh },
           allNew ? t("取消选择新增进展") : t("选中新增进展（{0}）", [fresh.length])),
         h(ProgressFacts, { rows: group.rows, selection: selected, disabled: blocked,

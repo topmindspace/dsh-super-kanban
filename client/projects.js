@@ -86,7 +86,7 @@ function projectDeadline(project, deadline, onEdit) {
     editable ? h(Icon, { name: "edit", size: 12 }) : null);
 }
 
-function ProjectOverview({ summary, project, projectChoices, tasks = [], total, totalOpen, today, historicalOpen = 0, onEdit, onOpen, onHistory, onApproval }) {
+function ProjectOverview({ summary, project, projectChoices, tasks = [], total, totalOpen, today, historicalOpen = 0, onEdit, onOpen, onHistory, onApproval, children }) {
   // The deadline belongs to the entire project. The recommendation and
   // empty state describe only the tasks the user can currently see.
   const { deadline, week, early, signals } = projectAgenda(project, tasks, summary, total,
@@ -101,7 +101,7 @@ function ProjectOverview({ summary, project, projectChoices, tasks = [], total, 
     next?.task ? projectDecision(next, onOpen, onApproval) :
       h("p", { className: "sk-overview-quiet" }, next?.quiet || quiet),
     historicalOpen > 0 ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: onHistory },
-      t("查看历史未完成任务（{0}）", [historicalOpen])) : null);
+      t("查看历史未完成任务（{0}）", [historicalOpen])) : null, children);
 }
 
 // One visible scope owns one in-flight read or one retry timer. The command can

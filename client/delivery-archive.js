@@ -97,18 +97,22 @@ function deliveryLineDelta(oldText, newText) {
   return { added, removed, lines: visible, partial };
 }
 
+function deliveryText(bytes) {
+  if (bytes.length > DELIVERY_TEXT_BYTES) return null;
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text) ? null : text;
+  } catch {
+    return null;
+  }
+}
+
 function deliveryTextResult(a, b) {
   if (a.length > DELIVERY_TEXT_BYTES || b.length > DELIVERY_TEXT_BYTES) return { type: "large" };
-  const decode = data => new TextDecoder("utf-8", { fatal: true }).decode(data);
-  try {
-    const left = decode(a), right = decode(b);
-    const binary = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
-    if (binary.test(left) || binary.test(right)) return { type: "binary" };
-    const delta = deliveryLineDelta(left, right);
-    return delta ? { type: "text", ...delta } : { type: "large" };
-  } catch {
-    return { type: "binary" };
-  }
+  const left = deliveryText(a), right = deliveryText(b);
+  if (left === null || right === null) return { type: "binary" };
+  const delta = deliveryLineDelta(left, right);
+  return delta ? { type: "text", ...delta } : { type: "large" };
 }
 
 // Allow only bounded PNG and JPEG rasters, detected by signature and

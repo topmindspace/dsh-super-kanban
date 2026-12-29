@@ -1281,6 +1281,11 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
   const referenceJump = task.reportedFiles?.length ? h("button", {
     type: "button", className: "sk-text sk-link-text sk-references-jump", onClick: showReferences,
   }, t("查看未核实的文件引用（{0}）", [task.reportedFiles.length]), h(Icon, { name: "chevron", size: 12 })) : null;
+  const proof = !task.archived && !missing && !accepted && (showAcceptance || canAccept) ?
+    h(AcceptanceProof, { task, boardId: handoffBoard?.storage?.boardId, host, pushToast,
+      beforeLeave, onVersion, onIssues: openIssues, canReview: canReviewReferences && !protection.busy,
+      onProgress: task.updatedAt && canUpdateProgress && !protection.busy && !subtaskBusy &&
+        !issueBusy && !acceptBusy && !analyzeBusy ? openProgress : null }) : null;
   const acceptanceHint = task.needsAcceptanceReview === true
     ? task.archived ? t("验收条件已变更，恢复归档任务后可重新验收。") : t("验收条件已变更，需重新验收。")
     : ready && signal?.text && signal.text !== primaryArtifact?.name ? signal.text : "";
@@ -1623,6 +1628,7 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
                   deliveryDetails,
                   referenceJump,
                   acceptanceCriteria,
+                  proof,
                   lesson.button,
                   versions.length ? h("div", { className: "sk-version-actions", ref: versionList },
                     versions.map((version, index) => h("div", { key: version.versionId },
@@ -1671,6 +1677,7 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
                     h("h3", null, goal?.text ? t("目标") : t("备注")), h(EvidenceQuote, { text:briefText })) : null,
                   externalBrief,
                   !showAcceptance && canAccept ? acceptanceCriteria : null,
+                  !showAcceptance && proof,
                   !focusAcceptance && !manual && !versions.length && acceptanceButton ? h("div", { className: "sk-overview-actions" },
                     !showAcceptance ? remainingHint() : null, acceptanceButton) : null),
               ),

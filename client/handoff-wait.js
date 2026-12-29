@@ -74,9 +74,10 @@ function useHandoffWait({ board, task, original, disabled, beforeOpen, onReply, 
   return { heading, section, dialog, record };
 }
 
-function HandoffWaitDialog({ board, task, review, disabled, trigger, onClose, onChanged, onSaved }) {
+function HandoffWaitDialog({ board, task, review, disabled, trigger, onClose, onChanged, onSaved, suggestion, current }) {
   const { record, inactive } = review;
-  const base = record || { who: "", what: "", followUpDate: "" };
+  const [base] = React.useState(() => record || { who: suggestion?.who || "", what: suggestion?.what || "",
+    followUpDate: suggestion?.date >= relativeDueDate(0) ? suggestion.date : "" });
   const [draft, setDraft] = React.useState(base);
   const [mode, setMode] = React.useState(inactive ? "end" : "edit");
   const [busy, setBusy] = React.useState(false);
@@ -88,6 +89,7 @@ function HandoffWaitDialog({ board, task, review, disabled, trigger, onClose, on
   const ending = mode === "end", discard = mode === "discard";
   const stale = !sameHandoffWaitReview(review, handoffWaitReview(board, task));
   const warning = failure || (stale ? t("任务或等待已变化，请返回原卡重新核对。") :
+    current && !current() ? t("来源或日期已变化，请返回重新核对。") :
     disabled || boardWriteBlock(board) ? t("暂时无法核对看板，请刷新后再保存。") : "");
   const today = relativeDueDate(0);
   const payload = !discard && !busy && !warning && handoffWaitPayload(review, board, task, ending ? null : draft, today);
@@ -108,6 +110,7 @@ function HandoffWaitDialog({ board, task, review, disabled, trigger, onClose, on
 
   const submit = async event => {
     if (event.detail > 1 || !payload || pending.current || armed.current !== payload) return;
+    if (current && !current()) return setFailure(t("来源或日期已变化，请返回重新核对。"));
     if (!ending && !date.current?.reportValidity()) return;
     if (!handoffWaitPayload(review, board, task, ending ? null : draft, relativeDueDate(0))) return;
     armed.current = null;
@@ -148,13 +151,18 @@ function HandoffWaitDialog({ board, task, review, disabled, trigger, onClose, on
           h("p", { className: "sub" }, t("仅清除这条等待，普通跟进和任务内容不变。"))) :
         h(React.Fragment, null,
           h("p", { className: "sub" }, t("任选一项，保存在本机。不会发送消息或修改任务。选了日期才会在「今日」提醒。")),
+          suggestion && h("div", { className: "sk-commitment-quote" },
+            h("span", { dir: "auto" }, suggestion.quote),
+            suggestion.spokenAt && h("small", null, t("原话时间") + " · " + boardTime(suggestion.spokenAt)),
+            !base.followUpDate && suggestion.when && h("small", null, suggestion.date ?
+              t("原定日期 {0} 已过，请另选跟进日。", [suggestion.date]) : t("原话中的日期无法确定，请自行选择跟进日。"))),
           field("who", t("交给谁")), field("what", t("在等什么")),
           h("label", { className: "sk-field" }, t("何时跟进"), h("input", {
             type: "date", className: "sk-input", ref: date, disabled: busy, value: draft.followUpDate,
             min: record?.followUpDate && record.followUpDate < today ? record.followUpDate : today, max: "9999-12-31",
             onChange: event => setDraft({ ...draft, followUpDate: event.target.value }),
           })),
-          task.followUpDate && h("p", { className: "sub" }, t("普通跟进仍为 {0}。", [task.followUpDate])),
+          task?.followUpDate && h("p", { className: "sub" }, t("普通跟进仍为 {0}。", [task.followUpDate])),
           record && button(t("结束等待"), () => setMode("end"), "ghost", dirty || !!warning)),
         !discard && !busy && warning && h("div", { role: "alert" }, warning, " ",
           h("button", { type: "button", className: "sk-text", onClick: onChanged }, t("刷新看板")))),

@@ -25,9 +25,9 @@ function projectCheck(task, facts, delivered, reported, missing) {
   };
 }
 
-// Only the input string may leave the board. The numbered key and revision
-// guard remain local, including when a user copies the generated review.
-function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
+// Only the input string goes to a model. The named local report has its
+// own preview and copy action, independent of the anonymous outline.
+function projectReviewSnapshot({ scope, tasks, signals, now, dueDate, resultsOnly = false }) {
   const target = typeof scope === "string" && /^(project|ws):(.+)$/.exec(scope);
   if (!target || !target[2].trim() || !Array.isArray(tasks) || !Number.isFinite(now)) return null;
   const field = target[1] === "project" ? "projectId" : "workspaceId";
@@ -37,13 +37,22 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
   const recent = at => at > 0 && at >= days[6].start && at <= now;
   const counts = { done: 0, accepted: 0, acceptedWeek: 0, activeWeek: 0, blocked: 0, overdue: 0,
     review: 0, delivered: 0, reported: 0, versions: { accepted: 0, revise: 0, pending: 0, changed: 0 } };
-  const seen = new Set(), rows = [], steps = { checked: 0, total: 0 };
+  const seen = new Set(), rows = [], results = [], steps = { checked: 0, total: 0 };
   for (const task of tasks) {
     if (typeof task?.id !== "string" || !task.id || task.archived || task[field] !== target[2] || seen.has(task.id)) continue;
     seen.add(task.id);
     const signal = signals?.get(task.id);
     const summary = reviewTaskFacts(task, signal, today);
     const { status, done, receipt, reply, blocked, review, due, overdue, followUp, versions } = summary;
+    // An older observation of the same path must not revive a missing file.
+    const files = task.artifacts?.length ? artifactCatalog([task], ["dsh"]).items : [];
+    const delivered = files.some(file => file.kind === "deliverable");
+    const reported = !!task.reportedFiles?.some(file => typeof file === "string" && file.trim());
+    const check = projectCheck(task, summary, delivered, reported,
+      files.some(file => file.kind === "missing" && file.artifact.kind === "deliverable"));
+    const result = phaseTaskResult(task, check, receipt, files, days[6].start, now);
+    if (result) results.push(result);
+    if (resultsOnly) continue;
     for (const key of Object.keys(versions)) counts.versions[key] += versions[key];
     const acceptedWeek = !!receipt && recent(timeValue(receipt.at));
     const lastMove = task.history?.findLast(entry => entry?.kind === "status");
@@ -52,12 +61,6 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
     // Reuse the daily evidence, including all linked sessions. A future
     // timestamp cannot mask another valid event or promote a revision.
     const active = reviewActivity(task, receipt, days, now).size > 0;
-    // An older observation of the same path must not revive a missing file.
-    const files = task.artifacts?.length ? artifactCatalog([task], ["dsh"]).items : [];
-    const delivered = files.some(file => file.kind === "deliverable");
-    const reported = !!task.reportedFiles?.some(file => typeof file === "string" && file.trim());
-    const check = projectCheck(task, summary, delivered, reported,
-      files.some(file => file.kind === "missing" && file.artifact.kind === "deliverable"));
     counts.done += Number(done);
     counts.accepted += Number(!!receipt);
     counts.acceptedWeek += Number(acceptedWeek);
@@ -100,6 +103,9 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
     ].filter(Boolean);
     rows.push({ task, rank, due, facts, checklist, check });
   }
+  results.sort((a, b) => PHASE_ORDER.indexOf(a.kind) - PHASE_ORDER.indexOf(b.kind) ||
+    b.at - a.at || a.id.localeCompare(b.id));
+  if (resultsOnly) return { today, since, results };
   if (!rows.length) return null;
   rows.sort((a, b) => {
     if (a.rank !== b.rank) return a.rank - b.rank;
@@ -139,10 +145,11 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
   }
   // A restored card can keep the same timestamps. Invalidate a changed
   // local title key even though titles never appear in the outgoing input.
-  const version = JSON.stringify([scope, input,
+  const version = JSON.stringify([scope, input, results,
     rows.map(({ task, check }) => [task.updatedAt, task.scopeProposal?.id, ...Object.values(check)])]);
   return { today, since, days, checks: rows.map(row => row.check), projectId: field === "projectId" ? target[2] : null,
-    total, open: total - counts.done, ...counts, stepSummary, priorities, count: priorities.length, input, version };
+    total, open: total - counts.done, ...counts, stepSummary, priorities, count: priorities.length, input, version,
+    results, report: phaseReport(results, since, today) };
 }
 
 // The base snapshot always stays anonymous. A separate, explicit selection

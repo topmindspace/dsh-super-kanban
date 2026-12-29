@@ -237,6 +237,15 @@ node scripts/check-dsh-host.mjs "$DSH_CLI" --latest --smoke
 - `--smoke` 在源码获准后检查 `client.js`，用临时 HOME 和 Web profile 离线安装。验证匿名拒绝、所有者建卡、导出及重启回读。默认测试不下载宿主，此命令不更新版本或市场，也不替代桌面验收。
 - 有新标签时对照[准入规则](MARKET.md#预发布版的准入)，用已核实的新宿主复查。审核加载、工作区、文件、模型和侧栏契约后再提交精确声明、源码标记和正反测试。运行 `npm run check:preview` 并复测试装，保留旧版负例。
 
+#### DSH 0.4.0-rc.2 与 0.4.1-alpha.1
+
+从 `dsh-v0.4.0-rc.1` 对照官方 [rc.2](https://github.com/deepseek-ai/deepseek-harness/tree/29eacede0b60be1d4943f53ab40854d55a207ffd) 和 [alpha.1](https://github.com/deepseek-ai/deepseek-harness/tree/c66d0951286d8351e85186dc50d660ae2703ba4c)。两版 CLI 均要求 Node.js `^24.22.3 || >=26.13.1`。仅源码精确追加，保留市场负例和相邻未核版本拒绝用例。
+
+- 加载器仍按包含预发布版本的规则核对 `engines.dsh`。保留宿主的配置解析、插件分组和令牌认证。使用上述两版官方 CLI 分别试装，复测匿名拒绝、所有者建卡、导出和重启。
+- 工作区控制器新增的安装目录许可不由看板代选。文件核对走现有 `workspaceFiles.stat`，按会话核对路径、版本和可选大小。文件变化后重新核对。无需调用新二进制读取接口。
+- 侧栏分栏、会话收件队列和模型重试生命周期调整均沿用现有宿主接口。只用已落地的助手回复时间推算承诺日期。保留原来的模型选择、取消与授权校验。
+- alpha.1 的 Web 预设改用 PTC。按官方 [事件定义](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.1-alpha.1/packages/core/tool-registry-ptc/src/types.ts) 和 [工作树样例](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.1-alpha.1/snapshots/session/ptc-worktree/session.v4.jsonl)，在同轮配对 `tool/ptc-dispatch-start` 与 `tool/ptc-dispatch`。只收录已知本机根目录内、参数匹配且子调用明确成功的 `write` 或 `edit`。路径绑定开始时的目录。仍优先使用显式交付，文件是否存在按原有规则检查。回归入口为 `tests/ptc-dispatch.test.mjs` 和 `tests/service.test.mjs`。
+
 本轮的取舍、复现条件和折叠简报基准见[质量复核](QUALITY-REVIEW.md)。
 
 ## 8. 代码风格

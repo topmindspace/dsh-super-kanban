@@ -92,6 +92,14 @@ Pasted replies add reviewed fields only. In DSH, **Link and save progress** also
 
 **What gets read.** Opt in to pi and Grok Build separately. To discover and refresh pi sessions the app reads bounded sections at the start and end of local logs for folders, titles and times. Only a selected conversation is analyzed for exchanges. Supported formats include pi v3, older Grok Build ACP logs and compatible Antigravity desktop transcripts. For Grok Build 2.x, discovery covers metadata only. Paste the reply to review progress. You can also pick a compatible legacy Cursor log manually.
 
+**Waiting on a promise?** If a selected reply says “Ava will send the proof tomorrow”, look for **Possible open commitment** while comparing replies or adding an update to the original task. Choose **Review follow-up**, edit the person, action and day, then save. **Dismiss for now** skips the suggestion. Relative dates need the original message time. Pick the day yourself for pasted text, missing timestamps or dates in the past. Reminders work by day.
+
+The wait stays on the task on this device and appears in **Today** when due. An existing wait suppresses suggestions. Other reminders and drafts stay intact. Check whether the action is still open. The local rules use the selected material and can miss conditional or rescheduled plans. Nothing is sent.
+
+**Before accepting a task**, expand the evidence on the task. Match each requirement to reported results, versions and outstanding issues. A reported pass still needs a human check. Investigate partial passes, conflicting results or outdated evidence. Add a result, register a version or note an issue in place.
+
+In DSH, choose **Check original** to check file status in an authorized workspace. Opening it is a separate action. A file can exist and still have the wrong content. Both apps can **Verify and view copy** for a saved version. A matching checksum applies only to that copy. Check the source for references, missing files or denied access. **Copy checklist** includes only item numbers and statuses. You still decide whether to accept the task.
+
 ## Follow a task across a week
 
 1. **Monday.** Add “Confirm venue” to the reading club project and set Friday as the deadline. Another project can have a task with the same title. Check the project label. Matching project names get numbers for display.
@@ -156,6 +164,10 @@ Initial sync includes portable records and linked copies. Later syncs send only 
 4. Select **Use as today’s focus** to adopt up to three suggestions. This changes only your focus in the current view. Priorities and pins stay as they were. Drafting a plan or continuing one task is a separate choice.
 
 ## Check project progress
+
+**Development build.** Expand **Project results** in the project overview or review. The current filters apply from local midnight six days ago through now. Each task appears once with dated decisions, deliveries, resolved issues and completions still awaiting acceptance. A previously accepted scope can have a new proposal or a version awaiting revision. Open a row to check its source.
+
+In the review, choose **Preview and copy progress report**. Check the titles before copying to a report or handoff. The report shows up to 12 tasks and counts any additional ones. It stays local. The default AI outline still uses task numbers. Review again if the date, filters or tasks change.
 
 Open **Project review** on a project board. Check current blockers, overdue work and pending reviews in the selected scope, along with activity and still-valid acceptances from the past seven days. **Preview AI review** shows totals and numbered facts for up to 12 tasks. Selecting project memories includes their text. Check the preview before choosing **Send and review**. You can copy the outline even without a model.
 

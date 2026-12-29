@@ -92,7 +92,9 @@ function replyStatements(lines) {
     const planned = context || section === "plan" || /^\[\s*\]/.test(line);
     const labelled = !!report || section === "report";
     const body = line.slice(report?.[0].length || 0).trim();
-    for (const part of body.split(/(?<=[。！？；;!?])|(?<=\.)(?=\s|$)|[，,](?!\s*(?:但(?!是?\s*[a-z])|实际|仍|其实|却|并|没|未|暂|尚|反话|才怪|呵呵|but\b(?!\s*(?:windows|linux|macos|android|ios))|still\b|actually\b|\d+\s*(?:项|failed|skipped)))/i)) {
+    // Keep all runner counters with the platform they qualify, regardless
+    // of whether the number or its label comes first.
+    for (const part of body.split(/(?<=[。！？!?])|(?<=\.)(?=\s|$)|[，,；;](?!\s*(?:但(?!是?\s*[a-z])|实际|仍|其实|却|并|没|未|暂|尚|反话|才怪|呵呵|but\b(?!\s*(?:windows|linux|macos|android|ios))|still\b|actually\b|(?:失败|跳过|未通过|failed|failures?|skipped)\s*[:：]?\s*\d|(?:另有?|还有)?\s*\d+\s*(?:[项个条]|failed|skipped|failures?)))/i)) {
       const text = part.trim();
       if (!/[\p{L}\p{N}]/u.test(text)) continue;
       // A short retraction can follow on a new line with no repeated subject.
@@ -113,7 +115,8 @@ function replyStatements(lines) {
 function replyStatementState(text, signals, heading) {
   if (/[?？“”「」‘’"🙃]|才怪|呵呵|反话|开玩笑|并非|并不是|怎么可能|\b(?:yeah right|as if|just kidding|sarcasm|supposedly|allegedly)\b/i.test(text)) return "unclear";
   if (/(?<!申)请|应当|应该|务必|需要你|假如|若|如果|示例|原话|按你的话|要求|收到|知道|声称|据说|之前|此前|上次|昨天|前天|待办|列为|记录了|\b(?:please|must|should|example|if|previously|earlier|said|requested|claim(?:ed|s)?)\b/i.test(text)) return "plan";
-  const body = text.replace(/(?:\b0|\bno)\s*(?:项\s*)?(?:失败|failed|failures?|skipped)/gi, "");
+  const body = text.replace(/(?:\b0|\bno)\s*(?:[项个条]\s*)?(?:失败|跳过|failed|failures?|skipped)/gi, "")
+    .replace(/(?:失败|跳过|failed|failures?|skipped)\s*[:：]\s*0(?!\d)/gi, "");
   if (/失败|未通过|不通过|没(?:有)?通过|仍报错|\b(?:fail(?:ed|ing|ures?)?|unsuccessful|errors?|rejected|did not pass|didn['’]t pass)\b/i.test(body)) return "failed";
   if (/未|没|无法|不(?:能|是|会|可)|跳过|还需|待(?:做|测|定|验证|确认|执行)|正在|已(?:经)?(?:开始|在|着手)|进行中|仍需|\b(?:not|no|never|cannot|\w+n['’]t|skipped|pending|partial|incomplete|unverified|untested|unable|without|waiting|blocked|started|starting|in progress)\b/i.test(body) ||
       signals.verification === false || signals.waiting || signals.blocked) return "pending";

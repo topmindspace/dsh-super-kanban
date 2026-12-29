@@ -23,7 +23,7 @@ function EarlierReplyFields({ draft, disabled, update }) {
         t("未找到可补入的标题、目标或验收条件，请直接编辑下方字段。"))));
 }
 
-function SessionInbox({ feed, boardId, host, projects, tasks, visibleTasks, defaultProjectId, canCreate, stepLimit, expired, onClose, onOpen, onSave, onRefresh, onExternal, pushToast }) {
+function SessionInbox({ feed, boardId, handoffBoard, host, projects, tasks, visibleTasks, defaultProjectId, canCreate, stepLimit, expired, onClose, onOpen, onSave, onRefresh, onExternal, pushToast }) {
   const ref = React.useRef(null), controller = React.useRef(null);
   const { review, setReview: setDraft } = feed;
   const recovery = review?.recovery;
@@ -43,6 +43,7 @@ function SessionInbox({ feed, boardId, host, projects, tasks, visibleTasks, defa
   const [leave, setLeave] = React.useState(null);
   const [message, setMessage] = React.useState("");
   const [receipt, setReceipt] = React.useState(null);
+  const [commitment, setCommitment] = React.useState(null);
   const { conversations: source, standalone } = host;
   const { task, row, insight } = draft || {};
   const pending = row && feed.items.find(item => item.id === row.id);
@@ -245,7 +246,7 @@ function SessionInbox({ feed, boardId, host, projects, tasks, visibleTasks, defa
     if (!boardId || !task || conflict || newer || expired || running || uncertain) return [];
     const same = nativeProgressSources(feed.items, task);
     if (!same.some(source => source.item.id === row.id)) {
-      same.push({ native: true, item: row, insight, stamp: row.stamp, label: row.title || t("未命名会话") });
+      same.push({ native: true, item: pending || row, insight, stamp: row.stamp, label: row.title || t("未命名会话") });
       same.sort((a, b) => Number(!!a.earlier) - Number(!!b.earlier) || b.stamp - a.stamp);
     }
     return compareProgress(task, same);
@@ -368,7 +369,7 @@ function SessionInbox({ feed, boardId, host, projects, tasks, visibleTasks, defa
       button(t("开启自动发现"), () => feed.watch(null), false, !!busy),
       note(t("轻应用运行时提醒新动态。只为已关联或跟踪的会话整理建议。关闭收件箱后仍继续，可随时暂停。"))),
     tracking,
-    boardId && h(ReconcileProgress, { feed, boardId, projects, disabled: !canCreate || expired || !!busy, onRefresh }),
+    boardId && h(ReconcileProgress, { feed, boardId, projects, handoffBoard, onCommitment: setCommitment, disabled: !canCreate || expired || !!busy, onRefresh }),
     feed.check && h("section", { className: "sk-catchup", role: "status" },
       h("strong", null, t("已核对 {0} 个关联会话 · {1} 个有更新", [feed.check.seen, feed.check.newer])),
       (feed.check.missing || feed.check.uncertain) ? note(t("{0} 个未在最近列表中，{1} 个时间不明。", [feed.check.missing, feed.check.uncertain])) : null,
@@ -448,6 +449,10 @@ function SessionInbox({ feed, boardId, host, projects, tasks, visibleTasks, defa
             !!busy || draft.status === insight.status || conflict || newer))),
     showChanges && h(SessionDiff, { draft, change }),
     compared.length > 0 && h(ProgressComparison, { rows: compared }),
+    showChanges && handoffBoard && pending?.commitments?.length > 0 && !pending.hidden && !shared && !expired && canCreate &&
+      h(CommitmentList, { key: taskChoiceKey(task) + row.order, board: handoffBoard, task,
+        items: progressCommitments(compared, task, row.id), disabled: !!busy, onPick: setCommitment,
+        check: () => feed.canUseReply(pending, task) }),
     showChanges && change.skipped > 0 && change.additions.length > 0 &&
       note(t("已跳过 {0} 段重复进展。", [change.skipped])),
     showChanges && requiresReview && !change.noWrite && h("label", { className: "sk-inbox-check" },
@@ -502,7 +507,8 @@ function SessionInbox({ feed, boardId, host, projects, tasks, visibleTasks, defa
     h(SessionActions, { draft, change, update, busy: !!busy || newer || running || conflict }),
     standalone && note(t("保存时仅用会话指纹匹配后续进展，不保存原始会话 ID。")));
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "" },
-    h("section", { ref, className: "sk-modal sk-session-inbox", role: "dialog", "aria-modal": "true", "aria-label": t("会话收件箱") },
+    h("section", { ref, className: "sk-modal sk-session-inbox", role: "dialog", "aria-label": t("会话收件箱"),
+      "aria-modal": commitment ? undefined : "true", inert: commitment ? inertProp(true) : undefined },
       h("h3", null, t("会话收件箱")),
       !draft && savedRow && h("div", { className: "sk-inbox-line sk-inbox-receipt", role: "status" },
         savedTask ? h(React.Fragment, null,
@@ -558,7 +564,9 @@ function SessionInbox({ feed, boardId, host, projects, tasks, visibleTasks, defa
             !conflict && (newer || running || unverified) ? button(t("查看新进展"), () =>
             standalone && !recheck ? ask(() => read(row.id, true)) : read(row.id), true, !!busy || expired) :
             button(linking ? t("关联并更新") : change?.reviewOnly ? t("标记已核对") : task ? t("更新任务") : t("创建任务"),
-              () => save(), true, !!disabled))))));
+              () => save(), true, !!disabled))))),
+    commitment && h(CommitmentDialog, { board: handoffBoard, choice: commitment, disabled: !canCreate || expired || !!busy,
+      onRefresh, onClose: () => setCommitment(null), pushToast }));
 }
 
 // A separate, explicit read of one tool's local metadata. Tokens are short

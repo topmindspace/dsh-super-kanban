@@ -7,7 +7,7 @@ import { zstdCompressSync } from "node:zlib";
 import { SESSION_FILE_NAME } from "../../server/sessions.mjs";
 import en from "../../locales/en.mjs";
 
-function seedProgress(fixture, rows, update = false) {
+export function seedProgress(fixture, rows, update = false) {
   const home = fixture.temporaryHome;
   assert.equal(home, process.env.DSH_HOME);
   assert.equal(path.dirname(home), path.resolve(os.tmpdir()));
@@ -34,7 +34,7 @@ function seedProgress(fixture, rows, update = false) {
   }
 }
 
-function miniSessions({ rows, language }) {
+export function miniSessions({ rows, language }) {
   const calls = window.progressCalls = { reads: [], runs: 0 };
   window.miniapp = {
     session: {

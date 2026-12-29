@@ -518,6 +518,8 @@ JSON `op` 支持 `invite/join`、`read/receipts`、`run`、`pause/resume`、`rev
 
 ### GET `/session/:sessionId/tool-call`
 
+DSH 的 PTC 子调用以不透明的 `subCallId` 单独查询。仅在同轮活动的原生 `run_code` 下，`rootCallId` 与 `parentCallId` 一致、开始时可确定本机执行目录且未结束的子调用才提供详情。父调用审批仍按父 ID 展示。缺失、重复、已结束或来源不明的子调用不借用父调用参数。截断的参数仍受完整性检查限制。两个 PTC 日志事件的参数和输出不进入模型摘要。
+
 查询单次工具调用的结构化只读详情，供看板内「知情审批」展示待执行命令、工作目录与参数摘要。
 必选 query：`?callId=<callId>`（长度 1–200 且不含控制字符）；`sessionId` 同样经 `decodeId` 校验，非法参数返回 `400 invalid-input`。
 
@@ -859,6 +861,8 @@ DSH 的 `source.*` 命令识别 `codex`、`opencode`、`claude`、`workbuddy`、
 | --- | --- |
 | `transcript.preview` | DSH 使用 `{token,nativeId,manual}`，轻应用使用 `{token,manual}`。自动提取时 `manual:false`，只接受刚预览过的记录。可加 `history:true` 复核完整多轮，默认最近一轮。粘贴模式不可传 `history`。粘贴模式 `manual:true` 仅复查元数据。免连接建卡只允许 `{detached:true,manual:true}`，不读来源。 |
 | `transcript.apply` | 提交 `{ticket,fields,projectId?,appendTo?}`。仅轻应用新建或免连接新建可选项目。原卡追加使用 `appendTo:{id,createdAt,updatedAt,projectId}`，不可同时指定顶层 `projectId`。成功返回 `{id,createdAt,title}`，按 ID 与创建时间查回。 |
+
+多轮自动提取在 `insight.commitments` 中可选返回当前目标下尚待核对的承诺，每项含 `who`、`what`、`when`、`quote` 和 `round`。时间保留原话。候选不随 `transcript.apply` 自动保存，核对后由现有交接等待流程单独确认。
 
 从「补充进展」粘贴回复时，预览只提交 `{detached:true,manual:true}`。原文留在页面。保存时固定在进入核对页时选定的任务，重新核对其身份、时间、项目归属和预览时的项目版本。任务已完成、已归档或项目已变化时拒绝追加。无项目时 `appendTo.projectId` 是空字符串，仅有工作区的任务不适用。
 

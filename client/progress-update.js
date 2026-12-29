@@ -72,7 +72,13 @@ function TaskProgressDialog({ task, handoffBoard, sessionFeed, onWaitOpen, tasks
   const plan = review || taskProgressPlan(task, draft);
   const saved = !!review?.savedAt, undone = !!review?.undone;
   const waiting = useHandoffWait({ board: handoffBoard, task, disabled: !writable || busy || discard, onChanged, pushToast });
-  const waitOpen = !!waiting.dialog;
+  const [commitment, setCommitment] = React.useState(null);
+  const candidates = React.useMemo(() => !picker.choice && writable && !saved && !discard && !waiting.record &&
+    draft && draft.length <= TEXT_LIMITS.notes ? availableCommitments(pastedCommitments(draft), task) : [],
+    [picker.choice, writable, saved, discard, waiting.record, draft, task]);
+  const waitOpen = !!waiting.dialog || !!commitment;
+  const followUp = commitment && h(CommitmentDialog, { choice: commitment, board: handoffBoard,
+    disabled: !writable || busy || discard, onRefresh: onChanged, onClose: () => setCommitment(null), pushToast });
   React.useLayoutEffect(() => { onWaitOpen(waitOpen); }, [onWaitOpen, waitOpen]);
   const payload = taskProgressPayload(review, task);
   const warning = !writable ? t("暂时无法核对看板，请刷新后再保存。") :
@@ -139,18 +145,19 @@ function TaskProgressDialog({ task, handoffBoard, sessionFeed, onWaitOpen, tasks
     (task.projectId ? project && !project.archived : !task.workspaceId);
   if (picker.choice) return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "" },
     h("section", { ref: dialog, className: "sk-modal sk-progress-dialog sk-turn-review", role: "dialog",
-      "aria-modal": "true", "aria-labelledby": titleId },
+      "aria-modal": waitOpen ? undefined : "true", inert: inertProp(waitOpen), "aria-labelledby": titleId },
       h(TurnReview, { picker, headingId: titleId, standalone, host, projects, tasks: [task],
+        handoffBoard, onCommitment: setCommitment,
         expired: !writable || picker.choice.boardId !== handoffBoard?.storage?.boardId, onRefresh: onChanged,
         onOpen: current => {
           if (!sameTaskChoice(picker.choice.target, current)) return;
           picker.back();
           if (!draft.trim()) onClose();
-        } })));
+        } })), followUp);
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "",
     onMouseDown: event => { if (event.target === event.currentTarget && !discard) back(); } },
     h("section", { ref: dialog, className: "sk-modal sk-progress-dialog", role: "dialog",
-      "aria-modal": waiting.dialog ? undefined : "true", inert: inertProp(!!waiting.dialog),
+      "aria-modal": waitOpen ? undefined : "true", inert: inertProp(waitOpen),
       "aria-labelledby": titleId, "aria-describedby": targetId },
       h("h3", { id: titleId, tabIndex: -1, ref: review ? focus : null }, undone ? t("已撤销本次追加") :
         saved ? t("进展已追加到备注") : review ? t("预览进展") : t("补充进展")),
@@ -165,7 +172,10 @@ function TaskProgressDialog({ task, handoffBoard, sessionFeed, onWaitOpen, tasks
               "data-sk-initial-focus": true, disabled: discard, placeholder: t("粘贴一条消息，或写下刚完成的事和下一步。"),
               onChange: event => setDraft(event.target.value) }))),
         sessionFeed && !discard && !review && task.status !== "done" && !task.archived && h(ReconcileProgress, {
-          feed: sessionFeed, boardId: handoffBoard?.storage?.boardId, projects, target: task, disabled: !writable || busy, onRefresh: onChanged }),
+          feed: sessionFeed, boardId: handoffBoard?.storage?.boardId, projects, target: task, disabled: !writable || busy,
+          handoffBoard, onCommitment: setCommitment, onRefresh: onChanged }),
+        candidates.length > 0 && !warning && !failure && h(CommitmentList, { board: handoffBoard, task,
+          items: candidates, disabled: busy, onPick: setCommitment }),
         !saved && plan.before && h("details", { className: "sk-progress-before" },
           h("summary", null, t("保留原有备注")), h("p", { className: "sk-preserve-lines" }, plan.before)),
         !saved && plan.skipped > 0 && plan.addition && h("p", { className: "sub" }, t("已跳过 {0} 段重复进展。", [plan.skipped])),
@@ -194,5 +204,5 @@ function TaskProgressDialog({ task, handoffBoard, sessionFeed, onWaitOpen, tasks
             boardId: handoffBoard?.storage?.boardId })),
           button(t("预览进展"), () => setReview(plan), true,
           !plan.addition || !!warning)))),
-    waiting.dialog);
+    waiting.dialog, followUp);
 }

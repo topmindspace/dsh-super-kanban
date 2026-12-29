@@ -198,7 +198,7 @@ test("DSH can resolve the packaged locale metadata and read both detail document
 test("package.json engines are valid SemVer ranges", () => {
   assert.match(pkg.engines?.dsh ?? "", /^[<>]=?\d+\.\d+\.\d+/);
   assert.match(pkg.engines?.node ?? "", /^[<>]=?\d+\.\d+\.\d+/);
-  assert.equal(pkg.engines?.dsh, ">=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1");
+  assert.equal(pkg.engines?.dsh, ">=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1 || 0.4.0-rc.2 || 0.4.1-alpha.1");
   assert.equal(pkg.engines?.node, ">=22.19.0");
 });
 
@@ -256,6 +256,7 @@ test("the host, client and bundle files exist", () => {
     "server/paired-relay.mjs",
     "server/paired-sync.mjs",
     "server/portfolio-actions.mjs",
+    "server/ptc-dispatch.mjs",
     "server/private-sidecar.mjs",
     "server/package-lock.mjs",
     "server/sync-plan.mjs",

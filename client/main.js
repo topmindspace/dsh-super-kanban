@@ -982,6 +982,7 @@ window.__ModuleLoader__.load({
     }
 
     /* include:handoff-wait.js */
+    /* include:commitments.js */
     /* include:lesson-suggestion.js */
     /* include:handoff-memory.js */
     /* include:continuation.js */
@@ -1697,6 +1698,7 @@ window.__ModuleLoader__.load({
     const floatingHiddenTags = createStore(readFilters("page").hiddenTags);
 
     /* include:review-facts.js */
+    /* include:phase-results.js */
     /* include:project-review.js */
     /* include:project-review-modal.js */
     /* include:project-planner.js */
@@ -2108,6 +2110,7 @@ window.__ModuleLoader__.load({
 
     /* include:delivery-archive.js */
     /* include:deliveries.js */
+    /* include:acceptance-proof.js */
 
     function scanProgressInfo(scan, usage, settings) {
       if (scan.cancelling) return { label: t("正在取消扫描…") };

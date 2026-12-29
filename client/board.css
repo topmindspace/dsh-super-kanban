@@ -3463,3 +3463,27 @@ label.sk-progress-fact{cursor:pointer}
 .sk-progress-fact[data-state="new"] small{color:var(--sk-green)}
 .sk-progress-fact[data-state="conflict"] small{font-weight:600;color:color-mix(in srgb,var(--sk-amber) 75%,var(--sk-ink))}
 .sk-progress-compare .sk-progress-addition{margin-top:8px}
+.sk-phase-results{min-width:0;overflow-wrap:anywhere;line-height:1.55}
+.sk-project-overview .sk-phase-results{font-size:12px;margin-top:5px}
+.sk-phase-results>summary>span{font-weight:400;color:var(--sk-ink-2)}
+.sk-phase-results .sk-column-pager button{width:32px;height:32px}
+.sk-phase-copy{padding-top:8px}
+.sk-phase-copy pre{margin-bottom:8px;background:var(--sk-surface-2);padding:10px;border-radius:8px}
+.sk-phase-copy .sk-btn{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.sk-commitments>div,.sk-commitment-quote{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;overflow-wrap:anywhere}
+.sk-commitments small,.sk-commitment-quote small{font-size:12px;color:var(--sk-ink-2)}
+.sk-commitments .sk-inline-actions{flex-wrap:wrap}
+.sk-commitment-quote{padding:8px 10px;border-radius:8px;background:var(--sk-surface-2)}
+.sk-acceptance-proof{min-width:0;overflow-wrap:anywhere;font-size:13px;line-height:1.5}
+.sk-acceptance-proof summary{cursor:pointer;color:var(--sk-brand-accent);padding:3px 0}
+.sk-proof-review{display:grid;gap:8px;grid-template-columns:minmax(0,1fr);margin-top:5px}
+.sk-proof-review ol{margin:0;padding-inline-start:21px}
+.sk-proof-review li+li,.sk-proof-file{border-top:1px solid var(--sk-line);padding-top:6px;margin-top:6px}
+.sk-proof-review li b{display:block;color:var(--sk-ink-2);font-size:12px;font-weight:500}
+.sk-proof-review li:is([data-state=failed],[data-state=conflict],[data-state=stale]) b{color:var(--sk-ink);font-weight:700}
+.sk-proof-review p,.sk-proof-review small{margin:2px 0;font-size:12px;color:var(--sk-ink-2);white-space:pre-wrap}
+.sk-proof-review .sk-text{white-space:normal;max-width:100%;overflow-wrap:anywhere;text-align:start}
+.sk-proof-review .sk-textarea{display:block;width:100%;box-sizing:border-box;margin:5px 0}
+.sk-proof-preview{margin:6px 0}
+.sk-proof-preview pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:15em;overflow:auto;margin:4px 0;font-size:12px}
+.sk-proof-preview .sk-version-images{grid-template-columns:minmax(0,1fr)}

@@ -283,6 +283,14 @@ function ProjectReviewModal({ snapshot: original, current, project, tasks = [], 
       if (panel.current && valid()) await copyWithToast(input, title, pushToast);
     } catch { pushToast(t("无法核对最新记忆，未复制。请刷新后重试。"), "error"); }
   };
+  const copyReport = async event => {
+    const preview = event.currentTarget.closest("details");
+    const current = () => preview?.open && panel.current?.contains(preview) && valid();
+    if (!current()) return;
+    // A delayed clipboard denial may arrive after the board or day changed.
+    const ok = await copyToClipboard(snapshot.report, current);
+    if (current()) pushToast(ok ? t("{0}已复制", [t("阶段成果")]) : t("浏览器拦截了剪贴板，请手动复制"), ok ? "info" : "error");
+  };
   const submit = async () => {
     if (request.current || !consent || !enabled || !valid()) return;
     const run = new AbortController();
@@ -363,13 +371,15 @@ function ProjectReviewModal({ snapshot: original, current, project, tasks = [], 
               h("p", { className: "sub" }, t("当前范围 {0} 项 · 完成 {1} · 已验收 {2}", [snapshot.total, snapshot.done, snapshot.accepted])),
               h("dl", { className: "sk-retro-stats" }, stats.map(([name, n]) =>
                 h("div", { key: name }, h("dt", null, name), h("dd", null, n)))),
+              !snapshot.sample && onOpen && h(ProjectPhaseResults, { snapshot, onInspect: inspect,
+                resume: resume?.phaseResults ? resume : null, onCopy: copyReport }),
               h(ReviewDays, { days: snapshot.days }),
               h("p", null, t("待核对 {0} 项 · 含交付物 {1} 项 · 含未核验引用 {2} 项", [snapshot.review, snapshot.delivered, snapshot.reported])),
               !snapshot.sample && onOpen && projectChoices && h(ProjectReviewAction, { project, tasks: actionTasks, checks: snapshot.checks,
                 signals, today: snapshot.today, projectChoices, resume, onInspect: inspect }),
               !snapshot.sample && onOpen && h(ProjectReviewChecks, { snapshot, tasks, project,
                 boardId: board?.storage?.writable && !board.storage.recoveryRequired && boardId,
-                resume: resume?.action ? null : resume, onInspect: inspect }),
+                resume: resume?.action || resume?.phaseResults ? null : resume, onInspect: inspect }),
               snapshot.stepSummary && h("p", { className: "sub sk-retro-steps" }, snapshot.stepSummary),
               (snapshot.versions.pending || snapshot.versions.accepted || snapshot.versions.revise || snapshot.versions.changed) > 0 &&
                 h("p", { className: "sub" }, versionReviewLine(snapshot.versions)),

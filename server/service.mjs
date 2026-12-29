@@ -1,4 +1,5 @@
 import { mapTurnEndKind, sessionContextFromMeta } from "./session-task-read.mjs";
+import { createPtcTurn } from "./ptc-dispatch.mjs";
 import { portfolioActionDraft, linkPortfolioAction } from "./portfolio-actions.mjs";
 import { applyProjectPlan } from "./project-plan.mjs";
 import { sendBoardPackage, receiveBoardPackage } from "./board-package.mjs";
@@ -313,6 +314,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   const recentToolCalls = new Map();
   /** sessionId -> latest execution context observed on session/event. */
   const liveRoots = new Map();
+  const livePrograms = new Map();
 
   function rememberBounded(map, key, value, limit) {
     map.delete(key);
@@ -5435,6 +5437,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
 
   function liveToolResponse(sessionId, callId) {
     const key = `${sessionId}\0${callId}`;
+    const child = livePrograms.get(sessionId)?.lookup(callId);
+    if (child !== undefined) return { ok: true, found: Boolean(child), toolCall: child };
     const live = recentToolCalls.get(key);
     if (live === undefined) return null;
     rememberBounded(recentToolCalls, key, live, RECENT_TOOL_CALLS_LIMIT);
@@ -5914,6 +5918,27 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
           }
           return;
         }
+        if (id && (event.type === "turn/start" || event.type === "turn/end" || event.type === "session/end-seed")) {
+          livePrograms.delete(id);
+        }
+        if (id && event.type === "tool/call" && event.data?.name === "run_code" && !livePrograms.has(id)) {
+          rememberBounded(livePrograms, id, createPtcTurn(extractToolCallDetail, { live: true }), 16);
+        }
+        if (id && (event.type === "tool/call" || event.type === "tool/result" ||
+            event.type === "tool/ptc-dispatch-start" || event.type === "tool/ptc-dispatch")) {
+          const nested = event.type === "tool/ptc-dispatch-start" || event.type === "tool/ptc-dispatch";
+          const program = livePrograms.get(id);
+          if (program) program.observe(event, event.type === "tool/result" ? null : executionContext(session, id));
+          if (nested) {
+            // A settled, discarded or ambiguous child must mask stale disk
+            // previews even when the parent still has an active approval.
+            const child = event.data?.subCallId;
+            if (typeof child === "string" && child && child.length <= 200 && child !== event.data?.rootCallId) {
+              rememberBounded(recentToolCalls, id + "\0" + child, null, RECENT_TOOL_CALLS_LIMIT);
+            }
+            return;
+          }
+        }
         if (event.type === "tool/call") {
           const data = event.data && typeof event.data === "object" ? event.data : {};
           const callId = typeof data.callId === "string" ? data.callId.trim() : "";
@@ -6017,6 +6042,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     sseHub.closeAll();
     recentToolCalls.clear();
     liveRoots.clear();
+    livePrograms.clear();
     // Flush once before another host instance can open the store. Settle any
     // in-flight scan usage and reset an interrupted running flag cleanly.
     if (scanPromise) {

@@ -3564,6 +3564,38 @@ test("board.reset saves a restore point, clears auto cards, preserves manual/usa
   assert.ok(!persisted.tasks.some((task) => task.primarySessionId === "sess-old"), "10-day-old session stays outside 3-day window");
 });
 
+test("PTC live child approval uses its own exact call ID without replacing or reusing the parent preview", async t => {
+  let emit;
+  const { service } = await setup(t, { ctx: {
+    on(name, fn) { if (name === "session/event") emit = fn; },
+  } });
+  const session = { id: "ptc-live", header: { cwd: os.tmpdir() } };
+  let seq = 0;
+  const event = (type, data) => emit(session, { type, seq: ++seq, time: T0 + seq, data });
+  const lookup = async id => (await request(service, { route: "/session/ptc-live/tool-call",
+    search: "?callId=" + encodeURIComponent(id) })).json.toolCall;
+  event("tool/call", { name: "run_code", callId: "program", arguments: '{"code":"run()"}' });
+  const child = { name: "write", rootCallId: "program", parentCallId: "program", subCallId: "program:ptc:1",
+    arguments: { file_path: "draft.txt", content: "review this draft" } };
+  event("tool/ptc-dispatch-start", child);
+  event("workspace-root/change", { cwd: os.tmpdir(), host: { id: "remote", cwd: os.tmpdir() } });
+  const detail = await lookup(child.subCallId);
+  assert.equal(detail.callId, child.subCallId);
+  assert.equal(detail.path, "draft.txt");
+  assert.equal(detail.hostId, undefined);
+  assert.equal(detail.command, null);
+  assert.equal((await lookup("program")).command, "run()");
+  event("tool/ptc-dispatch", { ...child, isError: false, content: [] });
+  assert.equal(await lookup(child.subCallId), null);
+  event("tool/ptc-dispatch-start", { ...child, subCallId: "remote" });
+  assert.equal(await lookup("remote"), null);
+  event("workspace-root/change", { cwd: os.tmpdir() });
+  event("tool/ptc-dispatch-start", { ...child, subCallId: "long", arguments: { file_path: "draft.txt", content: "x".repeat(5000) } });
+  assert.equal((await lookup("long")).approvalContextComplete, false);
+  event("tool/result", { toolCallId: "program" });
+  assert.equal(await lookup("long"), null);
+});
+
 test("live approval previews pin the DSH execution host and directory at call time, including resumed sessions", async t => {
   let emit, directory;
   const { service } = await setup(t, { ctx: {

@@ -191,7 +191,10 @@ function useSessionFeed(host, tasks, active, expired = false, boardId) {
       const previous = value.previous?.text ? replySnapshot(sessionInsight(value.previous), value.previous.updatedAt) : null;
       const prior = last && (previous || priorReply({ last }, old));
       const extractedFor = task && { ...taskChoice(task), projectId: task.projectId, workspaceId: task.workspaceId };
-      const entry = { ...row, selected: true, proposal: insight, last, prior, extractedFor };
+      const utterance = host.standalone ? { text: value.text } : value.utterance;
+      const commitments = last && utterance && (row.status === "idle" || row.status === "completed") ?
+        replyCommitments(utterance.text, utterance) : [];
+      const entry = { ...row, selected: true, proposal: insight, last, prior, extractedFor, commitments };
       if (collectOnly) return entry;
       merge([entry]);
       const excerpt = sessionInsightText(value.text);
@@ -301,6 +304,13 @@ function useSessionFeed(host, tasks, active, expired = false, boardId) {
         current.stamp === item.stamp && current.version === item.version && current.proposal === item.proposal &&
         sameTaskChoice(item.task, state.owner(current)) && item.task.updatedAt === state.owner(current).updatedAt;
     });
-  return { items, tracking, check, linked, reconciliation, setReconciliation, canReconcile, count: items.filter(item => item.unread).length, listed, watching, notice,
+  const canUseReply = (item, selected) => {
+    if (!active || expired || state.source !== source || state.boardId !== boardId || state.epoch !== epoch) return false;
+    const row = state.rows.find(row => row.id === item.id);
+    if (!row || row.hidden || row.event || row.order !== item.order || !row.selected || row.proposal !== item.proposal) return false;
+    const owner = state.owner(row);
+    return item.task ? sameTaskChoice(owner, selected) : !owner && !state.owner.shared(row);
+  };
+  return { items, tracking, check, linked, reconciliation, setReconciliation, canReconcile, canUseReply, count: items.filter(item => item.unread).length, listed, watching, notice,
     pause, watch, list, read, readLinked, uniqueOwner: owner.unique, mark, reset, denied, review, setReview };
 }
