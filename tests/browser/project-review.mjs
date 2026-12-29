@@ -83,12 +83,18 @@ export async function verifyProjectCheck(page, url, language = "zh", standalone 
     assert.equal(await group.inputValue(), value);
   };
   await list.waitFor();
+  assert.equal(await list.locator(".sk-retro-check").count(), 0, "collapsed checks mount no duplicate task rows");
   assert.equal(await dialog.locator(".sk-retro-key li").count(), 12);
   assert.ok(!(await dialog.locator(".sk-retro-key").innerText()).includes(manual.title));
   await page.setViewportSize({ width: 320, height: 740 });
   await list.locator("summary").press("Enter");
+  await list.locator(".sk-retro-check").nth(7).waitFor();
   assert.equal(await list.locator(".sk-retro-check").count(), 8);
   await list.locator("nav button").last().press("Enter");
+  await row(manual.title).waitFor();
+  await list.locator("summary").press("Enter");
+  await list.locator(".sk-retro-check").first().waitFor({ state: "detached" });
+  await list.locator("summary").press("Enter");
   await row(manual.title).waitFor();
   assert.ok((await row(manual.title).innerText()).includes(t("完成未验收")));
   assert.deepEqual(await dialog.locator(".sk-modal-body,.sk-modal-foot,.sk-retro-checks,.sk-retro-check")

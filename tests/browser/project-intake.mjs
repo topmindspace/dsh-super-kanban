@@ -67,7 +67,17 @@ export async function verifyProjectIntake(page, url, fixture, language = "zh") {
     [["Inspect signs", "", ""], ["Check the entrance", "Step-free route", "Confirm ramp width"]]);
   await button(planner, "关闭").click();
   await page.setViewportSize({ width: 1260, height: 810 });
+  // The viewport can change before the board consumes its ResizeObserver entry.
+  await page.waitForFunction(() => {
+    const root = document.querySelector(".sk-page");
+    return root?.dataset.tier === "wide" && Number(root.dataset.rootWidth) === root.clientWidth;
+  });
   await button(page, "更多项目操作：{0}", project.name).press("Enter");
+  // Deliver the late notification deterministically, after keyboard focus
+  // entered the menu. The viewport is already the size used at placement.
+  const menu = page.getByRole("menu", { name: t("更多项目操作：{0}", project.name), exact: true });
+  await menu.locator('[role="menuitem"]:focus').waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event("resize")));
   await page.getByRole("menuitem", { name: t("从会话建卡"), exact: true }).press("Enter");
   const inbox = page.getByRole("dialog", { name: t("会话收件箱"), exact: true });
   await inbox.getByText(project.name, { exact: false }).waitFor();

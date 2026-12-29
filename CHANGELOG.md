@@ -31,6 +31,10 @@ Filter projects by risk, deadline, attention or high priority. Search by the num
 
 ### 修复
 
+- 项目复盘展开逐项核对时才加载任务行，折叠时仍可从编号对照核对新范围和原验收。调整窗口后立即打开项目菜单，迟到的同尺寸通知不会再关闭菜单。
+
+**English.** Project review loads task rows when expanded. The task key still shows scope proposals and prior acceptance while collapsed. A delayed resize notification no longer closes a menu opened at the new window size.
+
 - 恢复历史轮次被目标字段遮住的交付引用，排除计划、示例和验收标准中的文件。过滤带 Markdown 标记的敏感标签及其相邻值，避免进入提取备注和 AI 预览。
 - DSH 按每张在办卡核对共享会话，多张在办卡需选定后再更新。两端不再快捷推荐目标冲突或不在所选项目的同名卡。项目导航保留完整名称和同名编号。
 - 当前会话待验证时，移列不会解除逐卡核对要求。已完成或验收的卡仍能追踪未解决的手动问题。已有有效通过版本的卡可在详情中单独确认整项验收。

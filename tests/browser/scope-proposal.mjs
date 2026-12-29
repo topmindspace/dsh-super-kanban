@@ -39,7 +39,10 @@ export async function verifyScopeProposal(page, url, fixture, action) {
       const review = page.locator(".sk-retro");
       await review.getByText(/新范围待核对/).first().waitFor();
       assert.match(await review.innerText(), /原范围已验收/);
-      await review.locator(".sk-retro-open").filter({ hasText: "登录修复" }).click();
+      const original = review.locator(".sk-retro-key li").filter({ hasText: "登录修复" });
+      assert.equal(await review.locator(".sk-retro-checks").evaluate(node => node.open), false);
+      await original.getByText(/新范围待核对.*原范围已验收/).waitFor();
+      await original.locator(".sk-retro-open").click();
       await review.waitFor({ state: "hidden" });
     } else await card.locator(".sk-card-open").click();
   }

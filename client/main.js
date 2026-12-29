@@ -1558,7 +1558,7 @@ window.__ModuleLoader__.load({
           const maxX = Math.min(box.right, scope?.right ?? box.right) - width - 8;
           const minY = box.top + 8, maxY = box.bottom - height - 8;
           const rect = trigger.getBoundingClientRect(), dx = rect.left - origin.left, dy = rect.top - origin.top;
-          placedAt.current = rect;
+          placedAt.current = { rect, width: window.innerWidth, height: window.innerHeight };
           const x = anchor.x + dx, y = anchor.y + dy;
           const left = x > maxX ? Math.min(anchor.right + dx - width, maxX) : x;
           const top = y > maxY ? Math.min(anchor.above + dy - height, maxY) : y;
@@ -1590,13 +1590,19 @@ window.__ModuleLoader__.load({
           // header), or a delayed scroll already accounted for at open, does not move the menu.
           const trigger = anchor.trigger, target = event.target;
           if (trigger.isConnected && target !== window && !target?.contains?.(trigger)) return;
-          const rect = trigger.isConnected && trigger.getBoundingClientRect(), previous = placedAt.current;
+          const rect = trigger.isConnected && trigger.getBoundingClientRect(), previous = placedAt.current?.rect;
           if (!rect || !previous || Math.abs(rect.left - previous.left) > 0.5 || Math.abs(rect.top - previous.top) > 0.5)
             dismiss(menuRef.current?.contains(document.activeElement));
         };
         document.addEventListener("pointerdown", outside, true);
         window.addEventListener("scroll", scroll, true);
-        const resize = () => dismiss(menuRef.current?.contains(document.activeElement));
+        const resize = () => {
+          // Chromium can deliver a queued resize after the menu has already
+          // been placed at the new dimensions. Keep its keyboard focus then.
+          const placed = placedAt.current;
+          if (anchor.trigger.isConnected && placed?.width === window.innerWidth && placed.height === window.innerHeight) return;
+          dismiss(menuRef.current?.contains(document.activeElement));
+        };
         window.addEventListener("resize", resize);
         return () => {
           document.removeEventListener("pointerdown", outside, true);

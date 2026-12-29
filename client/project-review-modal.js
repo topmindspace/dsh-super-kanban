@@ -150,8 +150,15 @@ function projectCheckSummary(row) {
 }
 
 function ProjectReviewChecks({ snapshot, resume, onInspect }) {
+  const [expanded, setExpanded] = React.useState(!!resume);
   const [group, setGroup] = React.useState(resume?.group || "all");
   const [requested, setPage] = React.useState(resume?.page || 0);
+  const disclosure = { className: "sk-retro-index sk-retro-checks", open: expanded,
+    onToggle: event => setExpanded(event.currentTarget.open) };
+  const summary = h("summary", null, t("逐项核对交付 · 完成未验收 {0}", [snapshot.done - snapshot.accepted]));
+  // Keep the filter and page, but only the visible task key needs rows until
+  // the user opens the full list. Returning from a card restores it immediately.
+  if (!expanded) return h("details", disclosure, summary);
   const rows = snapshot.checks;
   const groups = [
     ["all", t("全部"), rows.length], ["review", t("待核对的结果"), snapshot.review],
@@ -164,8 +171,7 @@ function ProjectReviewChecks({ snapshot, resume, onInspect }) {
   const index = resume?.group === group ? items.findIndex(row => sameTaskChoice(row, resume)) : -1;
   const page = taskCollectionPage(items.length, null, requested, 8);
   const label = t("按任务核对交付");
-  return h("details", { className: "sk-retro-index sk-retro-checks", open: resume ? true : undefined },
-    h("summary", null, t("逐项核对交付 · 完成未验收 {0}", [snapshot.done - snapshot.accepted])),
+  return h("details", disclosure, summary,
     h("p", { className: "sub" }, t("整项验收与版本决定分开记录。打开任务处理后，关闭详情可继续核对。")),
     h("select", { className: "sk-select", value: group, "aria-label": label,
       "data-sk-initial-focus": resume && !items.length ? "" : undefined,
