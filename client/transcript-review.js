@@ -153,7 +153,8 @@ function suggestedTurnDestination([first, second]) {
 }
 
 function turnChanges(draft, task) {
-  const { additions, steps } = reviewAdditions(task, draft.summary, draft.steps.split("\n"), draft.retire);
+  const { additions, steps } = reviewAdditions(task?.editText ? { ...task, ...task.editText } : task,
+    draft.summary, draft.steps.split("\n"), draft.retire);
   const files = draft.files.filter(ref => !task?.reportedFiles?.includes(ref));
   const progress = draft.progress === "" ? null : Number(draft.progress);
   const changed = !task || additions.length || files.length || steps.length || draft.retire.length ||
@@ -163,6 +164,9 @@ function turnChanges(draft, task) {
 
 function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone, projects = [], tasks = [] }) {
   const { choice, back, exit } = picker;
+  // A drawer review is bound from the first click. Never infer a replacement
+  // target from the current list, the pasted goal, or a refreshed board.
+  const target = choice.target;
   const [manual, setManual] = React.useState(!!choice.pasteOnly || !supportsTurnRead(choice.tool));
   const [history, setHistory] = React.useState(false);
   const detached = !!choice.key.detached;
@@ -180,7 +184,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const [saved, setSaved] = React.useState(null);
   const [discard, setDiscard] = React.useState(false);
   const pending = React.useRef(false), body = React.useRef(null);
-  const owner = preview?.owner || draft?.append;
+  const owner = target || preview?.owner || draft?.append;
   const latest = owner && tasks.find(task => sameTaskChoice(owner, task));
   const activeProjects = React.useMemo(() => {
     const names = reviewNameMap(projects);
@@ -190,16 +194,18 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const titles = React.useMemo(() => reviewNameMap(tasks, item => item.title), [tasks]);
   const scopeLabel = task => taskScopeLabel({ ...task, projectName: activeProjects.get(task.projectId) || task.projectName });
   const conflict = owner && !saved && (!latest || latest.updatedAt !== owner.updatedAt || latest.archived || latest.status === "done" ||
-    draft?.append && !turnInScope(latest, projectId, choice.scope, activeProjects));
+    (target || draft?.append) && !turnInScope(latest, projectId, choice.scope, activeProjects) ||
+    target && projectId && projects.find(item => item.id === projectId)?.updatedAt !== choice.projectUpdatedAt);
   const destinations = React.useMemo(() => draft && !owner && (!connecting || choice.scope)
     ? turnDestinations(tasks, draft, projectId, choice.scope, activeProjects) : [],
     [tasks, owner, draft?.title, draft?.goal, draft?.summary, draft?.insight, projectId, connecting, choice.scope, activeProjects]);
-  const change = draft && turnChanges(draft, draft.append || latest);
+  const change = draft && turnChanges(draft, target || draft.append || latest);
   const disabled = saving || !!saved || expired;
   const update = patch => setDraft(current => ({ ...current, ...patch, dirty: true }));
   function propose(insight, current) {
     if (!insight) return setError(t("未找到可提取的文字，请粘贴完整的最终回复。"));
-    const steps = insight.nextSteps.filter(step => !current?.nextSteps?.some(s => stepKey(s) === stepKey(step)));
+    const existing = current?.editText?.nextSteps || current?.nextSteps;
+    const steps = insight.nextSteps.filter(step => !existing?.some(s => stepKey(s) === stepKey(step)));
     const handoff = turnHandoff(insight);
     const title = handoff && !insight.namedTitle && handoff.request.startsWith(insight.title) ?
       prefillTaskTitle(handoff.title) : insight.title;
@@ -253,7 +259,8 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const sameTitle = titleKey && tasks.some(task =>
     turnInScope(task, projectId, choice.scope, activeProjects) && stepKey(task.title) === titleKey);
   const duplicate = sameTitle || (!owner && detached && draft && matchingLogTask(tasks, projectId, draft));
-  const invalid = conflict ? t("会话或任务已变化，请返回列表重新核对。") :
+  const invalid = target && (expired || conflict) ? t("原任务或项目已变化，无法追加。请先保留编辑，再返回原卡核对。") :
+    conflict ? t("会话或任务已变化，请返回列表重新核对。") :
     projectId && !preview?.owner && !projects.some(project => !project.archived && project.id === projectId)
     ? t("原项目已不可用。请选择其他项目，或选择“未归属”。") :
     pasted.length > 65536 ? t("粘贴内容过长，请精简到 65536 字以内。") :
@@ -269,7 +276,8 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     let receipt = saved;
     try {
       if (!receipt) {
-        const { title, goal, criteria, summary, status, append } = draft;
+        const { title, goal, criteria, summary, status } = draft;
+        const append = target || draft.append;
         const fields = { ...(!owner && { title: title.trim(), goal, criteria }), summary, status,
           progress: change.progress, files: change.files, steps: change.steps, ...(draft.retire.length && { retire: draft.retire }) };
         const result = await command("transcript.apply", { ticket: preview.ticket, fields,
@@ -307,7 +315,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   };
   const pickTask = () => {
     if (owner) {
-      const card = draft.append || latest;
+      const card = target || draft.append || latest;
       return h("div", { className: "sk-turn-pick" },
         h("strong", null, t("追加到「{0}」", [titles.get(owner.id) || owner.title])),
         card && note([scopeLabel(card), goalInfoOf(card)?.text, card.updatedAt && boardTime(card.updatedAt)].filter(Boolean).join(" · ")),
@@ -315,10 +323,10 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
           h("p", { role: "status" }, t("这条会话早于卡片的最近更新。请先对照原备注和下一步，以免恢复旧安排。")),
         card?.notes && h("details", null, h("summary", null, t("原备注")), h("p", null, card.notes)),
         !!card?.nextSteps?.length && note(t("已有下一步：{0}", [card.nextSteps.join(" · ")])),
-        draft.append && h(React.Fragment, null, note(link ?
+        (target || draft.append) && h(React.Fragment, null, note(link ?
           t("保存时关联这条来源会话。原任务的标题、目标和验收条件保持不变。") :
           t("只追加核对后的内容，不关联会话。原任务的标题、目标和验收条件保持不变。")),
-          button(t("改选任务或新建"), () => choose(null), false, disabled)));
+          !target && button(t("改选任务或新建"), () => choose(null), false, disabled)));
     }
     if (!destinations.length) return null;
     const term = stepKey(search);
@@ -507,12 +515,13 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     h("h3", { id: headingId }, heading),
     h("div", { ref: body, className: "sk-modal-body sk-turn-body" },
       h("div", { tabIndex: -1, "data-sk-initial-focus": true, className: "sub" },
-        detached ? t("可新建任务或追加进展，不读取或关联任何会话。") : [TOOL_NAMES[choice.tool], choice.title, boardTime(choice.at)].filter(Boolean).join(" · ")),
+        target ? t("仅在本机整理回复，保存时只更新「{0}」。不读取或关联会话，不发送给模型。", [target.title]) :
+          detached ? t("可新建任务或追加进展，不读取或关联任何会话。") : [TOOL_NAMES[choice.tool], choice.title, boardTime(choice.at)].filter(Boolean).join(" · ")),
       !preview && error && choice.tool === "grok" && !manual && note(t("部分 Grok Build 版本无法确认回复是否结束，可改用粘贴。")),
       discard ? t("放弃尚未保存的编辑？") : draft ? edit() : !preview ? (!error && note(t("读取中…"))) :
         h(React.Fragment, null, note(t("请粘贴最近一次最终回复。原文只在当前页面处理。")),
           note(t("也可粘贴多轮。每条消息另起一行，以“用户：”或“助手：”开头。")),
-          (detached || choice.tool === "antigravity") && h("details", { className: "sk-turn-log" },
+          !target && (detached || choice.tool === "antigravity") && h("details", { className: "sk-turn-log" },
             h("summary", null, detached ? t("导入日志（pi、Grok Build、Cursor、Antigravity）") : t("使用 Antigravity")),
             note(detached ? t("可选 pi v3 会话、Grok Build 的 updates.jsonl、旧版 Cursor 的 agent-transcripts 日志或 Antigravity 的 transcript.jsonl。") :
               t("可用 /copy 复制回复。也可粘贴 transcript.jsonl 中连续的纯文本问答行。请勿粘贴密钥或私密内容。")),

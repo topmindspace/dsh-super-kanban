@@ -1619,10 +1619,12 @@ function BoardPage(props) {
       setFilters((value) => ({ ...value, query: "" }));
       searchRef.current?.focus();
     } }, h(Icon, { name: "close", size: 13 })) : null);
+  const scopeName = selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title;
   const headerNode = h("header", { className: "sk-header-v3" },
     h("div", { className: "sk-header-main" },
-      surface === "page" ? h("h1", { className: "sk-title-v3", tabIndex: -1, title: scopedStats ? selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title : undefined },
-        mode === "projects" ? t("项目总览") : mode === "today" ? selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title || t("个人工作台") : scopedStats && (selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title) || (mode === "board" ? t("任务看板") : VIEW_MODES[mode])) : null,
+      surface === "page" ? h("h1", { className: "sk-title-v3", tabIndex: -1, title: scopedStats ? scopeName : undefined },
+        mode === "projects" ? t("项目总览") : mode === "today" ? scopeHeadingText(scopeName) || t("个人工作台") :
+          scopedStats && scopeHeadingText(scopeName) || (mode === "board" ? t("任务看板") : VIEW_MODES[mode])) : null,
       !firstUse && mode !== "maintenance" && statsLine),
     h("div", { className: "sk-header-actions" },
       !isNarrow && showFilters && mode !== "artifacts" ? searchField : null,
@@ -1891,7 +1893,7 @@ function BoardPage(props) {
       (showFilters || (firstUse && (showProjectFilter || includedWorkspaces.length))) && (!standalone || showProjectFilter) ? h(
             "span",
             { className: "sk-ws-picker" },
-            h("select", { className: "sk-select sk-ws-select", "aria-label": (standalone ? t("按项目筛选") : t("按项目或工作区筛选")), title: selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title || (standalone ? t("按项目筛选") : t("按项目或工作区筛选")), value: scopeValue,
+            h("select", { className: "sk-select sk-ws-select", "aria-label": (standalone ? t("按项目筛选") : t("按项目或工作区筛选")), title: scopeName || (standalone ? t("按项目筛选") : t("按项目或工作区筛选")), value: scopeValue,
               onChange: (event) => selectScopeValue(event.target.value) },
               h("option", { value: "" }, t("全部范围")),
               includedWorkspaces.length ? h("optgroup", { label: t("工作区") }, includedWorkspaces
@@ -2398,10 +2400,13 @@ function BoardPage(props) {
       active: surfaceActive && !connectionExpired && !error && canCreate, refresh: () => reload(true).catch(() => {}),
       onClose: () => setPlanningProject(null),
       onOpen: task => { setPlanningProject(null); openTaskDrawer(task.id, false, null, null, task); } }),
-    reviewPlan ? h(ProjectReviewModal, { snapshot: reviewPlan, current: !connectionExpired && surfaceActive ?
+    reviewPlan && !(reviewPlan.resume && hasDrawer) ? h(ProjectReviewModal, { snapshot: reviewPlan, pageKey, current: !connectionExpired && surfaceActive ?
       (reviewPlan.portfolio ? portfolioSnapshot() : reviewPlan.sample ? sampleProjectReview() : reviewSnapshot()) : null,
       board: data, refresh: () => reload(true).catch(() => {}),
-      onOpen: id => { setReviewPlan(null); openReviewTask(id); },
+      onOpen: (id, section, resume) => {
+        if (resume && !sameTaskChoice(resume, taskIndex.get(id))) return;
+        if (openReviewTask(id, section)) setReviewPlan(resume ? { ...reviewPlan, resume } : null);
+      },
       onPlan: canCreate && data?.capabilities?.projectPlan ? project => { setReviewPlan(null); setPlanningProject(project); } : null,
       project: reviewPlan.sample ? null : selectedProject, tasks: visible, route: aiRoute, host, pushToast, onClose: () => setReviewPlan(null) }) : null,
     rankPlan ? h(TodayRankModal, { snapshot: rankPlan, route: aiRoute, host,

@@ -62,7 +62,7 @@ function taskProgressHints(task, tasks, addition) {
     dependent: dependent?.title };
 }
 
-function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, onClose, onChanged }) {
+function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, onClose, onChanged, picker, projects, standalone, pushToast }) {
   const [review, setReview] = React.useState(null);
   const [discard, setDiscard] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -88,9 +88,10 @@ function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, o
   React.useLayoutEffect(() => () => { pending.current = null; }, []);
   React.useLayoutEffect(() => {
     if (!busy) focus.current?.focus();
-  }, [review, discard, busy]);
+  }, [review, discard, busy, picker.choice]);
 
   const back = () => {
+    if (picker.choice) return picker.dismiss();
     if (pending.current) return;
     if (discard) setDiscard(false);
     else if (saved || !draft.trim()) onClose();
@@ -128,6 +129,21 @@ function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, o
   const button = (text, onClick, primary = false, disabled = false, ref) => h("button", {
     type: "button", className: cx("sk-btn", primary && "primary"), disabled: busy || disabled, onClick, ref,
   }, text);
+  // The ordinary note stays mounted in drawer state. Never copy its contents
+  // into the pasted reply or clear it when saving the reviewed fields.
+  const project = projects.find(item => item.id === task.projectId);
+  const canPaste = writable && task.createdAt && task.updatedAt && !task.archived && task.status !== "done" &&
+    (task.projectId ? project && !project.archived : !task.workspaceId);
+  if (picker.choice) return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "" },
+    h("section", { ref: dialog, className: "sk-modal sk-progress-dialog sk-turn-review", role: "dialog",
+      "aria-modal": "true", "aria-labelledby": titleId },
+      h(TurnReview, { picker, headingId: titleId, standalone, projects, tasks: [task], expired: !writable, onRefresh: onChanged,
+        onOpen: current => {
+          if (!sameTaskChoice(picker.choice.target, current)) return;
+          picker.back();
+          if (!draft.trim()) onClose();
+          pushToast(t("已返回原任务，手写进展未改动。"), "info");
+        } })));
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "",
     onMouseDown: event => { if (event.target === event.currentTarget && !discard) back(); } },
     h("section", { ref: dialog, className: "sk-modal sk-progress-dialog", role: "dialog", "aria-modal": "true",
@@ -164,6 +180,9 @@ function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, o
           button(t("返回任务卡"), back, true)) :
         review ? h(React.Fragment, null, button(t("返回修改"), back),
           button(busy ? t("保存中…") : t("确认追加进展"), submit, true, !payload || !!warning || !!failure)) :
-        h(React.Fragment, null, button(t("取消"), back), button(t("预览进展"), () => setReview(plan), true,
+        h(React.Fragment, null, button(t("取消"), back),
+          canPaste && button(t("粘贴 AI 回复"), event => picker.start(event, { key: { detached: true },
+            target: task, title: task.title, projectId: task.projectId, projectUpdatedAt: project?.updatedAt })),
+          button(t("预览进展"), () => setReview(plan), true,
           !plan.addition || !!warning)))));
 }

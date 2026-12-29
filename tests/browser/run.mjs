@@ -2,7 +2,7 @@ import { verifyBriefDisable, verifyBriefClear } from "./brief-controls.mjs";
 import { verifyDraftTransfer, verifyProjectPlanning, verifyCrossToolUpdates, verifyMultiDay, verifyReschedule } from "./workbench-roundtrip.mjs";
 import { verifyCaptureReview, verifyPersonalTasks } from "./personal-tasks.mjs";
 import { verifyManualLog } from "./manual-log.mjs";
-import { verifyProgressUpdate } from "./progress-update.mjs";
+import { verifyCardReply, verifyProgressUpdate } from "./progress-update.mjs";
 import { translatedCard, verifyReviewedInputs } from "./reviewed-inputs.mjs";
 import { verifyDeliveryDecisions } from "./delivery-decisions.mjs";
 import { verifyFilteredSources } from "./filtered-sources.mjs";
@@ -11,12 +11,14 @@ import { verifyPortfolioMock } from "./portfolio-review.mjs";
 import { verifyToday, verifyTodayAdvisorRouteDrain, verifyTodayAdvisor, verifyUrgentToday, verifyScheduleConflict } from "./today.mjs";
 import { seedLongBoard, verifyLongBoard } from "./long-board.mjs";
 import { verifyDailyWork, verifyProjectTaskDestination } from "./daily-work.mjs";
-import { verifySessionInbox } from "./session-inbox.mjs";
+import { splitSessionCards, verifySessionInbox, verifySplitSession } from "./session-inbox.mjs";
 import { verifyBoardWriteAccess } from "./board-write-access.mjs";
 import { verifyTaskTags } from "./task-tags.mjs";
 import { verifyProjectFocus } from "./project-focus.mjs";
+import { verifyProjectNext } from "./project-next.mjs";
 import { verifyProjectIntake } from "./project-intake.mjs";
 import { verifyProjectWorkspace } from "./project-workspace.mjs";
+import { verifyProjectCheck, pendingVerificationCase, verifyMovedReview } from "./project-review.mjs";
 import { verifyDeadlineShortcut } from "./deadlines.mjs";
 import { drainFixtureRoutes, startFixture, multiToolCase, multiDayCase } from "./fixture.mjs";
 import { verifyHostFirstBoardUnmount } from "./board-refresh-unload.mjs";
@@ -173,6 +175,7 @@ try {
     await run("ScopeProposal-" + action, scopeFixture, (...args) => verifyScopeProposal(...args, action));
   }
   await run("ScopeProposal-queue", queueFixture, verifyScopeQueue);
+  await run("MovedReview", pendingVerificationCase, verifyMovedReview);
   await run("RecoveryIsolation", { extraTasks: 0, prepareState(state) { state.recoveryRequired = "partial"; } }, verifyRecoveryIsolation);
   await run("SourceRecoveryIsolation", { extraTasks: 0, prepareState(state) { state.recoveryRequired = "sources"; } }, verifySourceIsolation);
   await run("InstallGuide", { empty: true }, verifyInstallGuide);
@@ -197,8 +200,10 @@ try {
       await run("TaskTags", { extraTasks: 2 }, (page, url, fixture) => verifyTaskTags(page, url, fixture, language));
       await run("DeadlineShortcut", { extraTasks: 2, overdueTasks: true }, (page, _url, fixture) => verifyDeadlineShortcut(page, fixture, language));
       await run("ProjectFocus", { prepareState: seedWorkbenchNavigation }, (page, url, fixture) => verifyProjectFocus(page, url, fixture, language));
+      await run("ProjectNext-" + language, { empty: true }, (page, url) => verifyProjectNext(page, url, language));
       await run("ProjectIntake", { extraTasks: 0 }, (page, url, fixture) => verifyProjectIntake(page, url, fixture, language));
       await run("ProjectWorkspace", { extraTasks: 3, chatAnswer: "Offline project findings" }, (page, url, fixture) => verifyProjectWorkspace(page, url, fixture, language));
+      await run("ProjectCheck-" + language, { empty: true }, (page, url) => verifyProjectCheck(page, url, language));
       await run("PortfolioMock", { extraTasks: 2, chatAnswer: "T1: Confirm release timing\nT1: Duplicate\nT99: Unknown\n[Click](https://invalid.example)" },
         async (page, url, fixture) => {
           const command = async (op, payload) => {
@@ -257,6 +262,8 @@ try {
     for (const language of ["zh", "en"]) await run("TaskBrief", {extraTasks:0}, (page,url) => verifyTaskBrief(page,url,language));
     await run("ReviewedInputs", { extraTasks: 0, prepareState: translatedCard }, verifyReviewedInputs);
     for (const language of ["zh", "en"]) await run("ProgressUpdate", {extraTasks:0}, (page,url) => verifyProgressUpdate(page,url,language));
+    await run("SplitSession", { extraTasks: 2, prepareState: splitSessionCards }, verifySplitSession);
+    for (const language of ["zh", "en"]) await run("CardReply", {extraTasks:0}, (page,url) => verifyCardReply(page,url,language));
     for (const language of ["zh", "en"]) await run("ManualLog", {extraTasks:0}, (page,url) => verifyManualLog(page,url,language));
     for (const language of ["zh", "en"]) {
       await run("DraftTransfer", { empty: true }, (page, url) => verifyDraftTransfer(page, url, language));

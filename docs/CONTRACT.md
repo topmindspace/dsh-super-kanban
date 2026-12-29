@@ -449,7 +449,7 @@ DSH 的 `scan.start`、`scan.retry` 和要求重扫的 `board.reset` 使用点�
 
 ### 双端命令与恢复
 
-- `project.applyPlan` 传 `boardId, projectId, expectedUpdatedAt, expectedSavedAt, items`。每项有独立 `requestId, title`，可带 `plannedSteps, dueDate`。按整批顺序校验回执和同项目重名，成功返回 `tasks: [{ id, createdAt }]`。部分回执、旧版本或重名均停止整批写入。
+- `project.applyPlan` 传 `boardId, projectId, expectedUpdatedAt, expectedSavedAt, items`。每项有独立 `requestId, title`，可带 `plannedSteps, dueDate`，以及用户在预览中补填的字符串 `goal`（最多 280 个字符）和 `acceptanceCriteria`（最多 600 个字符）。这两项只随勾选的任务提交，留空时省略，不参与拆分项目的模型请求或模型输出。类型错误或超长时拒绝整批写入，不截断。按整批顺序和内容校验回执，核对同项目重名，成功返回 `tasks: [{ id, createdAt }]`。原样重试沿用回执，部分回执、请求内容变化、旧版本或重名均停止整批写入。
 - `task.delivery` 传任务标识、修订、交付物 `key` 和 `action`。用 `register` 登记，`accepted` 验收或 `revise` 要求修改。审核时核对 `versionId`，登记和要求修改时需填 `note`。交付物验收不会自动验收任务。
 - `task.batch` 删除时加 `includeDeleteReceipt: true` 可得到 `deletedTasks: [{ id, receipt }]`。将原数组提交给 `task.restoreBatchReviewed`。同批记录须完整、唯一且仍然有效，按删除的逆序恢复。任何一项冲突都回滚。整板替换和进程重启使旧回执失效。单条恢复用 `task.restoreReviewed`。归档用 `includeArchiveReceipt` 取得本次新归档的版本，撤销时带回这些版本。
 
@@ -851,7 +851,9 @@ DSH 的 `source.*` 命令识别 `codex`、`opencode`、`claude`、`workbuddy`、
 | 操作 | 请求与限制 |
 | --- | --- |
 | `transcript.preview` | DSH 使用 `{token,nativeId,manual}`，轻应用使用 `{token,manual}`。自动提取时 `manual:false`，只接受刚预览过的记录。可加 `history:true` 复核完整多轮，默认最近一轮。粘贴模式不可传 `history`。粘贴模式 `manual:true` 仅复查元数据。免连接建卡只允许 `{detached:true,manual:true}`，不读来源。 |
-| `transcript.apply` | 提交 `{ticket,fields,projectId?}`。仅轻应用新建或免连接新建可选项目。成功返回 `{id,createdAt,title}`，按 ID 与创建时间查回。 |
+| `transcript.apply` | 提交 `{ticket,fields,projectId?,appendTo?}`。仅轻应用新建或免连接新建可选项目。原卡追加使用 `appendTo:{id,createdAt,updatedAt,projectId}`，不可同时指定顶层 `projectId`。成功返回 `{id,createdAt,title}`，按 ID 与创建时间查回。 |
+
+从「补充进展」粘贴回复时，预览只提交 `{detached:true,manual:true}`。原文留在页面。保存时固定在进入核对页时选定的任务，重新核对其身份、时间、项目归属和预览时的项目版本。任务已完成、已归档或项目已变化时拒绝追加。无项目时 `appendTo.projectId` 是空字符串，仅有工作区的任务不适用。
 
 预览返回 `ticket`，自动提取附 `insight`，已关联时附 `owner`。多轮限 100 轮，请求和回复共计最多 524288 个 UTF-16 代码单元。适配器可另有限制。返回 `timeline`（按时间排列的节选）、`start`（当前目标的首轮，从 1 开始）、`earlierSteps`、`resolvedSteps` 和带轮次的候选引用。保存前服务端复读同一范围，逐轮请求和最终回复的摘要仅在服务端比较。任一轮不可核实时整次多轮读取失败。用户请求与最终回复各不超过 65536 个 UTF-16 代码单元，页面仅获过滤后的限长节选。每个服务最多同时读取 2 次、保留 64 张预览凭据。凭据最长 5 分钟，成功写入后失效。到期或目录、文件、任务发生不相容变化时请重新选择。手动粘贴不上传原文，仍需核对将保存的文字。
 

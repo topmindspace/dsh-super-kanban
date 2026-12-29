@@ -12,8 +12,10 @@ function scopeReviewSection(task, signal) {
 // explicit human decision available in the drawer, away from bulk acceptance.
 function pendingProgressReview(task) {
   const context = task.sessionContext;
-  if (!context || task.status === "done" || (task.primarySessionId && context.sessionId !== task.primarySessionId)) return null;
-  if (context.verificationPending) return { kind:"review", label:t("待验证"), text:t("补齐验证并核对结果"), rank:2 };
+  if (!context) return null;
+  if (taskVerificationPending(task)) return { kind:"review", label:t("待验证"), text:t("补齐验证并核对结果"), rank:2 };
+  const primary = task.primarySessionId || task.sessions?.[0]?.id;
+  if (task.status === "done" || (primary && context.sessionId !== primary)) return null;
   if (context.progressUnconfirmed) return { kind:"review", label:ATTENTION_LABELS.review, text:t("本轮已结束，任务完成情况待确认"), rank:2 };
   return null;
 }
@@ -58,7 +60,13 @@ function taskFollowUp(task, index, now) {
   const running = task.runningSessions ?? Number(Boolean(task.sessionContext?.isLive));
   const revised = task.needsAcceptanceReview === true && !running && !taskRunningLabel(task)
     ? { kind: "acceptance", label: t("待重新验收"), text: t("验收条件已变更，需重新验收。"), rank: 2 } : null;
-  if (task.status === "done") return revised;
+  if (task.status === "done") {
+    // Acceptance does not resolve issues the owner recorded. Automatic
+    // findings on completed work are historical and must stay quiet.
+    const issue = task.issues?.find(item => item?.source === "manual");
+    if (issue) return { kind: "issue", label: t("待处理问题"), text: issue.text, rank: 1 };
+    return running ? null : pendingProgressReview(task) || revised;
+  }
   let missingDependency = false;
   for (const link of task.relations || []) {
     if (link.type !== "depends_on") continue;
@@ -93,7 +101,7 @@ function taskFollowUp(task, index, now) {
   // Moving a card clears attention but does not complete its verification.
   // Avoid offering one-click re-acceptance before the checks are finished.
   if (!running && (revised || task.attention === "review" || task.attention === "acceptance" ||
-      (!task.attention && task.status === "in_progress" && task.sessionContext?.verificationPending))) {
+      (!task.attention && task.sessionContext?.verificationPending))) {
     const review = pendingProgressReview(task);
     if (review) return review;
   }

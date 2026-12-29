@@ -4,12 +4,12 @@ import { createHash, randomUUID } from "node:crypto";
 import messages from "../locales/en.mjs";
 import { portfolioActionKind } from "../server/portfolio-actions.mjs";
 import { briefEvents, briefProjects } from "../server/brief-events.mjs";
-import { projectPlanTitleKey } from "../server/project-plan.mjs";
+import { projectPlanDetails, projectPlanTitleKey } from "../server/project-plan.mjs";
 import { analysisLabelKey } from "../server/analysis-text.mjs";
 import { sourcePlaceholder, projectContextTitle, continuationWork, continuationCaution, portableHandoff } from "../server/portable-handoff.mjs";
 import { CAPTURE_LINK_LIMIT, captureLinks, isSimpleTodo, sessionStepChoices } from "../server/session-plan.mjs";
 import { boundedTodoProgress } from "../server/todo-progress.mjs";
-import { currentAcceptanceReceipt } from "../server/acceptance.mjs";
+import { currentAcceptanceReceipt, taskVerificationPending } from "../server/acceptance.mjs";
 import { deliveryActions, deliveryEvidence } from "../server/delivery-versions.mjs";
 import { readTranscriptRow, pastedToolLog } from "../server/manual-transcript.mjs";
 import { pastedAntigravity } from "../server/antigravity-transcript.mjs";
@@ -65,6 +65,7 @@ export function assembleClient({ web = false, adapter = "", version } = {}) {
         "    " + isSimpleTodo.toString(),
         "    " + sessionStepChoices.toString(),
         "    " + projectPlanTitleKey.toString(),
+        "    " + projectPlanDetails.toString(),
         "    " + analysisLabelKey.toString(),
         "    " + sourcePlaceholder.toString(),
         "    " + projectContextTitle.toString(),
@@ -73,7 +74,7 @@ export function assembleClient({ web = false, adapter = "", version } = {}) {
         "    " + portableHandoff.toString(),
       ].join("\n");
       if (name === "todo-progress") return "    " + boundedTodoProgress.toString();
-      if (name === "acceptance") return "    " + currentAcceptanceReceipt.toString();
+      if (name === "acceptance") return "    " + currentAcceptanceReceipt.toString() + "\n    " + taskVerificationPending.toString();
       if (included.has(name)) throw new Error("Duplicate client include: " + name);
       included.add(name);
       if (name === "board.css") {

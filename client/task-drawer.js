@@ -524,6 +524,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
   const [subtasksExpanded, setSubtasksExpanded] = React.useState(initialSection === "remaining");
   const firstIncompleteRef = React.useRef(null), checklistHeading = React.useRef(null);
   const deliveryRef = React.useRef(null);
+  const acceptanceHeading = React.useRef(null);
   const referencesHeading = React.useRef(null);
   const showReferences = () => {
     referencesHeading.current?.focus({ preventScroll: true });
@@ -597,6 +598,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
   const [nativeReview, setNativeReview] = React.useState(null);
   const [removal, setRemoval] = React.useState(() => null);
   const [progressDraft, setProgressDraft] = React.useState(null);
+  const replyPicker = useTurnPicker();
   const progressTrigger = React.useRef(null);
   const progressOpen = progressDraft !== null;
   const nativeTrigger = React.useRef(null);
@@ -731,7 +733,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
   }, [discardEdit, missing, draft, unresolved]);
   const subtaskHint = subtaskBusy === "add" ? t("正在添加子任务，请稍候。") : newSubtask.trim() ? t("这条子任务还没添加。请先添加，或清空输入。") : "";
   const issueHint = issueBusy === "add" ? t("正在记录问题，请稍候。") : issueText.trim() ? t("这个问题还没添加。请先添加，或清空输入。") : "";
-  const inlineHint = issueHint || subtaskHint || (progressDraft?.trim() ? t("请先保存或放弃这条进展。") : "");
+  const inlineHint = issueHint || subtaskHint || (progressDraft?.trim() || replyPicker.choice ? t("请先保存或放弃这条进展。") : "");
   const dirty = editDirty || Boolean(inlineHint);
   React.useLayoutEffect(() => {
     missingRef.current = missing;
@@ -900,6 +902,11 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
       scopeHeading.current?.focus({ preventScroll: true });
       scopeHeading.current?.scrollIntoView({ block: "start" });
     }
+    if (initialSection === "acceptance") {
+      // A shortcut should focus the evidence, never the confirmation button.
+      acceptanceHeading.current?.focus({ preventScroll: true });
+      acceptanceHeading.current?.scrollIntoView({ block: "start" });
+    }
     if (initialSection === "versions") {
       versionList.current?.querySelector("button")?.focus({ preventScroll: true });
       versionList.current?.scrollIntoView({ block: "nearest" });
@@ -907,6 +914,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
   }, [initialSection, task.id, task.createdAt]);
   // Opening a file from a card or a list only reviews its record. Preview is a separate user action.
   React.useEffect(() => {
+    if (initialSection === "references") return showReferences();
     if (initialSection !== "delivery") return;
     const entry = deliveryRef.current;
     if (!entry) return showReferences();
@@ -1228,7 +1236,8 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
     artifactButton(primaryArtifact),
     artifactSource ? h("span", { className: "sk-note-tiny" }, t("来源 · {0}", [artifactSource.title || t("关联会话")])) : null) : null;
   const acceptanceCriteria = task.acceptanceCriteria ? h("div", { className: "sk-overview-item" },
-    h("h3", null, t("验收条件")), h(EvidenceQuote, { text: task.acceptanceCriteria })) : null;
+    h("h3", !showAcceptance && canAccept ? { ref: acceptanceHeading, tabIndex: -1 } : null, t("验收条件")),
+    h(EvidenceQuote, { text: task.acceptanceCriteria })) : null;
   const referenceJump = task.reportedFiles?.length ? h("button", {
     type: "button", className: "sk-text sk-link-text sk-references-jump", onClick: showReferences,
   }, t("查看未核实的文件引用（{0}）", [task.reportedFiles.length]), h(Icon, { name: "chevron", size: 12 })) : null;
@@ -1564,7 +1573,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
                   "aria-label": t("交付与验收"),
                 },
                   h("div", { className: "sk-acceptance-heading" },
-                    h("h3", null, t("交付与验收")),
+                    h("h3", { ref: acceptanceHeading, tabIndex: -1 }, t("交付与验收")),
                     manual ? h("div", { className: "sk-overview-actions" },
                       !accepted || !acceptanceButton ? h("span", { className: "sk-acceptance-state" }, manual.label) : null,
                       accepted || !versions.length ? acceptanceButton : null) :
@@ -1937,6 +1946,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
       ),
     ),
     progressOpen ? h(TaskProgressDialog, { task, tasks: memoryTasks, draft: progressDraft, setDraft: setProgressDraft,
+      picker: replyPicker, projects, standalone, pushToast,
       writable: canUpdateProgress, trigger: progressTrigger, onClose: () => setProgressDraft(null), onChanged }) : null,
     removal ? h(CaptureRemovalDialog, { receipt: removal, task, guarded: dirty || missing || Boolean(pendingSave.current),
       onClose: () => setRemoval(null), onChanged, pushToast }) : null,

@@ -80,7 +80,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { homedir } from "node:os";
 
-import { currentAcceptanceReceipt, handledScopeSeq, proposalKey, protectTaskScope, recordScopeDecision, scopeInputAfter } from "./acceptance.mjs";
+import { currentAcceptanceReceipt, handledScopeSeq, proposalKey, protectTaskScope, recordScopeDecision, scopeInputAfter, taskVerificationPending } from "./acceptance.mjs";
 import { BACKUP_FILE_LIMIT, encodeBackupFile, FILE_DIGEST, readBackupFile, standaloneBackupState, standaloneExport } from "./backup-file.mjs";
 import { indexDirectory, sourceKey, suppressExternalRefs } from "./source-records.mjs";
 import { implicitNativePrimary as splitPrimary, nativeOwnershipConflict, ownsNativeSession } from "./native-session-ownership.mjs";
@@ -144,6 +144,7 @@ import {
   canRecoverTask,
   TAG_LIMIT,
   TAG_TEXT_LIMIT,
+  TEXT_LIMITS,
   TITLE_TEXT_LIMIT,
   truncateTask,
 } from "./store.mjs";
@@ -3820,7 +3821,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     ...externalImport?.commands,
     ...transcriptReview.commands,
     "project.applyPlan"(payload) {
-      return applyProjectPlan(payload, { boardId, state, titleLimit: TITLE_TEXT_LIMIT,
+      return applyProjectPlan(payload, { boardId, state, limits: TEXT_LIMITS,
         receipt: manualCreateReceipt, create: ops["task.create"], commit: commitState });
     },
 
@@ -4550,6 +4551,10 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       if (accept && payload.archived !== false && targets.some((task) => task.archived)) {
         throw conflict(t("请先恢复归档任务再确认验收"));
       }
+      // Both batch entry points must leave verification to an individual
+      // decision, even if an older client moved the card to Done first.
+      if (accept && targets.some(taskVerificationPending))
+        throw conflict(t("有任务尚待核实，请打开详情逐项验收。"));
       // Never infer consent for version exceptions from a batch selection.
       if (accept) for (const task of targets) assertDeliveryAcceptance(task, {});
       // Capture membership before editing and revisions after editing, inside
@@ -4629,7 +4634,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
           Object.keys(patch).some(key => !["sessionId", "inboxStamp", "inboxVersion", "notes", "reportedFiles", "reviewedSteps", "dueDate", "status"].includes(key))) {
         throw badRequest("invalid-capture");
       }
-      checkRevision(task, expectedUpdatedAt);
+      checkReviewedTask(task, payload);
       const meta = metas?.get(sessionId);
       if (!meta || isMachineDelegatedSession(meta) || task.archived || task.status === "done" ||
           task.primarySessionId === sessionId || task.sessions.some(link => link.id === sessionId)) {

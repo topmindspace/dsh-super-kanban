@@ -1770,6 +1770,7 @@ button.sk-pin-open::after{content:"";position:absolute;inset:0}
   padding:13px 15px 11px;border-radius:12px;cursor:pointer;
 }
 .sk-project-title{display:flex;align-items:center;gap:7px;min-width:0}
+.sk-scope-prefix{display:inline-block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
 .sk-project-title h4{
   margin:0;flex:1;min-width:0;font-size:14px;font-weight:600;line-height:1.35;color:var(--sk-ink);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
@@ -1782,6 +1783,12 @@ button.sk-pin-open::after{content:"";position:absolute;inset:0}
 .sk-project-progress{flex:none;height:3px;border-radius:999px;background:color-mix(in srgb,var(--sk-ink) 9%,transparent);overflow:hidden}
 .sk-project-progress.is-empty{opacity:.48}
 .sk-project-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}
+.sk-project-summary{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px}
+.sk-project-card .sk-project-summary .sk-column-pager{
+  min-width:0;max-width:100%;margin-inline-start:auto;padding:0;gap:4px;border:0;font-size:12px
+}
+.sk-project-card .sk-project-summary .sk-column-pager button{min-width:28px;min-height:28px}
+.sk-project-summary .sk-column-pager button:focus-visible{outline:2px solid var(--sk-blue)}
 .sk-project-card .sk-project-metrics{
   margin:0;font-size:12px;line-height:1.4;color:var(--sk-ink-2);
   white-space:normal;overflow-wrap:anywhere;
@@ -2635,6 +2642,15 @@ button.sk-focus-index{cursor:pointer}
 .sk-retro-answer .sk-md-list{gap:8px}
 .sk-retro-index summary{cursor:pointer;font-weight:550}
 .sk-retro-index[open] summary{margin-bottom:8px}
+.sk-retro-checks{border-radius:10px;background:var(--sk-surface-2);padding:10px 12px}
+.sk-retro-checks .sk-select{width:100%;max-width:100%;margin-block:8px}
+.sk-retro-checks .sk-column-pager button{width:32px;height:32px}
+.sk-retro-check{display:grid;width:100%;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;align-items:center;
+  text-align:start;font:inherit;line-height:1.5;color:var(--sk-ink);background:none;border:0;border-top:1px solid var(--sk-line);
+  padding:10px 4px;overflow-wrap:anywhere;cursor:pointer}
+.sk-retro-check:hover{background:var(--sk-hover)}
+.sk-retro-check small{color:var(--sk-ink-2);font-size:12px}
+.sk-retro-check svg{grid-column:2;grid-row:1/3}
 .sk-retro-sample{margin-top:12px}
 
 .sk-catchup,.sk-reply-changes{padding:10px 12px;background:var(--sk-surface-2);border-radius:10px;line-height:1.6;font-size:12px}
@@ -3164,6 +3180,10 @@ button.sk-focus-index{cursor:pointer}
 .sk-planner-line>.sk-input{flex:1 1 170px}
 .sk-planner-line>textarea{flex:1 1 210px;resize:vertical}
 .sk-planner-line:has(textarea)>label{flex:0 1 154px;color:var(--sk-ink-2);font-size:12px}
+.sk-planner-details summary{overflow-wrap:anywhere}
+.sk-planner-details label>span{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;font-size:12px}
+.sk-planner-details textarea{resize:vertical}
+.sk-planner-details textarea[aria-invalid=true]{border-color:var(--sk-red)}
 .sk-planner .sk-link-text{align-self:flex-start}
 .sk-planner [role=alert]{color:var(--sk-red);font-size:12px}
 .sk-planner-warning{max-height:6em;overflow:auto;line-height:1.5}

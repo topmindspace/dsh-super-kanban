@@ -50,7 +50,7 @@ export function verificationState(clauses) {
 export function createSessionInsights(t) {
   const INSIGHT_LIMITS = { title: 80, goal: 280, summary: 600, criteria: 600, step: 160 };
   const INSIGHT_SECRET = [
-    /(?:authorization|cookie|(?:api|private)[ _-]?key|(?:access|refresh|auth|api|id)?[ _-]?token|passw(?:or)?d|secret(?:[_-]?key)?|access[_-]?key(?:[_-]?id)?|密码|口令|密钥|私钥|令牌|凭证)["'\\\x60\s*]*(?:[:=：]|是|\bis\b)/i,
+    /(?:authorization|cookie|(?:api|private)[ _-]?key|(?:access|refresh|auth|api|id)?[ _-]?token|passw(?:or)?d|secret(?:[_-]?key)?|access[_-]?key(?:[_-]?id)?|密码|口令|密钥|私钥|令牌|凭证)["'\\\x60\s*_~]*(?:[:=：]|是|\bis\b)/i,
     /-----BEGIN .*PRIVATE KEY|\b(?:bearer|basic)\s+[\w.+/=_~-]{6,}|--(?:user|[\w-]{0,80}(?:(?:api|private)[-_]?key|token|passw(?:or)?d|secret(?:[-_]?key)?|cookie))\s/i,
     /\b(?:sk-[\w-]{8,}|gh[pousr]_\w{10,}|github_pat_\w{10,}|xox[baprs]-[\w-]{8,}|AKIA[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\.[\w-]+)\b/i,
     /[?&](?:[\w-]*(?:signature|credential)|sig|key)=|\b[a-z][\w+.-]{0,31}:\/\/[^\s/]*@/i,
@@ -112,6 +112,31 @@ export function createSessionInsights(t) {
     return stack.length ? result : result + text.slice(from);
   }
 
+  const planLabel = /下一步|待办|计划|后续(?:步骤|计划)?|目标|任务目标|验收条件|验收标准|参考资料|next(?: steps?| actions?)?|remaining work|to-?do|goals?|objective|plans?|planned|references|acceptance criteria|definition of done/;
+  const deliveryLabel = /实际交付(?:物)?|交付物|交付文件|已完成|产出|结果|deliverables?|files?|results?|delivered|completed|outputs?/;
+  const progressLabel = /进度|进展|摘要|总结|progress|summary/;
+  const exampleLabel = /示例|例如|举例|样例|examples?|for example|samples?/;
+  const fieldNames = [planLabel, deliveryLabel, progressLabel, exampleLabel, /标题|任务名称|title|优先级|priority|截止日期|deadline|due date/]
+    .map(pattern => pattern.source).join("|");
+  const fieldStart = new RegExp("^(?:" + fieldNames + ")\\s*[:：]", "i");
+  const fieldBreak = new RegExp(/\x60[^\x60]*\x60|!?\[[^\]]{0,160}\]\([^)]*\)/.source +
+    "|([。！？；，.!?;,])\\s*(?=(?:\\*\\*|__)?(?:" + fieldNames + ")(?:\\*\\*|__)?\\s*[:：])", "gi");
+  const sectionLabel = pattern => new RegExp("^(?:" + pattern.source + ")\\s*(?:[:：]|$)", "i");
+  const isPlan = sectionLabel(planLabel), isDelivery = sectionLabel(deliveryLabel), isProgress = sectionLabel(progressLabel);
+  const isExample = new RegExp("^(?:" + exampleLabel.source + ")\\s*[:：]?\\s*$", "i");
+
+  // Match code spans and links as units so a label in a snippet or link
+  // caption cannot move the rest of the reply into a different section.
+  function* insightFields(line) {
+    let start = 0;
+    for (const match of line.matchAll(fieldBreak)) {
+      if (!match[1]) continue;
+      yield line.slice(start, match.index + (/[,，]/.test(match[1]) ? 0 : 1));
+      start = match.index + match[0].length;
+    }
+    yield line.slice(start);
+  }
+
   // Redact before truncating. Discard the whole affected line, including
   // compound Cookie headers, signed URLs and partly quoted credentials.
   function insightSource(value) {
@@ -123,39 +148,60 @@ export function createSessionInsights(t) {
       .replace(/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)/gi, "\n");
     text = withoutInternalBlocks(text);
     if (truncated) text = text.slice(0, Math.max(0, text.lastIndexOf("\n")));
-    let fence = "", skipValue = false, pending = false, planLevel = null, exampleLevel = null;
+    let fence = "", skipValue = false, pending = false, planLevel = null, nestedPlan = false, exampleLevel = null;
     for (const raw of text.split("\n")) {
       const line = raw.trim();
-      if (!line) { lines.push(""); continue; }
+      if (!line) { if (!skipValue) lines.push(""); continue; }
       if (fence) {
         if (line.startsWith(fence) && !line.split(fence[0]).join("").trim()) fence = "";
         continue;
       }
       const opening = /^(\x60{3,}|~{3,})/.exec(line);
-      if (opening) { fence = opening[1]; continue; }
-      if (skipValue) { skipValue = false; continue; }
+      if (opening) { fence = opening[1]; skipValue = false; continue; }
       if (line.length > 8192) { truncated = true; continue; }
       if (line.startsWith(">")) continue;
-      if (INSIGHT_SECRET.some(rule => rule.test(line))) { skipValue = /[:=：]\s*$/.test(line); continue; }
+      // The delimiter may be inside or outside the Markdown emphasis.
+      // Check consecutive labels before consuming the next non-empty value.
+      if (INSIGHT_SECRET.some(rule => rule.test(line))) {
+        skipValue = /(?:[:=：]|是|\bis\b)[\s*_~\x60]*$/i.test(line);
+        continue;
+      }
+      if (skipValue) {
+        skipValue = false;
+        if (!fieldStart.test(line.replace(/^#{1,6}\s+/, "").replace(/\*\*|__/g, ""))) continue;
+      }
+      // Some hosts collapse labelled fields onto one line. Keep the safety
+      // check line-wide but resolve file references in their own field.
+      const unsafe = INSIGHT_UNSAFE.some(rule => rule.test(line));
+      for (const field of unsafe ? [line] : insightFields(line)) {
+        if (inspectField(field, unsafe) === false) break;
+      }
+    }
+
+    function inspectField(line, unsafe) {
       // A list, blank line or paragraph is not a section boundary. Example
       // sections cannot supply fields (even a checkbox or a withdrawal).
       const level = /^(#{1,6})\s+/.exec(line)?.[1].length || 0;
-      const heading = line.slice(level).replace(/\*\*|__/g, "").trim().replace(/\s+#+$/, "");
-      const example = /^(?:示例|例如|举例|样例|examples?|for example|samples?)\s*[:：]?\s*$/i.test(heading);
-      const delivery = /^(?:实际交付(?:物)?|交付物|交付文件|已完成|产出|结果|deliverables?|files?|results?|delivered|completed|outputs?)\s*(?:[:：]|$)/i.test(heading);
-      const plan = /^(?:下一步|待办|计划|后续(?:步骤|计划)?|目标|任务目标|验收条件|验收标准|参考资料|next(?: steps?| actions?)?|remaining work|to-?do|goals?|objective|plans?|planned|references|acceptance criteria|definition of done)\s*(?:[:：]|$)/i.test(heading);
+      const bullet = /^(?:[-+*•]\s+|\d{1,3}[.)、]\s*)/.exec(line)?.[0] || "";
+      const heading = line.slice(level || bullet.length).replace(/\*\*|__/g, "").trim().replace(/\s+#+$/, "");
+      const delivery = isDelivery.test(heading), plan = isPlan.test(heading);
       if (exampleLevel !== null) {
         const peer = level && level <= (exampleLevel || 2);
-        if (!peer && !(exampleLevel === 0 && (level || /^\*\*|^__/.test(line)) && (delivery || plan))) continue;
+        if (!peer && !(exampleLevel === 0 && (level || /^\*\*|^__/.test(line)) && (delivery || plan))) return false;
         exampleLevel = null;
       }
-      if (example) { exampleLevel = level; continue; }
-      if (/^(?:示例|例如|假设|如果|若|examples?\b|for example\b|if\b)/i.test(heading)) continue;
-      if (plan) planLevel = level;
-      else if ((level && (!planLevel || level <= planLevel)) || delivery ||
-          /^(?:已(?:经)?(?:生成|保存|导出|交付)|(?:created|saved|exported|delivered)\b)/i.test(heading)) planLevel = null;
+      if (isExample.test(heading)) { exampleLevel = level; return false; }
+      if (/^(?:示例|例如|举例|样例|假设|如果|若|examples?\b|samples?\b|for example\b|if\b)/i.test(heading)) return false;
+      // A nested title cannot end or replace its enclosing plan. A peer
+      // progress field starts a factual report even without a Files label.
+      if (level) nestedPlan = planLevel !== null && level > (planLevel || 2);
+      if (!nestedPlan && (!bullet || planLevel === null)) {
+        if (plan) planLevel = level;
+        else if (level || delivery || isProgress.test(heading) ||
+            /^(?:已(?:经)?(?:生成|保存|导出|交付)|(?:created|saved|exported|delivered)\b)/i.test(heading)) planLevel = null;
+      }
       if (/^(?:[-+*•]\s*)?\[\s*\]/.test(line)) pending = true;
-      if (INSIGHT_UNSAFE.some(rule => rule.test(line))) continue;
+      if (unsafe) return;
       const revoked = /(?:已(?:经)?|请)?(?:删除|移除|撤回|作废|废弃|弃用)|(?:文件|报告)已失效|\b(?:deleted|removed|withdrawn|revoked|superseded|obsolete|discarded)\b/i.test(line);
       const add = (rawRef, label = "") => {
         const item = insightArtifact(rawRef);
@@ -192,9 +238,7 @@ export function createSessionInsights(t) {
         })
         .replace(/[*~\x60]/g, "").replace(/\s+/g, " ").trim()
         .replace(/[,，;；]\s*(?:交付物|交付文件|deliverables?|files?)\s*[:：]\s*[。.]?$/i, "");
-      // Some clients collapse line breaks between labelled fields. Split
-      // only after filtering the entire original line for unsafe content.
-      if (/[\p{L}\p{N}]/u.test(body)) lines.push(...body.split(/(?<=[。！？；.!;])\s*(?=(?:标题|目标|进度|进展|摘要|验收条件|下一步|交付物|title|goal|summary|progress|acceptance criteria|next(?: steps?| actions?)?|deliverables?)\s*[:：])/i));
+      if (/[\p{L}\p{N}]/u.test(body)) lines.push(body);
     }
     return { lines, artifacts: artifacts.filter(item => !withdrawn.includes(item.ref)), withdrawn, truncated, pending };
   }

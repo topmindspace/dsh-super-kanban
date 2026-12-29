@@ -81,12 +81,10 @@ function todayPreview(group, expanded, today, searching, signals) {
   return { key, items: expanded ? items : items.slice(0, limit), total: items.length, expanded };
 }
 
-function todayNote(task, signal) {
+function todayNote(task, signal, step) {
   if (signal?.kind === "scope") return signal.label;
   if (!signal || signal.kind === "due" || signal.kind === "version" || signal.kind === "followup") {
-    if (hasPendingSessionTurn(task) || taskRunningLabel(task) || boundedTodoProgress(task)?.historical) return "";
-    const next = subtasksOf(task).find(item => !item.done)?.text ||
-      (task.nextSteps?.length && continuationWork(task).suggestions[0]);
+    const next = step?.text;
     return !next || next === task.title ? "" : t("接下来 · {0}", [next]);
   }
   if (signal.kind === "acceptance" && !task.needsAcceptanceReview) {
@@ -104,7 +102,13 @@ function todayNote(task, signal) {
 
 function todayRow(task, group, signal, today, scopeContext, onOpen, standalone) {
   const status = statusOf(task);
-  const note = todayNote(task, signal);
+  // Follow the displayed cue without adding another button. Versions have
+  // their own rows, so a regular work row still leads to its next step.
+  const work = !signal || ["due", "version", "followup"].includes(signal.kind);
+  const step = work && projectNextStep(task);
+  const note = todayNote(task, signal, step);
+  const action = work ? step?.section && { section: step.section, label: t("查看子任务") }
+    : projectTaskAction(task, signal, scopeContext?.tools);
   const progress = taskOverviewProgress(task);
   const meta = [
     task.status !== "done" && group !== "today" && (group === "overdue" ? task.dueDate : dueLabel(task, today)),
@@ -119,7 +123,11 @@ function todayRow(task, group, signal, today, scopeContext, onOpen, standalone) 
   ].filter(Boolean).join(" · ");
   return h("button", {
     type: "button", key: taskChoiceKey(task), className: "sk-today-row", "data-task-id": task.id,
-    "aria-haspopup": "dialog", onClick: () => onOpen(task.id),
+    "aria-haspopup": "dialog", "aria-description": action?.section ? action.label : undefined,
+    onClick: event => {
+      event?.currentTarget?.focus({ preventScroll: true });
+      onOpen(task.id, action?.section);
+    },
   },
   h("span", { className: "sk-today-title", title: task.title },
     task.pinned ? h("span", { className: "sk-today-pin", title: t("已置顶") },

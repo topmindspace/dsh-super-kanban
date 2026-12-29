@@ -115,3 +115,12 @@ export function currentAcceptanceReceipt(task) {
   }
   return saved ? { at: saved } : null;
 }
+
+// Moving a card changes its column, not the result of a pending check.
+// A review for an old primary session cannot apply to its replacement.
+export function taskVerificationPending(task) {
+  const context = task.sessionContext;
+  if (context?.verificationPending !== true) return false;
+  const primary = task.primarySessionId || task.sessions?.[0]?.id;
+  return (!primary || context.sessionId === primary) && !currentAcceptanceReceipt(task);
+}

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 改进
 
+- 两端在「补充进展」里可直接粘贴 AI 回复，核对新增备注、下一步和文件引用后只更新原卡。保留手写草稿、原状态和进度。拆分项目时，每张卡可单独补填目标和验收条件。
+- 在项目页逐项查看风险和待核对任务，从「今日」直达问题、剩余步骤或交付详情。项目复盘可分页查看全部任务，区分完成未验收、整项验收和单个版本的决定。处理后可回到原页。
+
+**English.** Paste an AI reply from **Add update** on the original task. Review additions locally while keeping your draft note, status and progress. Add an optional goal and acceptance criteria to each task when planning a project. Work through risks and pending reviews from Projects. Open the relevant details from Today, or check all tasks in Project review and return to the same page.
+
 - DSH 保留明确改向，在原摘要预算内优先保留末句限制和失败报告。减少引用、否定和零失败统计触发的误报，避免把尚待执行的计划标成完成。去掉重复的模型建议。对“先不合并不发版”等明确要求，下一步和子任务会逐项过滤模型建议。
 - 两端提取会话时，示例不再提供进度，计划和验收标准中的文件不计为交付。Codex 排除过程消息回显，Claude Code 核对分行返回的并行工具结果，旧版 Grok Build 排除子代理记录。
 - 项目页可按风险、到期、待处理和高优先级跨项目定位任务。可按同名编号搜索，只有历史任务的项目会直接打开历史范围。
@@ -25,6 +30,12 @@ Filter projects by risk, deadline, attention or high priority. Search by the num
 **English.** In DSH, search or filter pending proposals, compare them with accepted work and choose when to open a separate task or review the next proposal. Both apps can focus the next unresolved conflict and keep local values for the remaining choices. Review results use confirmed data. Manual exports show the available package number and type and offer a full sync for the next export. Recovery links lead to rescue export, backup preview and local restore points. Pairing history and disconnect remain available.
 
 ### 修复
+
+- 恢复历史轮次被目标字段遮住的交付引用，排除计划、示例和验收标准中的文件。过滤带 Markdown 标记的敏感标签及其相邻值，避免进入提取备注和 AI 预览。
+- DSH 按每张在办卡核对共享会话，多张在办卡需选定后再更新。两端不再快捷推荐目标冲突或不在所选项目的同名卡。项目导航保留完整名称和同名编号。
+- 当前会话待验证时，移列不会解除逐卡核对要求。已完成或验收的卡仍能追踪未解决的手动问题。已有有效通过版本的卡可在详情中单独确认整项验收。
+
+**English.** Earlier deliveries survive section changes. Planned files, examples and acceptance criteria stay out of the delivery list. Formatted credential labels and adjacent values are filtered from extracted notes and AI previews. DSH checks each open task linked to a shared chat and asks which one to update. Both apps avoid conflicting goal or project shortcuts and preserve full navigation names. Pending checks survive column moves. Open manual issues remain visible after acceptance. An approved, current version allows a separate task acceptance in details.
 
 - DSH 扫描和单卡研判会核对日志中的真实工作目录。多个工作区共用目录时，显式会话归属也须登记该目录。扫描中临时排除再纳入工作区，要等新扫描才能读取对应的本机工具。部分发现不会重新授权未核实的工作区。
 - DSH 在恢复确认前重新核对工具读取权限和建卡目标，结果变化时要求重新预览。即使版本标记丢失，DSH 也会根据有效建卡授权识别缺失的排除记录。全局清单缺失时停用工具自动建卡，连接忽略名单缺失时暂停同工具同目录的所有项目连接。恢复期间项目页停止自动查找工具和轮询，两端保留归属不明副本的下载并禁止移除。

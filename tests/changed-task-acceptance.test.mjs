@@ -24,6 +24,28 @@ const receipts = task => task.history.filter(entry => entry.action === "accept" 
 const patch = (f, data, id = a) => ok(f, "task.update", { id, patch: data, expectedUpdatedAt: byId(f, id).updatedAt });
 const merge = f => ok(f, "task.merge", { id: a, sourceId: b, expectedUpdatedAt: byId(f).updatedAt, expectedSourceUpdatedAt: byId(f, b).updatedAt });
 
+test("moving to Done cannot bypass individual verification through either batch command", async t => {
+  const f = cardFixture({ createStore, createEmptyState, createKanbanService }, 2, state => {
+    for (const task of state.tasks) task.subtasks = [];
+    state.tasks[1].sessionContext = { sessionId: state.tasks[1].primarySessionId, verificationPending: true };
+  });
+  t.after(f.dispose);
+  for (const status of ["in_progress", "done"]) {
+    if (status === "done") await ok(f, "task.move", { id: b, status });
+    for (const op of ["task.batch", "task.confirmCompleted"]) {
+      const before = f.disk();
+      const result = await f.command(op, { ids: [a, b], accept: true });
+      assert.equal(result.status, 409);
+      assert.deepEqual(f.disk(), before);
+    }
+  }
+  const accepted = await ok(f, "task.confirmCompleted", { id: b, expectedUpdatedAt: byId(f, b).updatedAt });
+  assert.equal(receipts(accepted).length, 1);
+  await ok(f, "task.batch", { ids: [a, b], accept: true });
+  assert.equal(receipts(byId(f, b)).length, 1);
+  assert.equal(receipts(byId(f)).length, 1);
+});
+
 test("revised and cleared criteria invalidate only the current acceptance; notes and normalized repeats do not", async t => {
   const f = setup(t);
   const first = await ok(f, "task.accept");

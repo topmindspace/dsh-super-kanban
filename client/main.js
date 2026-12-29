@@ -251,17 +251,17 @@ window.__ModuleLoader__.load({
     // Disambiguate workspace and project links across the board. Preserve raw
     // names for editing, matching and outgoing model requests.
     function labeledWorkspaces(workspaces, projects) {
-      const names = new Set(projects.flatMap(p => [p.name, p.displayName || p.name]));
-      const labels = briefProjectLabels(workspaces.map(ws => ({ id: ws.id, name: ws.title })));
+      const names = new Set(projects.flatMap(p => [p.name?.trim(), p.displayName?.trim()]).filter(Boolean));
+      const labels = briefProjectLabels(workspaces.map(ws => ({ id: ws.id, name: ws.title })), { forNavigation: true });
       return workspaces.map((ws, i) => {
-        const displayTitle = names.has(ws.title) || names.has(labels[i])
-          ? t("工作区：{0}", [labels[i]]) : labels[i];
+        const displayTitle = names.has(ws.title?.trim()) || names.has(labels[i].trim())
+          ? t("工作区：{0}", [labels[i].trim()]) : labels[i];
         return displayTitle === ws.title ? ws : { ...ws, displayTitle };
       });
     }
 
     function labeledProjects(projects) {
-      const labels = briefProjectLabels(projects);
+      const labels = briefProjectLabels(projects, { forNavigation: true });
       return projects.map((project, i) => labels[i] === project.name ? project :
         { ...project, displayName: labels[i] });
     }
@@ -274,13 +274,15 @@ window.__ModuleLoader__.load({
         context?.project && task.projectId === context.project ? "" : task.projectDisplayName || task.projectName].filter(Boolean).join(" › ");
     }
 
-    function canAcceptTask(task, artifact = primaryArtifactOf(artifactsOf(task))) {
+    function canAcceptTask(task, artifact = primaryArtifactOf(artifactsOf(task)), individual = true) {
       return !task.archived && (isAccepted(task) || (!task.pendingSessions?.length && !taskRunningLabel(task) &&
-        Boolean((task.captureKey && task.attention === "acceptance") || task.needsAcceptanceReview === true || task.acceptanceCriteria || artifact?.kind === "deliverable" || task.status === "done" || task.review?.sessionId)));
+        Boolean((task.captureKey && task.attention === "acceptance") || task.needsAcceptanceReview === true ||
+          task.acceptanceCriteria || artifact?.kind === "deliverable" || task.status === "done" || task.review?.sessionId ||
+          (individual && deliveryActions(task, true).some(version => version.state === "accepted")))));
     }
 
     function awaitsAcceptance(task, signal, artifact) {
-      return signal?.kind === "acceptance" && !signal.versions?.length && !signal.hasHiddenVersions && !isAccepted(task) && canAcceptTask(task, artifact);
+      return signal?.kind === "acceptance" && !signal.versions?.length && !signal.hasHiddenVersions && !isAccepted(task) && canAcceptTask(task, artifact, false);
     }
 
     function unfinishedSubtasks(task) {
@@ -981,7 +983,11 @@ window.__ModuleLoader__.load({
 
     function TaskIssues({ task, text, change, submit, busy, clear, inputRef, openSourceSession, onDraft, panelRef }) {
       const severity = { high: 0, medium: 1, low: 2 };
-      const issues = [...(task.issues || [])].sort((a, b) => (severity[a.severity] ?? 9) - (severity[b.severity] ?? 9));
+      // Keep the owner’s unresolved issue visible when following a completed
+      // card, even if the old analysis left several high-severity findings.
+      const issues = [...(task.issues || [])].sort((a, b) =>
+        (task.status === "done" && Number(b.source === "manual") - Number(a.source === "manual")) ||
+        (severity[a.severity] ?? 9) - (severity[b.severity] ?? 9));
       const hasIssues = issues.length > 0;
       const [showAll, setShowAll] = React.useState(false);
       // Native disclosure remains under the reader's control across same-task refreshes.
@@ -1692,7 +1698,7 @@ window.__ModuleLoader__.load({
       const recent = hiddenTags?.size ? rows.filter(({ task }) => !taskHasHiddenTag(task, hiddenTags)) : rows;
       return {
         acceptance: recent.filter(({ task, signal, artifact }) =>
-          signal?.kind === "acceptance" && !isAccepted(task) && canAcceptTask(task, artifact))
+          signal?.kind === "acceptance" && !isAccepted(task) && canAcceptTask(task, artifact, false))
           .sort((a, b) => acceptanceEvidenceAt(b) - acceptanceEvidenceAt(a)),
         attention: rows.filter(({ signal }) => signal),
         running: recent.filter(({ task }) => taskRunningLabel(task)),

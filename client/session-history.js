@@ -77,12 +77,14 @@ function catchupReport(rows, tasks, standalone, owner) {
   let uncertain = 0, newer = 0;
   for (const row of rows) {
     const key = standalone ? row.key : row.id;
-    const task = owner(row);
-    if (!task || task.archived || task.status === "done" || !missing.delete(key)) continue;
+    const task = owner(row), shared = owner.shared?.(row);
+    if ((!shared && (!task || task.archived || task.status === "done")) || !missing.delete(key)) continue;
     matches.push(row);
-    const seen = sessionWatermark(task, row);
-    if (!row.stamp || !seen) uncertain++;
-    else if (row.stamp > seen) newer++;
+    // Count the conversation once, even if only one of its cards has
+    // already acknowledged this turn. A known update outranks uncertainty.
+    const stamps = (shared || [task]).map(item => sessionWatermark(item, row));
+    if (stamps.some(stamp => stamp && row.stamp > stamp)) newer++;
+    else if (!row.stamp || stamps.includes(0)) uncertain++;
     else continue;
     ids.add(row.id);
   }

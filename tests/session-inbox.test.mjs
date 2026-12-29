@@ -143,6 +143,48 @@ test("owner lookup keeps the first matching card and separates host identity dom
   assert.equal(mini({ key: "local" }), first);
 });
 
+test("split native conversations follow the open cards and never silently pick one of two projects", () => {
+  const row = { id: "shared", stamp: 20 };
+  const primary = (id, status, inboxStamp) => ({ id, origin: "auto", status, projectId: "p-" + id,
+    primarySessionId: row.id, sessions: [{ id: row.id, inboxStamp }] });
+  const done = primary("A", "done", 10), live = primary("B", "in_progress", 10);
+  const seen = primary("C", "blocked", 20);
+  for (const tasks of [[done, live], [live, done], [{ ...seen, archived: true }, live]]) {
+    const owner = sessionOwnerLookup(tasks, false);
+    const report = catchupReport([row], tasks, false, owner);
+    assert.equal(report.missing, 0);
+    assert.equal(report.newer, 1);
+    assert.equal(owner(row), live);
+  }
+  for (const tasks of [[seen, live, done], [live, seen]]) {
+    const owner = sessionOwnerLookup(tasks, false);
+    assert.equal(owner(row), undefined);
+    assert.deepEqual(new Set(owner.shared(row)), new Set([live, seen]));
+    const report = catchupReport([row], tasks, false, owner);
+    assert.equal(report.missing, 0);
+    assert.equal(report.newer, 1);
+    assert.equal(report.matches.length, 1);
+  }
+});
+
+test("a conflicting goal or an unassigned draft cannot promote a same-title card in a different scope", () => {
+  const title = "核对展厅路线";
+  const north = { id: "north", title, projectId: "p", goal: { text: "检查北门" } };
+  const south = { id: "south", title, projectId: "p", goal: { text: "检查南门" }, status: "done" };
+  const tasks = [north, south];
+  for (const standalone of [true, false]) {
+    const choices = sessionTargets(tasks, { title }, standalone, "p");
+    const visible = new Map(tasks.map(row => [row.id, row]));
+    const suggest = (goal, scope = "p") => suggestedSessionTarget(choices, visible, title, scope, goal);
+    assert.equal(suggest("检查南门"), null);
+    assert.equal(suggest("检查北门", ""), null);
+    assert.equal(suggest("检查北门。"), north);
+    assert.equal(suggestedSessionTarget(choices, visible, title, "p", "检查北门", "检查南门"), null);
+    assert.equal(suggest(""), north);
+    assert.equal(choices[0].task, north, "manual selection remains available");
+  }
+});
+
 test("only one explicit, complete calendar date can be offered for approval", () => {
   const due = text => sessionInsight({ text }).dueDate;
   assert.equal(due("**截止日：** 2028年2月29日。\nDeadline: 2028-02-29"), "2028-02-29");
@@ -381,4 +423,17 @@ test("a native reply skips the previous tool's steps in structured fields and bi
   const next = sessionChange(draft);
   assert.deepEqual([...next.additions], ["下一步\nRetest"]);
   assert.equal(next.patch.notes, task.notes + "\n\n下一步\nRetest");
+});
+
+test("neither host writes a credential following an emphasized empty label into task notes", () => {
+  for (const key of [null, "a".repeat(64)]) {
+    const row = { id: "chat", key, stamp: 15 };
+    for (const label of ["**密码：**", "__API key:__", "`access_token:`"]) {
+      const text = "进展：甲\n" + label + "\nDEMO_PLACEHOLDER\n下一步：乙";
+      const insight = sessionInsight({ text, title: "Review" });
+      const { payload } = sessionChange(sessionDraft({ row, insight }));
+      assert.equal(payload.notes, "甲\n\n下一步\n乙");
+      assert.doesNotMatch(JSON.stringify(payload), /DEMO_PLACEHOLDER/);
+    }
+  }
 });

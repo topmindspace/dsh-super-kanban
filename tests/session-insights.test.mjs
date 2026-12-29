@@ -122,6 +122,51 @@ test("planned and acceptance sections cover plain lines and lists until actual d
   }
 });
 
+test("progress ends the goal field before file extraction and history keeps only the current goal", () => {
+  const { turnInsight, historyInsight } = createSessionInsights(key => key);
+  for (const [goal, progress, summary, next] of [
+    ["目标：", "进度：25%", "进展：", "下一步："],
+    ["Goal: ", "Progress: 25%", "Summary: ", "Next step: "],
+    ["**任务目标：** ", "Progress: 25%", "**摘要：** ", "Next: "],
+  ]) {
+    const earlier = { request: "Check offline access", reply: [
+      goal + "Check offline access", "`future.md`", progress, "Checked the cache.", "`reports/earlier.md`",
+      next + "Verify `planned.md`",
+    ].join("\n") };
+    const latest = { request: "Continue", reply: goal + "Check offline access\n" + summary + "Checked again.\n`current.pdf`" };
+    const old = { request: "Review fonts", reply: goal + "Review fonts\n" + progress + "\n`old.pdf`" };
+    assert.deepEqual(turnInsight(earlier).artifacts.map(file => file.ref), ["reports/earlier.md"]);
+    assert.deepEqual(propose({ text: latest.reply }).artifacts.map(file => file.ref), ["current.pdf"]);
+    const result = historyInsight([old, earlier, latest]);
+    assert.equal(result.start, 2);
+    assert.deepEqual(result.timeline.map(item => item.files), [["old.pdf"], ["reports/earlier.md"], ["current.pdf"]]);
+    assert.deepEqual(result.artifacts.map(item => [item.ref, item.round]), [["current.pdf", 3], ["reports/earlier.md", 2]]);
+  }
+});
+
+test("file evidence follows individual fields without breaking nested or unsafe sections", () => {
+  const { turnInsight } = createSessionInsights(key => key);
+  for (const reply of [
+    "目标：准备 `draft.md`。进展：已导出 `done.pdf`。下一步：核对 `planned.pdf`。",
+    "Deliverables: [Report](done.pdf). Acceptance criteria: Review `future.pdf`. Next: Read `planned.pdf`.",
+    "Next: Review `future.pdf`; **Deliverables:** `done.pdf`. Example: `sample.pdf`",
+    "进展：已生成 `done.pdf`，下一步：核对 `planned.pdf`。",
+    "Summary: See `text. Next: example`.\n`done.pdf`",
+    "## 计划\n### 预计进度\nProgress: 50%\n`future.pdf`\n## 结果\n`done.pdf`",
+    "## 结果\n`done.pdf`\n- 下一步：阅读 `future.pdf`",
+    "## 计划\n### 交付物\n`future.pdf`\n### 进度\n`planned.pdf`\n## 结果\n`done.pdf`",
+    "## Acceptance criteria\n### Next steps\n### Results\n`planned.pdf`\n## Results\n`done.pdf`",
+    "## 示例\n### 进展\n`example.pdf`\n## 结果\n`done.pdf`",
+    "Example: Draft. Deliverables: `sample.pdf`\n`done.pdf`",
+    "Summary: Check. Deliverables: `private.pdf`. API key: DEMO_PLACEHOLDER\n`done.pdf`",
+  ]) {
+    for (const result of [turnInsight({ reply }), propose({ text: reply })]) {
+      assert.deepEqual(result.artifacts.map(file => file.ref), ["done.pdf"], reply);
+    }
+  }
+  assert.deepEqual(turnInsight({ reply: "[Title. Next: example](done.pdf)" }).artifacts.map(item => item.ref), ["done.pdf"]);
+});
+
 test("an unsuccessful export cannot offer its destination as a delivered file, while an unsent export still exists", () => {
   const { turnInsight } = createSessionInsights(key => key);
   for (const reply of ["海报导出失败：print.pdf。", "尚未导出 print.pdf。", "I couldn't export print.pdf.",
@@ -176,6 +221,21 @@ test("filters secrets and command snippets before projecting text, titles, label
   assert.equal(output.artifacts.length, 0);
   assert.equal(output.status, "backlog");
   assert.equal(excerpt("保留这段\n[报告](/sample/private/report.pdf)\nhttps://example.org/secret"), "保留这段\n报告");
+});
+
+test("Markdown credential labels hide their adjacent value and keep the next normal field", () => {
+  for (const label of ["**密码：**", "__API key:__", "`access_token:`", "- **令牌**：", "*Password:*", "~~密钥：~~"]) {
+    for (const value of ["\nDEMO_PLACEHOLDER", "\n\n`private.pdf`", " DEMO_PLACEHOLDER", ""]) {
+      const text = "进展：甲\n" + label + value + "\n下一步：乙";
+      assert.equal(excerpt(text), "进展：甲\n下一步：乙", label);
+      const draft = propose({ text });
+      assert.equal(draft.summary, "甲");
+      assert.deepEqual(draft.nextSteps, ["乙"]);
+      assert.deepEqual(draft.artifacts, []);
+    }
+  }
+  assert.equal(excerpt("**密码：**\n__Token:__\nDEMO_PLACEHOLDER\nNext: Check"), "Next: Check");
+  assert.equal(excerpt("**Password:**\n~~~\nDEMO_PLACEHOLDER\n~~~\nSummary: OK"), "Summary: OK");
 });
 
 test("dangerous links, file traversal, credentials and missing files stay out of deliverables", () => {

@@ -51,6 +51,7 @@ function taskHierarchy(tasks) {
 
 function isReviewCard(task) {
   return !task.archived && (hasScopeProposal(task) || task.needsAcceptanceReview === true ||
+    (task.sessionContext?.verificationPending && taskVerificationPending(task)) ||
     (task.status !== "done" && ["review", "acceptance"].includes(task.attention)));
 }
 
@@ -173,7 +174,8 @@ function taskCollectionPager(label, page, total, onPage, sticky = true) {
     h("button", { type: "button", disabled: page.page === 0, "aria-label": t("{0}上一页", [label]),
       onClick: (event) => go(event, page.page - 1) }, h(Icon, { name: "back", size: 13 })),
     h("span", { "aria-live": "polite", title: t("第 {0} / {1} 页", [page.page + 1, page.count]) },
-      page.slots === total ? `${page.start + 1}–${page.end} / ${total}` : t("第 {0} / {1} 页", [page.page + 1, page.count])),
+      page.slots !== total ? t("第 {0} / {1} 页", [page.page + 1, page.count]) :
+        page.count === total ? `${page.end} / ${total}` : `${page.start + 1}–${page.end} / ${total}`),
     h("button", { type: "button", disabled: page.page === page.count - 1, "aria-label": t("{0}下一页", [label]),
       onClick: (event) => go(event, page.page + 1) }, h(Icon, { name: "back", size: 13 })));
 }
@@ -409,7 +411,7 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
   const needsIndividualReview = unaccepted.some(task => hasScopeProposal(task) || pendingProgressReview(task));
   const versionReview = unaccepted.find(task => allSignals.get(task.id)?.versions?.length);
   const canBatchAccept = unaccepted.length > 0 && !hasIncompleteSelection &&
-    !needsIndividualReview && !versionReview && selected.every(task => canAcceptTask(task));
+    !needsIndividualReview && !versionReview && selected.every(task => canAcceptTask(task, undefined, false));
   const activeProjects = projects.filter((item) => !item.archived);
   const toggleRowCheck = (task, isChecked, shiftKey) => {
     setDeleteReview(null);

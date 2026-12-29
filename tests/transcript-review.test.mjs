@@ -648,6 +648,17 @@ test("a target edit or changed source during a reviewed append leaves no partial
   assert.deepEqual(b.disk().tasks, [task]);
 });
 
+test("pasted progress requires the project reviewed before an intervening rename", async t => {
+  const b = fixture(t, { transcriptRead: () => assert.fail("no transcript access") });
+  const card = await b.run("task.create", { title: "Route", projectId: b.projectId });
+  const preview = () => b.run("transcript.preview", { detached: true, manual: true });
+  const payload = { ...await preview(), appendTo: appendTarget(card), fields: update };
+  await b.run("project.update", { id: b.projectId, patch: { name: "Different exhibition" } });
+  await b.rejected("transcript.apply", payload);
+  assert.deepEqual(b.disk().tasks, [card]);
+  assert.equal((await b.run("transcript.apply", { ...payload, ...await preview() })).id, card.id);
+});
+
 test("pasted progress is allowed on the chosen active card and never claims an external source", async t => {
   const b = fixture(t, { transcriptRead: () => assert.fail("no transcript access") });
   const card = await b.run("task.create", { title: "Target", projectId: b.projectId });

@@ -121,6 +121,27 @@ test("today puts each task in its first actionable group and keeps the drawer in
   assert.match(label("doing"), /状态已固定.*手动 43%.*会话运行中/);
 });
 
+test("today rows lead to the indicated check without following hidden references or stale checklists", () => {
+  const tasks = [
+    card("problem", { issues: [{ text: "Venue closed" }] }),
+    card("changed", { status: "done", needsAcceptanceReview: true }),
+    card("proof", { attention: "acceptance", reportedFiles: ["sample.pdf"] }),
+    card("steps", { status: "in_progress", subtasks: [{ text: "Compare copies" }] }),
+    card("running", { status: "in_progress", runningSessions: 1, subtasks: [{ text: "Old step" }] }),
+    card("verify", { attention: "review", subtasks: [{ text: "Check date" }] }),
+  ];
+  const opened = [];
+  const render = fixture();
+  const visit = (tasks, scopeContext) => {
+    const { tree } = render(tasks, { scopeContext, onOpen: (id, section) => opened.push([id, section || null]) });
+    for (const task of tasks) rows(tree).find(row => row.props["data-task-id"] === task.id).props.onClick();
+  };
+  visit(tasks);
+  visit([{ ...tasks[2], externalRefs: [{ tool: "codex" }] }], { tools: ["codex"] });
+  assert.deepEqual(opened, [["problem", "issues"], ["changed", "acceptance"], ["proof", "delivery"],
+    ["steps", "remaining"], ["running", null], ["verify", "remaining"], ["proof", null]]);
+});
+
 test("today separates versions from task planning and retires only the superseded reminder", () => {
   const render = fixture();
   const reference = "report.pdf";

@@ -14,8 +14,9 @@ function reviewTaskFacts(task, signal, today) {
   // must not suppress that request. Persisted attention alone can be stale.
   const reply = !!task.pendingSessions?.length ||
     (!done && !taskRunningLabel(task) && (section === "reply" || task.attention === "waiting_user"));
-  const blocked = !done && (status === "blocked" || !!task.issues?.length || section === "unblock");
-  const review = hasScopeProposal(task) || (!receipt && (task.needsAcceptanceReview === true || section === "review" ||
+  const blocked = done ? !!task.issues?.some(issue => issue?.source === "manual") :
+    status === "blocked" || !!task.issues?.length || section === "unblock";
+  const review = hasScopeProposal(task) || taskVerificationPending(task) || (!receipt && (task.needsAcceptanceReview === true || section === "review" ||
     (!done && !taskRunningLabel(task) && ["review", "acceptance"].includes(task.attention))));
   const due = done ? "" : reviewDate(task.dueDate);
   const versions = { accepted: 0, revise: 0, pending: 0, changed: 0 };

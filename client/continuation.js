@@ -497,7 +497,9 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
                 lifecycle.current.handoffEdited = event.target.value !== handoff.initial;
                 setHandoff({ ...handoff, text: event.target.value });
               } })),
-          h("p", { className: "sub" }, t("收到回复后，可用“粘贴回复建卡”提取进展，再选择这张任务卡。"))) :
+          h("p", { className: "sub" }, task.status !== "done" && !task.archived && task.createdAt && (task.projectId || !task.workspaceId)
+            ? t("收到回复后，回到原卡，点“补充进展 → 粘贴 AI 回复”核对后保存。")
+            : t("收到回复后，可用“补充进展”追加备注。"))) :
         h(React.Fragment, null,
         copyOnly
           ? h("p", { className: "sk-note-tiny", role: "status" }, linkConflict

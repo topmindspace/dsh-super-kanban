@@ -22,12 +22,24 @@ async function captureFingerprint(id) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-// Index lazily so an unopened inbox costs nothing. Preserve first-owner
-// ordering if a legacy import has the same session on more than one card.
+// MiniMax capture keys have a single owner. A DSH primary can represent
+// several subjects. Resolve it once for the list, catch-up and review.
 function sessionOwnerLookup(tasks, standalone) {
   let owners;
-  const add = (id, task) => { if (id && !owners.has(id)) owners.set(id, task); };
-  return row => {
+  const shared = new Map();
+  const active = task => !task.archived && task.status !== "done";
+  const add = (id, task) => {
+    if (!id) return;
+    const prior = owners.get(id);
+    if (!prior) { owners.set(id, task); return; }
+    if (standalone || prior === task || !active(task)) return;
+    if (!active(prior)) { owners.set(id, task); return; }
+    if (prior.id === task.id) return;
+    if (!shared.has(id)) shared.set(id, [prior]);
+    const choices = shared.get(id);
+    if (choices.at(-1) !== task) choices.push(task);
+  };
+  const lookup = row => {
     if (!owners) {
       owners = new Map();
       for (const task of tasks) {
@@ -38,8 +50,13 @@ function sessionOwnerLookup(tasks, standalone) {
         }
       }
     }
-    return owners.get(standalone ? row.key : row.id);
+    return shared.has(row.id) ? undefined : owners.get(standalone ? row.key : row.id);
   };
+  lookup.shared = row => {
+    if (!owners) lookup(row);
+    return shared.get(row.id);
+  };
+  return lookup;
 }
 
 // A lost source invalidates the entire proposal, including its destination.
@@ -165,7 +182,7 @@ function useSessionFeed(host, tasks, active, expired = false) {
       const prior = last && (previous || priorReply({ last }, old));
       merge([{ ...row, selected: true, proposal: insight, last, prior }]);
       const excerpt = sessionInsightText(value.text);
-      return { row, insight, excerpt, input: JSON.stringify({ title: insight.title, reply: excerpt }),
+      return { row, insight, excerpt, input: JSON.stringify({ title: insight.title, reply: excerpt }), shared: state.owner.shared(row),
         task, prior, priorFromHost: !!previous, requestId: newCreationIntentId() };
     } catch (err) { if (state.epoch === epoch) fail(err, id === undefined); }
   };
@@ -218,10 +235,11 @@ function useSessionFeed(host, tasks, active, expired = false) {
       { ...item, hidden, seen: true } : item));
   }
   const items = rows.map(row => {
-    const task = owner(row);
+    const task = owner(row), shared = owner.shared(row);
     const eligible = task && !task.archived && task.status !== "done";
-    const unread = !row.seen && !row.hidden && (!task || (eligible && (row.event || row.stamp > sessionWatermark(task, row))));
-    return { ...row, task, unread, catchup: eligible && !row.seen && (check?.ids.has(row.id) || (check && unread)) };
+    const unread = !row.seen && !row.hidden && (shared ? shared.some(item => row.stamp > sessionWatermark(item, row)) :
+      !task || (eligible && (row.event || row.stamp > sessionWatermark(task, row))));
+    return { ...row, task, shared, unread, catchup: !!(eligible || shared) && !row.seen && (check?.ids.has(row.id) || (check && unread)) };
   });
   const tracking = watching === "*" ? t("正在自动发现") : watching ?
     t("跟踪中 · {0}", [items.find(item => item.id === watching)?.title || t("未命名会话")]) : "";

@@ -51,14 +51,19 @@ function sessionTargets(tasks, row, standalone, projectId) {
 // A title supplied by the user, earlier context or AI can differ from the
 // chat title. Only surface a single eligible, visible card in the chosen
 // project. Keep ambiguous matches in the explicit destination picker.
-function suggestedSessionTarget(choices, visible, title, projectId) {
+function suggestedSessionTarget(choices, visible, title, projectId, goal = "", sourceGoal = "") {
   const source = sessionTitleKey(title);
+  const requested = stepKey(goal || "");
+  // Refined wording cannot redirect a source that named a different goal.
+  if (sourceGoal && requested !== stepKey(sourceGoal)) return null;
   if (!source || !visible?.size) return null;
   let found = null;
   for (const option of choices) {
     const current = visible.get(option.task.id);
+    const taskGoal = option.task.editText?.goal ?? option.task.goal?.text ?? option.task.goal;
     if (!current || current.createdAt !== option.task.createdAt || current.updatedAt !== option.task.updatedAt ||
-        (projectId && option.task.projectId !== projectId) ||
+        (option.task.projectId || "") !== (projectId || "") ||
+        (requested && (typeof taskGoal !== "string" || requested !== stepKey(taskGoal))) ||
         !similarSessionTitles(source, option.title)) continue;
     if (found) return null;
     found = option.task;
@@ -112,7 +117,7 @@ function sessionChange(draft, stepLimit) {
   }
   if (draft.applyDate && insight.dueDate && task?.dueDate !== insight.dueDate) patch.dueDate = insight.dueDate;
   const op = !task ? "task.create" : linking && !row.key ? "task.captureSession" : "task.update";
-  const payload = task ? { id: task.id, expectedUpdatedAt: task.updatedAt, patch,
+  const payload = task ? { id: task.id, expectedUpdatedAt: task.updatedAt, expectedCreatedAt: task.createdAt ?? null, patch,
     ...(op === "task.captureSession" ? { sessionId: row.id } : {}) } : {
     ...patch, requestId: draft.requestId, title: draft.title, priority: draft.priority, goal: draft.goal,
     acceptanceCriteria: draft.criteria, projectId: draft.projectId, ...(!row.key ? { sessionId: row.id } : {}),

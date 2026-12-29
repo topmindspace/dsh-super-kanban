@@ -204,6 +204,54 @@ test("a blocked late task counts once and its preview reaches the issue instead 
   assert.deepEqual(opened, [["task", "late", "issues"]]);
 });
 
+test("review and risk filters page through one project in place and follow the chosen card across a reorder", () => {
+  const { render, opened } = fixture();
+  const projects = [project("Guide"), project("Retired", { archived: true })];
+  const tasks = [
+    card("risk", "Guide", { status: "blocked", issues: [{ text: "Missing file" }] }),
+    card("late", "Guide", { dueDate: "2026-03-12", status: "blocked" }),
+    card("check", "Guide", { attention: "acceptance", subtasks: [{ text: "Proofread" }], pinned: true }),
+    card("changed", "Guide", { status: "done", needsAcceptanceReview: true }),
+    card("old", "Guide", { attention: "acceptance" }),
+    card("hidden", "Guide", { attention: "acceptance", archived: true }),
+    card("retired", "Retired", { attention: "acceptance" }),
+  ];
+  const view = () => render(projects, tasks, { historicalIds: new Set(["old"]) });
+  const preview = () => find(view(), "sk-project-attention");
+  const next = () => click(nodes(find(view(), "sk-project-card")).find(node => node.props["aria-label"]?.endsWith("下一页")));
+  assert.equal(text(filter(view(), "待核对")), "待核对1");
+  click(filter(view(), "有风险"));
+  assert.match(text(preview()), /late/);
+  next();
+  click(preview());
+  click(filter(view(), "待核对"));
+  assert.deepEqual(headings(view()), ["Guide"]);
+  const stale = preview();
+  assert.match(text(stale), /查看剩余 1 项子任务.*check/);
+  click(stale);
+  next();
+  const current = preview();
+  click(stale);
+  assert.match(text(current), /待重新验收.*changed/);
+  tasks.push(card("urgent", "Guide", { attention: "review", pinned: true, priority: "P0" }));
+  assert.match(text(preview()), /changed/);
+  click(preview());
+  assert.deepEqual(opened, [["task", "risk", "issues"], ["task", "check", "remaining"], ["task", "changed", "acceptance"]]);
+});
+
+test("a quiet project shows one current step without reusing an old session checklist", () => {
+  const { render, opened } = fixture();
+  const task = card("draft", "Guide", { status: "in_progress", subtasks: [{ text: "Verify address" }] });
+  const preview = fields => find(render([project("Guide")], [{ ...task, ...fields }]), "sk-project-attention");
+  const entry = preview();
+  assert.match(text(entry), /draft.*Verify address/);
+  click(entry);
+  assert.deepEqual(opened, [["task", "draft", "remaining"]]);
+  assert.equal(preview({ sessionContext: { pendingUserSeq: 3 } }), undefined);
+  assert.equal(preview({ status: "backlog" }), undefined);
+  assert.equal(preview({ runningSessions: 1 }), undefined);
+});
+
 test("both open-board triggers use history only for projects with no recent tasks", () => {
   for (const workspace of [false, true]) {
     const { render } = fixture();

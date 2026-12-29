@@ -28,6 +28,8 @@ Today, Tasks and Projects remain available at every width. The selector beside T
 
 Choose a finished conversation in **Today → Session inbox** and select **Review source excerpt**. Decide whether to create a card or update one. Inbox suggestions require confirmation. A DSH workspace scan can write tasks directly.
 
+In the development build, a DSH conversation can appear on several cards. The inbox checks each open card’s review time and counts the chat once. If several cards are open, choose one by project and goal. Saving leaves the others unchanged. On either host, a conflicting goal rules out a shortcut to a same-title card. You can still choose the destination yourself.
+
 | Goal | DSH | MiniMax Code |
 | --- | --- | --- |
 | Inspect a reply | Choose **Find recent chats** to compare the last two turns when identifiable within the latest 180 events | Select **Extract current chat** for a connected local chat or choose among up to 50 entries in **Find recent chats** to extract the latest final reply |
@@ -54,11 +56,15 @@ On an empty **Today** page, try **Plan a Sunday book club**. The example stays i
 
 For example, select a saved budget and an open venue booking. The preview adds the memory category and text, plus the task title and status. Notes and chat transcripts stay local. Duplicate titles are checked locally. Review changed context again before saving. You can edit any retained draft by hand. Save 1–5 tasks with up to five steps each. Without a model, choose **One task per line**.
 
+Expand **Goal and acceptance criteria** on a proposed card. For a venue booking, set the goal to “Book a room for Sunday” and require written confirmation, seating for 20 and a price under CNY 500. These optional fields stay out of the planning request. Shorten goals over 280 characters or criteria over 600 before saving the batch.
+
 **Where did my task go?** In task details, choose **Today** or **Tomorrow** to reschedule immediately. For another date, open the calendar and save a date or choose **Clear due date**. On **Today**, expand **Next due** to find the next three deferred tasks. Priority work and requests for your attention can still appear in their own groups.
 
 **Forgot which tool you used?** In a DSH project with at least two active connections, open **View local sessions → New across tools**. This shows up to six recent conversations from the past seven days that you can add. Pick a title to check it against the source list before creating or linking a task or extracting progress. Switch back to **Recent sessions** to search a specific tool.
 
-**Switch tools mid-task.** Open a task, choose **Continue this task → Continue in another tool**, edit the handoff and remove private details before copying it to the other tool. Bring the reply back via **Session inbox → Create from another tool → Create from pasted reply**. Extract it locally, choose the original project and review the matching card. **Save progress** appends the update. The board never sends the message, merges tasks or accepts a result on your behalf.
+**Switch tools mid-task.** Open a task, choose **Continue this task → Continue in another tool**, edit the handoff and remove private details before copying it to the other tool. When you get a reply, return to the open task and choose **Add update → Paste AI reply → Extract locally**. Both apps process the paste locally without reading or linking a chat or calling a model.
+
+Check the proposed notes, next steps and file references. Your status and progress stay selected. Choose any new references individually. **Save progress** updates only this task and preserves your unfinished note. If the task or project changes, copy your edits before reviewing the card again. A DSH workspace card without a custom project still supports plain notes.
 
 Pasted replies add reviewed fields only. In DSH, **Link and save progress** also links the selected local conversation. Check the original project, title, time and next steps. A change of status, progress or removal of existing steps requires your input.
 
@@ -106,6 +112,7 @@ Initial sync includes portable records and linked copies. Later syncs send only 
 
 - Projects appear in groups of 12 per page. Search covers all pages, including archived projects. Clear the search to return to the previous page. For duplicate names, search for the displayed label including its number. A project with only older tasks opens in history.
 - **At risk** puts the earliest overdue work first, then blockers. **High priority** shows open pinned, P0 or P1 tasks, with items needing attention first. Filter buttons count projects. Cards count tasks. Follow the action to a single task or its matching list.
+- Use **Pending review** to find results, scope proposals and delivery versions to check. Under **At risk** or **Pending review**, step through tasks within a project. Open a task and close its details to return to the same filter and position.
 - In the DSH inbox, discover recent conversations first. Enter a query and choose **Search local titles, workspaces or IDs** for older sessions. Narrow the query if you reach 50 index results. Select a session to preview recent replies. The Mini App only lists recent conversations.
 - Numbers of up to five digits match content, dates and business references. Paste a full generated task or session ID to search by that identifier.
 - If a search is empty, follow the prompt to older archives. Include archived tasks and choose **Archived only**. Restored tasks can move to the recent list. Use **Show active matches** to keep your query. **Undo archive** immediately restores just the tasks newly archived in that batch. Review the archive if any of them have changed.
@@ -129,6 +136,8 @@ Initial sync includes portable records and linked copies. Later syncs send only 
 ## Check project progress
 
 Open **Project review** on a project board. Check current blockers, overdue work and pending reviews in the selected scope, along with activity and still-valid acceptances from the past seven days. **Preview AI review** shows totals and numbered facts for up to 12 tasks. Selecting project memories includes their text. Check the preview before choosing **Send and review**. You can copy the outline even without a model.
+
+Expand **Review deliveries** to page through every task in scope. Filter for work done without acceptance or versions awaiting review. Open a task to check the evidence, then close its details to continue on the same page. A version approval, an AI verdict or a move to Done does not accept the whole task. Check pending verification on each card. Unresolved issues you recorded remain visible after acceptance. Resolving them preserves the receipt.
 
 For decisions across projects, use **Portfolio review**. The outline covers up to eight projects and 12 actions. Project names and task titles stay in a local key. Choose **Create task** to review the criteria, priority and date before saving an action as a subtask of its source. Acceptance remains a manual decision.
 

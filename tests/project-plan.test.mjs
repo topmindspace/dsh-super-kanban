@@ -7,7 +7,7 @@ import vm from "node:vm";
 import { assembleClient } from "../scripts/build-client.mjs";
 import { createSessionInsights } from "../server/session-insights.mjs";
 import { createKanbanService } from "../server/service.mjs";
-import { createEmptyState, createStore } from "../server/store.mjs";
+import { createEmptyState, createStore, TEXT_LIMITS } from "../server/store.mjs";
 import { cardFixture, request } from "./helpers/card-write-fixture.mjs";
 
 const op = "project.applyPlan";
@@ -95,6 +95,43 @@ for (const standalone of [false, true]) {
     assert.deepEqual(await f.command(op, draft), a);
     assert.equal((await f.inspect()).storage.savedAt, board.storage.savedAt, "replay performs no write");
   });
+
+  test((standalone ? "Mini App" : "DSH") + " validates per-task goals and criteria before writing and binds them to the batch", async t => {
+    const f = await setup(t, standalone);
+    const goal = "座".repeat(TEXT_LIMITS.goal);
+    const acceptanceCriteria = "Check seats\n".padEnd(TEXT_LIMITS.acceptanceCriteria, "a");
+    const first = item("Announce venue");
+    const second = item("Reserve seats", { goal, acceptanceCriteria, plannedSteps: ["Count seats"] });
+    const draft = await f.plan(first, second);
+    for (const patch of [{ goal: { text: "Not a string" } }, { goal: null }, { goal: goal + " " },
+      { acceptanceCriteria: ["Check"] }, { acceptanceCriteria: false }, { acceptanceCriteria: acceptanceCriteria + "b" }]) {
+      const result = await f.command(op, { ...draft, items: [first, { ...second, ...patch }] });
+      assert.equal(result.status, 400);
+    }
+    const before = await f.inspect();
+    assert.equal(before.storage.savedAt, draft.expectedSavedAt);
+    assert.equal(before.tasks.length, 0);
+    const saved = await f.command(op, draft);
+    assert.equal(saved.status, 200);
+    const after = await f.inspect();
+    const [a, b] = after.tasks;
+    assert.equal(a.goal.text, "");
+    assert.equal(a.acceptanceCriteria, "");
+    assert.equal(b.goal.text, goal);
+    assert.equal(b.acceptanceCriteria, acceptanceCriteria);
+    assert.equal(b.status, "backlog");
+    assert.equal(b.acceptedAt, undefined);
+    if (!standalone) f.restart();
+    assert.deepEqual(await f.command(op, draft), saved);
+    for (const patch of [{ goal: "Changed" }, { acceptanceCriteria: "Changed" }]) {
+      assert.equal((await f.command(op, { ...draft, items: [first, { ...second, ...patch }] })).status, 409);
+    }
+    const replay = await f.inspect();
+    assert.equal(replay.storage.savedAt, after.storage.savedAt);
+    assert.equal(replay.tasks.length, 2);
+    assert.equal(replay.tasks[1].goal.text, goal);
+    assert.equal(replay.tasks[1].acceptanceCriteria, acceptanceCriteria);
+  });
 }
 
 test("a partial or altered replay cannot mix existing tasks into a new plan, erase edits or restore deleted cards", async t => {
@@ -176,8 +213,32 @@ test("only safe typed goals enter the prompt, and only complete inert suggestion
   for (const patch of [{ title: null }, { title: "x".repeat(81) }, { title: "/private/path" }, { title: "token=abc" },
     { title: "<script>" }, { steps: [] }, { steps: ["a", "a."] }, { steps: ["A\nB"] }, { steps: [true] },
     { steps: ["a".repeat(61)] }, { steps: ["curl https://example.invalid"] }, { dueDate: "2030-01-01" },
-    { sessionId: "unknown" }, { projectId: "other" }, { checked: true }]) {
+    { sessionId: "unknown" }, { projectId: "other" }, { checked: true }, { goal: "Injected" }, { acceptanceCriteria: "Injected" }]) {
     assert.equal(api.projectPlanSuggestions(JSON.stringify([sample[0], { ...sample[1], ...patch }])), null);
+  }
+});
+
+test("only checked, nonempty manual goals and criteria are submitted and overflows keep the full draft", () => {
+  for (const language of ["zh", "en"]) {
+    const api = client(language);
+    const rows = api.projectPlanSuggestions(JSON.stringify(sample));
+    const review = () => api.reviewProjectPlan(rows, [], "p");
+    const original = json(review().items);
+    rows[1].goal = "  ";
+    rows[1].acceptanceCriteria = "\n";
+    assert.deepEqual(json(review().items), original);
+    for (const key of ["goal", "acceptanceCriteria"]) {
+      for (const value of [null, ["Input"], "a".repeat(TEXT_LIMITS[key] + 1)]) {
+        rows[1][key] = value;
+        assert.equal(review().items, null);
+        assert.ok(review().errors[1].includes(String(TEXT_LIMITS[key])));
+        assert.equal(rows[1][key], value);
+      }
+      rows[1][key] = "";
+    }
+    Object.assign(rows[0], { checked: false, goal: "x".repeat(500), acceptanceCriteria: "Skip" });
+    Object.assign(rows[1], { goal: " Invite all ", acceptanceCriteria: "Confirm seats\nCheck replies" });
+    assert.deepEqual(json(review().items), [{ ...original[1], goal: "Invite all", acceptanceCriteria: "Confirm seats\nCheck replies" }]);
   }
 });
 
@@ -334,6 +395,36 @@ test("a one-use preview sends exactly the typed goal and instructions, then only
   const { payload } = f.commands[0];
   assert.deepEqual(payload.items, [{ requestId: payload.items[0].requestId, title: "Invite readers", plannedSteps: ["Write note"] }]);
   assert.doesNotMatch(JSON.stringify(payload), /Book room|Host a meeting|Private/);
+});
+
+test("manual and AI previews keep edited task criteria local and reuse them verbatim on a retry", async () => {
+  for (const dsh of [false, true]) for (const ai of [false, true]) {
+    const miniRequests = [];
+    const f = dialog({ dsh, loseReply: true, agent: async input => {
+      miniRequests.push(input);
+      return JSON.stringify(sample);
+    } });
+    if (ai) {
+      f.render().button("预览 AI 拆分").onClick();
+      await f.render().button("发送这一次").onClick();
+    } else {
+      f.render().button("逐行列任务").onClick();
+    }
+    f.render().field("任务目标 1").onChange({ target: { value: "Private goal" } });
+    f.render().field("验收条件 1").onChange({ target: { value: "Private criteria" } });
+    const save = f.render().button(ai ? "确认添加 2 项任务" : "确认添加 1 项任务");
+    await save.onClick();
+    const retry = f.render();
+    assert.ok(retry.field("任务目标 1").disabled && retry.field("验收条件 1").disabled);
+    await retry.button("核对并重试创建").onClick();
+    assert.equal(f.commands.length, 2);
+    assert.deepEqual(f.commands[0], f.commands[1]);
+    assert.equal(f.commands[0].payload.items[0].goal, "Private goal");
+    assert.equal(f.commands[0].payload.items[0].acceptanceCriteria, "Private criteria");
+    assert.equal(f.sent.length, Number(dsh && ai));
+    assert.equal(miniRequests.length, Number(!dsh && ai));
+    assert.doesNotMatch(JSON.stringify([f.sent, miniRequests]), /Private goal|Private criteria/);
+  }
 });
 
 test("changing the model or project revokes consent, and a late cancelled MiniMax result cannot create a draft", async () => {

@@ -15,6 +15,9 @@ import { verifyChatIdentity } from "./session-identity.mjs";
 import { verifyExternalSessions } from "./external-sessions.mjs";
 import { verifyProjectFocusUI } from "../../tests/browser/project-focus.mjs";
 import { verifyProjectIntake } from "../../tests/browser/project-intake.mjs";
+import { verifyProjectNext } from "../../tests/browser/project-next.mjs";
+import { verifyProjectCheck } from "../../tests/browser/project-review.mjs";
+import { verifyCardReply } from "../../tests/browser/progress-update.mjs";
 
 const { chromium } = createRequire(new URL("../../tests/browser/package.json", import.meta.url))("playwright");
 
@@ -77,6 +80,15 @@ async function verifyProjectWork(browser, home) {
       await verifyProjectFocusUI(page, cmd, "zh", true);
     } finally { await page.close(); }
   } finally { await host.dispose(); }
+  for (const verify of [verifyProjectNext, verifyProjectCheck, verifyCardReply]) {
+    const board = await host.newBoard(await mkdtemp(join(home, "project-case-")));
+    try {
+      const page = await browser.newPage({ locale: "zh-CN", colorScheme: "dark", extraHTTPHeaders: board.headers });
+      page.setDefaultTimeout(8000);
+      try { await verify(page, board.url, "zh", true); }
+      finally { await page.close(); }
+    } finally { await board.dispose(); }
+  }
 }
 
 // Check focus inside the Mini App document, independently of the host window's toolbar.

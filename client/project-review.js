@@ -6,6 +6,25 @@ function projectManualSteps(task) {
     step.text.trim() && typeof step.done === "boolean");
 }
 
+// Keep the local list independent of the numbered prompt. Store only the
+// categories needed to route a card, never issue text, paths or file notes.
+function projectCheck(task, facts, delivered, reported, missing) {
+  const { receipt, done, blocked, review, versions } = facts;
+  const pending = versions.pending + versions.revise + versions.changed;
+  return {
+    ...taskChoice(task), title: task.title, status: facts.status, accepted: !!receipt,
+    acceptedOn: receipt?.at ? localDateKey(timeValue(receipt.at)) : "",
+    unaccepted: done && !receipt, sessionCompletion: done && !receipt ? sessionCompletionLabel(task) : "",
+    review, blocked, delivered, reported, missing,
+    manualIssues: task.issues?.filter(issue => issue?.source === "manual").length || 0,
+    issues: !!task.issues?.length && blocked, scope: hasScopeProposal(task),
+    verification: taskVerificationPending(task), revised: task.needsAcceptanceReview === true,
+    remaining: unfinishedSubtasks(task), criteria: !!task.acceptanceCriteria,
+    files: !!task.localFiles?.length, versions, pending,
+    retired: task.deliverySeries?.length > pending + versions.accepted,
+  };
+}
+
 // Only the input string may leave the board. The numbered key and revision
 // guard remain local, including when a user copies the generated review.
 function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
@@ -23,7 +42,8 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
     if (typeof task?.id !== "string" || !task.id || task.archived || task[field] !== target[2] || seen.has(task.id)) continue;
     seen.add(task.id);
     const signal = signals?.get(task.id);
-    const { status, done, receipt, reply, blocked, review, due, overdue, followUp, versions } = reviewTaskFacts(task, signal, today);
+    const summary = reviewTaskFacts(task, signal, today);
+    const { status, done, receipt, reply, blocked, review, due, overdue, followUp, versions } = summary;
     for (const key of Object.keys(versions)) counts.versions[key] += versions[key];
     const acceptedWeek = !!receipt && recent(timeValue(receipt.at));
     const lastMove = task.history?.findLast(entry => entry?.kind === "status");
@@ -32,8 +52,12 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
     // Reuse the daily evidence, including all linked sessions. A future
     // timestamp cannot mask another valid event or promote a revision.
     const active = reviewActivity(task, receipt, days, now).size > 0;
-    const delivered = artifactsOf(task).some(file => file.kind === "deliverable" && !file.missing);
+    // An older observation of the same path must not revive a missing file.
+    const files = task.artifacts?.length ? artifactCatalog([task], ["dsh"]).items : [];
+    const delivered = files.some(file => file.kind === "deliverable");
     const reported = !!task.reportedFiles?.some(file => typeof file === "string" && file.trim());
+    const check = projectCheck(task, summary, delivered, reported,
+      files.some(file => file.kind === "missing" && file.artifact.kind === "deliverable"));
     counts.done += Number(done);
     counts.accepted += Number(!!receipt);
     counts.acceptedWeek += Number(acceptedWeek);
@@ -55,12 +79,14 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
     const checklist = manual.length ? t("手动步骤已勾选 {0}/{1}", [checked, manual.length]) : "";
     const facts = [
       reply && t("等你回应"),
-      blocked && (signal?.kind === "dependency" ? t("等待依赖") : t("问题与阻碍")),
+      blocked && (done ? t("未解决的手动问题 {0}", [check.manualIssues]) :
+        signal?.kind === "dependency" ? t("等待依赖") : t("问题与阻碍")),
       versions.revise > 0 && t("交付物需修改"),
       overdue && t("已逾期"),
       versions.pending > 0 && t("版本待验收"),
       versions.changed > 0 && t("来源有变化"),
-      review && (hasScopeProposal(task) ? t("新范围待核对") : task.needsAcceptanceReview ? t("待重新验收") : t("待核对的结果")),
+      review && (check.scope ? t("新范围待核对") : check.verification ? t("待验证") :
+        check.revised ? t("待重新验收") : t("待核对的结果")),
       due === today && t("今天到期"),
       followUp && t("跟进提醒"),
       moved ? STATUS_META[lastMove.from].label + " → " + current : current,
@@ -72,7 +98,7 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
       reported && t("文字引用，未核实"),
       acceptedWeek ? t("近 7 天已验收") : active && t("近 7 天有活动"),
     ].filter(Boolean);
-    rows.push({ task, rank, due, facts, checklist });
+    rows.push({ task, rank, due, facts, checklist, check });
   }
   if (!rows.length) return null;
   rows.sort((a, b) => {
@@ -101,20 +127,21 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
   ].filter(Boolean);
   const priorities = [];
   let input = lines.join("\n");
-  for (const { task, facts, checklist } of rows.slice(0, 12)) {
+  for (const { task, facts, checklist, check } of rows.slice(0, 12)) {
     const number = priorities.length + 1, label = t("任务 {0}", [number]);
     const line = "\n- " + label + " · " + facts.join(" · ");
     if (input.length + line.length > CHAT_INPUT_LIMIT) break;
     input += line;
     const reason = hasScopeProposal(task) && currentAcceptanceReceipt(task)
       ? t("新范围待核对") + " · " + t("原范围已验收") : facts[0];
-    priorities.push({ id: task.id, title: task.title, number, label, reason, checklist });
+    const section = check.scope ? "scope" : check.issues ? "issues" : check.pending ? "versions" : null;
+    priorities.push({ id: task.id, title: task.title, number, label, reason, checklist, section });
   }
   // A restored card can keep the same timestamps. Invalidate a changed
   // local title key even though titles never appear in the outgoing input.
-  const version = JSON.stringify([scope, input, priorities.map(row => row.title),
-    rows.map(({ task }) => [task.id, task.createdAt, task.updatedAt, task.scopeProposal?.id])]);
-  return { today, since, days, projectId: field === "projectId" ? target[2] : null,
+  const version = JSON.stringify([scope, input,
+    rows.map(({ task, check }) => [task.updatedAt, task.scopeProposal?.id, ...Object.values(check)])]);
+  return { today, since, days, checks: rows.map(row => row.check), projectId: field === "projectId" ? target[2] : null,
     total, open: total - counts.done, ...counts, stepSummary, priorities, count: priorities.length, input, version };
 }
 

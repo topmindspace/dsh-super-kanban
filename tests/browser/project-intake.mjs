@@ -49,6 +49,24 @@ export async function verifyProjectIntake(page, url, fixture, language = "zh") {
   await page.setViewportSize({ width: 1260, height: 810 });
   await page.goto(url + (mini ? "" : "/?lang=" + language));
   await page.locator("[data-sk-view=projects]").click();
+  // Adding a manual plan to the same project must not request session access.
+  await page.locator(".sk-project-card").filter({ hasText: project.name }).locator(".sk-project-plan").click();
+  await page.setViewportSize({ width: 360, height: 780 });
+  const planner = page.locator(".sk-planner");
+  await planner.locator(".sk-planner-goal").fill("Inspect signs\nCheck the entrance");
+  await button(planner, "逐行列任务").click();
+  const details = planner.locator(".sk-planner-details").nth(1);
+  await details.locator("summary").click();
+  await details.getByLabel(t("任务目标 {0}", 2), { exact: true }).fill("Step-free route");
+  await details.getByLabel(t("验收条件 {0}", 2), { exact: true }).fill("Confirm ramp width");
+  assert.ok(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await button(planner, "确认添加 {0} 项任务", 2).click();
+  await planner.locator(".sk-brief-row").nth(1).waitFor();
+  const planned = (await (await page.request.get(api + "state")).json()).tasks.filter(row => row.projectId === project.id);
+  assert.deepEqual(planned.map(row => [row.title, row.goal.text, row.acceptanceCriteria]),
+    [["Inspect signs", "", ""], ["Check the entrance", "Step-free route", "Confirm ramp width"]]);
+  await button(planner, "关闭").click();
+  await page.setViewportSize({ width: 1260, height: 810 });
   await button(page, "更多项目操作：{0}", project.name).press("Enter");
   await page.getByRole("menuitem", { name: t("从会话建卡"), exact: true }).press("Enter");
   const inbox = page.getByRole("dialog", { name: t("会话收件箱"), exact: true });
