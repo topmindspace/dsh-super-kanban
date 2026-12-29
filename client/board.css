@@ -3380,36 +3380,36 @@ button.sk-focus-index{cursor:pointer}
 .sk-handoff-dialog [role=alert]{color:var(--sk-ink-2)}
 
 /* Scope-bound prerequisite comparison, shared across Today, Projects and the drawer. */
-.sk-dependency-suggestions{container-type:inline-size;min-width:0;border-block:1px solid var(--sk-line);margin:0 0 10px;font-size:13px;
+.sk-impact-list{container-type:inline-size;min-width:0;border-block:1px solid var(--sk-line);margin:0 0 10px;font-size:13px;
   color:var(--sk-ink);line-height:1.5;overflow-wrap:anywhere}
-.sk-today-view>.sk-dependency-suggestions{max-width:1080px;margin-inline:auto}
-.sk-dependency-suggestions summary{display:flex;align-items:center;gap:5px 10px;padding:8px;min-height:40px;cursor:pointer;list-style:none}
-.sk-dependency-suggestions summary::-webkit-details-marker{display:none}
-.sk-dependency-suggestions summary strong{font-weight:600}
-.sk-dependency-suggestions summary svg{flex:none;margin-inline-start:auto}
-.sk-dependency-suggestions[open] summary svg{transform:rotate(180deg)}
-.sk-dependency-suggestions[open] summary span{display:none}
+.sk-today-view>.sk-impact-list{max-width:1080px;margin-inline:auto}
+.sk-impact-list summary{display:flex;align-items:center;gap:5px 10px;padding:8px;min-height:40px;cursor:pointer;list-style:none}
+.sk-impact-list summary::-webkit-details-marker{display:none}
+.sk-impact-list summary strong{font-weight:600}
+.sk-impact-list summary svg{flex:none;margin-inline-start:auto}
+.sk-impact-list[open] summary svg{transform:rotate(180deg)}
+.sk-impact-list[open] summary span{display:none}
 .sk-impact-lead{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sk-impact-summary,.sk-dependency-suggestions p,.sk-task-impact small,.sk-dependency-suggestions small{color:var(--sk-ink-2);font-size:12px}
-.sk-dependency-suggestions p{margin:0 8px 8px}
-.sk-dependency-suggestions ol{margin:0 8px 6px;padding-inline-start:20px}
-.sk-dependency-suggestions li{padding:4px 0}
-.sk-dependency-suggestions li+li{border-block-start:1px solid var(--sk-line)}
-.sk-dependency-suggestions li::marker{font-weight:600;color:var(--sk-brand-accent)}
+.sk-impact-summary,.sk-impact-list p,.sk-task-impact small,.sk-impact-list small{color:var(--sk-ink-2);font-size:12px}
+.sk-impact-list p{margin:0 8px 8px}
+.sk-impact-list ol{margin:0 8px 6px;padding-inline-start:20px}
+.sk-impact-list li{padding:4px 0}
+.sk-impact-list li+li{border-block-start:1px solid var(--sk-line)}
+.sk-impact-list li::marker{font-weight:600;color:var(--sk-brand-accent)}
 .sk-impact-targets{min-width:0;border-inline-start:2px solid var(--sk-line);padding-inline-start:8px;margin:0 6px}
 .sk-impact-source,.sk-impact-target{display:flex;width:100%;align-items:baseline;gap:3px 10px;justify-content:space-between;
   padding:6px;min-height:32px;background:none;border:none;cursor:pointer;text-align:start;border-radius:6px;font-size:13px;
   white-space:normal;overflow-wrap:anywhere;line-height:1.5;color:var(--sk-ink)}
 .sk-impact-source{font-weight:600;color:var(--sk-brand-accent)}
 .sk-impact-source small,.sk-impact-target small{text-align:end;font-weight:400}
-.sk-impact-source:hover,.sk-impact-target:hover,.sk-dependency-suggestions summary:hover{background:var(--sk-hover)}
+.sk-impact-source:hover,.sk-impact-target:hover,.sk-impact-list summary:hover{background:var(--sk-hover)}
 .sk-relation-row .sk-text{white-space:normal;overflow-wrap:anywhere;text-align:start;max-width:100%}
 .sk-relation-editor>.sk-check{white-space:normal;overflow-wrap:anywhere}
 .sk-task-impact .sk-impact-target{display:grid;grid-template-columns:minmax(0,1fr)}
 .sk-task-impact .sk-impact-target small{text-align:start}
 @container (max-width:660px) {
-  .sk-dependency-suggestions summary{flex-wrap:wrap}
-  .sk-dependency-suggestions .sk-impact-lead,.sk-impact-summary{flex:1 0 100%;order:1}
+  .sk-impact-list summary{flex-wrap:wrap}
+  .sk-impact-list .sk-impact-lead,.sk-impact-summary{flex:1 0 100%;order:1}
   .sk-impact-source,.sk-impact-target{display:grid;grid-template-columns:minmax(0,1fr)}
   .sk-impact-source small,.sk-impact-target small{text-align:start}
 }

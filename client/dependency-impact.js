@@ -105,7 +105,7 @@ function DependencySuggestions({ impact, onInspect }) {
   const { ranked, today } = impact;
   const first = ranked[0], page = taskCollectionPage(ranked.length, null, requested, 3);
   const title = t("前置任务影响");
-  return h("details", { className: "sk-dependency-suggestions" },
+  return h("details", { className: "sk-impact-list" },
     h("summary", null, h("strong", null, title),
       h("span", { className: "sk-impact-lead", title: dependencyLabel(first.task) }, dependencyLabel(first.task)),
       h("span", { className: "sk-impact-summary" }, dependencySummary(first)),

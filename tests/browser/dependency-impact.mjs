@@ -26,11 +26,11 @@ export async function caseDependencyImpact(page, url, language = "zh", standalon
   const urgent = await create(audio, "Check microphone", { priority: "P0", dueDate: "2000-01-01" });
   const relate = (task, prerequisite) => command("task.relate", { id: task.id, type: "depends_on", taskId: prerequisite.id });
   const go = mode => page.locator('[data-sk-view="' + mode + '"]').press("Enter");
-  const show = page.locator(".sk-dependency-suggestions");
+  const show = page.locator(".sk-impact-list");
   const drawer = page.locator(".sk-drawer");
   const scope = page.getByRole("combobox", { name: t(standalone ? "按项目筛选" : "按项目或工作区筛选"), exact: true });
   const fit = async () => assert.deepEqual(await page.locator(
-    ".sk-dependency-suggestions,.sk-dependency-suggestions summary,.sk-impact-target,.sk-impact-source,.sk-task-impact,.sk-relation-row",
+    ".sk-impact-list,.sk-impact-list summary,.sk-impact-target,.sk-impact-source,.sk-task-impact,.sk-relation-row",
   ).evaluateAll(els => els.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className)), []);
   const back = async () => {
     await page.keyboard.press("Escape");
