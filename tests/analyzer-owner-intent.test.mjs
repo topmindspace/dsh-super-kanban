@@ -127,6 +127,35 @@ test("ordinary model suggestions follow the last explicit owner direction on eac
   assert.equal(manual.subtasks.length, 1);
 });
 
+test("parallel release holds stay independent when the owner later allows just one action", () => {
+  const check = (quote, steps, followUp, expected) => {
+    const parsed = conversation(["准备发行说明", "需要包含新功能和变更记录", quote, ...followUp], "已记录要求");
+    const model = normalizeAnalysis({ title: "准备发行说明", status: "in_progress",
+      evidence: [{ kind: "user", seq: 3, quote }], nextSteps: steps,
+      subtasks: steps.map(text => ({ text, seq: 3, done: false })) }, parsed);
+    const result = trustedAnalysis(model, { engine: "llm", rules: analyzeSessionRules(parsed) });
+    assert.deepEqual([result.nextSteps, result.subtasks.map(item => item.text)], [expected, expected], quote);
+  };
+  const draft = "更新原草稿 PR #47";
+  for (const hold of ["先不合并不发版", "先不合并、不发版", "先不要合并，也不要发版"]) {
+    const quote = draft + "，" + hold + "。";
+    const steps = ["合并", "发版", draft];
+    check(quote, steps, [], [draft]);
+    check(quote, steps, ["现在只允许合并。"], ["合并", draft]);
+    check(quote, steps, ["仅允许发版。"], ["发版", draft]);
+  }
+  const english = "Update the draft, don't merge or release.";
+  const steps = ["Merge", "Release", "Update the draft"];
+  check(english, steps, [], [steps[2]]);
+  check(english, ["Merge or release", steps[2]], [], [steps[2]]);
+  check(english, steps, ["You may merge now."], [steps[0], steps[2]]);
+  check(english, steps, ["You may release now."], steps.slice(1));
+  const keep = ["合格", "变", "发布正式版"];
+  check("不合格，不变，不要发布正式版说明。", keep, [], keep);
+  check("Don't merge or release notes.", steps, [], steps);
+  check("Do not edit merge or release notes.", steps, [], steps);
+});
+
 test("quoted examples, negated failures and zero counts are not reports of an incident", () => {
   const issues = text => rule(conversation(["修复登录", text])).issues;
   const examples = [

@@ -847,8 +847,24 @@ function resolveEvidenceSource(rawSeq, quote, parsed) {
 // may be missing or may still point to an older, affirmative request.
 function actionLabel(text) {
   return analysisLabelKey(text).replace(/^[\s,，;；:：]+|[\s,，;；:：]+$/g, "")
-    .replace(/^(?:(?:请|现在|暂时|目前|先(?!不)|可以|允许|同意|已经|马上|立即|继续)\s*|(?:please|now|you (?:can|may)|go ahead and)\s+){1,5}/i, "")
+    .replace(/^(?:(?:请|现在|暂时|目前|先(?!不)|(?:只|仅)?(?:可以|允许|同意)|已经|马上|立即|继续)\s*|(?:please|now|you (?:can|may)|go ahead and)\s+){1,5}/i, "")
     .replace(/(?:了| (?:yet|now|for now))$/i, "").trim();
+}
+
+// Only split a series of complete, standalone verbs. A shared noun phrase
+// such as "merge or release notes" must never veto either verb by itself.
+function vetoedVerbs(request) {
+  const zh = /^(?:先|也)?不(?:要)?\s*/.exec(request);
+  if (zh) {
+    const parts = request.slice(zh[0].length).split(/\s*(?:、\s*)?(?:也)?不(?:要)?\s*/);
+    if (parts.every(part => /^(?:合并|发版|发布|部署|上线|推送|提交)$/.test(part))) return parts;
+  }
+  const en = /^(?:do not|don['’]t|never|must not)\s+/i.exec(request);
+  if (en) {
+    const parts = request.slice(en[0].length).split(/\s+(?:or|and|nor)\s+/i);
+    if (parts.every(part => /^(?:merge|release|publish|deploy|push|commit)$/i.test(part))) return parts;
+  }
+  return [];
 }
 
 function heldModelActions(parsed) {
@@ -861,6 +877,8 @@ function heldModelActions(parsed) {
     for (const clause of text.split(/[，,。；;！!\n]|\.(?=\s|$)|但是?|\b(?:but|however)\b/i)) {
       const request = actionLabel(clause.replace(/^\s*[-•*]\s+/, ""));
       if (!request || request.length > 160 || /[?？]/.test(request)) continue;
+      // Keep the original full-phrase veto as well as each standalone action.
+      for (const verb of vetoedVerbs(request)) held.add(verb);
       const veto = /^(?:先不要|先不|不要|禁止|暂缓|不许|不允许|不能|无需|不必|暂不|别(?!的|人)|勿|(?:do not|don['’]t|never|must not)\s+)\s*/i.exec(request);
       if (veto) {
         const action = actionLabel(request.slice(veto[0].length)

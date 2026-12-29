@@ -9,12 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 改进
 
-- DSH 保留明确改向，在原摘要预算内优先保留末句限制和失败报告。减少引用、否定和零失败统计触发的误报，避免把尚待执行的计划标成完成。去掉重复的模型建议。
+- DSH 保留明确改向，在原摘要预算内优先保留末句限制和失败报告。减少引用、否定和零失败统计触发的误报，避免把尚待执行的计划标成完成。去掉重复的模型建议。对“先不合并不发版”等明确要求，下一步和子任务会逐项过滤模型建议。
 - 两端提取会话时，示例不再提供进度，计划和验收标准中的文件不计为交付。Codex 排除过程消息回显，Claude Code 核对分行返回的并行工具结果，旧版 Grok Build 排除子代理记录。
 - 项目页可按风险、到期、待处理和高优先级跨项目定位任务。可按同名编号搜索，只有历史任务的项目会直接打开历史范围。
 - 两端都可从自建项目打开会话收件箱，核对归属后建卡。未完成的子任务可单独起草续办内容，放入前重新核对任务版本。
 
-**English.** DSH keeps explicit goal changes and fits final constraints and failed checks into the existing digest budget. It filters misleading quotes, negated failures and duplicate suggestions, and keeps planned work open. Both apps exclude examples and planned files from delivery evidence. Codex commentary echoes, Claude Code parallel tool results and legacy Grok Build subagent records now get separate checks.
+**English.** DSH keeps explicit goal changes and fits final constraints and failed checks into the existing digest budget. It filters misleading quotes, negated failures and duplicate suggestions, and keeps planned work open. For instructions like “don't merge or release,” it filters each prohibited action from AI suggestions for next steps and subtasks. Both apps exclude examples and planned files from delivery evidence. Codex commentary echoes, Claude Code parallel tool results and legacy Grok Build subagent records now get separate checks.
 
 Filter projects by risk, deadline, attention or high priority. Search by the number shown beside identical names and open history directly for older projects. Open the inbox from a custom project or draft a continuation for one open checklist item. The board checks the task again before placing the draft.
 
