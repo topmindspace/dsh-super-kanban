@@ -2178,25 +2178,27 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       !signal.aborted && currentScanOwner(meta);
   }
 
+  // A fresh DSH profile may use only cwd-derived workspaces. A broken
+  // registry or a missing registration can instead hide an excluded owner.
+  // Apply the same test before scans and explicit single-card analysis.
+  function registryUnavailable(discovery, excluded, workspaceId) {
+    const issue = discovery.diagnostics?.find(entry => entry.kind === "workspace-registry");
+    if (!issue) return false;
+    if (!issue.missing || state.workspaces.some(ws => ws.source !== "discovered")) return true;
+    const synthetic = new Set([...state.workspaces, ...discovery.workspaces]
+      .filter(ws => ws.source === "discovered" && !ws.displayOnly).map(ws => ws.id));
+    return (workspaceId && !synthetic.has(workspaceId)) || [...excluded].some(id => !synthetic.has(id));
+  }
+
   async function runScanBody(mode, workspaceId, targets) {
     if (!scanBoardCurrent()) return;
     const indexTicket = requestIndex.ticket();
     const discovery = await scanReads.read({ kind: "discover" }, scanAbort.signal);
     if (!scanBoardCurrent()) return;
     state.scan.discoveryIncomplete = discovery.inaccessible || Boolean(discovery.segmented);
-    const registryIssue = discovery.diagnostics?.find(entry => entry.kind === "workspace-registry");
-    if (registryIssue) {
-      // DSH can start without a registry: a fresh profile may legitimately use
-      // only cwd-derived workspaces. A broken registry or a previously known
-      // registration is different: falling back to cwd can change ownership,
-      // bypass exclusions, or turn "scan this workspace" into a false empty success.
-      const synthetic = new Set([...state.workspaces, ...discovery.workspaces]
-        .filter(ws => ws.source === "discovered" && !ws.displayOnly).map(ws => ws.id));
-      if (!registryIssue.missing || state.workspaces.some(ws => ws.source !== "discovered") ||
-          (workspaceId && !synthetic.has(workspaceId)) || [...scanAccess.excluded].some(id => !synthetic.has(id))) {
-        state.scan.discoveryIncomplete = true;
-        throw new Error(t("暂时无法确认会话属于哪个工作区。请等 DSH 工作区列表恢复后重新扫描。"));
-      }
+    if (registryUnavailable(discovery, scanAccess.excluded, workspaceId)) {
+      state.scan.discoveryIncomplete = true;
+      throw new Error(t("暂时无法确认会话属于哪个工作区。请等 DSH 工作区列表恢复后重新扫描。"));
     }
     if (!discovery.complete && !discovery.segmented && discovery.sessions.length === 0 &&
         (!discovery.missingRoot || Object.keys(cache.sessions).length || sessionsById.size)) {
@@ -3562,8 +3564,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       const task = current();
       const live = metaForSessionId(id);
       if (stale || !live || live.file !== indexed.file || live.workspaceId !== indexed.workspaceId ||
-          (analyzing && (explicitExcluded.has(original.workspaceId) ||
-            live.sigKey !== original.sigKey || !currentOwner(original, { checkLog: false }))) ||
+          live.sigKey !== original.sigKey ||
+          (analyzing && (explicitExcluded.has(original.workspaceId) || !currentOwner(original, { checkLog: false }))) ||
           live.workspacePath !== indexed.workspacePath || live.workspaceTitle !== indexed.workspaceTitle ||
           live.goalText !== indexed.goalText || live.goalStatus !== indexed.goalStatus) sessionChanged();
       return task;
@@ -3574,22 +3576,23 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       current();
       indexed = metaForSessionId(id);
       if (!indexed?.file) throw badRequest("task-has-no-session");
+      // Neither analysis nor checklist replacement may fall back to a
+      // last-good cache entry or switch transcripts while the read is queued.
+      rows = new Map(discovery.sessions.map(row => [row.id, row]));
+      original = rows.get(id);
+      if (!original || original.file !== indexed.file || original.workspaceId !== indexed.workspaceId) sessionChanged();
       if (analyzing) {
-        // An explicit request still selects its own primary session. Bind it
-        // to the observed row rather than a retained last-good cache entry.
-        rows = new Map(discovery.sessions.map(row => [row.id, row]));
-        original = rows.get(id);
+        if (registryUnavailable(discovery, explicitExcluded)) sessionChanged();
         currentOwner = source.createScanOwnership(discovery, rows);
-        if (!original || original.file !== indexed.file || original.workspaceId !== indexed.workspaceId) sessionChanged();
-        check();
       }
+      check();
       input = { ...parseInput(indexed), workspaceId: indexed.workspaceId,
         workspaceTitle: indexed.workspaceTitle, workspacePath: indexed.workspacePath };
       return indexed;
     }
     async function read(job, signal) {
       let result;
-      try { result = await sessionReads.read({ expectedSig: original?.sigKey, ...job, meta: input }, signal); }
+      try { result = await sessionReads.read({ expectedSig: original.sigKey, ...job, meta: input }, signal); }
       catch (error) {
         if (signal.aborted || error?.code) throw error;
         if (error?.message === "session-identity-mismatch") throw badRequest(t("日志与会话 ID 不一致，请检查日志是否放错目录后重试"));
@@ -3597,11 +3600,10 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       }
       // The projection worker verifies the selected log. A parent that
       // supplied its workspace can have a different, independently moving head.
-      if (original && !await currentVersions(original, rows, signal, sessionReads)) stale = true;
+      if (result.changed || !await currentVersions(original, rows, signal, sessionReads)) stale = true;
       signal.throwIfAborted();
       check();
-      if (result.changed) sessionChanged();
-      if (original && job.kind === "taskRules") {
+      if (job.kind === "taskRules") {
         if (!currentOwner.resolve(original, result.parsedMeta)) sessionChanged();
         const { cwd, workspaceId, workspaceTitle, workspacePath } = original;
         Object.assign(indexed, { cwd, workspaceId, workspaceTitle, workspacePath });

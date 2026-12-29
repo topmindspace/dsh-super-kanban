@@ -6,7 +6,7 @@ import test from "node:test";
 import { previewLocalIndex } from "../server/local-sources.mjs";
 import { createKanbanService } from "../server/service.mjs";
 import { createEmptyState, createStore } from "../server/store.mjs";
-import { cardFixture } from "./helpers/card-write-fixture.mjs";
+import { cardFixture, request as serviceRequest } from "./helpers/card-write-fixture.mjs";
 import { createMiniMaxIndex } from "./helpers/minimax-index.mjs";
 
 const request = "Prepare launch notes in English.";
@@ -312,6 +312,33 @@ test("a same-timestamp change in either message invalidates the pending DSH revi
     await b.rejected("transcript.apply", { ticket, fields });
   }
   assert.equal(b.disk().tasks.length, 0);
+});
+
+test("a second DSH host pausing a source blocks pending and later body reads on the old host", { timeout: 12_000 }, async t => {
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  let reads = 0;
+  const b = fixture(t, { async transcriptRead(input, options) {
+    const result = await previewLocalIndex(input, options);
+    if (++reads === 2) { entered.resolve(); await release.promise; }
+    return result;
+  } });
+  const payload = { ...await b.source(), manual: false };
+  const { ticket } = await b.run("transcript.preview", payload);
+  const pending = b.command("transcript.preview", payload);
+  await entered.promise;
+  const second = createKanbanService({ ctx: { logger: { info() {}, warn() {} } } });
+  try {
+    const paused = await serviceRequest(second, "/command", { op: "source.pause", payload: { ...b.key, paused: true } });
+    assert.equal(paused.status, 200);
+  } finally { second.stop(); release.resolve(); }
+  const response = await pending;
+  assert.equal(response.status, 409);
+  assert.ok(!JSON.stringify(response.data).includes(request));
+  await b.rejected("transcript.preview", payload);
+  await b.rejected("transcript.apply", { ticket, fields });
+  assert.equal(reads, 2, "the stale host never reopens a paused transcript");
+  assert.equal(b.disk().tasks.length, 0);
+  assert.equal(b.disk().localSources[0].paused, true);
 });
 
 for (const action of ["pause", "ignore", "disconnect", "hidden"]) {

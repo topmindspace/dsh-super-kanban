@@ -269,6 +269,12 @@ export function createLocalSourceController({
   }
   const activeScope = key => scopeLookup()(key);
 
+  // A second DSH host can revoke the connection without touching our
+  // in-memory epochs. Check before each poll/body read and before delivery.
+  function requireCurrentBoard() {
+    if (!isBoardCurrent()) throw conflict(t("来源已变化，请刷新来源"));
+  }
+
   // Different connections may name the same index directory. Intake is
   // board-wide by native identity; never resolve two destinations by array order.
   function conflictingTargets(active = scopeLookup()) {
@@ -590,6 +596,7 @@ export function createLocalSourceController({
 
   const commands = {
     async "source.activity"({ scope, refresh, joinableOnly }) {
+      requireCurrentBoard();
       if (typeof scope !== "string") throw badRequest(t("请选择可用项目"));
       if (scope.startsWith("project:") && scope.length > 8) projectAssignment(scope.slice(8));
       else if (!scope.startsWith("ws:") || scope.length <= 3 || !boardWorkspaces()?.some((w) => w.id === scope.slice(3) && w.included !== false)) {
@@ -604,6 +611,7 @@ export function createLocalSourceController({
         catch (error) { return { key, binding, result: { error: error.message } }; }
       }));
       if (isStopped() || generation !== sourceGeneration) throw conflict(t("项目已变化，请重新选择目标"));
+      requireCurrentBoard();
 
       const rows = new Map();
       const errors = [];
@@ -1007,6 +1015,7 @@ export function createLocalSourceController({
       if (previews.get(token) !== preview || preview.expires <= Date.now() || isStopped()) {
         throw conflict(t("预览已过期，请刷新来源"));
       }
+      requireCurrentBoard();
       localScope(preview);
       const connection = getConnection(key);
       if (connection.paused || connection.ignored.includes(nativeId)) throw conflict(t("请先启用连接并恢复此会话。"));

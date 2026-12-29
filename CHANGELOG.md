@@ -60,6 +60,10 @@ Filter projects by risk, deadline, attention or high priority. Search by the num
 
 ### 修复
 
+- 项目备注意外损坏时保留原件并暂停配对同步。DSH 恢复已删除任务或撤销合并后，回退旧版扫描仍保护待核对的验收范围。单卡研判和待办导入会核对日志版本，登记表丢失时阻止不明归属的研判。另一窗口撤权后停止读取项目动态、交付会话正文。
+
+**English.** Damaged project notes suspend paired sync and preserve the original. Restoring a deleted card or undoing a merge keeps accepted work protected when an older DSH version scans it. Single-card analysis and checklist imports check the log version. Analysis stops if a missing registry obscures ownership. Revoking access in another window blocks stale activity reads and transcript delivery.
+
 - 在「继续此任务」中快速切换用途再切回时，原草稿可继续编辑和复制。迟到的模板不会覆盖手写内容。
 
 **English.** Switching back to a previous task prompt while another template loads keeps the draft editable and ready to copy. A late response leaves your edits intact.

@@ -18,7 +18,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import crypto from "node:crypto";
 import { deliveryVersionMap, validDeliverySeries } from "./delivery-versions.mjs";
-import { currentAcceptanceReceipt, encodeStandaloneScopes, proposalKey, reconcileAcceptance, unpackStandaloneScope } from "./acceptance.mjs";
+import { currentAcceptanceReceipt, encodeStandaloneScopes, mapStoredTasks, proposalKey, reconcileAcceptance, unpackStandaloneScope } from "./acceptance.mjs";
 import { readSidecar } from "./private-sidecar.mjs";
 import { budgetStorageError, createAiBudgetLedger } from "./ai-budget-ledger.mjs";
 import { nativeOwnershipConflict } from "./native-session-ownership.mjs";
@@ -846,7 +846,11 @@ function damagedDate(value) {
 }
 
 function damagedProject(project) {
+  // Both hosts persist notes (including an explicit "") alongside these
+  // fields. Don't publish the fallback "" for a damaged row as a user edit.
+  const complete = ["workspaceId", "archived", "dueDate", "updatedAt"].every(key => Object.hasOwn(project, key));
   return damagedDate(project.dueDate) ||
+    ((complete || Object.hasOwn(project, "notes")) && typeof project.notes !== "string") ||
     (Object.hasOwn(project, "archived") && typeof project.archived !== "boolean") ||
     (Object.hasOwn(project, "memories") && !validProjectMemories(project.memories));
 }
@@ -1285,8 +1289,9 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
   function boardDocument(data, pending) {
     // Local only, like the journal. Do not copy pending floors into exports,
     // sync payloads, restore points or the in-memory task model.
-    const local = standalone ? encodeStandaloneScopes(data)
-      : { ...data, tasks: data.tasks.map(protectPendingScope) };
+    // Older DSH readers can restore a deleted task or undo a merge before
+    // scanning, so their field locks must cover those snapshots as well.
+    const local = standalone ? encodeStandaloneScopes(data) : mapStoredTasks(data, protectPendingScope);
     const disk = data.recoveryRequired ? { ...local, version: 3, recoveryFormat } : local;
     return pending?.length ? { ...disk, pendingAiBudget: pending } : disk;
   }

@@ -154,6 +154,15 @@ test("resolving a conflict during discovery waits until the next explicit scan",
   assert.deepEqual(await f.scan(), [1, 1]);
 });
 
+test("an old host cannot poll project activity after another host excludes that workspace", async t => {
+  const f = fixture(t);
+  await f.change.connect();
+  await f.otherHostExcludes();
+  f.reads.length = 0;
+  const result = await f.rawRequest("/command", { op: "source.activity", payload: { scope: f.key.scope, refresh: true } });
+  assert.deepEqual([result.status, f.reads], [409, []]);
+});
+
 test("an independent timer checks the persisted board before reading any local tool", async t => {
   const f = fixture(t);
   await f.change.connect();

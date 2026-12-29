@@ -48,6 +48,32 @@ test("a pending DSH proposal protects the accepted fields on older readers witho
   assert.equal(get(f).acceptedAt, stamp);
 });
 
+for (const action of ["delete", "merge"]) {
+  test("DSH protects the original scope in a " + action + " snapshot before an older reader can undo it", async t => {
+    const proposal = { title: "Booth", goal: "Apply for a booth", subtasks: [], nextSteps: ["Submit the form"],
+      engine: "rules", sessionId: "session-0", seq: 14 };
+    proposal.id = proposalKey(proposal);
+    const f = fixture(t, 1, state => Object.assign(state.tasks[0], { status: "done", completionBasis: "user",
+      acceptedAt: stamp, scopeProposal: proposal, lockedFields: ["status"] }));
+    const sourceId = action === "merge" ? (await ok(f, "task.create", { title: "Extra note" })).id : id;
+    await ok(f, "task." + action, { id, sourceId });
+    const field = action === "merge" ? "beforeTarget" : "task";
+    const snapshot = f.disk().recovery[0][field];
+    assert.equal(snapshot.id, id);
+    for (const key of ["title", "goal", "status", "nextSteps", "subtasks", "progress", "keyFacts"])
+      assert.ok(snapshot.lockedFields.includes(key), key);
+    f.restart();
+    const exported = (await f.get("/export")).data.state.recovery[0][field];
+    assert.deepEqual(exported.lockedFields, ["status"]);
+    assert.deepEqual(exported.scopeProposal, proposal);
+    await ok(f, "task.restore", { id: sourceId });
+    const live = (await f.board()).data.tasks.find(row => row.id === id);
+    assert.equal(live.acceptedAt, stamp);
+    assert.deepEqual(live.lockedFields, ["status"]);
+    assert.deepEqual(live.scopeProposal, proposal);
+  });
+}
+
 test("manual Done is not a receipt: explicit acceptance commits once, survives bounded history, backup restore and restart", async t => {
   const f=fixture(t);
   const manual=await ok(f,"task.move",{id,status:"done"});

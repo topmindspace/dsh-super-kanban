@@ -124,6 +124,26 @@ function fixture(t, pause, excludeWorkspaces = ["b"]) {
     command: f.command, calls: () => [preparations, streams] };
 }
 
+test("explicit analysis cannot lose an excluded owner when the workspace registry disappears", { timeout: 12_000 }, async t => {
+  const f = fixture(t);
+  await f.start();
+  const [task] = (await f.finish()).tasks;
+  assert.equal(task.workspaceId, "a");
+  assert.equal((await f.command("settings.update", { patch: { excludeWorkspaces: ["a", "b"] } })).status, 200);
+  const analyze = () => f.command("task.analyze", { id: task.id, expectedUpdatedAt: task.updatedAt });
+  const calls = f.calls();
+  assert.equal((await analyze()).status, 409);
+  fs.unlinkSync(f.file);
+  assert.deepEqual({ status: (await analyze()).status, calls: f.calls() }, { status: 409, calls });
+  const unchanged = await f.finish();
+  assert.equal(unchanged.tasks[0].updatedAt, task.updatedAt);
+  assert.equal(unchanged.usage.budgetUsed, 1);
+  f.save();
+  assert.equal((await f.command("settings.update", { patch: { excludeWorkspaces: ["b"] } })).status, 200);
+  assert.equal((await analyze()).status, 200);
+  assert.deepEqual(f.calls(), [2, 2]);
+});
+
 test("explicit analysis cannot follow an in-place move to an excluded log directory", { timeout: 12_000 }, async t => {
   const f = fixture(t);
   f.a.sessionIds = [];
@@ -133,8 +153,24 @@ test("explicit analysis cannot follow an in-place move to an excluded log direct
   assert.equal(task.workspaceId, "a");
   const calls = f.calls();
   f.transcript(id, f.b.path);
+  const analyze = () => f.command("task.analyze", { id: task.id, expectedUpdatedAt: task.updatedAt });
+  assert.deepEqual({ status: (await analyze()).status, calls: f.calls() }, { status: 409, calls });
+  fs.renameSync(f.file, f.file + ".moved");
+  assert.deepEqual({ status: (await analyze()).status, calls: f.calls() }, { status: 409, calls });
+  const board = await f.finish();
+  assert.equal(board.tasks[0].updatedAt, task.updatedAt);
+  assert.equal(board.usage.budgetUsed, 1);
+});
+
+test("a fresh profile with only a transcript directory still supports single-card analysis", { timeout: 12_000 }, async t => {
+  const f = fixture(t, null, []);
+  fs.unlinkSync(f.file);
+  await f.start();
+  const [task] = (await f.finish()).tasks;
+  assert.match(task.workspaceId, /^ws_/);
   const reply = await f.command("task.analyze", { id: task.id, expectedUpdatedAt: task.updatedAt });
-  assert.deepEqual({ status: reply.status, calls: f.calls() }, { status: 409, calls });
+  assert.equal(reply.status, 200);
+  assert.deepEqual(f.calls(), [2, 2]);
 });
 
 for (const projection of [false, true]) {
