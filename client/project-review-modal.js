@@ -289,7 +289,7 @@ function ProjectReviewModal({ snapshot: original, current, project, tasks = [], 
     if (!current()) return;
     // A delayed clipboard denial may arrive after the board or day changed.
     const ok = await copyToClipboard(snapshot.report, current);
-    if (current()) pushToast(ok ? t("{0}已复制", [t("阶段成果")]) : t("浏览器拦截了剪贴板，请手动复制"), ok ? "info" : "error");
+    if (current()) pushToast(ok ? t("{0}已复制", [t("项目简报")]) : t("浏览器拦截了剪贴板，请手动复制"), ok ? "info" : "error");
   };
   const submit = async () => {
     if (request.current || !consent || !enabled || !valid()) return;
@@ -372,10 +372,10 @@ function ProjectReviewModal({ snapshot: original, current, project, tasks = [], 
               h("dl", { className: "sk-retro-stats" }, stats.map(([name, n]) =>
                 h("div", { key: name }, h("dt", null, name), h("dd", null, n)))),
               !snapshot.sample && onOpen && h(ProjectPhaseResults, { snapshot, onInspect: inspect,
-                resume: resume?.phaseResults ? resume : null, onCopy: copyReport }),
+                resume: resume?.phaseResults || resume?.action ? resume : null, onCopy: copyReport }),
               h(ReviewDays, { days: snapshot.days }),
               h("p", null, t("待核对 {0} 项 · 含交付物 {1} 项 · 含未核验引用 {2} 项", [snapshot.review, snapshot.delivered, snapshot.reported])),
-              !snapshot.sample && onOpen && projectChoices && h(ProjectReviewAction, { project, tasks: actionTasks, checks: snapshot.checks,
+              !snapshot.sample && onOpen && projectChoices && !snapshot.digest.rows.length && !resume?.action && h(ProjectReviewAction, { project, tasks: actionTasks, checks: snapshot.checks,
                 signals, today: snapshot.today, projectChoices, resume, onInspect: inspect }),
               !snapshot.sample && onOpen && h(ProjectReviewChecks, { snapshot, tasks, project,
                 boardId: board?.storage?.writable && !board.storage.recoveryRequired && boardId,

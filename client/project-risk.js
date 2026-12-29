@@ -22,7 +22,7 @@ function projectTiming(task, choices) {
 // Attribute a direct conflict to the card whose date or blocker needs
 // attention. Several deliveries may share it. Show its earliest constraint
 // once, without turning every dependency into a scheduling conflict.
-function projectEarlyRisks(index, signals, today, choices, project) {
+function projectEarlyRisks(index, signals, today, choices, project, anonymous = false) {
   const early = new Map(), covered = new Set(), timings = new Map();
   const projectDate = reviewDate(project?.dueDate);
   if (!projectDate && !Array.from(index.values()).some(task => task.dueDate)) return { early, covered };
@@ -49,7 +49,7 @@ function projectEarlyRisks(index, signals, today, choices, project) {
       const timing = timings.get(task.id);
       if (!timing || (timing.due && timing.due < today) || (timing.next && timing.next <= deadline)) return;
       const prerequisite = task !== delivery;
-      const target = prerequisite && !projectFirst ? t("「{0}」截止 {1}", [clip(delivery.title, 28), deadline]) : limit;
+      const target = prerequisite && !projectFirst && !anonymous ? t("「{0}」截止 {1}", [clip(delivery.title, 28), deadline]) : limit;
       let reason, action;
       if (timing.next) {
         const handoff = timing.next === timing.handoff;

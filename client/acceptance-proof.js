@@ -25,6 +25,12 @@ function acceptanceProof(task) {
   const safe = text => lessonFieldSafe(text, allowed) &&
     !/(?:会话|工作区|项目|任务|session|workspace|project|task)\s*(?:ID|编号|标识)\s*[:：=]|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/i.test(text);
   const pending = taskVerificationPending(task);
+  // Only whole, explicitly recorded criteria may be quoted on request.
+  // A fallback title, a redacted line or a sentence cut from a longer
+  // instruction must stay local, even when its visible part looks harmless.
+  const shareable = new Set(insightSource(task.acceptanceCriteria || "").lines
+    .map(line => line.replace(/^(?:[-•]\s+|\d{1,3}[.)、]\s*)/, "").replace(/[。. ]+$/, "").trim())
+    .filter(text => safe(text) && proofPlainCriterion(text, files)));
   const checks = [];
   const collect = (raw, label, at = 0, file = null) => {
     if (!raw || isPortableEcho(raw)) return;
@@ -78,7 +84,7 @@ function acceptanceProof(task) {
       timeValue(file.latest?.at) > success.at || (file.original && file.row.artifact.time > success.at)));
     const state = failed ? success ? "conflict" : failed.state : success ? stale ? "stale" :
       pending ? "pending" : "reported" : "missing";
-    return { text, files: deliveries, state, results: [failed, success].filter(Boolean),
+    return { text, canInclude: shareable.has(text), files: deliveries, state, results: [failed, success].filter(Boolean),
       issues: issues.filter(issue => related(issue.text)) };
   });
   const gaps = rows.filter(row => row.state !== "reported" || row.issues.length ||
@@ -157,7 +163,7 @@ function ProofPreview({ preview }) {
         h("p", null, t("请从版本记录下载副本核对。")));
 }
 
-function ProofReview({ proof, host, onVersion, onProgress, onIssues, beforeLeave, pushToast, canReview }) {
+function ProofReview({ proof, host, onVersion, onProgress, onFollowup, onIssues, beforeLeave, pushToast, canReview }) {
   const [receipts, setReceipts] = React.useState(new Map());
   const [preview, setPreview] = React.useState(null);
   const [busy, setBusy] = React.useState("");
@@ -189,6 +195,7 @@ function ProofReview({ proof, host, onVersion, onProgress, onIssues, beforeLeave
     }
   };
   const summary = proofText(proof, receipts);
+  const followup = onFollowup && proofFollowupPlan(proof, receipts);
   const copy = async () => {
     const node = area.current;
     const current = () => area.current === node && node?.value === summary;
@@ -246,6 +253,8 @@ function ProofReview({ proof, host, onVersion, onProgress, onIssues, beforeLeave
         previewing && h(ProofPreview, { preview }));
     }),
     h("div", { className: "sk-overview-actions" },
+      followup?.text && h("button", { type: "button", className: "sk-text", disabled: !!busy,
+        "aria-haspopup": "dialog", onClick: event => onFollowup(event, followup) }, t("起草补验请求")),
       onProgress && button(t("补充验证结果"), onProgress),
       onIssues && button(proof.issues.length ? t("核对问题（{0}）", [proof.issues.length]) : t("补记问题"), onIssues)),
     h("details", null, h("summary", null, t("验收核对摘要")),

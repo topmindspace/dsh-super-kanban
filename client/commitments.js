@@ -109,12 +109,17 @@ function CommitmentList({ board, task, items, disabled, onPick, check }) {
 }
 
 function CommitmentDialog({ board, choice, disabled, onRefresh, onClose, pushToast }) {
-  const { review, item, scopeVersion, check, trigger } = choice;
+  const { review, item, outcome, scopeVersion, check, trigger } = choice;
   const target = commitmentTarget(board, board?.tasks?.find(row => sameTaskChoice(review, row)));
   const task = target?.task;
   const current = () => !disabled && choice.today === relativeDueDate(0) && !task?.scopeProposal && scopeVersion === target?.scopeVersion &&
-    (!check || check()) && (!item.spokenAt || (item.zone === Intl.DateTimeFormat().resolvedOptions().timeZone &&
+    (!check || check()) && (!outcome || sameWaitTarget(choice, waitTarget(board, task))) &&
+    (!item?.spokenAt || (item.zone === Intl.DateTimeFormat().resolvedOptions().timeZone &&
       commitmentDate(item.when, item.spokenAt) === item.date));
-  return h(HandoffWaitDialog, { board, task, review, trigger, suggestion: item, current, onChanged: onRefresh, onClose,
-    onSaved: () => { onClose(); pushToast(t("已记录交接等待"), "info"); } });
+  return h(HandoffWaitDialog, { board, task, review, trigger, suggestion: item, outcome, current, onChanged: onRefresh, onClose,
+    onSaved: data => {
+      onClose();
+      if (outcome) choice.onApplied(data);
+      else pushToast(t("已记录交接等待"), "info");
+    } });
 }

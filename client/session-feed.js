@@ -82,7 +82,7 @@ function recoverSessionEdits(draft) {
 
 // Store metadata and bounded proposals in memory only. Serializing event
 // reduction keeps a slow digest from reordering a fast start / reply / finish.
-function useSessionFeed(host, tasks, active, expired = false, boardId) {
+function useSessionFeed(host, tasks, active, expired = false, boardId, handoffBoard) {
   const source = host.conversations;
   // Owned by this board instance, not by the transient dialog. Keep only one
   // reviewed source and destination. Never serialize replies or user edits.
@@ -194,7 +194,12 @@ function useSessionFeed(host, tasks, active, expired = false, boardId) {
       const utterance = host.standalone ? { text: value.text } : value.utterance;
       const commitments = last && utterance && (row.status === "idle" || row.status === "completed") ?
         replyCommitments(utterance.text, utterance) : [];
-      const entry = { ...row, selected: true, proposal: insight, last, prior, extractedFor, commitments };
+      // Resolve against the board from the original click, not a new wait
+      // that appeared while the host was still returning this reply.
+      const pinned = task && owner.unique(row);
+      const waitReply = last && pinned && sameTaskChoice(task, pinned) &&
+        nativeWaitEvidence(waitTarget(handoffBoard, pinned), row, utterance);
+      const entry = { ...row, selected: true, proposal: insight, last, prior, extractedFor, commitments, waitReply };
       if (collectOnly) return entry;
       merge([entry]);
       const excerpt = sessionInsightText(value.text);
@@ -304,6 +309,8 @@ function useSessionFeed(host, tasks, active, expired = false, boardId) {
         current.stamp === item.stamp && current.version === item.version && current.proposal === item.proposal &&
         sameTaskChoice(item.task, state.owner(current)) && item.task.updatedAt === state.owner(current).updatedAt;
     });
+  const canUseWait = sources => state.boardId === boardId && canReconcile(sources) &&
+    sources.every(({ item }) => !item.waitReply || sameTaskChoice(item.task, state.owner.unique(item)));
   const canUseReply = (item, selected) => {
     if (!active || expired || state.source !== source || state.boardId !== boardId || state.epoch !== epoch) return false;
     const row = state.rows.find(row => row.id === item.id);
@@ -311,6 +318,6 @@ function useSessionFeed(host, tasks, active, expired = false, boardId) {
     const owner = state.owner(row);
     return item.task ? sameTaskChoice(owner, selected) : !owner && !state.owner.shared(row);
   };
-  return { items, tracking, check, linked, reconciliation, setReconciliation, canReconcile, canUseReply, count: items.filter(item => item.unread).length, listed, watching, notice,
+  return { items, tracking, check, linked, reconciliation, setReconciliation, canReconcile, canUseReply, canUseWait, count: items.filter(item => item.unread).length, listed, watching, notice,
     pause, watch, list, read, readLinked, uniqueOwner: owner.unique, mark, reset, denied, review, setReview };
 }

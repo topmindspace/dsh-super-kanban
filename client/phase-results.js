@@ -99,55 +99,71 @@ function phaseSentence(kind, title, check) {
   return t("「{0}」仍需核对。", [title]);
 }
 
-function phaseReport(results, since, today) {
-  if (!results.length) return "";
-  const lines = [t("阶段成果 · {0} 至 {1}（当前筛选）", [since, today]),
+function phaseReport(rows, since, today) {
+  if (!rows.length) return "";
+  const lines = [t("项目简报 · {0} 至 {1}（当前筛选）", [since, today]),
     t("按本地日期汇总。交付物和版本通过不代表整项验收。")];
-  // Keep each kind represented even when twelve acceptances lead the list.
-  const selected = new Set(PHASE_ORDER.map(kind => results.find(row => row.kind === kind)).filter(Boolean));
-  for (const row of results) {
+  // Keep a separate risk and each kind of evidence visible even with
+  // more pending decisions than fit in the short report.
+  const selected = new Set([rows[0], rows.find(row => row.decision), rows.find(row => row.risk && !row.decision),
+    ...PHASE_ORDER.map(kind => rows.find(row => row.kind === kind))].filter(Boolean));
+  for (const row of rows) {
     if (selected.size >= 12) break;
     selected.add(row);
   }
-  for (const row of results) if (selected.has(row)) lines.push("• " + row.line);
-  if (results.length > 12) lines.push(t("另有 {0} 项未列出", [results.length - 12]));
+  let group;
+  for (const row of rows) if (selected.has(row)) {
+    const heading = digestGroup(row);
+    if (group !== heading) lines.push(heading);
+    group = heading;
+    lines.push("• " + row.line);
+  }
+  if (rows.length > selected.size) lines.push(t("另有 {0} 项未列出", [rows.length - selected.size]));
   return lines.join("\n");
 }
 
-function ProjectPhaseOverview({ scope, tasks, signals, now, onOpen }) {
-  const snapshot = projectReviewSnapshot({ scope, tasks, signals, now: Math.max(now, Date.now()), resultsOnly: true });
-  return snapshot?.results.length ? h(ProjectPhaseResults, { snapshot,
-    onInspect: (row, section) => onOpen(row.id, section, taskChoice(row)) }) : null;
-}
-
-function ProjectPhaseResults({ snapshot, onInspect, resume, onCopy }) {
-  const [expanded, setExpanded] = React.useState(!!resume);
-  const [requested, setPage] = React.useState(resume?.page || 0);
-  const { results, since, today } = snapshot;
-  const label = t("阶段成果");
+function ProjectPhaseResults({ snapshot, onInspect, resume, onCopy, approval, onApproval }) {
+  const [expanded, setExpanded] = React.useState(!!resume?.phaseResults);
+  const { digest, since, today } = snapshot;
+  const { rows: results, decisions, recent } = digest;
+  const [requested, setPage] = React.useState(() => {
+    const index = resume?.phaseResults ? results.findIndex(row => sameTaskChoice(row, resume)) : -1;
+    return index < 0 ? resume?.page || 0 : Math.floor(index / 6);
+  });
+  const label = t("项目简报");
   const page = taskCollectionPage(results.length, null, requested, 6);
   const rows = expanded ? results.slice(page.start, page.end) : [];
   const focused = resume && (rows.find(row => sameTaskChoice(row, resume)) || rows[0]);
   if (!results.length && !resume) return null;
-  return h("details", { className: "sk-retro-index sk-phase-results", open: expanded,
-    onToggle: event => { if (event.target === event.currentTarget) setExpanded(event.currentTarget.open); } },
-    h("summary", { "data-sk-initial-focus": resume && !focused ? "" : undefined },
-      label, " · ", results[0]?.at ? t("最近 7 天") : t("当前待核对"),
-      results.length > 0 && !expanded && h("span", null, " · ", results[0].sentence)),
-    expanded && h(React.Fragment, null,
-      h("p", { className: "sub" }, t("阶段成果 · {0} 至 {1}（当前筛选）", [since, today]), " ",
-        t("按本地日期汇总。交付物和版本通过不代表整项验收。")),
-      taskCollectionPager(label, page, results.length, setPage, false),
-      !results.length && h("p", { role: "status" }, t("当前没有匹配的任务。")),
-      rows.map(row => h("button", { key: taskChoiceKey(row), type: "button", className: "sk-retro-check",
-        "aria-haspopup": "dialog", "data-sk-initial-focus": row === focused ? "" : undefined,
-        onClick: event => {
-          event.currentTarget.focus({ preventScroll: true });
-          onInspect(row, row.section, { ...taskChoice(row), phaseResults: true, page: page.page });
-        } },
-        h("strong", null, row.title), h("small", null, row.text), h(Icon, { name: "chevron", size: 14 }))),
-      onCopy && snapshot.report && h("details", { className: "sk-phase-copy" },
-        h("summary", null, t("预览并复制阶段汇报")),
-        h("pre", null, snapshot.report),
-        h("button", { type: "button", className: "sk-btn", onClick: onCopy }, t("复制阶段汇报")))));
+  const lead = results[0]?.lead && results[0];
+  const next = lead && { task: lead, heading: lead.heading, reason: lead.text,
+    action: { section: lead.section, label: lead.label }, early: lead.early, approval };
+  // Moving the lead into its group on expansion keeps one shortcut per card.
+  return h(React.Fragment, null,
+    !expanded && next && projectDecision(next,
+      (id, section, choice) => onInspect(lead, section, { ...choice, action: true }), onApproval, resume?.action),
+    h("details", { className: "sk-retro-index sk-phase-results", open: expanded,
+      onToggle: event => { if (event.target === event.currentTarget) setExpanded(event.currentTarget.open); } },
+      h("summary", { "data-sk-initial-focus": resume && !focused && !next ? "" : undefined },
+        label, decisions ? " · " + t("等你决定 {0} 项", [decisions]) : " · " + t("最近 7 天"),
+        !expanded && recent && h("span", null, recent)),
+      expanded && h(React.Fragment, null,
+        h("p", { className: "sub" }, t("项目简报 · {0} 至 {1}（当前筛选）", [since, today]), " ",
+          t("按本地日期汇总。交付物和版本通过不代表整项验收。")),
+        taskCollectionPager(label, page, results.length, setPage, false),
+        !results.length && h("p", { role: "status" }, t("当前没有匹配的任务。")),
+        rows.map((row, i) => h(React.Fragment, { key: taskChoiceKey(row) },
+          (!i || digestGroup(row) !== digestGroup(rows[i - 1])) &&
+            h("h4", { className: "sk-digest-group", "data-first": row.lead || undefined }, digestGroup(row)),
+          h("button", { type: "button", className: "sk-retro-check",
+            "aria-haspopup": "dialog", "data-sk-initial-focus": row === focused ? "" : undefined,
+            onClick: event => {
+              event.currentTarget.focus({ preventScroll: true });
+              onInspect(row, row.section, { ...taskChoice(row), phaseResults: true, page: page.page });
+            } },
+            h("strong", null, row.title), h("small", null, row.text), h(Icon, { name: "chevron", size: 14 })))),
+        onCopy && snapshot.report && h("details", { className: "sk-phase-copy" },
+          h("summary", null, t("预览并复制阶段汇报")),
+          h("pre", null, snapshot.report),
+          h("button", { type: "button", className: "sk-btn", onClick: onCopy }, t("复制阶段汇报"))))));
 }

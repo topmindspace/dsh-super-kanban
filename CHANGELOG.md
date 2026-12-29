@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 改进
 
+- 「承诺对账」把已选回复与本机交接等待逐条核对。可按原话确认结束、改期或保留等待。只完成一部分或说法矛盾时保留原记录。
+- 项目概览和复盘的「项目简报」按卡片汇总近期进展、优先事项、待决定事项和风险。可回原卡核对，预览后复制。
+- 从原卡的验收缺口起草补验请求。默认按编号提问，可从本地对照选入单条要求，编辑后复制或放入对话草稿。收到回复可回原卡补记。
+
+**English.** Compare a selected reply with a local handoff and confirm whether to stop waiting, reschedule or keep waiting. The project brief brings progress, priorities, pending decisions and risks together by task. Draft a verification request for remaining gaps, optionally include one requirement, then copy it or place it in a chat draft. Record the reply on the original task.
+
 - 在项目概览和复盘查看近七天的阶段成果。按原卡核对验收、交付、已解决问题和待补项，预览后可复制阶段汇报。
 - 从选定的回复、进展对账或原卡更新中识别可能未兑现的承诺。核对人、事项和日期后可保存为本机交接等待，原卡进度和手写稿保留。
 - 验收前可在原卡逐项对照要求、验证记录、交付版本和问题。按需核对原文件或版本副本，复制只含编号与状态的核对摘要。

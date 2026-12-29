@@ -310,6 +310,9 @@ function ReconcileProgress({ feed, boardId, projects, target, disabled, onRefres
     saved ? h("p", { role: "status" }, t("进展已追加到备注")) :
       h(React.Fragment, null, h("p", null, comparisonTitle(group.rows)),
         h("p", { className: "sub" }, t("只列出已提取的关联会话。勾选要追加到原卡备注的内容，冲突项留给你核对。")),
+        !stale && onCommitment && h(WaitReconciliation, { board: handoffBoard, task: group.task,
+          match: progressWaitEvidence(group.rows), disabled: blocked, onPick: onCommitment,
+          check: () => feed.canUseWait(group.sources) }),
         !stale && onCommitment && h(CommitmentList, { board: handoffBoard, task: group.task,
           items: progressCommitments(group.rows, group.task), disabled: blocked, onPick: onCommitment,
           check: () => feed.canReconcile(group.sources) }),

@@ -24,10 +24,10 @@ const PROJECT_ACTION_ORDER = [
 // Compare only the tasks in this project. A broad board signal may contain
 // the title of a prerequisite outside the search or even a retired project.
 // Always resolve those links again against this view before naming a card.
-function projectRecommendation(tasks, signals, today, choices = {}, { week, early: alerts, project } = {}) {
+function projectRecommendation(tasks, signals, today, choices = {}, { week, early: alerts, project, impact: scopedImpact } = {}) {
   const index = projectActionIndex(tasks, choices);
   const early = alerts || projectEarlyRisks(index, signals, today, choices, project).early;
-  const impact = dependencyImpact(index, signals, today, choices.handoffDates);
+  const impact = scopedImpact || dependencyImpact(index, signals, today, choices.handoffDates);
   const near = new Set(week || taskSchedule(tasks.filter(task => reviewDate(task.dueDate)), today + "T12:00:00").week);
   let lead, pause;
   for (const task of index.values()) {

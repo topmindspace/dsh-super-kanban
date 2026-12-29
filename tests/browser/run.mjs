@@ -27,6 +27,9 @@ import { lessonSuggestion } from "./lesson-suggestion.mjs";
 import { phaseResults } from "./phase-results.mjs";
 import { commitments } from "./commitments.mjs";
 import { acceptanceProof } from "./acceptance-proof.mjs";
+import { waitReconcile } from "./wait-reconcile.mjs";
+import { projectDigest } from "./project-digest.mjs";
+import { proofFollowup } from "./proof-followup.mjs";
 import { acceptanceLesson } from "./acceptance-lesson.mjs";
 import { caseDependencyImpact } from "./dependency-impact.mjs";
 import { verifyProjectIntake } from "./project-intake.mjs";
@@ -225,6 +228,11 @@ try {
       await run("PhaseResults-" + language, { empty: true }, (page, url, fixture) => phaseResults(page, url, language, false, fixture));
       await run("Commitments-" + language, { empty: true }, (page, url, fixture) => commitments(page, url, language, false, fixture));
       await run("AcceptanceProof-" + language, { empty: true }, (page, url, fixture) => acceptanceProof(page, url, language, false, fixture));
+      await run("WaitReconcile-" + language, { empty: true }, (page, url, fixture) => waitReconcile(page, url, language, false, fixture));
+      await run("ProjectDigest-" + language, { empty: true }, (page, url, fixture) => projectDigest(page, url, language, false, fixture));
+      await run("ProofFollowup-" + language, { extraTasks: 0, linkedContinuation: true,
+        prepareState(state) { state.tasks[0].createdAt = state.projects[0].updatedAt = state.tasks[0].updatedAt; } },
+        (page, url, fixture) => proofFollowup(page, url, language, false, fixture));
       await run("ProjectRisk-" + language, { empty: true }, (page, url) => projectRisk(page, url, language));
       await run("LessonSuggestion-" + language, { empty: true }, (page, url) => lessonSuggestion(page, url, language));
       await run("CardFlow-AcceptanceLesson-" + language, { empty: true }, (page, url) => acceptanceLesson(page, url, language));

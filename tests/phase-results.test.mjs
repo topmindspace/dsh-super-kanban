@@ -134,7 +134,7 @@ test("a short report preserves pending and other distinct work among many accept
   const data = review(tasks);
   assert.equal(data.results.length, 21);
   assert.equal(data.report.match(/•/g).length, 12);
-  assert.match(data.report, /Approved draft.*\n.*New sign.*\n.*Outstanding item/);
+  assert.match(data.report, /Approved draft.*\n等你决定\n.*New sign.*\n.*Outstanding item/);
   assert.match(data.report, /另有 9 项未列出/);
   const overview = review(tasks, "zh", { resultsOnly: true });
   assert.equal(JSON.stringify(overview.results), JSON.stringify(data.results));

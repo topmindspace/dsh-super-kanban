@@ -29,6 +29,9 @@ import { lessonSuggestion } from "../../tests/browser/lesson-suggestion.mjs";
 import { phaseResults } from "../../tests/browser/phase-results.mjs";
 import { commitments } from "../../tests/browser/commitments.mjs";
 import { acceptanceProof } from "../../tests/browser/acceptance-proof.mjs";
+import { waitReconcile } from "../../tests/browser/wait-reconcile.mjs";
+import { projectDigest } from "../../tests/browser/project-digest.mjs";
+import { proofFollowup } from "../../tests/browser/proof-followup.mjs";
 import { acceptanceLesson } from "../../tests/browser/acceptance-lesson.mjs";
 import { caseDependencyImpact } from "../../tests/browser/dependency-impact.mjs";
 
@@ -95,7 +98,7 @@ async function verifyProjectWork(browser, home) {
   } finally { await host.dispose(); }
   for (const verify of [verifyProjectNext, verifyProjectCheck, verifyCardReply, handoffWait, handoffMemory,
     caseDependencyImpact, replyEvidence, replyPlacement, projectAction, acceptanceLesson, progressReconcile, projectRisk, lessonSuggestion,
-    phaseResults, commitments, acceptanceProof]) {
+    phaseResults, commitments, acceptanceProof, waitReconcile, projectDigest, proofFollowup]) {
     const board = await host.newBoard(await mkdtemp(join(home, "project-case-")));
     try {
       const page = await browser.newPage({ locale: "zh-CN", colorScheme: "dark", extraHTTPHeaders: board.headers });

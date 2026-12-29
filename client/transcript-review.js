@@ -182,6 +182,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const [search, setSearch] = React.useState("");
   const [limit, setLimit] = React.useState(50);
   const [pasted, paste] = React.useState("");
+  const [waitPin] = React.useState(() => target && waitTarget(handoffBoard, target));
   const [readingLog, setReadingLog] = React.useState(false);
   const logInput = React.useRef(null), returnToLog = React.useRef(false);
   const [preview, setPreview] = React.useState(null);
@@ -235,6 +236,8 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     setDraft({ insight, retire: [], ...(target && { comparison: replyComparison(target, insight, lastReply) }),
       ...(target && onCommitment && !insight.clipped && !insight.ambiguousHandoff && {
         commitments: insight.timeline ? datedCommitments(insight.commitments || []) : replyCommitments(lastReply),
+        waitOutcome: waitPin && manual && !insight.excerpt &&
+          waitConclusion(pastedWaitEvidence(waitPin.review.record, target, pasted)),
       }),
       title: choice.editedTitle || title || prefillTaskTitle(choice.title),
       goal: turnGoal(insight, handoff, insight.goal), criteria: insight.criteria, summary: insight.summary, steps: steps.join("\n"),
@@ -530,6 +533,9 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     pickTask(),
     owner && !conflict && h(ProgressComparison, { rows: compared },
       canCollect && button(t("仅补入未记录的进展"), () => update({ summary: collected, conflictsReviewed: false }), false, disabled)),
+    target && !conflict && !invalid && !needsReview && !draft.comparison?.mismatch && draft.waitOutcome &&
+      h(WaitReconciliation, { board: handoffBoard, task: target, disabled, onPick: onCommitment,
+        match: { ...waitPin, outcome: draft.waitOutcome } }),
     target && !conflict && !invalid && !needsReview && !draft.comparison?.mismatch && draft.commitments?.length > 0 &&
       h(CommitmentList, { board: handoffBoard, task: target, disabled, onPick: onCommitment,
         items: availableCommitments(draft.commitments, target).map(item => ({ ...item,

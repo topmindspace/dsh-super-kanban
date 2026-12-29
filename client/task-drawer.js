@@ -783,16 +783,18 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
     progressTrigger.current = event.currentTarget;
     setProgressDraft("");
   };
+  const reviewDisabled = !canUpdateProgress || missing || protection.busy || !!(subtaskBusy || issueBusy || acceptBusy || analyzeBusy);
   const waiting = useHandoffWait({ board: handoffBoard, task, onChanged, pushToast, beforeOpen: beforeLeave,
-    onReply: openProgress, disabled: !canUpdateProgress || protection.busy ||
-      Boolean(subtaskBusy || issueBusy || acceptBusy || analyzeBusy || missing) });
+    onReply: openProgress, disabled: reviewDisabled });
   const lesson = useAcceptanceLesson({ task, project: projects.find(row => row.id === task.projectId), tasks: memoryTasks,
     boardId: handoffBoard?.storage?.boardId, initialFocus: initialSection === "lesson", onSaved: onChanged, pushToast,
-    disabled: !canUpdateProgress || missing || protection.busy || !!(subtaskBusy || issueBusy || acceptBusy || analyzeBusy) });
+    disabled: reviewDisabled });
+  const followup = useProofFollowup({ board: handoffBoard, task, host, beforeOpen: beforeLeave, onReply: openProgress,
+    disabled: reviewDisabled || !canReviewReferences });
   // Keep private editors mounted if the original disappears. Their text
   // must never be spliced into the downloadable card draft.
   const keepProgress = progressWaitOpen || !!replyPicker.choice;
-  const privateEditor = !!waiting.dialog || keepProgress || !!lesson.dialog;
+  const privateEditor = !!waiting.dialog || keepProgress || !!lesson.dialog || !!followup.dialog;
   React.useLayoutEffect(() => {
     missingRef.current = missing;
     onDraftStatus?.(task, dirty || privateEditor, missing, inlineHint);
@@ -1060,7 +1062,7 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
           confirmDiscard ? h("div", { role: "group", "aria-label": t("确认放弃草稿") },
             h("button", { type: "button", className: "sk-btn ghost", ref: cancelDiscard, onClick: cancelDraftDiscard }, t("取消")),
             h("button", { type: "button", className: "sk-btn danger", onClick: onDiscardDraft || onClose }, t("确认放弃草稿"))) : null)),
-      waiting.dialog, keepProgress && progressDialog, lesson.dialog);
+      waiting.dialog, keepProgress && progressDialog, lesson.dialog, followup.dialog);
   }
 
   const run = async (label, fn, toastText) => {
@@ -1284,8 +1286,7 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
   const proof = !task.archived && !missing && !accepted && (showAcceptance || canAccept) ?
     h(AcceptanceProof, { task, boardId: handoffBoard?.storage?.boardId, host, pushToast,
       beforeLeave, onVersion, onIssues: openIssues, canReview: canReviewReferences && !protection.busy,
-      onProgress: task.updatedAt && canUpdateProgress && !protection.busy && !subtaskBusy &&
-        !issueBusy && !acceptBusy && !analyzeBusy ? openProgress : null }) : null;
+      onFollowup: followup.open, onProgress: task.updatedAt && !reviewDisabled ? openProgress : null }) : null;
   const acceptanceHint = task.needsAcceptanceReview === true
     ? task.archived ? t("验收条件已变更，恢复归档任务后可重新验收。") : t("验收条件已变更，需重新验收。")
     : ready && signal?.text && signal.text !== primaryArtifact?.name ? signal.text : "";
@@ -1999,6 +2000,7 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
     waiting.dialog,
     progressDialog,
     lesson.dialog,
+    followup.dialog,
     removal ? h(CaptureRemovalDialog, { receipt: removal, task, guarded: dirty || missing || Boolean(pendingSave.current),
       onClose: () => setRemoval(null), onChanged, pushToast }) : null,
     nativeReview ? h(NativeSessionReview, { key:nativeReview.mode + ":" + nativeReview.sessionId, receipt:nativeReview, task, host,

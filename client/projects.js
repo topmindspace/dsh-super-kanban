@@ -86,22 +86,30 @@ function projectDeadline(project, deadline, onEdit) {
     editable ? h(Icon, { name: "edit", size: 12 }) : null);
 }
 
-function ProjectOverview({ summary, project, projectChoices, tasks = [], total, totalOpen, today, historicalOpen = 0, onEdit, onOpen, onHistory, onApproval, children }) {
+function ProjectOverview({ summary, project, projectChoices, tasks = [], total, totalOpen, today, historicalOpen = 0, onEdit, onOpen, onHistory, onApproval, phase }) {
   // The deadline belongs to the entire project. The recommendation and
   // empty state describe only the tasks the user can currently see.
-  const { deadline, week, early, signals } = projectAgenda(project, tasks, summary, total,
-    totalOpen ?? (summary.open + historicalOpen), today, projectChoices);
-  const next = !project?.archived && projectRecommendation(tasks, signals, today, projectChoices, { week, early });
+  const open = totalOpen ?? (summary.open + historicalOpen);
+  const deadline = !project?.archived && reviewDate(project?.dueDate) && (!total || open) ? deadlineKind(project, today) : "";
+  const snapshot = phase && projectReviewSnapshot({ ...phase, tasks, projectChoices, dueDate: project?.dueDate,
+    now: Math.max(phase.now, Date.now()), resultsOnly: true });
+  const lead = snapshot?.digest?.rows[0];
+  const approval = lead?.lead && lead.section === "reply" &&
+    tasks.find(task => sameTaskChoice(lead, task))?.pendingSessions?.find(item => item?.canAct && item.canAnswer?.());
+  const signals = !phase && new Map(summary.attention.map(({ task, signal }) => [task.id, signal]));
+  const next = !phase && !project?.archived && projectRecommendation(tasks, signals, today, projectChoices, { project });
   const hasTasks = summary.open || summary.done;
   const quiet = totalOpen != null
     ? (hasTasks ? t("当前范围没有待处理事项") : t("当前范围没有任务"))
     : (hasTasks ? t("近期任务没有待处理事项") : total ? t("暂无近期任务") : t("暂无任务"));
   return h("section", { className: "sk-project-overview", "aria-label": t("接下来关注") },
     projectDeadline(project, deadline, onEdit),
-    next?.task ? projectDecision(next, onOpen, onApproval) :
+    lead ? h(ProjectPhaseResults, { snapshot, approval, onApproval,
+      onInspect: (row, section) => onOpen(row.id, section, taskChoice(row)) }) :
+      next?.task ? projectDecision(next, onOpen, onApproval) :
       h("p", { className: "sk-overview-quiet" }, next?.quiet || quiet),
     historicalOpen > 0 ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: onHistory },
-      t("查看历史未完成任务（{0}）", [historicalOpen])) : null, children);
+      t("查看历史未完成任务（{0}）", [historicalOpen])) : null);
 }
 
 // One visible scope owns one in-flight read or one retry timer. The command can

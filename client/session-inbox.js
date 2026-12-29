@@ -449,6 +449,10 @@ function SessionInbox({ feed, boardId, handoffBoard, host, projects, tasks, visi
             !!busy || draft.status === insight.status || conflict || newer))),
     showChanges && h(SessionDiff, { draft, change }),
     compared.length > 0 && h(ProgressComparison, { rows: compared }),
+    showChanges && pending?.waitReply && !pending.hidden && !shared && !expired && canCreate &&
+      h(WaitReconciliation, { board: handoffBoard, task, match: progressWaitEvidence(compared, row.id),
+        disabled: !!busy, onPick: setCommitment,
+        check: () => feed.canUseWait([...new Set(compared.map(item => item.source))]) }),
     showChanges && handoffBoard && pending?.commitments?.length > 0 && !pending.hidden && !shared && !expired && canCreate &&
       h(CommitmentList, { key: taskChoiceKey(task) + row.order, board: handoffBoard, task,
         items: progressCommitments(compared, task, row.id), disabled: !!busy, onPick: setCommitment,

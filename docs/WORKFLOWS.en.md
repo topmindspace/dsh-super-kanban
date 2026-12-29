@@ -94,9 +94,13 @@ Pasted replies add reviewed fields only. In DSH, **Link and save progress** also
 
 **Waiting on a promise?** If a selected reply says “Ava will send the proof tomorrow”, look for **Possible open commitment** while comparing replies or adding an update to the original task. Choose **Review follow-up**, edit the person, action and day, then save. **Dismiss for now** skips the suggestion. Relative dates need the original message time. Choose the day yourself if the year is missing or the proposed day has passed. Reminders work by day.
 
-The wait stays on the task on this device and appears in **Today** when due. An existing wait suppresses suggestions. Other reminders and drafts stay intact. Check whether the action is still open. The local rules use the selected material and can miss conditional or rescheduled plans. Nothing is sent.
+The wait stays on the task on this device and appears in **Today** when due. When you select a later reply, compare updates or paste a reply, **Commitment review** compares the words with that wait. For “Ava sent the proof”, verify the person, work and time before confirming **Stop waiting**. Choose **Review new date** to change just the follow-up day, or **Keep waiting** to leave it open.
+
+Partial or conflicting reports leave the wait open. If the message time is unknown, check that the reply is current and pick a day yourself for a relative date. Recheck the task if the wait has changed. The comparison uses only the selected material and preserves other reminders and drafts.
 
 **Before accepting a task**, expand the evidence on the task. Match each requirement to reported results, versions and outstanding issues. A reported pass still needs a human check. Investigate partial passes, conflicting results or outdated evidence. Add a result, register a version or note an issue in place.
+
+For remaining gaps, choose **Draft a verification request**. The draft uses item numbers and recognized platform names by default. To explain “Requirement 3”, expand **Local reference** and choose **Add this requirement** beside “Print the guide”. Only short, complete requirements that pass the privacy checks are eligible. Check the wording and privacy before copying the request or placing it in a linked DSH session. In MiniMax, check the task first and confirm before appending to an authorized chat draft. You decide when to send it. If the task or evidence changes, copy your edits and check the task again. Choose **Record a reply on this card** to preview and confirm an update. Acceptance remains a separate decision.
 
 In DSH, choose **Check original** to check file status in an authorized workspace. Opening it is a separate action. A file can exist and still have the wrong content. Both apps can **Verify and view copy** for a saved version. A matching checksum applies only to that copy. Check the source for references, missing files or denied access. **Copy checklist** includes only item numbers and statuses. You still decide whether to accept the task.
 
@@ -165,7 +169,9 @@ Initial sync includes portable records and linked copies. Later syncs send only 
 
 ## Check project progress
 
-**Development build.** Expand **Project results** in the project overview or review. The current filters apply from local midnight six days ago through now. Each task appears once with dated decisions, deliveries, resolved issues and completions still awaiting acceptance. A previously accepted scope can have a new proposal or a version awaiting revision. Open a row to check its source.
+**Development build.** Expand **Project brief** in the project overview or review. Start with the recommended task and its reason, then check pending decisions, risks, dependencies and recent progress. If printing depends on a layout due after the print deadline, open the layout task to check its date. Each task in the brief appears once. Numbers distinguish identical titles. Current filters apply. Open a row to check its source.
+
+Recent progress runs from local midnight six days ago through now. It distinguishes accepted work, approved versions, deliveries, resolved issues and completions awaiting acceptance. A previously accepted scope can have a new proposal or a version awaiting revision.
 
 In the review, choose **Preview and copy progress report**. Check the titles before copying to a report or handoff. The report shows up to 12 tasks and counts any additional ones. It stays local. The default AI outline still uses task numbers. Review again if the date, filters or tasks change.
 

@@ -27,7 +27,7 @@ function projectCheck(task, facts, delivered, reported, missing) {
 
 // Only the input string goes to a model. The named local report has its
 // own preview and copy action, independent of the anonymous outline.
-function projectReviewSnapshot({ scope, tasks, signals, now, dueDate, resultsOnly = false }) {
+function projectReviewSnapshot({ scope, tasks, signals, now, dueDate, projectChoices, resultsOnly = false }) {
   const target = typeof scope === "string" && /^(project|ws):(.+)$/.exec(scope);
   if (!target || !target[2].trim() || !Array.isArray(tasks) || !Number.isFinite(now)) return null;
   const field = target[1] === "project" ? "projectId" : "workspaceId";
@@ -37,7 +37,7 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate, resultsOnl
   const recent = at => at > 0 && at >= days[6].start && at <= now;
   const counts = { done: 0, accepted: 0, acceptedWeek: 0, activeWeek: 0, blocked: 0, overdue: 0,
     review: 0, delivered: 0, reported: 0, versions: { accepted: 0, revise: 0, pending: 0, changed: 0 } };
-  const seen = new Set(), rows = [], results = [], steps = { checked: 0, total: 0 };
+  const seen = new Set(), rows = [], results = [], items = [], steps = { checked: 0, total: 0 };
   for (const task of tasks) {
     if (typeof task?.id !== "string" || !task.id || task.archived || task[field] !== target[2] || seen.has(task.id)) continue;
     seen.add(task.id);
@@ -52,6 +52,7 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate, resultsOnl
       files.some(file => file.kind === "missing" && file.artifact.kind === "deliverable"));
     const result = phaseTaskResult(task, check, receipt, files, days[6].start, now);
     if (result) results.push(result);
+    items.push({ task, check, result, reply, due, followUp });
     if (resultsOnly) continue;
     for (const key of Object.keys(versions)) counts.versions[key] += versions[key];
     const acceptedWeek = !!receipt && recent(timeValue(receipt.at));
@@ -105,7 +106,9 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate, resultsOnl
   }
   results.sort((a, b) => PHASE_ORDER.indexOf(a.kind) - PHASE_ORDER.indexOf(b.kind) ||
     b.at - a.at || a.id.localeCompare(b.id));
-  if (resultsOnly) return { today, since, results };
+  const deadline = target[1] === "project" && reviewDate(dueDate);
+  const digest = projectDigest(items, signals, projectChoices, today, deadline);
+  if (resultsOnly) return { today, since, results, digest };
   if (!rows.length) return null;
   rows.sort((a, b) => {
     if (a.rank !== b.rank) return a.rank - b.rank;
@@ -116,7 +119,6 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate, resultsOnl
     return compareTasks(a.task, b.task) || a.task.id.localeCompare(b.task.id);
   });
   const total = rows.length;
-  const deadline = target[1] === "project" && reviewDate(dueDate);
   const stepSummary = steps.total ? t("在办任务共勾选 {0}/{1} 个手动步骤。勾选不代表验收。", [steps.checked, steps.total]) : "";
   const lines = [
     t("仅用纯文本回答。禁止调用工具、读写文件、联网或执行任务。"),
@@ -145,11 +147,11 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate, resultsOnl
   }
   // A restored card can keep the same timestamps. Invalidate a changed
   // local title key even though titles never appear in the outgoing input.
-  const version = JSON.stringify([scope, input, results,
+  const version = JSON.stringify([scope, input, digest,
     rows.map(({ task, check }) => [task.updatedAt, task.scopeProposal?.id, ...Object.values(check)])]);
   return { today, since, days, checks: rows.map(row => row.check), projectId: field === "projectId" ? target[2] : null,
     total, open: total - counts.done, ...counts, stepSummary, priorities, count: priorities.length, input, version,
-    results, report: phaseReport(results, since, today) };
+    results, digest, report: phaseReport(digest.rows, since, today) };
 }
 
 // The base snapshot always stays anonymous. A separate, explicit selection

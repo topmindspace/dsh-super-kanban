@@ -73,6 +73,12 @@ function TaskProgressDialog({ task, handoffBoard, sessionFeed, onWaitOpen, tasks
   const saved = !!review?.savedAt, undone = !!review?.undone;
   const waiting = useHandoffWait({ board: handoffBoard, task, disabled: !writable || busy || discard, onChanged, pushToast });
   const [commitment, setCommitment] = React.useState(null);
+  const [pinned, pin] = React.useState(null);
+  const match = React.useMemo(() => {
+    if (!pinned || !draft.trim() || draft.length > TEXT_LIMITS.notes) return null;
+    const outcome = waitConclusion(pastedWaitEvidence(pinned.review.record, pinned.task, draft));
+    return outcome && { ...pinned, outcome };
+  }, [pinned, draft]);
   const candidates = React.useMemo(() => !picker.choice && writable && !saved && !discard && !waiting.record &&
     draft && draft.length <= TEXT_LIMITS.notes ? availableCommitments(pastedCommitments(draft), task) : [],
     [picker.choice, writable, saved, discard, waiting.record, draft, task]);
@@ -84,6 +90,7 @@ function TaskProgressDialog({ task, handoffBoard, sessionFeed, onWaitOpen, tasks
   const warning = !writable ? t("暂时无法核对看板，请刷新后再保存。") :
     task.archived ? t("请先恢复归档任务再补充进展。") :
     !review ? plan.warning : !undone && !payload ? saved ? t("任务版本不匹配，无法安全撤销。") : t("任务已更新，请返回修改并重新预览。") : "";
+  const waitSection = !discard && (!review || saved) && waiting.section;
   const hints = review && !undone && payload && taskProgressHints(task, tasks, review.addition);
 
   const related = React.useMemo(() => review && !undone && !warning && !failure
@@ -170,7 +177,10 @@ function TaskProgressDialog({ task, handoffBoard, sessionFeed, onWaitOpen, tasks
           h("label", { className: "sk-field" }, t("进展内容"),
             h("textarea", { ref: !discard ? focus : null, className: "sk-textarea", value: draft,
               "data-sk-initial-focus": true, disabled: discard, placeholder: t("粘贴一条消息，或写下刚完成的事和下一步。"),
-              onChange: event => setDraft(event.target.value) }))),
+              onChange: event => {
+                if (!draft.trim()) pin(waitTarget(handoffBoard, task));
+                setDraft(event.target.value);
+              } }))),
         sessionFeed && !discard && !review && task.status !== "done" && !task.archived && h(ReconcileProgress, {
           feed: sessionFeed, boardId: handoffBoard?.storage?.boardId, projects, target: task, disabled: !writable || busy,
           handoffBoard, onCommitment: setCommitment, onRefresh: onChanged }),
@@ -180,7 +190,8 @@ function TaskProgressDialog({ task, handoffBoard, sessionFeed, onWaitOpen, tasks
           h("summary", null, t("保留原有备注")), h("p", { className: "sk-preserve-lines" }, plan.before)),
         !saved && plan.skipped > 0 && plan.addition && h("p", { className: "sub" }, t("已跳过 {0} 段重复进展。", [plan.skipped])),
         !saved && h("p", { className: "sub" }, t("只追加到这张卡的备注。状态、进度和子任务不变，不新建任务，也不发送消息。")),
-        !discard && (!review || saved) && waiting.section,
+        !discard && !saved && !warning && !failure && writable && match ?
+          h(WaitReconciliation, { board: handoffBoard, task, match, disabled: busy, onPick: setCommitment }, waitSection) : waitSection,
         !discard && waiting.record && h("p", { className: "sub" }, t("补充进展不会结束等待。")),
         hints?.text && h("div", null, h("strong", null, hints.next), h("p", null, hints.text)),
         hints?.dependent && h("div", null, h("strong", null, t("依赖这项工作的任务")), h("p", null, hints.dependent)),

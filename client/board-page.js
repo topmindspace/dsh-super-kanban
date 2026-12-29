@@ -440,7 +440,7 @@ function BoardPage(props) {
   const openExternal = standalone && !connectionExpired ? () => setExternalOpen(true) : null;
   const recovering = Boolean(data?.storage?.recoveryRequired);
   const feed = useSessionFeed(host, data?.tasks || [], surfaceActive && !connectionExpired && !recovering,
-    connectionExpired || recovering, data?.storage?.boardId);
+    connectionExpired || recovering, data?.storage?.boardId, data);
   const openInboxFor = host.conversations && !connectionExpired && !recovering ? project => {
     clearToastGroup("inbox");
     clearToastGroup("created");
@@ -846,8 +846,11 @@ function BoardPage(props) {
     }
     return dates;
   }, [taskIndex, data?.handoffWaits]);
+  // A review opened from Today must capture the same local choices on
+  // the first click as on the next render, when the modal is mounted.
   const projectChoices = useProjectChoices(standalone, data?.storage, todayFocus, taskIndex, nowTick, handoffDates, projects,
-    mode === "projects" || (mode === "board" && !!(filters.project || filters.workspace)) || (mode === "today" && !!reviewPlan));
+    mode === "projects" || (mode === "board" && !!(filters.project || filters.workspace)) ||
+    (mode === "today" && !!(selectedProject || reviewPlan)));
   const historicalIds = React.useMemo(() => new Set(tasks.filter((task) => !handoffDates.has(task.id) &&
     isHistoricalTask(task, cutoff, nowTick)).map((task) => task.id)), [tasks, cutoff, nowTick, handoffDates]);
   const matchesBoardTask = React.useMemo(() => boardTaskMatcher(filters, sessionId, currentOnly, mode === "list" ? scanTaskIds : null, matchesSearch),
@@ -1798,7 +1801,7 @@ function BoardPage(props) {
   const todayProject = mode === "today" && selectedProject && !selectedProject.archived &&
     visible.some(task => !task.archived && task.projectId === selectedProject.id);
   const reviewSnapshot = () => (showProjectOverview || todayProject) && projectReviewSnapshot({ scope: discoveryScope, tasks: reviewTasks,
-    now: Date.now(), signals, dueDate: selectedProject?.dueDate });
+    now: Date.now(), signals, projectChoices, dueDate: selectedProject?.dueDate });
   const portfolioSnapshot = () => portfolioReviewSnapshot(portfolio, signals, Date.now());
   const projectStripSummary = showProjectOverview ? projectSnapshot(projectTasks, attentionSignals) : null;
   const scopeDone = projectAllTasks.reduce((n, task) => n + Number(statusOf(task) === "done"), 0);
@@ -2116,8 +2119,8 @@ function BoardPage(props) {
           onOpen: openReviewTask, onApproval: setApprovalKey, onHistory: () => {
             setFilters(value => ({ ...value, activity: "history", showArchived: false, onlyArchived: false }));
             setListGroup("flat"); setListPreset("open"); setMode("list");
-          } }, !recovering && projectHomeOpen && !selectedProject?.archived && h(ProjectPhaseOverview, {
-            scope: discoveryScope, tasks: projectTasks, signals, now: nowTick, onOpen: openReviewTask })),
+          }, phase: !recovering && projectHomeOpen && !selectedProject?.archived && {
+            scope: discoveryScope, signals, now: nowTick } }),
         !recovering && projectHomeOpen && visibleConnections.length ? h(ProjectActivity, { key:"activity:" + discoveryScope, scope:discoveryScope, connections:visibleConnections,
           tasks, onSource:setLocalScope, pushToast, onCreated: finishCreatedCard }) : null,
         !visibleConnections.length && scopedConnections.length ? h("p", { className: "sk-overview-paused" }, t("此项目的工具连接已暂停。")) : null,
