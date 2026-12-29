@@ -49,6 +49,15 @@ test("MiniMax: first approval, a missing target and draft uncertainty never trig
   assert.deepEqual(drafts, Array(3).fill(" reviewed\n"));
 });
 
+test("MiniMax: a replaced composer cannot receive a draft from the previous target", async () => {
+  const app = { host: { composer: { append: noAccess } } };
+  const { host } = miniApp(app);
+  const place = host.appendDraft;
+  app.host.composer = { append: noAccess };
+  assert.equal(await place("reviewed"), "unavailable");
+  assert.equal(host.appendDraft, null);
+});
+
 test("MiniMax: switching observers and expiring a page retire queued text readers as well as late events", async () => {
   const observers = [], closed = [], reads = [];
   const { boardLifetime, host } = miniApp({

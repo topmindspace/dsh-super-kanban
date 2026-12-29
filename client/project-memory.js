@@ -220,9 +220,10 @@ function projectMemoryHandoff(project, picked, tasks) {
   return lines.join("\n\n");
 }
 
-function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters, host, route, onClose, onSaved, pushToast, disabled }) {
+function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters, host, route, onClose, onSaved, pushToast, disabled, lesson }) {
   const ref = React.useRef(null);
-  const [draft, setDraft] = React.useState(null);
+  const saving = React.useRef(false);
+  const [draft, setDraft] = React.useState(lesson?.initial || null);
   const [query, setQuery] = React.useState("");
   const [filter, setFilter] = React.useState("");
   const [leaving, setLeaving] = React.useState(false);
@@ -282,7 +283,7 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
     task.createdAt && task.updatedAt), [tasks, project, inventory]);
   const entries = project?.memories || [];
   const kinds = projectMemoryKinds();
-  const adding = draft?.action === "add", removing = draft?.action === "remove";
+  const adding = !!lesson || draft?.action === "add", removing = draft?.action === "remove";
   const disabling = draft?.action === "disable", reviewing = draft?.action === "review", detaching = draft?.action === "detach";
   const today = localDateKey(Date.now()), labels = projectMemoryStatusLabels();
   const expired = !!draft?.expiresOn && draft.expiresOn < today;
@@ -293,14 +294,18 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
   const status = row => projectMemoryStatus(row, project?.id, available, today, inventory);
   const restricted = state => ["hidden", "unavailable", "archived", "moved"].includes(state);
   const lost = row => row?.source && status({ ...row, disabledAt: null }) === "missing";
-  const stale = draft && (project?.updatedAt !== draft.revision ||
+  const stale = draft && (project?.updatedAt !== draft.revision || (lesson && !currentLessonDraft(draft, lesson.current)) ||
     (detaching && !lost(draft)) ||
     (!removing && !disabling && !detaching && draft.source && source(draft)?.updatedAt !== draft.source.updatedAt));
   const blocked = !project || project.archived || disabled || busy || uncertain || refreshing;
+  const fingerprint = lesson ? lessonFingerprint : memoryFingerprint;
   const duplicate = draft && !removing && entries.some(row => row.id !== draft.id &&
-    (draft.candidate || row.kind === draft.kind) && memoryFingerprint(row.text) === memoryFingerprint(draft.text));
+    (draft.candidate || row.kind === draft.kind) && fingerprint(row.text) === fingerprint(draft.text));
   const modelEnabled = host?.standalone ? !!host.reviewProject : !!route?.ok;
-  const back = () => { setDraft(null); setLeaving(false); setMessage(""); };
+  const back = () => {
+    if (lesson) return onClose();
+    setDraft(null); setLeaving(false); setMessage("");
+  };
   const close = () => {
     if (busy) return;
     if (refining) setRefining(false);
@@ -311,7 +316,7 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
     else if (candidates) { setCandidates(false); setMessage(""); }
     else onClose();
   };
-  useDialogFocus(ref, close);
+  useDialogFocus(ref, close, lesson?.trigger);
   useBodyScrollLock(ref);
   React.useLayoutEffect(() => {
     const body = ref.current?.querySelector(".sk-modal-body");
@@ -332,18 +337,23 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
       source: action === "review" && task ? { ...row.source, updatedAt: task.updatedAt } : row?.source });
     setMessage("");
   };
-  const canSave = !blocked && !stale && !refining && draft && (removing || disabling || (!duplicate && draft.text.trim() &&
+  const lessonTask = lesson && source(draft);
+  const canSave = !blocked && !stale && !refining && draft && (!lesson || !!acceptanceLessonPayload(project, draft, lesson.current, lessonTask)) &&
+    (removing || disabling || (!duplicate && draft.text.trim() &&
     (adding || reviewing || detaching || draft.dirty) && (!(reviewing || detaching) || !expired) && draft.text.length <= 600));
   const save = async () => {
-    if (!canSave || !validEditorDates(ref.current)) return;
+    if (!canSave || saving.current || !validEditorDates(ref.current)) return;
     const { id, kind, action, text } = draft;
-    const memory = removing || disabling ? { action, id } : { action, kind, text: text.trim(),
+    const payload = lesson && acceptanceLessonPayload(project, draft, lesson.current, lessonTask);
+    if (lesson && !payload) return;
+    const memory = payload ? payload.patch.memory : removing || disabling ? { action, id } : { action, kind, text: text.trim(),
       expiresOn: draft.expiresOn || null, ...(!adding && { id }),
       ...((adding || reviewing) && draft.source && { source: draft.source }) };
+    saving.current = true;
     setBusy(true);
     setMessage("");
     try {
-      const { data } = await inboxRequest(signal => command("project.update", {
+      const { data } = await inboxRequest(signal => command("project.update", payload || {
         id: project.id, expectedUpdatedAt: draft.revision, patch: { memory },
       }, signal), null, 20000);
       // Older DSH services can silently ignore unfamiliar patch fields.
@@ -366,7 +376,7 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
       setMessage(error?.code === "revision-conflict" ? t("项目或来源任务已变化，请核对后再保存。") :
         error?.status === 400 ? error.message : t("无法确认记忆是否已保存。请刷新后核对，避免重复提交。"));
     } finally {
-      try { await onSaved?.(); } finally { setBusy(false); }
+      try { await onSaved?.(); } finally { saving.current = false; setBusy(false); }
     }
   };
   const button = (label, onClick, inactive = false, style = "") => h("button", {
@@ -482,13 +492,19 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
       (!sameText || draft.kind !== original.kind) && button(t("还原原文"), restore, busy, "ghost")),
     h("small", { className: "sub" }, t("核对后可保留原文或修改，保存时将关联到当前任务版本。")));
   const edit = () => h("div", { className: "sk-memory-form" },
+    lesson && h(LessonSource, { draft, current: lesson.current, task: lessonTask, stale, blocked,
+      full: entries.length >= 60, onReview: next => {
+        setDraft(next);
+        setMessage("");
+        ref.current?.querySelector("textarea")?.focus();
+      } }),
     detaching && h("p", { role: "status" }, t("保存后将解除来源关联，作为可引用的手动记忆。")),
     updated ? compare() : latest && h("div", { className: "sk-memory-check" },
       h("strong", null, t("当前任务 · {0}", [stamp(latest.updatedAt)])),
       h("p", null, projectMemorySeed(latest)),
       h("small", { className: "sub" }, t("核对后可保留原文或修改，保存时将关联到当前任务版本。")),
       !sameText && button(t("还原原文"), restore, busy, "ghost")),
-    h("label", { className: "sk-field" }, t("记忆分类"),
+    !lesson && h("label", { className: "sk-field" }, t("记忆分类"),
       h("select", { className: "sk-select", "aria-label": t("记忆分类"), value: draft.kind, disabled: busy,
         onChange: e => setDraft({ ...draft, kind: e.target.value, dirty: true }) },
       Object.entries(kinds).map(([key, value]) => h("option", { key, value: key }, value)))),
@@ -499,7 +515,7 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
       invalidChoice && h("option", { value: "__stale", disabled: true }, labels[status(draft)]),
       h("option", { value: "" }, t("手动记录")),
       available.map(task => h("option", { key: JSON.stringify([task.id, task.createdAt]), value: task.id }, task.title)))),
-    (!adding || draft.candidate) && draft.source && !latest && h("div", { className: "sub" }, sourceLabel(draft)),
+    !lesson && (!adding || draft.candidate) && draft.source && !latest && h("div", { className: "sub" }, sourceLabel(draft)),
     h("label", { className: "sk-field" }, t("记忆内容"),
       h("textarea", { className: "sk-textarea", "aria-label": t("记忆内容"), rows: 6,
         value: draft.text, maxLength: 600, disabled: busy, onChange: e => setDraft({ ...draft, text: e.target.value, dirty: true }) })),
@@ -508,16 +524,18 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
       h("input", { className: "sk-input", type: "date", "aria-label": t("记忆有效期"), max: "9999-12-31",
         value: draft.expiresOn || "", disabled: busy, onChange: e => setDraft({ ...draft, expiresOn: e.target.value, dirty: true }) })),
     expired && h("p", { role: "status" }, t("有效期已过，请延长或清空日期后再引用。")),
-    h("p", { className: "sub" }, t("只保存你核对的文字。选择来源可填入进展摘要，手动修改的内容会保留。")),
+    h("p", { className: "sub" }, lesson ? t("只保存核对后的经验。换工具续做时可手动引用，不会自动发送。") :
+      t("只保存你核对的文字。选择来源可填入进展摘要，手动修改的内容会保留。")),
     duplicate && h("p", { role: "alert" }, t("已有相同记忆，请核对后再保存。")),
     draft.candidate && draft.text !== draft.candidate &&
       h("details", null, h("summary", null, t("查看提取依据")), h("p", { className: "sk-memory-preview" }, draft.candidate)),
-    modelEnabled && !draft.attempted && draft.text.trim() && !duplicate && memoryRefinable(draft, project, available) && (safeMemoryText(draft.text) ?
+    !lesson && modelEnabled && !draft.attempted && draft.text.trim() && !duplicate && memoryRefinable(draft, project, available) && (safeMemoryText(draft.text) ?
       button(t("预览 AI 提炼"), () => setRefining(true), blocked || stale) :
       h("p", { className: "sub" }, t("含敏感信息、路径或指令的内容仅可在本机使用。"))));
+  const title = lesson ? t("提炼验收经验") : t("项目记忆");
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "" },
-    h("section", { ref, className: "sk-modal sk-memory", role: "dialog", "aria-modal": "true", "aria-label": t("项目记忆") },
-      h("h3", null, t("项目记忆"), project && " · " + project.name),
+    h("section", { ref, className: cx("sk-modal sk-memory", lesson && "sk-lesson"), role: "dialog", "aria-modal": "true", "aria-label": title },
+      h("h3", null, title, project && " · " + project.name),
       h("div", { className: "sk-modal-body", tabIndex: -1 },
         !project && h("p", { role: "alert" }, t("项目不存在")),
         project?.archived && h("p", { role: "status" }, t("已归档项目仅可查看和复制记忆。")),
@@ -542,8 +560,8 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
         refreshing ? button(t("刷新看板"), onSaved) :
           refining || (candidates && !draft) ? null : preview ? button(t("复制交接摘要"), copyHandoff, !canCopy, "primary") :
           leaving ? button(t("放弃修改"), back) : draft ? h(React.Fragment, null,
-          (stale || uncertain) && draft.dirty && button(t("复制"), () => copy(draft.text)),
-          button(removing ? t("确认移除") : disabling ? t("确认停用") : reviewing ? t("确认有效并保存") :
+          !lesson && (stale || uncertain) && draft.dirty && button(t("复制"), () => copy(draft.text)),
+          button(lesson ? t("确认保存到项目记忆") : removing ? t("确认移除") : disabling ? t("确认停用") : reviewing ? t("确认有效并保存") :
             detaching ? t("确认转为手动记录") : t("保存记忆"), save, !canSave, removing ? "danger" : "primary")) :
           h(React.Fragment, null,
             handoff && button(t("预览交接摘要（{0}）", [picked.items.length]),

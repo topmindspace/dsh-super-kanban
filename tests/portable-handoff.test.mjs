@@ -4,7 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { analysisLabelKey } from "../server/analysis-text.mjs";
 import { buildContinuePrompt } from "../server/continue-prompt.mjs";
-import { sourcePlaceholder, continuationWork, continuationCaution, portableHandoff } from "../server/portable-handoff.mjs";
+import { continuationWork, continuationCaution, handoffLineGuard, portableHandoff } from "../server/portable-handoff.mjs";
 import { runWithLanguage, t } from "../server/i18n.mjs";
 import { createSessionInsights } from "../server/session-insights.mjs";
 
@@ -42,7 +42,7 @@ test("copy-only handoff uses one card, excludes private sources and never promot
     "Use sandbox data", "verification", "permission", "1 unverified"]) assert.ok(prompt.includes(value), value);
   assert.doesNotMatch(prompt, /nonpublic|secret|private|checkout-files|Different project|reported\.png|example\.org|hidden code|other raw fact|Resolved item|100%|TEST|\p{Script=Han}/u);
   const { insightSource } = createSessionInsights(t);
-  const local = vm.runInNewContext(portableHandoff.toString() + "\nportableHandoff", { sourcePlaceholder, continuationWork, continuationCaution, analysisLabelKey }, { contextCodeGeneration: { strings: false } });
+  const local = vm.runInNewContext(portableHandoff.toString() + "\nportableHandoff", { handoffLineGuard, continuationWork, continuationCaution, analysisLabelKey }, { contextCodeGeneration: { strings: false } });
   assert.equal(runWithLanguage("en", () => local(sample, t, insightSource)), prompt);
   assert.deepEqual(sample, before);
 });

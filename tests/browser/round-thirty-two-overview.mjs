@@ -119,8 +119,10 @@ export async function verifyOverviewChoices(page, fixture, language) {
   await attention.focus();
   assert.ok(await attention.evaluate(el=>document.activeElement===el && getComputedStyle(el).outlineStyle!=="none"));
   await attention.press("Enter");
-  await row("blocked").waitFor();
-  assert.equal(await page.locator(".sk-drawer").count(),0,"project attention opens its list, not an approval");
+  await page.locator(".sk-work-issues[open] > summary:focus").waitFor();
+  await page.locator(".sk-work-issues").getByText("Missing sign-off", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await attention.and(page.locator(":focus")).waitFor();
   assert.deepEqual(writes.filter(op => op !== "source.matches"),[], "project auto-discovery is read-only");
   // R47: the editable, bounded sample does not stand in for the full native checklist.
   for (const [id,coverage,done,total] of [["unknown","partial",1,1],["zero","clipped",12,13]]) {

@@ -18,6 +18,10 @@ import { verifyProjectFocus } from "./project-focus.mjs";
 import { verifyProjectNext } from "./project-next.mjs";
 import { handoffWait } from "./handoff-wait.mjs";
 import { handoffMemory } from "./handoff-memory.mjs";
+import { replyEvidence } from "./reply-evidence.mjs";
+import { replyPlacement } from "./reply-placement.mjs";
+import { projectAction } from "./project-action.mjs";
+import { acceptanceLesson } from "./acceptance-lesson.mjs";
 import { caseDependencyImpact } from "./dependency-impact.mjs";
 import { verifyProjectIntake } from "./project-intake.mjs";
 import { verifyProjectWorkspace } from "./project-workspace.mjs";
@@ -206,6 +210,12 @@ try {
       await run("ProjectNext-" + language, { empty: true }, (page, url) => verifyProjectNext(page, url, language));
       await run("HandoffWait-" + language, { extraTasks: 0 }, (page, url) => handoffWait(page, url, language));
       await run("HandoffMemory-" + language, { empty: true }, (page, url) => handoffMemory(page, url, language));
+      await run("CardFlow-ReplyEvidence-" + language, { empty: true }, (page, url) => replyEvidence(page, url, language));
+      await run("CardFlow-ReplyPlacement-" + language, { extraTasks: 0, linkedContinuation: true, alternateContinuation: true,
+        prepareState(state) { state.tasks[0].createdAt = state.projects[0].updatedAt = state.tasks[0].updatedAt; } },
+        (page, url) => replyPlacement(page, url, language));
+      await run("CardFlow-ProjectAction-" + language, { empty: true }, (page, url) => projectAction(page, url, language));
+      await run("CardFlow-AcceptanceLesson-" + language, { empty: true }, (page, url) => acceptanceLesson(page, url, language));
       await run("DependencyImpact-" + language, { empty: true }, (page, url) => caseDependencyImpact(page, url, language));
       await run("ProjectIntake", { extraTasks: 0 }, (page, url, fixture) => verifyProjectIntake(page, url, fixture, language));
       await run("ProjectWorkspace", { extraTasks: 3, chatAnswer: "Offline project findings" }, (page, url, fixture) => verifyProjectWorkspace(page, url, fixture, language));

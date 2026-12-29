@@ -1701,7 +1701,9 @@ window.__ModuleLoader__.load({
     /* include:project-planner.js */
     /* include:memory-candidates.js */
     /* include:project-memory.js */
+    /* include:acceptance-lesson.js */
     /* include:project-match.js */
+    /* include:project-action.js */
     /* include:projects.js */
 
     /* include:timeline.js */
@@ -2243,6 +2245,8 @@ window.__ModuleLoader__.load({
     /* include:session-history.js */
     /* include:session-feed.js */
     /* include:session-review.js */
+    /* include:reply-evidence.js */
+    /* include:reply-placement.js */
     /* include:transcript-review.js */
     /* include:session-inbox.js */
     /* include:board-page.js */

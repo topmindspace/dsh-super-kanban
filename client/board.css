@@ -2651,6 +2651,7 @@ button.sk-focus-index{cursor:pointer}
 .sk-retro-check:hover{background:var(--sk-hover)}
 .sk-retro-check small{color:var(--sk-ink-2);font-size:12px}
 .sk-retro-check svg{grid-column:2;grid-row:1/3}
+.sk-review-lesson{margin:2px 0 6px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .sk-retro-sample{margin-top:12px}
 
 .sk-catchup,.sk-reply-changes{padding:10px 12px;background:var(--sk-surface-2);border-radius:10px;line-height:1.6;font-size:12px}
@@ -3413,3 +3414,31 @@ button.sk-focus-index{cursor:pointer}
   .sk-impact-source,.sk-impact-target{display:grid;grid-template-columns:minmax(0,1fr)}
   .sk-impact-source small,.sk-impact-target small{text-align:start}
 }
+
+.sk-retro .sk-overview-decision h3{margin:0;color:var(--sk-ink-2);font-size:12px;font-weight:620}
+.sk-retro .sk-overview-next{padding-block:4px;line-height:1.45}
+.sk-project-card .sk-project-focus.is-waiting{white-space:normal;overflow-wrap:anywhere;color:var(--sk-ink-2)}
+
+.sk-lesson-open.sk-btn{max-width:100%;height:auto;min-height:30px;white-space:normal;overflow-wrap:anywhere}
+.sk-lesson .sk-memory-check small{display:block;color:var(--sk-ink-2);line-height:1.55}
+.sk-lesson .sk-memory-check [role=alert]{color:var(--sk-red)}
+.sk-lesson .sk-memory-check>div{display:grid;grid-template-columns:minmax(0,1fr);gap:3px}
+.sk-lesson .sk-memory-check .sk-btn{justify-self:start}
+
+.sk-proof{display:grid;gap:8px;overflow-wrap:anywhere}
+.sk-reply-place{display:flex;flex-wrap:wrap;align-items:end;gap:6px;margin-block:6px}
+.sk-reply-place label{flex:1 1 130px;min-width:0}
+.sk-reply-place select{width:100%;min-width:0}
+.sk-reply-place small{flex-basis:100%;line-height:1.5}
+.sk-proof>*{min-width:0}
+.sk-proof .sk-diff{border-inline-start:3px solid var(--sk-amber);padding-inline-start:10px}
+.sk-proof .sk-diff label{margin-top:6px}
+.sk-proof .sk-match>summary{color:var(--sk-ink);font-weight:600}
+.sk-match ul{margin:8px 0;padding:0;list-style:none}
+.sk-match li{border-top:1px solid var(--sk-line);padding:7px 0}
+.sk-match small{color:var(--sk-ink-3);margin-inline-end:8px}
+.sk-match b{font-size:12px;color:var(--sk-ink-2)}
+.sk-match :is(summary,[data-state=failed],[data-state=conflict]) b{color:var(--sk-red)}
+.sk-match blockquote{margin:4px 0 0;border-inline-start:2px solid var(--sk-line);padding-inline-start:8px;color:var(--sk-ink-2)}
+.sk-match .sk-input{width:100%;min-width:0;margin-block:8px}
+.sk-match>.sk-text{margin-top:8px;max-width:100%;white-space:normal}

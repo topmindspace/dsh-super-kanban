@@ -26,7 +26,7 @@ function projectAgenda(project, tasks, summary, total, open, today) {
         deadlineKind(task, today) !== "overdue") risks.push(task);
   }
   const riskItem = summary.attention.find(({ task }) => task === risks[0]);
-  return { deadline, overdue, nearest, riskItem, risks, riskCount: risks.length, risk: Boolean(risks.length || deadline === "overdue"),
+  return { deadline, overdue, nearest, week: schedule.week, riskItem, risks, riskCount: risks.length, risk: Boolean(risks.length || deadline === "overdue"),
     riskSince: schedule.overdue[0]?.dueDate, soon: upcoming[0]?.dueDate, follow: summary.attention.length > 0 };
 }
 
@@ -35,7 +35,8 @@ function projectAgenda(project, tasks, summary, total, open, today) {
 function projectTaskAction(task, signal, tools) {
   if (scopeReviewSection(task, signal)) return { section: "scope", label: t("核对提案") };
   if (signal?.kind === "issue") return { section: "issues", label: t("查看问题") };
-  if (signal?.kind === "version" && signal.versions?.length) return { section: "versions", label: deliveryActionLabel(signal.versions[0]) };
+  if (signal?.kind === "version" && signal.versions?.length)
+    return tools?.length ? { section: null, label: t("核对结果") } : { section: "versions", label: deliveryActionLabel(signal.versions[0]) };
   if (signal?.kind === "acceptance" || signal?.kind === "review") {
     const remaining = !hasPendingSessionTurn(task) && !boundedTodoProgress(task)?.historical && unfinishedSubtasks(task);
     if (remaining) return { section: "remaining", label: t("查看剩余 {0} 项子任务", [remaining]) };
@@ -71,78 +72,20 @@ function projectDeadline(project, deadline, onEdit) {
     editable ? h(Icon, { name: "edit", size: 12 }) : null);
 }
 
-// Keep the attention queue and calendar ahead of optional work. A plain
-// backlog entry is not a recommendation, nor is a session already at work.
-function projectPriorityTask(tasks) {
-  let best;
-  for (const task of tasks) {
-    if (task.archived || task.status === "done" || task.status === "blocked" || taskRunningLabel(task) || hasPendingSessionTurn(task)) continue;
-    if (!todayPriority(task) && !(task.status === "in_progress" && projectNextStep(task))) continue;
-    if (!best || compareTasks(task, best) < 0) best = task;
-  }
-  return best;
-}
-
-function projectRecommendation(summary, tasks, nearest, today) {
-  const first = summary.attention[0];
-  const task = first?.task || nearest || projectPriorityTask(tasks);
-  if (!task) return null;
-  const signal = first?.signal;
-  const approval = task.pendingSessions?.find(item => item?.canAct && item.canAnswer?.());
-  let action = projectTaskAction(task, signal);
-  let heading = t("建议先做"), reason = signal?.label, detail = signal?.text;
-  if (signal?.kind === "dependency") {
-    // Only name and open prerequisites in the visible project. A dependency
-    // proves what is blocking the task, not who owns it.
-    const prerequisite = signal.taskId && tasks.find(item => item.id === signal.taskId && !item.archived && item.status !== "done");
-    if (prerequisite) return {
-      task: prerequisite, heading: t("等待前置任务完成"), reason: t("影响「{0}」的进度", [task.title]),
-      action: { section: null, label: t("查看前置任务") },
-    };
-    heading = t("检查任务依赖");
-    if (signal.taskId) detail = "";
-  } else if (signal?.rank === 0 || signal?.kind === "waiting_user") {
-    heading = approval || signal.kind === "waiting_user" || task.pendingSessions?.some(item => item.kind === "question")
-      ? t("等你回应") : t("核对会话请求");
-  } else if (!signal || signal.kind === "due") {
-    reason = signal || nearest ? dueLabel(task, today) : task.pinned ? t("已置顶") :
-      todayPriority(task) ? priorityOption(task.priority) : t("进行中");
-    const running = taskRunningLabel(task);
-    if (running || hasPendingSessionTurn(task)) {
-      heading = t("核对任务进展");
-      detail = running;
-    } else {
-      const step = projectNextStep(task);
-      detail = step?.text;
-      if (step?.section) action = { section: step.section, label: t("查看子任务") };
-    }
-  } else if (attentionSection(signal) === "unblock") heading = t("先查明受阻原因");
-  else if (signal.kind === "scope") heading = t("核对新范围");
-  else if (signal.kind === "acceptance" || signal.kind === "review" || signal.kind === "version") heading = t("核对结果");
-  else heading = t("核对任务进展");
-  if (detail && detail !== task.title && detail !== reason) reason = [reason, detail].filter(Boolean).join(" · ");
-  return { task, heading, reason, action, approval };
-}
-
-function ProjectOverview({ summary, project, tasks = [], total, totalOpen, today, historicalOpen = 0, onEdit, onOpen, onHistory, onApproval }) {
+function ProjectOverview({ summary, project, projectChoices, tasks = [], total, totalOpen, today, historicalOpen = 0, onEdit, onOpen, onHistory, onApproval }) {
   // The deadline belongs to the entire project. The recommendation and
   // empty state describe only the tasks the user can currently see.
-  const { deadline, nearest } = projectAgenda(project, tasks, summary, total, totalOpen ?? (summary.open + historicalOpen), today);
-  const next = !project?.archived && projectRecommendation(summary, tasks, nearest, today);
+  const { deadline, week } = projectAgenda(project, tasks, summary, total, totalOpen ?? (summary.open + historicalOpen), today);
+  const signals = new Map(summary.attention.map(({ task, signal }) => [task.id, signal]));
+  const next = !project?.archived && projectRecommendation(tasks, signals, today, projectChoices, week);
   const hasTasks = summary.open || summary.done;
   const quiet = totalOpen != null
     ? (hasTasks ? t("当前范围没有待处理事项") : t("当前范围没有任务"))
     : (hasTasks ? t("近期任务没有待处理事项") : total ? t("暂无近期任务") : t("暂无任务"));
   return h("section", { className: "sk-project-overview", "aria-label": t("接下来关注") },
     projectDeadline(project, deadline, onEdit),
-    next ? h("div", { className: "sk-overview-decision" },
-      h("h3", null, next.heading),
-      h("button", { type: "button", className: "sk-overview-next", "aria-haspopup": "dialog",
-        onClick: () => next.approval && onApproval ? onApproval(next.approval.key) : onOpen(next.task.id, next.action.section) },
-        h("strong", { title: next.task.title }, next.task.title),
-        h("small", { title: next.reason }, next.reason),
-        h("span", { className: "sk-overview-next-action" }, next.approval && onApproval ? t("查看请求") : next.action.label, " ›"))) :
-      h("p", { className: "sk-overview-quiet" }, quiet),
+    next?.task ? projectDecision(next, onOpen, onApproval) :
+      h("p", { className: "sk-overview-quiet" }, next?.quiet || quiet),
     historicalOpen > 0 ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: onHistory },
       t("查看历史未完成任务（{0}）", [historicalOpen])) : null);
 }
@@ -1151,13 +1094,18 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
           onClick: () => onBoard(scope) }, t("打开项目看板")) : null)));
 }
 
-// One preview per project. The first item and the count must come from the
-// same queue. In All, an open request or a deadline outranks optional work.
-function projectPreview({ snapshot, priorities, nearest, members }, focus, signals, today, inspect, selected) {
+// Explicit filters keep their queue, counts and paging. The default
+// preview goes straight to the same action as the board and local review.
+function projectPreview({ snapshot, priorities, nearest, members, week }, mode, signals, today, inspect, selected, choices, visible) {
+  if (mode === "all") {
+    const next = projectRecommendation(members.filter(task => visible.has(task.id)), signals, today, choices, week);
+    if (!next?.task) return next;
+    return { task: next.task, direct: Boolean(inspect), action: next.action, headline: next.heading,
+      preview: [next.task.title, next.reason].filter(Boolean).join(" · "), destination: "board" };
+  }
   const waiting = snapshot.attention;
-  const mode = focus === "all" ? (waiting.length ? "follow" : nearest ? "soon" : priorities.length ? "priority" : "step") : focus;
   const task = mode === "priority" ? priorities[0] : mode === "soon" ? nearest :
-    mode === "step" ? projectPriorityTask(members) : mode === "follow" ? waiting[0]?.task : selected;
+    mode === "follow" ? waiting[0]?.task : selected;
   if (!task) return null;
   const lead = signals.get(task.id);
   // A blocker may lead the normal queue while the same card also has a
@@ -1171,7 +1119,6 @@ function projectPreview({ snapshot, priorities, nearest, members }, focus, signa
   const working = running || hasPendingSessionTurn(task);
   const step = direct && (!signal || signal.kind === "due") && projectNextStep(task);
   if (step?.section) action = { section: step.section, label: t("查看剩余 {0} 项子任务", [unfinishedSubtasks(task)]) };
-  else if (mode === "step") action = { section: null, label: t("查看下一步") };
   const headline = mode === "soon" ? t("下次到期 · {0}", [task.dueDate]) : direct ? action.label :
     mode === "priority" ? t("查看 {0} 项高优先级任务", [queue]) : t("查看 {0} 项待处理任务", [queue]);
   const reason = [];
@@ -1198,7 +1145,7 @@ function projectImpactTasks(groups) {
   return tasks;
 }
 
-function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, onPlan, onInbox, onExample, onMemory, memoryInventory, searchFieldRef, pageHeading = false, onSources, onExternal, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onInspect, inspecting, onEdit, onNew, projectSave, today, onScan, scanBusy }) {
+function ProjectsView({ standalone, projectChoices, recovering, onLinked, listCache, onAddTask, onPlan, onInbox, onExample, onMemory, memoryInventory, searchFieldRef, pageHeading = false, onSources, onExternal, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onInspect, inspecting, onEdit, onNew, projectSave, today, onScan, scanBusy }) {
   const [query, setQuery] = React.useState(listCache?.current?.query || "");
   const [focus, setFocus] = React.useState(listCache?.current?.focus || "all");
   const [paging, setPaging] = React.useState(listCache?.current?.paging || {});
@@ -1343,7 +1290,8 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
     const queue = focus === "risk" ? item.risks : focus === "review" ? item.reviews.map(row => row.task) : null;
     const slot = queue?.length && taskCollectionPage(queue.length, null,
       queue.findIndex(task => sameTaskChoice(pages[scope], task)), 1);
-    const next = !project.archived && projectPreview(item, focus, signals, today, onInspect, slot && queue[slot.start]);
+    const next = !project.archived && projectPreview(item, focus, signals, today, onInspect, slot && queue[slot.start],
+      projectChoices, impact.index);
     const { task, direct, headline, preview, destination, action } = next || {};
     const upcoming = destination === "schedule";
     if (direct) previews.set(scope, { task, section: action.section, pageKey });
@@ -1356,7 +1304,7 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
       lastPreview.current = { trigger, card: trigger.closest(".sk-project-card"), list: trigger.closest(".sk-projects") };
       onInspect(current.task, action.section);
     };
-    const projectNote = !task && !historyOnly && !project.dueDate && project.notes?.replace(/\s+/g, " ").trim();
+    const projectNote = next?.quiet || (!task && !historyOnly && !project.dueDate && project.notes?.replace(/\s+/g, " ").trim());
     const menuItems = [
       !project.archived && { label: t("项目今日任务"), icon: "board", run: () => open("today") },
       { label: t("时间线"), icon: "clock", run: () => open("timeline") },
@@ -1408,7 +1356,7 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
           h(Icon, { name: "chevron", size: 12, className: "sk-project-attention-chevron" })) : null,
         historyOnly ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: () => open("list", "history") },
           t("查看历史任务（{0}）", [historical])) : null,
-        projectNote ? h("p", { className: "sk-project-focus is-note", title: projectNote }, projectNote) : null,
+        projectNote ? h("p", { className: cx("sk-project-focus", next?.quiet ? "is-waiting" : "is-note"), title: projectNote }, projectNote) : null,
         connectedTools.length || detectedList?.length ? h("div", { className: "sk-project-tools-slot" },
           connectedTools.slice(0, 3).map((label) => h("span", { key: label, className: "sk-project-tool-tag" }, label)),
           connectedTools.length > 3 ? h("span", { className: "sk-project-tool-tag is-more", title: connectedTools.join(" · ") }, `+${connectedTools.length - 3}`) : null,
@@ -1470,7 +1418,7 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
     if (item.review) counts.review++;
     if (filtered && item[focus]) focused.push(item);
   }
-  const impact = dependencyImpact(dependencyIndex(projectImpactTasks(filtered ? focused : active), projects), signals, today);
+  const impact = dependencyImpact(dependencyIndex(projectImpactTasks(filtered ? focused : active), projects), signals, today, projectChoices?.handoffDates);
   const byAttention = (a, b) => compareAttentionTasks(a.task, a.signal, b.task, b.signal);
   if (focus === "soon") focused.sort((a, b) => a.soon.localeCompare(b.soon));
   if (focus === "risk") focused.sort((a, b) => {

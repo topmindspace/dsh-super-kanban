@@ -62,7 +62,7 @@ function taskProgressHints(task, tasks, addition) {
     dependent: dependent?.title };
 }
 
-function TaskProgressDialog({ task, handoffBoard, onWaitOpen, tasks, draft, setDraft, writable, trigger, onClose, onChanged, picker, projects, standalone, pushToast }) {
+function TaskProgressDialog({ task, handoffBoard, onWaitOpen, tasks, draft, setDraft, writable, trigger, onClose, onChanged, picker, projects, standalone, host, pushToast }) {
   const [review, setReview] = React.useState(null);
   const [discard, setDiscard] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -140,7 +140,8 @@ function TaskProgressDialog({ task, handoffBoard, onWaitOpen, tasks, draft, setD
   if (picker.choice) return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "" },
     h("section", { ref: dialog, className: "sk-modal sk-progress-dialog sk-turn-review", role: "dialog",
       "aria-modal": "true", "aria-labelledby": titleId },
-      h(TurnReview, { picker, headingId: titleId, standalone, projects, tasks: [task], expired: !writable, onRefresh: onChanged,
+      h(TurnReview, { picker, headingId: titleId, standalone, host, projects, tasks: [task],
+        expired: !writable || picker.choice.boardId !== handoffBoard?.storage?.boardId, onRefresh: onChanged,
         onOpen: current => {
           if (!sameTaskChoice(picker.choice.target, current)) return;
           picker.back();
@@ -188,7 +189,8 @@ function TaskProgressDialog({ task, handoffBoard, onWaitOpen, tasks, draft, setD
           button(busy ? t("保存中…") : t("确认追加进展"), submit, true, !payload || !!warning || !!failure)) :
         h(React.Fragment, null, button(t("取消"), back),
           canPaste && button(t("粘贴 AI 回复"), event => picker.start(event, { key: { detached: true },
-            target: task, title: task.title, projectId: task.projectId, projectUpdatedAt: project?.updatedAt })),
+            target: task, title: task.title, projectId: task.projectId, projectUpdatedAt: project?.updatedAt,
+            boardId: handoffBoard?.storage?.boardId })),
           button(t("预览进展"), () => setReview(plan), true,
           !plan.addition || !!warning)))),
     waiting.dialog);

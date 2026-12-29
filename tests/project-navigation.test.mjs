@@ -159,11 +159,12 @@ test("a high-priority project leads to its pinned or P0/P1 tasks even without an
     card("routine", "mixed"), card("retired", "empty", { priority: "P1", status: "done" })]);
   const initial = view();
   assert.equal(text(filter(initial, "高优先级")), "高优先级1");
-  assert.match(text(find(initial, "sk-project-attention")), /2 项高优先级任务.*已置顶.*pinned/);
+  assert.match(text(find(initial, "sk-project-attention")), /pinned.*已置顶/);
+  click(find(initial, "sk-project-attention"));
   click(filter(initial, "高优先级"));
   assert.deepEqual(headings(view()), ["mixed"]);
   click(find(view(), "sk-project-attention"));
-  assert.deepEqual(opened, [["project", "mixed", "priority"]]);
+  assert.deepEqual(opened, [["task", "pinned", null], ["project", "mixed", "priority"]]);
 });
 
 test("the focused lead, ordering, and count match the priority list without burying a reply or a due date", () => {
@@ -312,7 +313,7 @@ test("single-task previews and the project board open the same actionable sectio
     [{ reportedFiles: ["proof.txt"], deliverySeries: [{ key: JSON.stringify(["reported", "proof.txt"]),
       versions: [{ id: "revision", decision: "revise", observed: "" }] }] }, "versions"],
     [{ issues: [{ text: "Fix" }] }, "issues"],
-    [{ pendingSessions: [{ title: "Approval", label: "Waiting", canAct: true, canAnswer: () => true }] }, null],
+    [{ pendingSessions: [{ title: "Approval", label: "Waiting", canAct: true, canAnswer: () => true }] }, "reply"],
   ]) {
     const { render, overview, opened } = fixture();
     const task = card("selected", "scope", fields);
@@ -324,12 +325,14 @@ test("single-task previews and the project board open the same actionable sectio
   }
 });
 
-test("a multi-task preview opens the scoped queue; due-date inspection returns to the same workspace filter", () => {
+test("the default preview opens one task, while explicit filters retain the workspace queue", () => {
   const { render, opened } = fixture();
   const workspaces = [{ id: "w", title: "Workspace" }];
   const tasks = [card("one", "", { workspaceId: "w", status: "blocked" }),
     card("two", "", { workspaceId: "w", attention: "review", dueDate: "2026-03-18" })];
   const view = () => render([project("project")], tasks, { workspaces });
+  click(find(view(), "sk-project-attention"));
+  click(filter(view(), "待跟进"));
   click(find(view(), "sk-project-attention"));
   click(filter(view(), "即将到期"));
   const preview = find(view(), "sk-project-upcoming");
@@ -337,7 +340,7 @@ test("a multi-task preview opens the scoped queue; due-date inspection returns t
   click(preview);
   assert.equal(filter(view(), "即将到期").props["aria-pressed"], true);
   click(find(view(), "sk-project-open"));
-  assert.deepEqual(opened, [["workspace", "w", "attention"], ["task", "two", null], ["workspace", "w", "board"]]);
+  assert.deepEqual(opened, [["task", "two", null], ["workspace", "w", "attention"], ["task", "two", null], ["workspace", "w", "board"]]);
 });
 
 test("a queued preview never follows a replaced, hidden, archived or retargeted task", () => {

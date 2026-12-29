@@ -11,20 +11,23 @@ function dependencyIndex(tasks, projects) {
 
 // A dependency may outrank a task's issue in the usual attention queue.
 // Check the underlying fields too, without quoting any signal text.
-function dependencyConcern(task, signal) {
+function dependencyConcern(task, signal, today, handoffDates) {
   if (task.pendingSessions?.length || task.attention === "waiting_user") return t("等你回应");
   if (task.status === "blocked" || task.issues?.length || task.writeOverlap || signal?.kind === "failed" ||
       task.sessionContext?.lastTurnEnd === "error") return t("仍有待处理问题");
   if (taskRunningLabel(task) || hasPendingSessionTurn(task)) return t("核对任务进展");
   if (task.needsAcceptanceReview || task.scopeProposal?.id || ["review", "acceptance"].includes(task.attention) ||
       task.sessionContext?.verificationPending || signal?.versions?.length) return t("待核对的结果");
+  const handoff = reviewDate(handoffDates?.get(task.id));
+  if (handoff) return t("交接跟进 · {0}", [handoff]);
+  if (reviewDate(task.followUpDate) > today) return t("{0} 跟进", [task.followUpDate]);
   return "";
 }
 
 // Only direct links count. No transitive expansion, even in a malformed
 // graph. Every member of an open cycle has an unmet prerequisite itself
 // and is therefore ineligible as a starting point.
-function dependencyImpact(index, signals, today) {
+function dependencyImpact(index, signals, today, handoffDates) {
   const byTask = new Map(), waiting = new Map();
   for (const task of index.values()) {
     if (task.status === "done") continue;
@@ -33,7 +36,7 @@ function dependencyImpact(index, signals, today) {
     waiting.set(task.id, state);
     if (!state.open.length) continue;
     const reason = [state.open.length > 1 && t("还有其他前置任务"), state.unknown && t("前置任务待核实"),
-      dependencyConcern(task, signals.get(task.id))].filter(Boolean).join(" · ");
+      dependencyConcern(task, signals.get(task.id), today, handoffDates)].filter(Boolean).join(" · ");
     for (const prerequisite of state.open) {
       if (!byTask.has(prerequisite.id)) byTask.set(prerequisite.id, { task: prerequisite, affected: [] });
       byTask.get(prerequisite.id).affected.push({ task, reason });
@@ -42,7 +45,7 @@ function dependencyImpact(index, signals, today) {
   const ranked = [];
   for (const entry of byTask.values()) {
     const { task, affected } = entry;
-    const blocked = waiting.has(task.id) || dependencyConcern(task, signals.get(task.id));
+    const blocked = waiting.has(task.id) || dependencyConcern(task, signals.get(task.id), today, handoffDates);
     const scopes = new Set();
     entry.ready = 0;
     for (const row of affected) {

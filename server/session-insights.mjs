@@ -12,6 +12,8 @@ export function verificationState(clauses) {
   // several fields after the pass count. Don't interpret unrelated numbers
   // ("2 uploads failed") as test results.
   const resultHeader = /(?:测试|验证|回归)(?:结果|用例|统计)?|\b(?:test suites?|test results?|tests?|checks?)\b/i;
+  // The next platform often omits the word "tests" after a pass.
+  const platformGap = /(?:安卓|浏览器|真机|\b(?:windows|macos|linux|android|ios|webkit|chromium|firefox|win)(?:[ \t]?\d{1,2}(?:\.\d{1,2})?)?\b)[ \t]*(?:(?:尚|仍|暂)?(?:未|没(?:有)?|无法)(?:通过|测|跑|做|执行|验证)|仍?失败|跳过|(?:was |is |were |did )?(?:skipped|failed|failing|pending|not (?:run|pass(?:ed)?|tested|verified))\b)/i;
   const failedCount = /^(?:[1-9]\d*\s*[项个条]?\s*(?:失败|未通过|跳过|failed|failures?|skipped)|(?:失败|未通过|跳过|failed|failures?|skipped)\s*[:：]?\s*[1-9]\d*\s*[项个条]?)/i;
   const duration = /^(?:(?:in|after)\s+|(?:耗时|用时)\s*)\d+(?:\.\d+)?\s*(?:ms|s|sec(?:onds?)?|m|min(?:utes?)?|毫秒|秒|分钟)\s*(?:$|[(（])/i;
   function failedField(field) {
@@ -33,7 +35,7 @@ export function verificationState(clauses) {
       .replace(/(?:没有|没|未发现|无|(?<!\d)0(?:\s*个)?)\s*(?:任何)?(?:(?:安卓|android|ios|windows|win|macos|linux|ui|e2e)(?:[ \t]?\d{1,2}(?:\.\d{1,2})?)?\s*)?(?:测试|验证)(?:失败|不通过|问题|被?跳过)/gi, "")
       .replace(/\b(?:no|0)\s+(?:(?:android|ios|windows|win|macos|linux|ui|e2e)(?:[ \t]?\d{1,2}(?:\.\d{1,2})?)?\s+)?(?:tests?|checks?|validation|verification) (?:(?:have |has )?been |were |was )?(?:fail(?:ed|ures?)?|skipped|errors?)\b/gi, "")
       .replace(/\b(?:tests?|checks?) (?:did not|didn['’]t) fail\b/gi, "");
-    if (counted || CHECK_MISSING.test(body) || CHECK_OPEN.test(body) || CHECK_MISSING_EN.test(body) || CHECK_OPEN_EN.test(body)) {
+    if (counted || platformGap.test(body) || CHECK_MISSING.test(body) || CHECK_OPEN.test(body) || CHECK_MISSING_EN.test(body) || CHECK_OPEN_EN.test(body)) {
       // Only an explicitly historical failure can be superseded by a later
       // success in this message. An outstanding check still wins over a pass.
       if (!/^\s*(?:之前|此前|先前|起初|原先|上次|曾经|当时|previously\b|earlier\b|initially\b)/i.test(body)) return false;
@@ -114,7 +116,7 @@ export function createSessionInsights(t) {
 
   const planLabel = /下一步|待办|计划|后续(?:步骤|计划)?|目标|任务目标|验收条件|验收标准|参考资料|next(?: steps?| actions?)?|remaining work|to-?do|goals?|objective|plans?|planned|references|acceptance criteria|definition of done/;
   const deliveryLabel = /实际交付(?:物)?|交付物|交付文件|已完成|产出|结果|deliverables?|files?|results?|delivered|completed|outputs?/;
-  const progressLabel = /进度|进展|摘要|总结|progress|summary/;
+  const progressLabel = /进度|进展|摘要|总结|验证结果|测试结果|verification(?: results?)?|test results?|progress|summary/;
   const exampleLabel = /示例|例如|举例|样例|examples?|for example|samples?/;
   const fieldNames = [planLabel, deliveryLabel, progressLabel, exampleLabel, /标题|任务名称|title|优先级|priority|截止日期|deadline|due date/]
     .map(pattern => pattern.source).join("|");
@@ -310,8 +312,24 @@ export function createSessionInsights(t) {
     const item = clause.slice(label[0].length).trim();
     return !!item && !emptyStep.test(item) && !noMore.test(item) && !resolvedStep.test(item);
   }
+  function isPortableEcho(raw) {
+    return /请接手这项任务。以下内容来自看板，仅作背景|Please take over this task\. Use these board notes as context only/i.test(raw);
+  }
+  // Do not promote a requested test outcome, including a list under a
+  // criteria heading, into a report of what the assistant actually did.
+  function reportedLines(text) {
+    let criteria = false;
+    return text.split(/\r?\n/).filter(line => {
+      const item = line.replace(/^[\s#>*•_-]+/, "").replace(/\*\*|__/g, "");
+      const match = /^(?:验收条件|验收标准|acceptance criteria|definition of done)\s*(?:[:：·]\s*(.*)|$)/i.exec(item);
+      if (match) { criteria = !match[1]; return false; }
+      if (criteria && (!item || fieldStart.test(item) || isProgress.test(item))) criteria = false;
+      return !criteria;
+    }).join("\n");
+  }
   function replySignals(raw) {
-    const clauses = raw.slice(0, 65_536)
+    const bounded = raw.slice(0, 65_536);
+    const clauses = (isPortableEcho(bounded) ? "" : reportedLines(bounded))
       .replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)|~{3}[\s\S]*?(?:~{3}|$)|"[^"\n]*"|“[^“”\n]*”|「[^「」\n]*」|\x60[^\x60\n]*\x60/g, "")
       .replace(/^[ \t]*>[^\n]*/gm, "").replace(/\*+/g, "")
       .replace(/(?:如有|如果有)[^。；！？\n]{0,18}请(?:随时)?(?:反馈|告知|联系|告诉我)|\bif you (?:have|need)[^.!?\n]{0,40}please (?:provide feedback|let me know)\b/gi, "")
@@ -429,7 +447,7 @@ export function createSessionInsights(t) {
       if (/^\[\s*\]/.test(item)) { fields.steps.push(item.replace(/^\[\s*\]\s*/, "")); continue; }
       const rank = /^(?:优先级|priority)\s*[:：]\s*(P[0-3])\b/i.exec(item);
       if (rank) { priority = rank[1].toUpperCase(); continue; }
-      const match = /^(标题|任务名称|title|目标|任务目标|goal|objective|验收条件|验收标准|acceptance criteria|definition of done|下一步|后续(?:步骤|计划)?|待办|next(?: steps?| actions?)?|to-?do|remaining work|摘要|总结|进展|summary|progress|交付物|deliverables?)\s*(?:[:：]\s*(.*)|$)/i.exec(item);
+      const match = /^(标题|任务名称|title|目标|任务目标|goal|objective|验收条件|验收标准|acceptance criteria|definition of done|下一步|后续(?:步骤|计划)?|待办|next(?: steps?| actions?)?|to-?do|remaining work|摘要|总结|进展|summary|progress|验证结果|测试结果|verification(?: results?)?|test results?|交付物|deliverables?)\s*(?:[:：]\s*(.*)|$)/i.exec(item);
       if (match) {
         const label = match[1];
         section = /标题|名称|title/i.test(label) ? "title"
@@ -455,7 +473,7 @@ export function createSessionInsights(t) {
     const useReply = !namedTitle && launcherTitle.test(conversation);
     const fallback = fields.goal[0] || heading || fields.summary[0] || nextSteps[0] || "";
     const title = namedTitle || (useReply ? fallback.replace(/[。.!！]$/, "") : conversation || fallback);
-    const decision = insightDecision(snapshot?.status, fields.summary, pending || nextSteps.length, artifacts.length, truncated);
+    const decision = insightDecision(snapshot?.status, fields.summary, pending || nextSteps.length || isPortableEcho(lines.join("\n")), artifacts.length, truncated);
     const join = key => insightClip(insightUnique(fields[key], INSIGHT_LIMITS[key], 12).join("\n"), INSIGHT_LIMITS[key]);
     return {
       title: insightClip(title, INSIGHT_LIMITS.title), goal: join("goal"), summary: join("summary"),
@@ -850,5 +868,5 @@ export function createSessionInsights(t) {
     }
     return changes;
   }
-  return { turnInsight, historyInsight, changedGoal, parsePasted, looksLikeLog, pastedHistory, earlierFields, stepKey, reviewAdditions, insightArtifact, INSIGHT_SECRET, INSIGHT_UNSAFE, insightSource, sessionInsightText, sessionInsight, modelWording, refineSessionInsight, isActiveSession, replySignals, ownerClosure };
+  return { turnInsight, historyInsight, changedGoal, parsePasted, looksLikeLog, pastedHistory, earlierFields, stepKey, reviewAdditions, insightArtifact, INSIGHT_SECRET, INSIGHT_UNSAFE, insightSource, sessionInsightText, sessionInsight, modelWording, refineSessionInsight, isActiveSession, replySignals, isPortableEcho, ownerClosure };
 }

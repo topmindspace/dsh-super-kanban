@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 改进
 
+- 粘贴回复后可按原卡目标、验收条件和未完成项查看原句、失败与缺项。范围有出入时须先核对。可改写追问稿，复制或放进宿主输入框，自行决定是否发送。
+- 项目卡、概览和复盘会说明当前先看哪项、为什么，点开可直达回复、问题、依赖或待核对的结果。安排在以后的跟进会显示等待原因。
+- 在自建项目中，整项人工验收后可编辑并确认保存一条有来源的项目经验，换工具时可选用。修复混合测试结果误判、验证结果被吞入验收条件及交接稿泄露短会话标识的问题。
+
+**English.** Compare a pasted reply with the original goal, checks and open steps. Review quoted claims, failures and gaps, then edit a follow-up to copy or place in the host input. Nothing is sent. Projects and reviews explain which task to open or why to wait. After accepting a whole task, you can save an edited lesson to project memory and select it for a later handoff. Verification reports stay separate from criteria, partial test runs retain their exceptions, and handoffs filter short session identifiers.
+
 - 两端都可在「换工具续做」中预览并附上最多 3 条当前项目记忆。需要等回复时，在原卡「记下交接」，可单独改期或结束。复制不会发送消息或设置提醒。交接跟进只保存在本机，普通提醒保持不变。
 - 「今日」、项目和任务详情可查看直接依赖的影响。区分只差这一步的任务、仍有其他前置或问题的任务。只统计当前可见范围，保留手排优先级和今日重点。
 - 两端在「补充进展」里可直接粘贴 AI 回复，核对新增备注、下一步和文件引用后只更新原卡。保留手写草稿、原状态和进度。拆分项目时，每张卡可单独补填目标和验收条件。

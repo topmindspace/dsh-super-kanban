@@ -4,13 +4,6 @@ function memoryFingerprint(text) {
   return text.normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ").replace(/[。.！!]+$/, "");
 }
 
-function safeMemoryText(text) {
-  if (typeof text !== "string" || !text.trim() || text.length > 600) return false;
-  const value = text.normalize("NFKC");
-  return !INSIGHT_SECRET.some(rule => rule.test(value)) && !INSIGHT_UNSAFE.some(rule => rule.test(value)) &&
-    !/[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\\]|\b(?:https?|file):|[\w.+-]+@[\w.-]+\.\w+|(?:^|[\s:("'=])(?:\.{0,2}|~|[a-z]:)\/\S|[\w.-]+\/[\w.-]+\.[a-z]{1,12}\b|\x60{3}|~{3}/i.test(value);
-}
-
 function memoryCandidateRows(project, tasks, review = null) {
   const existing = new Set((project?.memories || []).filter(row => !review ||
     (row.id !== review.id && row.kind === review.kind)).map(row => memoryFingerprint(row.text)));
@@ -54,9 +47,10 @@ function memoryCandidateRows(project, tasks, review = null) {
     };
     add(task.notes, t("任务备注"), null, 1);
     add(task.acceptanceCriteria, t("验收条件"), "constraint", 2);
-    for (const series of task.deliverySeries || []) {
+    for (const series of task.deliverySeries?.length && lessonReceipt(task) ? task.deliverySeries : []) {
       const latest = series.versions?.at(-1);
-      if (latest?.reviewedAt) add(latest.reviewNote, t("验收备注"), "lesson", 2);
+      if (latest?.reviewedAt && lessonFieldSafe(latest.reviewNote, handoffLineGuard(task)))
+        add(latest.reviewNote, t("验收备注"), "lesson", 2);
     }
     add(task.goal?.text, t("任务目标"), "context", 3);
   }

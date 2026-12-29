@@ -181,6 +181,21 @@ function todayLocalStore(standalone, boardId, kind) {
   return { key, get, save, subscribe, unsaved: () => pending !== undefined };
 }
 
+// The project list and Today share the same in-memory fallback when the
+// browser cannot persist a focus list. Only Today writes or retires picks.
+function useTodayStore(standalone, boardId, focusCache, shared) {
+  const store = React.useMemo(() => {
+    if (shared) return shared;
+    const candidate = todayLocalStore(standalone, boardId, "focus");
+    return focusCache?.current?.key === candidate.key ? focusCache.current :
+      { ...candidate, later: todayLocalStore(standalone, boardId, "later") };
+  }, [standalone, boardId, focusCache, shared]);
+  React.useLayoutEffect(() => {
+    if (focusCache) focusCache.current = store;
+  }, [focusCache, store]);
+  return store;
+}
+
 function readTodayFocus(value, now, taskIndex, savedAt) {
   const empty = { picks: [], previous: [], removed: 0 };
   if (value === null) return empty;
@@ -277,7 +292,7 @@ function TodayGroup({ group, signals, today, scopeContext, onOpen, onToggle, sta
     group.expanded ? t("收起") : t("显示更多（还有 {0} 项）", [group.total - items.length])) : null);
 }
 
-function TodayView({ otherMatches, olderCount, onShowOlder, pageKey, focusCache, taskIndex, boardId, savedAt, taskActions, capture, welcome,
+function TodayView({ otherMatches, olderCount, onShowOlder, pageKey, projectChoices, focusCache, taskIndex, boardId, savedAt, taskActions, capture, welcome,
   scheduleDraft, scheduleCache, panelActive, sessionScope, collection, briefTasks, pushToast, onMemory, onVersions, impact,
   onVersion, onPortfolio, onProjectReview, canReviewAI, onRank, onContinue, signals, scopeContext, emptyText,
   emptyHelp, emptyAction, onOpen, onNew, onBoard, onPlan, onProject, onInbox, inboxCount = 0, tracking, standalone }) {
@@ -288,14 +303,7 @@ function TodayView({ otherMatches, olderCount, onShowOlder, pageKey, focusCache,
   const [expansion, setExpanded] = React.useState({});
   const expanded = expansion.pageKey === pageKey ? expansion.groups || {} : {};
   const canPlan = rows.length > 0 && onPlan;
-  const store = React.useMemo(() => {
-    const candidate = todayLocalStore(standalone, boardId, "focus");
-    return focusCache?.current?.key === candidate.key ? focusCache.current :
-      { ...candidate, later: todayLocalStore(standalone, boardId, "later") };
-  }, [standalone, boardId, focusCache]);
-  React.useLayoutEffect(() => {
-    if (focusCache) focusCache.current = store;
-  }, [focusCache, store]);
+  const store = useTodayStore(standalone, boardId, focusCache, projectChoices?.store);
   const rawFocus = React.useSyncExternalStore(store.subscribe, store.get);
   const rawLater = React.useSyncExternalStore(store.later.subscribe, store.later.get);
   const paused = React.useMemo(() => readTodayLater(rawLater, today), [rawLater, today]);

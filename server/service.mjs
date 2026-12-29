@@ -3892,6 +3892,10 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       checkRevision(project, payload.expectedUpdatedAt, t("项目"));
       if (Object.hasOwn(payload.patch || {}, "memory")) {
         if (!payload.expectedUpdatedAt) throw badRequest("revision-required");
+        if (payload.patch.memory?.action === "fromAcceptance") {
+          if (state.recoveryRequired) throw recoveryConflict();
+          if (payload.boardId !== boardId) throw conflict(t("项目或来源任务已变化，请核对后再保存。"));
+        }
         const memories = changeProjectMemories(project, payload, state.tasks);
         touchTask(project);
         project.memories = memories;

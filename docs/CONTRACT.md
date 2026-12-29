@@ -449,6 +449,9 @@ DSH 的 `scan.start`、`scan.retry` 和要求重扫的 `board.reset` 使用点�
 
 ### 双端命令与恢复
 
+- 回复逐项核对和追问稿只在本机预览。核对原句、追问、放入回执和本机交接跟进不写入 `transcript.apply`。DSH 放入前核对看板、项目、任务修订和选定会话，沿用 `whenDraftExists: "keep"`。MiniMax 经宿主确认追加到绑定对话，不请求读取权限。结果未知时不自动重试。
+- `project.update` 提炼验收经验时传 `id, boardId, expectedUpdatedAt`，以及 `patch.memory` 中的 `action: "fromAcceptance", kind: "lesson", text, source: { taskId, createdAt, updatedAt }, acceptedAt` 和可选的 `expiresOn`。两端在写入时核对项目、来源版本、整项人工验收及交付状态，拒绝过期、敏感及仅标点或空白不同的重复内容。成功后只写既有项目记忆格式，不保存验收回执副本或预览草稿。
+
 - 两端本地 `/state` 用 `capabilities.handoffWait` 表示支持交接跟进，`handoffWaits` 返回原卡的记录。命令 `handoff.wait` 传 `boardId, id, expectedCreatedAt, expectedUpdatedAt, expectedRevision, wait`。首次保存的修订为 `null`，之后使用记录的 `revision` 或结束后 `handoffWaitRevisions[id]` 的修订。版本冲突返回 409。保存时 `wait` 含字符串 `who`（最多 80 字）、`what`（最多 280 字）和 `followUpDate`（本地日期或空串），至少一项非空。显式结束传 `wait: null`。完成或归档后只可结束。
 - 跟进单独保存在本机看板目录的 `handoff-waits.json`，在看板写锁内核对版本并原子写入，不改任务、普通提醒或同步游标。删除、合并后隐去记录，原 ID 和创建时间同时匹配的卡恢复后才重新显示，不转给合并目标。结束后只保留标识与修订。旧版可忽略此文件。整板恢复不会回滚本机跟进，迁移到另一台设备也不会携带。私有文件异常或看板处于恢复隔离时返回 `handoffWaitUnavailable`，不覆盖原件。
 - 交接稿引用在客户端临时保存，默认零条、最多三条。复制前重新读取当前看板，核对看板、原卡与项目修订、可见来源、内容和有效期。不会修改任务、宿主草稿或请求模型。前置影响只读取当前可见任务之间的显式 `depends_on`，未能核实的前置不算完成。

@@ -28,7 +28,7 @@ test("a direct reply takes precedence over a prerequisite or deadline, and openi
   const view = overview([urgent, waiting, input]);
   assert.match(view.copy, /等你回应.*reply.*选定交付格式/);
   assert.doesNotMatch(view.copy, /urgent|waiting/);
-  assert.deepEqual(view.open(), [["reply", null]]);
+  assert.deepEqual(view.open(), [["reply", "reply"]]);
   const request = { key: "grant", kind: "approval", label: "待审批", canAct: true, canAnswer: () => true,
     allow: () => assert.fail("must not approve") };
   const active = overview([input, task("session", { pendingSessions: [request] })]);
@@ -36,20 +36,20 @@ test("a direct reply takes precedence over a prerequisite or deadline, and openi
   assert.deepEqual(active.open(), [["request", "grant"]]);
   const inactive = overview([task("session", { pendingSessions: [{ ...request, canAnswer: () => false }] })]);
   assert.doesNotMatch(inactive.copy, /等你回应|查看请求/);
-  assert.deepEqual(inactive.open(), [["session", null]]);
+  assert.deepEqual(inactive.open(), [["session", "reply"]]);
 });
 
 test("a visible prerequisite opens directly, and an out-of-scope dependency stays anonymous", () => {
   const blocked = task("launch", { relations: [{ type: "depends_on", taskId: "proof" }] });
   const proof = task("proof", { title: "内部样稿" });
   const visible = overview([blocked, proof]);
-  assert.match(visible.copy, /等待前置任务完成.*内部样稿.*launch.*查看前置任务/);
-  assert.deepEqual(visible.open(), [["proof", null]]);
+  assert.match(visible.copy, /先做前置任务.*内部样稿.*1 项只差这一步.*launch.*查看前置任务/);
+  assert.deepEqual(visible.open(), [["proof", "dependencies"]]);
   for (const tasks of [[blocked], [blocked, { ...proof, archived: true }]]) {
     const hidden = overview(tasks, [blocked, proof]);
     assert.doesNotMatch(hidden.copy, /内部样稿|查看前置任务|等你回应/);
     assert.match(hidden.copy, /launch.*等待依赖/);
-    assert.deepEqual(hidden.open(), [["launch", null]]);
+    assert.deepEqual(hidden.open(), [["launch", "dependencies"]]);
   }
   assert.doesNotMatch(overview([task("paused", { status: "blocked" })]).copy, /等你回应|等待前置任务/);
 });
@@ -63,7 +63,7 @@ test("recommendations honor the calendar, pins and priority, showing only one cu
   const first = overview([urgent, active, pinned]);
   assert.match(first.copy, /pinned.*已置顶.*核对预算/);
   assert.doesNotMatch(first.copy, /发出邮件/);
-  assert.deepEqual(first.open(), [["pinned", null]]);
+  assert.deepEqual(first.open(), [["pinned", "next"]]);
   const second = overview([active, urgent]);
   assert.equal(second.copy.match(/urgent/g).length, 1);
   assert.match(second.copy, /P0/);

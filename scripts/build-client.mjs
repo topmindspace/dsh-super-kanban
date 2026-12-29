@@ -5,8 +5,9 @@ import messages from "../locales/en.mjs";
 import { portfolioActionKind } from "../server/portfolio-actions.mjs";
 import { briefEvents, briefProjects } from "../server/brief-events.mjs";
 import { projectPlanDetails, projectPlanTitleKey } from "../server/project-plan.mjs";
+import { lessonFieldSafe, lessonFingerprint, lessonReceipt, safeMemoryText } from "../server/projects.mjs";
 import { analysisLabelKey } from "../server/analysis-text.mjs";
-import { HANDOFF_WAIT_LIMITS, sourcePlaceholder, projectContextTitle, continuationWork, continuationCaution, portableHandoff } from "../server/portable-handoff.mjs";
+import { HANDOFF_WAIT_LIMITS, sourcePlaceholder, projectContextTitle, continuationWork, continuationCaution, handoffLineGuard, portableHandoff } from "../server/portable-handoff.mjs";
 import { CAPTURE_LINK_LIMIT, captureLinks, isSimpleTodo, sessionStepChoices } from "../server/session-plan.mjs";
 import { boundedTodoProgress } from "../server/todo-progress.mjs";
 import { currentAcceptanceReceipt, taskVerificationPending } from "../server/acceptance.mjs";
@@ -62,6 +63,10 @@ export function assembleClient({ web = false, adapter = "", version } = {}) {
         "    " + briefProjects.toString(),
         "    " + deliveryEvidence.toString(),
         "    " + deliveryActions.toString(),
+        "    " + safeMemoryText.toString(),
+        "    " + lessonFieldSafe.toString(),
+        "    " + lessonReceipt.toString(),
+        "    " + lessonFingerprint.toString(),
         "    " + portfolioActionKind.toString(),
         "    " + isSimpleTodo.toString(),
         "    " + sessionStepChoices.toString(),
@@ -72,6 +77,7 @@ export function assembleClient({ web = false, adapter = "", version } = {}) {
         "    " + projectContextTitle.toString(),
         "    " + continuationWork.toString(),
         "    " + continuationCaution.toString(),
+        "    " + handoffLineGuard.toString(),
         "    " + portableHandoff.toString(),
       ].join("\n");
       if (name === "todo-progress") return "    " + boundedTodoProgress.toString();

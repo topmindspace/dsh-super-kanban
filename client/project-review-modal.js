@@ -149,7 +149,7 @@ function projectCheckSummary(row) {
   ].filter(Boolean).join(" · ");
 }
 
-function ProjectReviewChecks({ snapshot, resume, onInspect }) {
+function ProjectReviewChecks({ snapshot, resume, onInspect, tasks, project, boardId }) {
   const [expanded, setExpanded] = React.useState(!!resume);
   const [group, setGroup] = React.useState(resume?.group || "all");
   const [requested, setPage] = React.useState(resume?.page || 0);
@@ -160,6 +160,8 @@ function ProjectReviewChecks({ snapshot, resume, onInspect }) {
   // the user opens the full list. Returning from a card restores it immediately.
   if (!expanded) return h("details", disclosure, summary);
   const rows = snapshot.checks;
+  const byId = project && project.id === snapshot.projectId && boardId
+    ? new Map(tasks.map(task => [task.id, task])) : null;
   const groups = [
     ["all", t("全部"), rows.length], ["review", t("待核对的结果"), snapshot.review],
     ["unaccepted", t("完成未验收"), snapshot.done - snapshot.accepted],
@@ -181,14 +183,23 @@ function ProjectReviewChecks({ snapshot, resume, onInspect }) {
     !items.length && h("p", { role: "status" }, t("当前没有匹配的任务。")),
     items.slice(page.start, page.end).map((row, i) => {
       const focus = resume && (index < page.start || index >= page.end ? i === 0 : i + page.start === index);
-      return h("button", { type: "button", key: row.id, className: "sk-retro-check", "aria-haspopup": "dialog",
-        "data-sk-initial-focus": focus ? "" : undefined,
-        onClick: () => onInspect(row, projectCheckSection(row, group), { ...taskChoice(row), group, page: page.page }) },
-        h("strong", null, row.title), h("small", null, projectCheckSummary(row)), h(Icon, { name: "chevron", size: 14 }));
+      const source = row.accepted && byId?.get(row.id);
+      const canLearn = sameTaskChoice(row, source) && acceptanceLessonDraft(project, source, [source], boardId);
+      const target = { ...taskChoice(row), group, page: page.page };
+      const backToLesson = canLearn && resume?.lesson && sameTaskChoice(resume, row);
+      return h(React.Fragment, { key: row.id },
+        h("button", { type: "button", className: "sk-retro-check", "aria-haspopup": "dialog",
+          "data-sk-initial-focus": focus && !backToLesson ? "" : undefined,
+          onClick: () => onInspect(row, projectCheckSection(row, group), target) },
+          h("strong", null, row.title), h("small", null, projectCheckSummary(row)), h(Icon, { name: "chevron", size: 14 })),
+        canLearn && h("button", { type: "button", className: "sk-text sk-review-lesson", "aria-haspopup": "dialog",
+          "aria-description": row.title, "data-sk-initial-focus": focus && backToLesson ? "" : undefined,
+          onClick: () => onInspect(row, "lesson", { ...target, lesson: true }) }, t("提炼验收经验")));
     }));
 }
 
-function ProjectReviewModal({ snapshot: original, current, project, tasks = [], route, host, pushToast, onOpen, onClose, onPlan, board, refresh, pageKey }) {
+function ProjectReviewModal({ snapshot: original, current, project, tasks = [], actionTasks = tasks, signals, projectChoices,
+  route, host, pushToast, onOpen, onClose, onPlan, board, refresh, pageKey }) {
   // Returning from an explicit card check starts a fresh, local review.
   // Never carry over a model reply, selection or authorization for an old revision.
   const resume = original.resume;
@@ -309,6 +320,9 @@ function ProjectReviewModal({ snapshot: original, current, project, tasks = [], 
         if (valid()) onOpen(item.id, item.section);
       } }, item.title, h(Icon, { name: "chevron", size: 12 })) : h("strong", null, item.title),
     h("span", null, item.reason, item.checklist && " · " + item.checklist))));
+  const inspect = (row, section, target) => {
+    if (valid()) onOpen(row.id, section, { ...target, pageKey, boardId });
+  };
   const stats = [[t("近 7 天有活动"), snapshot.activeWeek], [t("近 7 天已验收"), snapshot.acceptedWeek],
     [t("有阻碍"), snapshot.blocked], [t("已逾期"), snapshot.overdue]];
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "" },
@@ -351,8 +365,11 @@ function ProjectReviewModal({ snapshot: original, current, project, tasks = [], 
                 h("div", { key: name }, h("dt", null, name), h("dd", null, n)))),
               h(ReviewDays, { days: snapshot.days }),
               h("p", null, t("待核对 {0} 项 · 含交付物 {1} 项 · 含未核验引用 {2} 项", [snapshot.review, snapshot.delivered, snapshot.reported])),
-              !snapshot.sample && onOpen && h(ProjectReviewChecks, { snapshot, resume,
-                onInspect: (row, section, target) => { if (valid()) onOpen(row.id, section, { ...target, pageKey, boardId }); } }),
+              !snapshot.sample && onOpen && projectChoices && h(ProjectReviewAction, { tasks: actionTasks, checks: snapshot.checks,
+                signals, today: snapshot.today, projectChoices, resume, onInspect: inspect }),
+              !snapshot.sample && onOpen && h(ProjectReviewChecks, { snapshot, tasks, project,
+                boardId: board?.storage?.writable && !board.storage.recoveryRequired && boardId,
+                resume: resume?.action ? null : resume, onInspect: inspect }),
               snapshot.stepSummary && h("p", { className: "sub sk-retro-steps" }, snapshot.stepSummary),
               (snapshot.versions.pending || snapshot.versions.accepted || snapshot.versions.revise || snapshot.versions.changed) > 0 &&
                 h("p", { className: "sub" }, versionReviewLine(snapshot.versions)),

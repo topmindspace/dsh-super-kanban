@@ -845,6 +845,8 @@ function BoardPage(props) {
     }
     return dates;
   }, [taskIndex, data?.handoffWaits]);
+  const projectChoices = useProjectChoices(standalone, data?.storage, todayFocus, taskIndex, nowTick, handoffDates, projects,
+    mode === "projects" || (mode === "board" && !!(filters.project || filters.workspace)) || (mode === "today" && !!reviewPlan));
   const historicalIds = React.useMemo(() => new Set(tasks.filter((task) => !handoffDates.has(task.id) &&
     isHistoricalTask(task, cutoff, nowTick)).map((task) => task.id)), [tasks, cutoff, nowTick, handoffDates]);
   const matchesBoardTask = React.useMemo(() => boardTaskMatcher(filters, sessionId, currentOnly, mode === "list" ? scanTaskIds : null, matchesSearch),
@@ -1030,13 +1032,18 @@ function BoardPage(props) {
     reviewSignals(allSignals, tasks, filters.tools, taskIndex, nowTick), taskIndex, filters.hiddenTags, filters.onlyHidden, dependencyScope),
     [allSignals, tasks, filters.tools, filters.hiddenTags, filters.onlyHidden, taskIndex, nowTick, dependencyScope]);
   const impact = React.useMemo(() => mode === "projects" || (mode !== "today" && !drawerId) ? null :
-    dependencyImpact(dependencyScope, signals, localDateKey(nowTick)), [mode, drawerId, dependencyScope, signals, nowTick]);
+    dependencyImpact(dependencyScope, signals, localDateKey(nowTick), handoffDates),
+    [mode, drawerId, dependencyScope, signals, nowTick, handoffDates]);
   const relationScope = React.useMemo(() => drawerId ? dependencyIndex(tasks.filter(tagVisibility(filters)), projects) : null,
     [drawerId, tasks, filters.hiddenTags, filters.onlyHidden, projects]);
   const hasDrawer = Boolean(drawerId);
   const reviewingScope = !standalone && mode === "list" && listPreset === "scope";
-  const openReviewTask = (id, section) => {
+  const openReviewTask = (id, section, expected) => {
     const task = taskIndex.get(id);
+    if (expected && !sameTaskChoice(expected, task)) {
+      pushToast(t("原任务已变化，请刷新后核对。"), "info");
+      return;
+    }
     const target = reviewingScope && hasScopeProposal(task) ? "scope" : scopeReviewSection(task, signals.get(id));
     return openTaskDrawer(id, false, null, section || target, task);
   };
@@ -2099,7 +2106,7 @@ function BoardPage(props) {
               rulesOnly ? t("从近期会话整理任务") : t("按设置使用 AI 分析"), budgetEmpty ? t("今日分析额度已用完") : ""].filter(Boolean).join(" · "),
             onClick: () => startScan("incremental", scanWorkspace) }, t("扫描此工作区")) : null)),
       h("div", { id: projectHomeId, hidden: !projectHomeOpen, className: cx("sk-project-home", visibleConnections.length && "has-activity") },
-        h(ProjectOverview, { summary: projectStripSummary, project: selectedProject, tasks: projectTasks, today: localDateKey(nowTick),
+        h(ProjectOverview, { projectChoices, summary: projectStripSummary, project: selectedProject, tasks: projectTasks, today: localDateKey(nowTick),
           total: projectAllTasks.length, onEdit: selectedProject && canCreate ? () => setProjectEditor(selectedProject.id) : null,
           historicalOpen, totalOpen: projectStripTotal.open,
           onOpen: openReviewTask, onApproval: setApprovalKey, onHistory: () => {
@@ -2144,7 +2151,7 @@ function BoardPage(props) {
           h("button", { type: "button", className: "sk-text", onClick: () => { pendingHandoff = null; setHandoffTick((value) => value + 1); } }, t("关闭")))
       : null,
     mode === "today"
-      ? h(TodayView, { pageKey, impact, focusCache: todayFocus, boardId: data.storage?.boardId, savedAt: data.storage?.savedAt, taskIndex, taskActions,
+      ? h(TodayView, { pageKey, impact, projectChoices, focusCache: todayFocus, boardId: data.storage?.boardId, savedAt: data.storage?.savedAt, taskIndex, taskActions,
           scheduleDraft, scheduleCache, panelActive, sessionScope: currentOnly ? sessionId : null, standalone,
           briefTasks: reviewTasks, pushToast, collection, welcome: startCard,
           olderCount: filters.activity === "recent" && !filters.query.trim() && visible.length
@@ -2173,7 +2180,7 @@ function BoardPage(props) {
           onProject: canCreate && !tasks.length && !projects.length && !scopeValue ? () => setMode("projects") : null,
           onNew: canCreate && !selectedProject?.archived ? () => openNewTask("backlog") : null })
       : mode === "projects"
-      ? h(ProjectsView, { standalone, onExternal: openExternal, memoryInventory, onMemory: setMemoryId, onExample: () => setReviewPlan(sampleProjectReview()), searchFieldRef: searchRef, pageHeading: surface === "page", onScan: !standalone && !tasks.length ? () => startScan("incremental") : null, scanBusy:scanBlocked || scanRunning, onSources: standalone || surface === "side" ? null : setLocalScope, connections: data?.localSources, projects, workspaces, tasks: projectInventory, historicalIds, signals: projectSignals, onOpen: openProject, onWorkspace: openWorkspaceProject, onNew: canCreate ? () => setProjectEditor("new") : null,
+      ? h(ProjectsView, { projectChoices, standalone, onExternal: openExternal, memoryInventory, onMemory: setMemoryId, onExample: () => setReviewPlan(sampleProjectReview()), searchFieldRef: searchRef, pageHeading: surface === "page", onScan: !standalone && !tasks.length ? () => startScan("incremental") : null, scanBusy:scanBlocked || scanRunning, onSources: standalone || surface === "side" ? null : setLocalScope, connections: data?.localSources, projects, workspaces, tasks: projectInventory, historicalIds, signals: projectSignals, onOpen: openProject, onWorkspace: openWorkspaceProject, onNew: canCreate ? () => setProjectEditor("new") : null,
           listCache: projectList, inspecting: Boolean(drawerId), recovering, onInbox: canCreate ? openInboxFor : null,
           onLinked: async match => {
             const fresh = await reload(true);
@@ -2296,8 +2303,9 @@ function BoardPage(props) {
           scopeQueue: reviewingScope ? { key: JSON.stringify([pageKey, listGroup, scanTaskIds && [...scanTaskIds]]), rows: collection.rows } : null,
           onOpenTask: (id, section, receipt) => drawer.openRelated(id,
             section || (reviewingScope && hasScopeProposal(taskIndex.get(id)) ? "scope" : null), receipt),
-          memoryTasks: visible, prevTaskId: prevDrawerTaskId, nextTaskId: nextDrawerTaskId, initialEditing: drawerInitialEdit, initialSection: drawer.section,
-          ctxProps, settings, aiRoute, budgetEmpty, desktopFiles, canUpdateProgress: !writeBlock && !drawerTaskMissing,
+          memoryTasks: mode === "projects" ? projectInventory : visible, prevTaskId: prevDrawerTaskId, nextTaskId: nextDrawerTaskId,
+          initialEditing: drawerInitialEdit, initialSection: drawer.section,
+          ctxProps, settings, aiRoute, budgetEmpty, desktopFiles, canUpdateProgress: !writeBlock && !drawerTaskMissing && !recovering,
           simpleCompleted: isSimpleTodo(drawerTask, true),
           onSimpleDone: taskActions.complete && !drawerTaskMissing && isSimpleTodo(drawerTask)
             ? () => { closeTaskDrawer(); taskActions.complete(drawerTask); } : null,
@@ -2422,6 +2430,7 @@ function BoardPage(props) {
       onOpen: task => { setPlanningProject(null); openTaskDrawer(task.id, false, null, null, task); } }),
     reviewPlan && !(reviewPlan.resume && hasDrawer) ? h(ProjectReviewModal, { snapshot: reviewPlan, pageKey, current: !connectionExpired && surfaceActive ?
       (reviewPlan.portfolio ? portfolioSnapshot() : reviewPlan.sample ? sampleProjectReview() : reviewSnapshot()) : null,
+      projectChoices, actionTasks: reviewTasks, signals,
       board: data, refresh: () => reload(true).catch(() => {}),
       onOpen: (id, section, resume) => {
         if (resume && !sameTaskChoice(resume, taskIndex.get(id))) return;

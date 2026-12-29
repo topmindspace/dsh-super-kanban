@@ -20,6 +20,10 @@ import { verifyProjectCheck } from "../../tests/browser/project-review.mjs";
 import { verifyCardReply } from "../../tests/browser/progress-update.mjs";
 import { handoffWait } from "../../tests/browser/handoff-wait.mjs";
 import { handoffMemory } from "../../tests/browser/handoff-memory.mjs";
+import { replyEvidence } from "../../tests/browser/reply-evidence.mjs";
+import { replyPlacement } from "../../tests/browser/reply-placement.mjs";
+import { projectAction } from "../../tests/browser/project-action.mjs";
+import { acceptanceLesson } from "../../tests/browser/acceptance-lesson.mjs";
 import { caseDependencyImpact } from "../../tests/browser/dependency-impact.mjs";
 
 const { chromium } = createRequire(new URL("../../tests/browser/package.json", import.meta.url))("playwright");
@@ -83,7 +87,8 @@ async function verifyProjectWork(browser, home) {
       await verifyProjectFocusUI(page, cmd, "zh", true);
     } finally { await page.close(); }
   } finally { await host.dispose(); }
-  for (const verify of [verifyProjectNext, verifyProjectCheck, verifyCardReply, handoffWait, handoffMemory, caseDependencyImpact]) {
+  for (const verify of [verifyProjectNext, verifyProjectCheck, verifyCardReply, handoffWait, handoffMemory,
+    caseDependencyImpact, replyEvidence, replyPlacement, projectAction, acceptanceLesson]) {
     const board = await host.newBoard(await mkdtemp(join(home, "project-case-")));
     try {
       const page = await browser.newPage({ locale: "zh-CN", colorScheme: "dark", extraHTTPHeaders: board.headers });

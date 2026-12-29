@@ -786,13 +786,17 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
   const waiting = useHandoffWait({ board: handoffBoard, task, onChanged, pushToast, beforeOpen: beforeLeave,
     onReply: openProgress, disabled: !canUpdateProgress || protection.busy ||
       Boolean(subtaskBusy || issueBusy || acceptBusy || analyzeBusy || missing) });
-  // Hold the original card even if another window deletes it. Keep the wait
-  // editor mounted separately so its contents never enter draftText().
-  const waitOpen = !!waiting.dialog || progressWaitOpen;
+  const lesson = useAcceptanceLesson({ task, project: projects.find(row => row.id === task.projectId), tasks: memoryTasks,
+    boardId: handoffBoard?.storage?.boardId, initialFocus: initialSection === "lesson", onSaved: onChanged, pushToast,
+    disabled: !canUpdateProgress || missing || protection.busy || !!(subtaskBusy || issueBusy || acceptBusy || analyzeBusy) });
+  // Keep private editors mounted if the original disappears. Their text
+  // must never be spliced into the downloadable card draft.
+  const keepProgress = progressWaitOpen || !!replyPicker.choice;
+  const privateEditor = !!waiting.dialog || keepProgress || !!lesson.dialog;
   React.useLayoutEffect(() => {
     missingRef.current = missing;
-    onDraftStatus?.(task, dirty || waitOpen, missing, inlineHint);
-  }, [task, dirty, waitOpen, missing, inlineHint, onDraftStatus]);
+    onDraftStatus?.(task, dirty || privateEditor, missing, inlineHint);
+  }, [task, dirty, privateEditor, missing, inlineHint, onDraftStatus]);
   // A board event may remove the proposal before its command returns. Own the
   // receipt here, for the lifetime of this drawer only, without navigating.
   const scopeHeading = React.useRef(null), scopeFlight = React.useRef(null);
@@ -914,6 +918,17 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
   React.useEffect(() => {
     if (initialSection === "issues") openIssues();
     if (initialSection === "trace") focusTaskDisclosure(tracePanel.current);
+    if (initialSection === "dependencies" || initialSection === "reply" ||
+        initialSection === "next" || initialSection === "followup") {
+      const selector = { dependencies: ".sk-task-impact", reply: ".sk-approval-list, .sk-session-actions",
+        next: ".sk-drawer-next", followup: ".sk-followup-trigger" }[initialSection];
+      const target = dialogRef.current?.querySelector(selector);
+      if (!target && initialSection === "dependencies") return focusTaskDisclosure(linksPanel.current);
+      const entry = target || dialogRef.current?.querySelector(".sk-add-progress");
+      if (entry && entry.tagName !== "BUTTON") entry.tabIndex = -1;
+      entry?.focus({ preventScroll: true });
+      entry?.scrollIntoView({ block: "nearest" });
+    }
     if (initialSection === "handoff") {
       waiting.heading.current?.focus({ preventScroll: true });
       waiting.heading.current?.scrollIntoView({ block: "nearest" });
@@ -1016,7 +1031,7 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
     resetDraft();
     setEditing(false);
   };
-  const progressDialog = progressOpen && h(TaskProgressDialog, { task, handoffBoard, tasks: memoryTasks,
+  const progressDialog = progressOpen && h(TaskProgressDialog, { task, handoffBoard, tasks: memoryTasks, host,
     draft: progressDraft, setDraft: setProgressDraft, picker: replyPicker, projects, standalone, pushToast,
     writable: canUpdateProgress && !missing, trigger: progressTrigger, onWaitOpen: setProgressWaitOpen,
     onClose: () => setProgressDraft(null), onChanged });
@@ -1033,7 +1048,7 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
     return h(React.Fragment, null,
       h("div", { className: "sk-mask", "data-window-drag-exclude": "", onClick: requestClose, "aria-hidden": "true" }),
       h("aside", { className: "sk-drawer sk-drawer-v3", ref: dialogRef, "data-window-drag-exclude": "",
-        role: "dialog", "aria-modal": waitOpen ? undefined : "true", inert: inertProp(waitOpen), "aria-labelledby": titleId },
+        role: "dialog", "aria-modal": privateEditor ? undefined : "true", inert: inertProp(privateEditor), "aria-labelledby": titleId },
         h("header", { className: "sk-drawer-head" }, h("h2", { className: "sk-drawer-title-v3", id: titleId }, t("未保存的任务草稿"))),
         h("div", { className: "sk-drawer-body" }, h("div", { className: "sk-drawer-sec" },
           h("p", { role: "alert" }, t("原任务已移出看板，未保存的草稿仍在这里。")),
@@ -1046,7 +1061,7 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
           confirmDiscard ? h("div", { role: "group", "aria-label": t("确认放弃草稿") },
             h("button", { type: "button", className: "sk-btn ghost", ref: cancelDiscard, onClick: cancelDraftDiscard }, t("取消")),
             h("button", { type: "button", className: "sk-btn danger", onClick: onDiscardDraft || onClose }, t("确认放弃草稿"))) : null)),
-      waiting.dialog, progressWaitOpen && progressDialog);
+      waiting.dialog, keepProgress && progressDialog, lesson.dialog);
   }
 
   const run = async (label, fn, toastText) => {
@@ -1454,8 +1469,8 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
         "data-window-drag-exclude": "",
         ref: dialogRef,
         role: "dialog",
-        "aria-modal": continueOpen || nativeReview || removal || progressOpen || waiting.dialog ? undefined : "true",
-        inert: inertProp(continueOpen || Boolean(nativeReview || removal || waiting.dialog) || progressOpen),
+        "aria-modal": continueOpen || nativeReview || removal || progressOpen || privateEditor ? undefined : "true",
+        inert: inertProp(continueOpen || Boolean(nativeReview || removal) || progressOpen || privateEditor),
         "aria-labelledby": titleId,
         onClick: (event) => event.stopPropagation(),
         onKeyDown: (event) => {
@@ -1609,6 +1624,7 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
                   deliveryDetails,
                   referenceJump,
                   acceptanceCriteria,
+                  lesson.button,
                   versions.length ? h("div", { className: "sk-version-actions", ref: versionList },
                     versions.map((version, index) => h("div", { key: version.versionId },
                       h("span", null, deliveryActionText(version),
@@ -1975,6 +1991,7 @@ function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = 
     ),
     waiting.dialog,
     progressDialog,
+    lesson.dialog,
     removal ? h(CaptureRemovalDialog, { receipt: removal, task, guarded: dirty || missing || Boolean(pendingSave.current),
       onClose: () => setRemoval(null), onChanged, pushToast }) : null,
     nativeReview ? h(NativeSessionReview, { key:nativeReview.mode + ":" + nativeReview.sessionId, receipt:nativeReview, task, host,
