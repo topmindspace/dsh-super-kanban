@@ -345,6 +345,58 @@ test("a shared directory requires an explicit owner, and a valid owner can still
   assert.equal(valid.scan.resultKind, "complete");
 });
 
+// A retains the explicit ID and its primary root throughout. Adding or
+// removing just A's secondary root leaves beta shared in both snapshots.
+function sharedRoots(f, includesA, order = ["a", "b", "c"]) {
+  const resources = [{ kind: "dir", path: f.a.path }];
+  if (includesA) resources.push({ kind: "dir", path: f.b.path });
+  replace(f.file, { global: { workspaceIds: order }, tables: {
+    workspaces: { a: { ...f.a, defaultEnvironmentId: "host" }, b: f.b, c: { path: f.b.path, sessionIds: [] } },
+    environments: { host: { resources } },
+  } });
+}
+
+test("an explicit ID outside a shared log directory never overrides its excluded owners", { timeout: 12_000 }, async t => {
+  const f = fixture(t, null, ["b", "c"]);
+  f.transcript(id, f.b.path);
+  sharedRoots(f, false);
+  await f.start();
+  assert.deepEqual({ tasks: (await f.finish()).tasks, calls: f.calls() }, { tasks: [], calls: [0, 0] });
+  sharedRoots(f, true);
+  await f.start();
+  const valid = await f.finish();
+  assert.deepEqual([valid.tasks.map(task => task.workspaceId), f.calls()], [["a"], [1, 1]]);
+  sharedRoots(f, false, ["a"]);
+  await f.start();
+  const blocked = await f.finish();
+  assert.equal(blocked.scan.resultKind, "partial");
+  assert.equal(blocked.tasks[0].updatedAt, valid.tasks[0].updatedAt);
+  assert.deepEqual(f.calls(), [1, 1]);
+});
+
+for (const pause of ["prepare", "retry", "response"]) {
+  test("a shared log directory loses its explicit secondary root during " + pause, { timeout: 12_000 }, async t => {
+    const f = fixture(t, pause, ["b", "c"]);
+    f.transcript(id, f.b.path);
+    sharedRoots(f, true);
+    await f.start();
+    sharedRoots(f, false);
+    const board = await f.finish();
+    assert.deepEqual([f.calls(), board.tasks.length, board.scan.resultKind],
+      [[pause === "retry" ? 2 : 1, pause === "prepare" ? 0 : 1], 0, "partial"]);
+  });
+}
+
+test("reordering the same shared roots does not invalidate an explicit owner", { timeout: 12_000 }, async t => {
+  const f = fixture(t, "prepare", ["b", "c"]);
+  f.transcript(id, f.b.path);
+  sharedRoots(f, true);
+  await f.start();
+  sharedRoots(f, true, ["c", "b", "a"]);
+  assert.deepEqual((await f.finish()).tasks.map(task => task.workspaceId), ["a"]);
+  assert.deepEqual(f.calls(), [1, 1]);
+});
+
 test("a child directory cannot send evidence across an explicit parent workspace boundary", { timeout: 12_000 }, async t => {
   const f = fixture(t, null, []);
   const child = "fixture-helper";

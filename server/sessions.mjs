@@ -969,8 +969,10 @@ function indexWorkspaceRegistry({ global, tables }) {
     workspaces.push(workspace);
     for (const directory of roots) {
       const key = path.resolve(directory);
-      if (!byDirectory.has(key)) byDirectory.set(key, workspace);
-      else if (byDirectory.get(key) !== workspace) byDirectory.set(key, null);
+      // Shared roots still have a bounded set of valid owners. Preserve
+      // membership even when no single workspace can be inferred.
+      if (!byDirectory.has(key)) byDirectory.set(key, new Map());
+      byDirectory.get(key).set(id, workspace);
     }
     for (const sessionId of sessionIds) {
       if (sessionWorkspace.has(sessionId)) ownershipInvalid = true;
@@ -983,7 +985,11 @@ function indexWorkspaceRegistry({ global, tables }) {
 
 function registeredFor(registry, id, cwd) {
   // undefined means no hint, null means multiple owners share the path.
-  return registry.sessionWorkspace.get(id) ?? (cwd ? registry.byDirectory?.get(path.resolve(cwd)) : undefined);
+  const explicit = registry.sessionWorkspace.get(id);
+  if (explicit || !cwd) return explicit;
+  const candidates = registry.byDirectory?.get(path.resolve(cwd));
+  if (!candidates) return undefined;
+  return candidates.size === 1 ? candidates.values().next().value : null;
 }
 
 function discoveredWorkspace(cwd) {
@@ -1341,7 +1347,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     // JSONL headers are decoded lazily. Their cwd must be resolved against
     // the roots present at discovery, including secondary environment roots.
     const directoryOwners = new Map();
-    for (const [directory, owner] of registry.byDirectory || []) directoryOwners.set(directory, owner?.id ?? null);
+    for (const [directory, candidates] of registry.byDirectory || []) directoryOwners.set(directory, new Set(candidates.keys()));
     return { workspaces, sessions, diagnostics, ownership, directoryOwners, childToParent: evidenceParents,
       complete: !inaccessible && !segmented, inaccessible, segmented,
       ...(verifyUniqueId ? { duplicateId } : {}) };
@@ -1477,15 +1483,16 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       const projected = previous ? previous.projected : row.cwd;
       const cwd = meta.cwdFromLog ? meta.cwd : projected;
       const key = cwd ? path.resolve(cwd) : null;
-      const owner = key ? discovery.directoryOwners.get(key) : undefined;
+      const candidates = key ? discovery.directoryOwners.get(key) : undefined;
       if ((previous && previous.cwd !== cwd) || (cwd && cwd.includes("\0")) ||
-          (owner === null && !initial.explicit) || (owner && row.workspaceId && owner !== row.workspaceId) ||
-          (!initial.explicit && projected && cwd && path.resolve(projected) !== key && !owner)) {
+          (candidates?.size > 1 && !initial.explicit) ||
+          (candidates && row.workspaceId && !candidates.has(row.workspaceId)) ||
+          (!initial.explicit && projected && cwd && path.resolve(projected) !== key && !candidates)) {
         initial.ambiguous = true;
         return false;
       }
       if (!row.workspaceId && cwd) {
-        const workspace = owner ? workspaces.get(owner) : discoveredWorkspace(cwd);
+        const workspace = candidates ? workspaces.get(candidates.values().next().value) : discoveredWorkspace(cwd);
         if (!workspace) return false;
         if (!workspaces.has(workspace.id)) {
           workspaces.set(workspace.id, workspace);
@@ -1497,7 +1504,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       }
       row.cwd = cwd;
       Object.assign(meta, { cwd, workspaceId: row.workspaceId, workspaceTitle: row.workspaceTitle, workspacePath: row.workspacePath });
-      resolved.set(row.id, { projected, cwd, owner, workspaceId: row.workspaceId, file: row.file, sigKey: row.sigKey });
+      resolved.set(row.id, { projected, cwd, candidates, workspaceId: row.workspaceId, file: row.file, sigKey: row.sigKey });
       return true;
     }
 
@@ -1518,8 +1525,12 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
           // resolved session without touching a single transcript byte.
           if (log?.cwd) {
             const actual = registry.byDirectory?.get(path.resolve(log.cwd));
-            if ((actual === null ? null : actual?.id) !== log.owner ||
-                (actual && (actual.path !== row.workspacePath || actual.title !== row.workspaceTitle))) return false;
+            if (actual?.size !== log.candidates?.size) return false;
+            if (actual) {
+              const member = actual.get(row.workspaceId);
+              if (!member || member.path !== row.workspacePath || member.title !== row.workspaceTitle ||
+                  !log.candidates.isSubsetOf(actual)) return false;
+            }
           }
           if (row.workspaceId && lineageOwner && lineageOwner !== row.workspaceId) return false;
           lineageOwner ||= row.workspaceId;

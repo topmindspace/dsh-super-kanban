@@ -1154,13 +1154,13 @@ test("scan.start accepts mode=full and reports the mode", async (t) => {
 });
 
 test("a scan survives corrupt sessions and still cards the healthy ones", async (t) => {
-  const { home, service } = await setup(t, { withSessions: true });
+  const { home, service, fixture } = await setup(t, { withSessions: true });
   // Corrupt log + a log with malformed JSONL lines next to the healthy session.
   writeFileDeep(path.join(home, "sessions", "escaped-demo", "sess-corrupt", SESSION_FILE_NAME), Buffer.from("not zstd at all"));
   writeFileDeep(
     path.join(home, "sessions", "escaped-demo", "sess-badlines", SESSION_FILE_NAME),
     Buffer.concat([
-      zlib.zstdCompressSync(Buffer.from(`${JSON.stringify(event("session", 1, T0, { id: "sess-badlines", cwd: "/tmp/demo" }))}\n`)),
+      framesOf([event("session", 1, T0, { id: "sess-badlines", cwd: fixture.workspaceDir })]),
       zlib.zstdCompressSync(Buffer.from(`${JSON.stringify(event("user/message", 2, T0 + 1, { content: [{ type: "text", text: "hello" }] }))}\n`)),
       zlib.zstdCompressSync(Buffer.from("{broken line\n")),
     ]),
@@ -1184,7 +1184,27 @@ test("a scan survives corrupt sessions and still cards the healthy ones", async 
   // crashing the scan or being retried from a stale signature.
   const cache = readCacheFile(home);
   assert.ok(cache.sessions["sess-alpha"]);
+  assert.equal(cache.sessions["sess-badlines"].meta.workspaceId, "ws-demo");
   assert.match(cache.sessions["sess-corrupt"].meta.parseError, /decompress-failed/);
+});
+
+test("a valid header in a separate directory retains its own workspace despite a later malformed line", async t => {
+  const { home, service } = await setup(t, { withSessions: true });
+  const id = "sess-separate", cwd = path.join(home, "independent");
+  writeFileDeep(path.join(home, "sessions", "escaped-demo", id, SESSION_FILE_NAME), Buffer.concat([
+    framesOf([event("session", 1, T0, { id, cwd }), event("user/message", 2, T0 + 1, { content: "hello" })]),
+    zlib.zstdCompressSync(Buffer.from("{broken line\n")),
+  ]));
+  for (const mode of ["full", "incremental"]) {
+    assert.equal((await command(service, "scan.start", { mode })).status, 200);
+    assert.equal((await waitForScan(service)).state, "done");
+    const { workspaces } = (await request(service, {})).json;
+    assert.equal(workspaces.length, 2);
+    const separate = workspaces.find(w => w.path === cwd);
+    assert.equal(separate.source, "discovered");
+    assert.match(separate.id, /^ws_/);
+    assert.equal(readCacheFile(home).sessions[id].meta.workspaceId, separate.id);
+  }
 });
 
 test("rolling scans retain historical summaries and reactivate the same task after a new turn", async (t) => {
@@ -4508,6 +4528,12 @@ test("workspace ownership conflicts cannot move an excluded session to a visible
   assert.equal((await scan(["ws-demo", "open"])).state, "done");
   assert.equal((await request(service, {})).json.tasks.length, 0);
   assert.equal((await exclude(false)).status, 200);
+  // The explicit ID is no longer excluded, but its log still points at
+  // the directory owned exclusively by open. Neither may take the card.
+  assert.equal((await scan(["ws-demo", "open"])).resultKind, "partial");
+  assert.deepEqual((await request(service, {})).json.tasks, []);
+  a.path = b.path;
+  b.path = path.join(home, "open");
   assert.equal((await scan(["ws-demo", "open"])).state, "done");
   assert.deepEqual((await request(service, {})).json.tasks.map(row => row.workspaceId), ["ws-demo"]);
 });

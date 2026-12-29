@@ -195,9 +195,11 @@ async function verifyTodayPreview(page, url) {
     const response = await fetchFixtureState(route);
     if (response.status() !== 200) return route.fulfill({ response });
     const state = await response.json();
+    // One clock sample keeps fixture order stable across preemption or GC.
+    const activity = Date.now();
     state.tasks.push(...Array.from({ length: 6 }, (_, i) => ({
       id: "t_undated_" + i, title: "Unscheduled " + i, status: "backlog", priority: "P2",
-      origin: "manual", updatedAt: "2026-01-01T00:00:00.000Z", lastActivityAt: Date.now() - i,
+      origin: "manual", updatedAt: "2026-01-01T00:00:00.000Z", lastActivityAt: activity - i,
     })));
     await route.fulfill({ response, json: state });
   });
