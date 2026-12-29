@@ -46,6 +46,15 @@ const delivery = (...versions) => ({
   reportedFiles: [file], deliverySeries: [{ key: JSON.stringify(["reported", file]), versions }],
 });
 
+test("a pending-only report names the actual decision once without removing the local status", () => {
+  const task = card("印刷展览手册", delivery(version(null, { reviewedAt: undefined })));
+  const { report, results } = review([task]);
+  assert.equal(results[0].text, "当前待核对 · 版本待验收");
+  assert.equal(report.split("\n").at(-1), "• 「印刷展览手册」版本待验收");
+  const english = review([{ ...task, title: "Print guide" }], "en");
+  assert.equal(english.report.split("\n").at(-1), "• “Print guide” · Version awaiting review");
+});
+
 test("scope, receipt and version verdict may coexist without exposing their text", () => {
   const mixed = card("Park signs", { ...accepted, ...delivery(version("revise")),
     acceptanceCriteria: "Private address 123 Sample St. 555 010 0000", notes: "Private note",

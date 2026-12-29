@@ -69,9 +69,17 @@ function progressCommitments(rows, task, id) {
   return availableCommitments([...items.values()], task);
 }
 
-function commitmentProject(board, task) {
-  if (!task?.projectId) return "";
-  return board?.projects?.find(item => item.id === task.projectId && !item.archived)?.updatedAt || null;
+// The drawer already labels its projects, while the inbox and refreshed
+// board carry raw cards. Derive the same scope at selection and at save
+// without replacing the original card or borrowing its latest revision.
+function commitmentTarget(board, task) {
+  if (!task) return null;
+  const project = task.projectId && labeledProjects(board?.projects || []).find(row => row.id === task.projectId);
+  if (task.projectId && (!project?.updatedAt || project.archived)) return null;
+  return {
+    task: project ? { ...task, projectName: project.name, projectDisplayName: project.displayName } : task,
+    scopeVersion: JSON.stringify([task.workspaceId, task.projectId, project?.updatedAt]),
+  };
 }
 
 // Suggestions are ephemeral. Opening one snapshots both the original card
@@ -80,9 +88,10 @@ function CommitmentList({ board, task, items, disabled, onPick, check }) {
   const [ignored, ignore] = React.useState([]);
   const focus = React.useRef(null);
   React.useLayoutEffect(() => { if (ignored.length) focus.current?.focus(); }, [ignored]);
-  const review = handoffWaitReview(board, task);
-  const project = commitmentProject(board, task);
-  if (!items.length || !review || review.record || review.inactive || project === null || boardWriteBlock(board)) return null;
+  if (!items.length || boardWriteBlock(board)) return null;
+  const target = commitmentTarget(board, task);
+  const review = handoffWaitReview(board, target?.task);
+  if (!review || review.record || review.inactive) return null;
   const active = items.filter(item => !ignored.includes(item.quote));
   if (!active.length) return h("small", { tabIndex: -1, ref: focus, role: "status" }, t("本次已忽略"));
   return h("section", { className: "sk-handoff-wait sk-commitments", "aria-label": t("可能还有承诺未兑现") },
@@ -93,16 +102,17 @@ function CommitmentList({ board, task, items, disabled, onPick, check }) {
       h("div", { className: "sk-inline-actions" },
         h("button", { type: "button", className: "sk-text", disabled, "aria-haspopup": "dialog", onClick: event => {
           if (disabled || !event.currentTarget.isConnected || (check && !check())) return;
-          onPick({ review, item, project, check, today: relativeDueDate(0), trigger: { current: event.currentTarget } });
+          onPick({ review, item, scopeVersion: target.scopeVersion, check, today: relativeDueDate(0), trigger: { current: event.currentTarget } });
         } }, t("核对跟进")),
         h("button", { type: "button", className: "sk-text", disabled,
           onClick: () => ignore([...ignored, item.quote]) }, t("本次忽略"))))));
 }
 
 function CommitmentDialog({ board, choice, disabled, onRefresh, onClose, pushToast }) {
-  const { review, item, project, check, trigger } = choice;
-  const task = board?.tasks?.find(row => sameTaskChoice(review, row));
-  const current = () => !disabled && choice.today === relativeDueDate(0) && !task?.scopeProposal && project === commitmentProject(board, task) &&
+  const { review, item, scopeVersion, check, trigger } = choice;
+  const target = commitmentTarget(board, board?.tasks?.find(row => sameTaskChoice(review, row)));
+  const task = target?.task;
+  const current = () => !disabled && choice.today === relativeDueDate(0) && !task?.scopeProposal && scopeVersion === target?.scopeVersion &&
     (!check || check()) && (!item.spokenAt || (item.zone === Intl.DateTimeFormat().resolvedOptions().timeZone &&
       commitmentDate(item.when, item.spokenAt) === item.date));
   return h(HandoffWaitDialog, { board, task, review, trigger, suggestion: item, current, onChanged: onRefresh, onClose,

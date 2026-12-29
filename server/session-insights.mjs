@@ -304,6 +304,7 @@ export function createSessionInsights(t) {
   // calendar arithmetic to the reviewing device, with the original time.
   const promiseWhen = new RegExp([
     /\d{4}(?:-\d{1,2}-\d{1,2}|年\d{1,2}月\d{1,2}日)/.source,
+    /(?<!\d)\d{1,2}月\d{1,2}日/.source,
     /(?:今天|明天|后天|明早|明晚|今晚|[本这下]?(?:周|星期)[一二三四五六日天])(?:上午|下午|晚上|早上|中午)?/.source +
       /(?:\s*(?:[一二三四五六七八九十两]{1,3}点|\d{1,2}(?:点|[:：]\d{2}))半?)?/.source,
     /\b(?:today|tonight|(?:day after )?tomorrow|(?:(?:this|next) )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/.source +
@@ -323,9 +324,12 @@ export function createSessionInsights(t) {
     let body = quote.replace(/[。.!！]$/, "");
     if (when) {
       const at = body.indexOf(when);
-      body = body.slice(0, at).replace(/(?:[在于]|\b(?:by|on|before|the) )$/i, "") +
-        body.slice(at + when.length).replace(/^(?:之?前|[,，])/, "");
-      body = body.trim().replace(/ +/g, " ");
+      const left = body.slice(0, at).trimEnd().replace(/(?:[在于]|\b(?:by|on|before|the))$/i, "").trimEnd();
+      const right = body.slice(at + when.length).trimStart().replace(/^(?:之?前|[,，])/, "").trimStart();
+      // Join only at a known Chinese verb boundary. Whitespace elsewhere
+      // separates English words and must never fuse two fragments of a name.
+      const join = promiseZh.test(right) || /^(?:承诺|答应|表示|说|计划|打算|准备|负责|将|会|把)/.test(right);
+      body = (left + (join ? "" : " ") + right).trim().replace(/ +/g, " ");
     }
     const en = /^([a-z][a-z'-]{0,24}(?: team)?)(?:['’]ll| will| (?:promised|plans?|agreed) to| (?:am|is|are) going to) (.+)$/i.exec(body);
     if (en) {
@@ -381,11 +385,17 @@ export function createSessionInsights(t) {
 
   function commitmentFacts(raw, source = insightSource(raw), prior = [], round = 1, resolveOnly = false) {
     if (!raw || source.truncated || isPortableEcho(raw)) return [];
-    const original = new Set(raw.split(/\r?\n/).map(line => line.trim()));
+    // Match the whitespace folding in insightSource, keeping the original
+    // quote. Reject any other transformation, including partial redactions.
+    const original = new Map(raw.split(/\r?\n/).map(text => {
+      const line = text.trim();
+      return [line.replace(/[ \t\u3000]+/g, " "), line];
+    }));
     let open = prior.slice();
-    for (const line of reportedLines(source.lines.join("\n")).split("\n")) {
+    for (const cleaned of reportedLines(source.lines.join("\n")).split("\n")) {
+      const line = original.get(cleaned);
       // Removing a URL or redacting part of a line can change its meaning.
-      if (!line || !original.has(line) || /[\\/@\x60]|\b(?:id|uuid)\s*[:=]|[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/i.test(line)) continue;
+      if (!line || /[\\/@\x60]|\b(?:id|uuid)\s*[:=]|[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/i.test(line)) continue;
       const plain = line.replace(/^(?:[-+•]\s+|\d{1,3}[.)、]\s*)/, "")
         .replace(/^(?:下一步|进展|摘要|承诺|后续|progress|summary|next(?: steps?)?|commitment)\s*[:：]\s*/i, "");
       for (const sentence of plain.split(/(?<=[。！？；;])|(?<=[.!?])\s+/)) {

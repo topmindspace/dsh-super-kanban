@@ -37,6 +37,7 @@ export async function commitments(page, url, language = "zh", mini = false, fixt
   const fields = { projectId: project.id, status: "in_progress", notes: "Keep this", title: "Venue proof" };
   const linked = await command("task.create", fields);
   const other = await command("task.create", fields);
+  const poster = await command("task.create", { ...fields, progress: 40, title: "发布展览海报" });
   const latest = async id => (await state()).tasks.find(task => task.id === id);
   await command("task.update", { id: linked.id, expectedCreatedAt: linked.createdAt, expectedUpdatedAt: linked.updatedAt,
     patch: { followUpDate: tomorrow } });
@@ -99,6 +100,10 @@ export async function commitments(page, url, language = "zh", mini = false, fixt
     await save.press("Enter");
     await editor.waitFor({ state: "hidden" });
     assert.equal(await panel.locator("input:checked").count(), 1);
+    // A host refresh may supersede the read immediately following the
+    // write. Wait for the board to render the receipt independently of
+    // the editor closing, then require both its UI and persisted state.
+    await panel.locator(".sk-commitments").waitFor({ state: "detached" });
     assert.equal(await button(panel, "核对跟进").count(), 0);
     const saved = await state();
     assert.deepEqual(saved.tasks, before.tasks);
@@ -116,10 +121,44 @@ export async function commitments(page, url, language = "zh", mini = false, fixt
 
     await page.setViewportSize({ width: 1260, height: 820 });
     await page.locator("[data-sk-view=board]").click();
+    const progress = page.locator(".sk-progress-dialog"), note = progress.getByRole("textbox", { name: t("进展内容"), exact: true });
+    const summary = field(progress, "追加进展");
+    await page.locator('.sk-card[data-task-id="' + poster.id + '"] .sk-card-open').click();
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.locator(".sk-drawer .sk-add-progress").click();
+    await note.fill("Keep my handwritten update");
+    await button(progress, "粘贴 AI 回复").press("Enter");
+    await field(progress, "最终回复").fill("标题：发布展览海报\n进展：已核对海报像素，符合印刷要求。\n我会在 " +
+      tomorrow + " 前发送印刷样稿。");
+    await button(progress, "本地提取").press("Enter");
+    await summary.fill("My poster revision");
+    await button(progress, "核对跟进").press("Enter");
+    await actor.waitFor();
+    assert.equal(await action.inputValue(), "发送印刷样稿");
+    assert.equal(await date.inputValue(), tomorrow);
+    assert.ok(await save.isEnabled(), await editor.innerText());
+    assert.ok((await editor.innerText()).includes(project.name));
+    await save.press("Enter");
+    await editor.waitFor({ state: "hidden" });
+    assert.equal(await summary.inputValue(), "My poster revision");
+    await progress.locator(".sk-commitments").waitFor({ state: "detached" });
+    assert.equal(await button(progress, "核对跟进").count(), 0);
+    const afterPoster = await state();
+    assert.deepEqual(afterPoster.tasks, before.tasks);
+    assert.equal(afterPoster.handoffWaits.filter(row => row.id === poster.id && row.what === "发送印刷样稿" &&
+      row.followUpDate === tomorrow).length, 1);
+    await page.keyboard.press("Escape");
+    await button(progress, "放弃编辑").press("Enter");
+    assert.equal(await note.inputValue(), "Keep my handwritten update");
+    await note.fill("");
+    await page.keyboard.press("Escape");
+    await progress.waitFor({ state: "hidden" });
+    await page.keyboard.press("Escape");
+    await page.locator(".sk-drawer").waitFor({ state: "hidden" });
+    await page.setViewportSize({ width: 1260, height: 820 });
     await page.locator('.sk-card[data-task-id="' + other.id + '"] .sk-card-open').click();
     await page.setViewportSize({ width: 320, height: 700 });
     await page.locator(".sk-drawer .sk-add-progress").click();
-    const progress = page.locator(".sk-progress-dialog"), note = progress.getByRole("textbox", { name: t("进展内容"), exact: true });
     await note.fill(quote);
     await button(progress, "本次忽略").press("Enter");
     assert.ok(await progress.getByText(t("本次已忽略"), { exact: true }).evaluate(node => node === document.activeElement));
@@ -127,14 +166,17 @@ export async function commitments(page, url, language = "zh", mini = false, fixt
     assert.equal(await button(progress, "核对跟进").count(), 0);
     await note.fill("Private unsaved draft");
     await button(progress, "粘贴 AI 回复").press("Enter");
-    await field(progress, "最终回复").fill("User: Proof? \nAssistant: " + quote +
+    const pasted = zh ? (mini ? "我会在12月31日前发送印刷样稿。" : "我会在 " + tomorrow + " 前发送印刷样稿。") : quote;
+    await field(progress, "最终回复").fill("User: Proof? \nAssistant: " + pasted +
       "\nUser: Continue\nAssistant: " + (zh ? "已发报价。" : "Ava sent the quote."));
     await button(progress, "本地提取").press("Enter");
-    const summary = field(progress, "追加进展");
     await summary.fill("My revision");
     await button(progress, "核对跟进").press("Enter");
-    assert.equal(await date.inputValue(), "");
+    assert.ok((await editor.innerText()).includes(pasted));
+    if (zh) assert.equal(await action.inputValue(), "发送印刷样稿");
+    assert.equal(await date.inputValue(), zh && !mini ? tomorrow : "");
     await actor.fill("Edited locally");
+    assert.ok(await save.isEnabled(), await editor.innerText());
     // Another window records a wait after the user opens the suggestion.
     await command("handoff.wait", { boardId: before.storage.boardId, id: other.id,
       expectedCreatedAt: other.createdAt, expectedUpdatedAt: other.updatedAt, expectedRevision: null,
@@ -151,8 +193,8 @@ export async function commitments(page, url, language = "zh", mini = false, fixt
     await button(progress, "放弃编辑").press("Enter");
     assert.equal(await note.inputValue(), "Private unsaved draft");
     assert.deepEqual((await state()).tasks, before.tasks);
-    assert.deepEqual(writes.map(row => row.op), ["handoff.wait", "transcript.preview"]);
-    assert.doesNotMatch(JSON.stringify(writes), /Private unsaved|My revision|Edited locally|venue-chat/);
+    assert.deepEqual(writes.map(row => row.op), ["handoff.wait", "transcript.preview", "handoff.wait", "transcript.preview"]);
+    assert.doesNotMatch(JSON.stringify(writes), /handwritten|My poster revision|Private unsaved|My revision|Edited locally|venue-chat/);
     if (mini) assert.deepEqual(await page.evaluate(() => window.progressCalls),
       { reads: [rows[0].sessionId, rows[1].sessionId], runs: 0 });
     else assert.equal(reads.length, 2);

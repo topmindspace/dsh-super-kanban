@@ -34,6 +34,32 @@ test("a single concrete promise keeps its own words, actor and action", () => {
   assert.equal(read("Ava will send the proof tomorrow at 3 pm.", late)[0].what, "send the proof");
 });
 
+test("Chinese date padding keeps the speaker, original quote and English word boundaries intact", () => {
+  for (const quote of ["我会在 2026-12-31 前发送印刷样稿。", "我会在2026-12-31前发送印刷样稿。",
+    "我会于　2026年12月31日　前 发送印刷样稿。"]) {
+    const [candidate] = read(quote);
+    assert.equal(candidate?.date, "2026-12-31", quote);
+    assert.equal(candidate.quote, quote);
+    assert.equal(candidate.who, "回复者");
+    assert.equal(candidate.what, "发送印刷样稿");
+  }
+  assert.equal(read("小林 明天 会发送样稿。", late)[0]?.who, "小林");
+  assert.equal(read("Ava will tomorrow send the proof.", late)[0]?.what, "send the proof");
+  assert.equal(read("Ava will send the proof by 2032-01-02.")[0]?.what, "send the proof");
+  for (const split of ["小 林会在 2026-12-31 前发送样稿。", "小 2026-12-31 林会发送样稿。",
+    "Av tomorrow a will send the proof.", "小林会在 12月31日 或 1月1日 发送样稿。"]) assert.deepEqual(read(split), []);
+});
+
+test("a month and day without a year remain an undated quote even with a known message time", () => {
+  for (const quote of ["我会在12月31日前发送印刷样稿。", "我会在 12月31日 前发送印刷样稿。"]) {
+    const [candidate] = read(quote, late);
+    assert.equal(candidate?.when, "12月31日", quote);
+    assert.equal(candidate.quote, quote);
+    assert.equal(candidate.what, "发送印刷样稿");
+    assert.equal(candidate.date, "");
+  }
+});
+
 test("only a valid original utterance time can anchor a relative date", () => {
   for (const spokenAt of [undefined, null, 0, -1, NaN, "2031-12-31", 8.65e15]) {
     const [candidate] = read(promise, spokenAt);

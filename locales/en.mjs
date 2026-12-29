@@ -59,6 +59,7 @@ export default Object.freeze({
   "会话显示「{0}」已完成，尚未验收。": "The session reports “{0}” complete. Acceptance is pending.",
   "「{0}」已标为完成，尚未验收。": "“{0}” was marked done. Acceptance is pending.",
   "「{0}」仍需核对。": "“{0}” still needs review.",
+  "「{0}」{1}": "“{0}” · {1}",
   "阶段成果 · {0} 至 {1}（当前筛选）": "Project results · {0} to {1} (current filters)",
   "按本地日期汇总。交付物和版本通过不代表整项验收。": "Dates are local. A deliverable or an approved version does not imply task acceptance.",
   "阶段成果": "Project results",

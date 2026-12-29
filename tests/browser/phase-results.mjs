@@ -86,6 +86,8 @@ export async function phaseResults(page, url, language = "zh", mini = false, fix
     await toggle(report);
     const preview = await report.locator("pre").innerText();
     assert.equal(preview.match(/Riverside signs/g).length, 1);
+    assert.equal(preview.split("\n").find(line => line.includes("Garden map")),
+      language === "en" ? "• “Garden map” · Versions returned" : "• 「Garden map」版本退修");
     assert.match(preview, /\d{4}-\d\d-\d\d/);
     assert.doesNotMatch(preview, /555|private|Hidden work|\.pdf/i);
     if (language === "en") assert.doesNotMatch(preview, /\p{Script=Han}/u);

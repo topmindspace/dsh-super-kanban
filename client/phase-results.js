@@ -82,7 +82,8 @@ function phaseTaskResult(task, check, receipt, files, start, now) {
   const title = phaseTitle(task);
   const lead = phaseSentence(kind, title, check);
   const sentence = [lead, ...outstanding].join(" · ");
-  const line = [(at ? localDateKey(at) + " " : "") + lead, ...labels.slice(at ? 1 : 0)].join(" · ");
+  const line = at ? [localDateKey(at) + " " + lead, ...labels.slice(1)].join(" · ") :
+    t("「{0}」{1}", [title, outstanding.join(" · ")]);
   return { ...taskChoice(task), at, kind, title, sentence, line, text: labels.join(" · "),
     section: task.reviewTools?.length && ["versions", "delivery"].includes(target) ? null : target };
 }
