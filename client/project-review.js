@@ -47,7 +47,7 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
       !done ? 5 : acceptedWeek ? 6 : active ? 7 : 8;
     // Signal labels and descriptions may name other projects, paths or people.
     // Build the model-facing facts exclusively from known categories.
-    const current = receipt ? (task.scopeProposal?.id ? t("原范围已验收") : t("已人工验收")) :
+    const current = receipt ? (hasScopeProposal(task) ? t("原范围已验收") : t("已人工验收")) :
       done ? t("已完成，尚无有效验收记录") : STATUS_META[status].label;
     const manual = projectManualSteps(task), checked = manual.filter(step => step.done).length;
     steps.total += manual.length;
@@ -60,7 +60,7 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
       overdue && t("已逾期"),
       versions.pending > 0 && t("版本待验收"),
       versions.changed > 0 && t("来源有变化"),
-      review && (task.scopeProposal?.id ? t("新范围待核对") : task.needsAcceptanceReview ? t("待重新验收") : t("待核对的结果")),
+      review && (hasScopeProposal(task) ? t("新范围待核对") : task.needsAcceptanceReview ? t("待重新验收") : t("待核对的结果")),
       due === today && t("今天到期"),
       followUp && t("跟进提醒"),
       moved ? STATUS_META[lastMove.from].label + " → " + current : current,
@@ -106,7 +106,7 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
     const line = "\n- " + label + " · " + facts.join(" · ");
     if (input.length + line.length > CHAT_INPUT_LIMIT) break;
     input += line;
-    const reason = task.scopeProposal?.id && currentAcceptanceReceipt(task)
+    const reason = hasScopeProposal(task) && currentAcceptanceReceipt(task)
       ? t("新范围待核对") + " · " + t("原范围已验收") : facts[0];
     priorities.push({ id: task.id, title: task.title, number, label, reason, checklist });
   }

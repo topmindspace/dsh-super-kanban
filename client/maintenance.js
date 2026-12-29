@@ -65,6 +65,13 @@ function IgnoredSessionList({ maintenance, revision, busy, run }) {
 
 function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanGuard, scanBlocked, onScanDetails, onBack, backLabel, onOpen, panelActive = true }) {
   const maintenance = data.maintenance || {};
+  const storage = data.storage || {};
+  const recovery = storage.recoveryRequired;
+  const readOnly = storage.writable === false || storage.requiresRestart || recovery === "unavailable";
+  const scanning = data.scan?.state === "running";
+  const transferBlocked = recovery ? t("看板恢复不完整，暂不能迁移或收发同步包。仍可查看配对收发记录或断开配对。") : "";
+  const fullBlocked = readOnly ? t("存储不可写，暂不能导出或预览完整包。")
+    : scanning ? t("请等待扫描结束后再导出或预览完整包。") : "";
   const trashSearch = React.useRef(null);
   const pending = React.useRef(false);
   const [busy, setBusy] = React.useState(false);
@@ -76,9 +83,12 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
   const pointsRef = React.useRef(null);
   const fileRef = React.useRef(null);
   const pickerRef = React.useRef(null);
+  const exportRef = React.useRef(null);
+  const recordsRef = React.useRef(null);
   const previewOrigin = React.useRef(null);
-  const restoreBlocked = data.storage?.writable === false ? t("看板无法写入，恢复操作暂不可用。")
-    : data.scan?.state === "running" ? t("请等待扫描结束后再恢复备份。") : "";
+  const restoreBlocked = transferBlocked && ["migrate", "sync"].includes(preview?.mode) ? transferBlocked
+    : readOnly ? t("看板无法写入，恢复操作暂不可用。")
+    : scanning ? t("请等待扫描结束后再恢复备份。") : "";
   const [points, setPoints] = React.useState(null);
   const [scanHistory, setScanHistory] = React.useState(null);
   const [pointsError, setPointsError] = React.useState("");
@@ -95,6 +105,16 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
   const [resetPlan, setResetPlan] = React.useState(null);
   const [lockedFile, setLockedFile] = React.useState(null);
   const [choices, setChoices] = React.useState({});
+  const [hasDraft, setHasDraft] = React.useState(false);
+  const [adopt, setAdopt] = React.useState(null);
+  const [adopted, setAdopted] = React.useState(false);
+  const adoptRef = React.useRef(null);
+  const [selectedGoal, setGoal] = React.useState(!recovery && maintenance.syncAttention ? "sync" : "full");
+  const goal = recovery && selectedGoal === "migrate" ? "restore" : selectedGoal;
+  const jsonOnly = goal === "restore" && Boolean(fullBlocked);
+  const [destination, setDestination] = React.useState("");
+  const [reviewVersion, setReviewVersion] = React.useState(0);
+  const onReviewed = () => setReviewVersion(n => n + 1);
   const pass = React.useRef(null);
   const reveal = (node) => {
     if (!node?.isConnected) return;
@@ -106,6 +126,29 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
   React.useEffect(() => {
     if (preview || backupError || restored || lockedFile) reveal(resultRef.current);
   }, [preview, backupError, restored, lockedFile]);
+  React.useEffect(() => {
+    if (recovery && selectedGoal === "migrate") setGoal("restore");
+    if (!recovery && adopt) setAdopt(null);
+    if (panelActive && (adopt || (adopted && !recovery))) reveal(adoptRef.current);
+  }, [adopt, adopted, recovery, panelActive, selectedGoal]);
+  // Wait for the selected controls to mount or re-enable. Navigation never
+  // opens a file dialog, starts a download or submits a restore.
+  React.useEffect(() => {
+    if (!destination || !panelActive) return;
+    if (destination === "points") {
+      const details = pointsRef.current;
+      if (details) {
+        if (details.open) void readPoints();
+        else details.open = true;
+        reveal(details.querySelector("summary"));
+      }
+    } else if (destination === "export") reveal(fullBlocked ? recordsRef.current : exportRef.current);
+    else if (destination === "origin" && previewOrigin.current?.isConnected) {
+      const origin = previewOrigin.current;
+      reveal(origin.closest("details:not([open])")?.querySelector("summary") || origin);
+    } else reveal(pickerRef.current);
+    setDestination("");
+  }, [destination, panelActive]);
   React.useEffect(() => {
     const next = Number(data.settings?.initialDays);
     if (!resetPlan && Number.isFinite(next) && next >= 1) setResetDays(next);
@@ -155,6 +198,7 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
     if (scanFinishedAt && historyOpen.current) void readHistory();
   }, [scanFinishedAt, readHistory]);
   const clearPreview = () => {
+    setAdopted(false);
     setRestored(false);
     setLockedFile(null);
     setChoices({});
@@ -164,7 +208,7 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
   };
   const cancelPreview = () => {
     clearPreview();
-    reveal(previewOrigin.current?.isConnected ? previewOrigin.current : pickerRef.current);
+    setDestination("origin");
   };
   const uploadBackupFile = async ({ file, password }, confirmation) => {
     const packed = !!password || /\.skpack$/i.test(file.name) || await file.slice(0, 8).text() === "SKPACK1\n";
@@ -177,7 +221,7 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
     try {
       // Use the original bytes twice: preview is read-only and confirmation
       // checks those exact bytes, without holding a parsed board in the browser.
-      const body = requestPackageBody(file, password, confirmation?.mode === "sync" ? choices : undefined, headers);
+      const body = requestPackageBody(file, password, confirmation?.mode === "sync" ? syncSelection(confirmation, choices).choices : undefined, headers);
       return await apiRequest((packed ? "/package" : "/backup") + (confirmation ? "/restore" : "/preview"), { method: "POST", headers, body });
     } finally {
       if (confirmation) invalidateBoardState();
@@ -207,8 +251,11 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
   const previewBackup = (file) => {
     if (!file) return;
     void prepareBackup(file.name, async () => {
-      if (await file.slice(0, 8).text() === "SKLOCK1\n") return { file, locked: true };
-      if (/\.skpack$/i.test(file.name) || await file.slice(0, 8).text() === "SKPACK1\n") return { file };
+      const magic = await file.slice(0, 8).text();
+      if (magic === "SKLOCK1\n" || /\.skpack$/i.test(file.name) || magic === "SKPACK1\n") {
+        if (jsonOnly) throw new Error(fullBlocked);
+        return { file, locked: magic === "SKLOCK1\n" };
+      }
       const limit = maintenance.backupFileMaxBytes;
       if (limit > 0 && file.size > limit) throw new Error(standalone
         ? t("备份超过 {0} MiB，无法通过工作台导入或导出。", [limit / 1024 ** 2])
@@ -217,21 +264,45 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
     });
   };
 
-  const recovery = data.storage?.recoveryRequired;
-  const [adopt, setAdopt] = React.useState(null);
-  const [goal, setGoal] = React.useState(!recovery && maintenance.syncAttention ? "sync" : "full");
-  const [reviewVersion, setReviewVersion] = React.useState(0);
-  const onReviewed = () => setReviewVersion(n => n + 1);
-  const picker = goal !== "full" && h(React.Fragment, null,
+  const reviewPending = Boolean(recovery && (lockedFile || preview));
+  const navigationBlocked = !recovery ? "" : reviewPending ? t("请先完成或取消当前预览，再切换操作。")
+    : hasDraft ? t("请先处理备份设置中尚未保存的输入，再切换操作。")
+    : adopt ? t("请先确认或取消保留当前看板。") : "";
+  const canNavigate = !busy && !navigationBlocked;
+  const goToBackup = target => {
+    if (!canNavigate) return;
+    const next = target === "export" ? "full" : "restore";
+    if (goal !== next) { clearPreview(); setGoal(next); }
+    setDestination(target);
+  };
+  const count = data.tasks?.length || 0;
+  const adoptBlocked = readOnly ? t("存储不可写，暂不能恢复或确认当前看板。")
+    : scanning ? t("扫描结束后才能恢复或确认当前看板。")
+    : !storage.writable || !storage.recoveryToken || !storage.savedAt || !Array.isArray(data.tasks) ? t("无法核对当前看板版本，请重新打开看板。")
+    : adopt && (adopt.payload.expectedSavedAt !== storage.savedAt || adopt.payload.recoveryToken !== storage.recoveryToken ||
+        adopt.count !== count) ? t("看板已变化，请取消后重新核对。") : "";
+  const afterRecovery = t("如需同步，请核对两端看板，断开旧配对后重新配对。") +
+    (standalone ? "" : " " + t("请按需手动重开自动扫描、AI 分析、作业回执及外部来源的自动读取和建卡。"));
+  const acceptBoard = () => run(async () => {
+    setAdopt(null);
+    try { await command("backup.acceptRecovery", adopt.payload); }
+    catch (error) {
+      if (error.code === "revision-conflict") await reload(true);
+      throw error;
+    }
+    clearPreview();
+    setAdopted(true);
+  });
+  const picker = goal !== "full" && !(recovery && goal === "sync") && h(React.Fragment, null,
       h("p", { className: "sub" }, standalone ?
         t("选择后，文件将上传到当前 MiniMax Code 的看板服务以供预览。仅使用可信文件。") :
         t("选择后，文件将上传到当前 DSH 的看板服务以供预览。远程连接时请先确认服务器可信。")),
       h("div", { className: "sk-pack-action" },
-        h("button", { type: "button", ref: pickerRef, disabled: busy, className: "sk-btn primary",
+        h("button", { type: "button", ref: pickerRef, disabled: !canNavigate, className: "sk-btn primary",
           onClick: () => fileRef.current?.click() }, t("选择文件并预览")),
-        h("span", { className: "sub" }, goal === "restore" ? ".skpack / .json" : ".skpack"),
+        h("span", { className: "sub" }, jsonOnly ? ".json" : goal === "restore" ? ".skpack / .json" : ".skpack"),
         h("input", { ref: fileRef, hidden: true, type: "file", "aria-label": t("选择文件并预览"),
-          accept: goal === "restore" ? ".json,application/json,.skpack" : ".skpack", disabled: busy,
+          accept: jsonOnly ? ".json,application/json" : goal === "restore" ? ".json,application/json,.skpack" : ".skpack", disabled: !canNavigate,
           onChange: (event) => {
             const file = event.target.files?.[0];
             event.target.value = "";
@@ -243,26 +314,42 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
       h("button", { type: "button", className: "sk-btn ghost", onClick: onBack }, h(Icon, { name: "back", size: 14 }), backLabel || t("返回看板")),
       h("h2", null, t("维护与备份"))) : null,
     h("small", { className: "sk-build-id" }, t("界面版本"), " · ", standalone ? "MiniMax Code" : "DSH", " ", CLIENT_BUILD),
-    recovery && h("section", { className: "sk-management-card" },
+    recovery && h("section", { className: "sk-management-card sk-recovery-guide", "aria-label": t("核对恢复结果") },
       h("strong", { role: "alert" }, t("看板恢复不完整，后台读取、同步和定时备份已暂停。")),
       h("p", null, recovery === "corrupt" ? t("看板文件编码或格式损坏，当前可能是空板。")
         : recovery === "migration" ? t("旧看板迁移失败，当前可能是空板。")
         : recovery === "unavailable" ? t("无法安全读取或备份原件。请先检查文件权限、空间和应用版本，再重新打开看板。")
         : t("部分记录未能完整载入，请核对任务和清单。")),
-      data.storage.partialBackup && h("p", null, t("原文件已保存在看板数据目录的 backups 文件夹。")),
-      data.storage.writable && !data.storage.requiresRestart && data.storage.recoveryToken && h(React.Fragment, null,
-        h("p", null, t("请先导出抢救结果，再从正常备份或恢复点恢复。若已核对并决定保留当前看板，可在此确认。")),
-        adopt && h("p", { role: "alert" }, t("确认后将以这 {0} 项任务为准，原同步需重新建立。请另行核对并开启自动读取。", [adopt.count])),
-        h("div", { className: "sk-inline-actions" }, adopt ? h(React.Fragment, null,
-          h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => setAdopt(null) }, t("暂不确认")),
-          h("button", { className: "sk-btn danger", type: "button", disabled: busy, onClick: () => run(async () => {
-            setAdopt(null);
-            await command("backup.acceptRecovery", adopt.payload);
-            clearPreview();
-          }, t("已确认当前看板，请核对自动读取和同步设置。")) }, t("确认使用抢救结果")))
-          : h("button", { className: "sk-btn", type: "button", disabled: busy,
-              onClick: () => setAdopt({ count: data.tasks.length, payload: { expectedSavedAt: data.storage.savedAt,
-                recoveryToken: data.storage.recoveryToken, confirmed: true } }) }, t("使用当前看板"))))),
+      storage.partialBackup && h("p", null, t("原文件已保存在看板数据目录的 backups 文件夹。")),
+      h("ol", { className: "sk-recovery-steps" },
+        h("li", null,
+          h("p", null, fullBlocked ? fullBlocked + " " + t("可另存明文 JSON，不含文件。")
+            : t("另存抢救副本，勿覆盖正常备份。抢救副本导回后仍需核对。")),
+          h("div", { className: "sk-inline-actions" },
+            h("button", { className: "sk-btn", type: "button", disabled: !canNavigate,
+              onClick: () => goToBackup("export") }, t("前往导出抢救副本")))),
+        h("li", null,
+          h("p", null, t("优先预览正常备份或本机恢复点。确认恢复才会替换看板。")),
+          h("div", { className: "sk-inline-actions" },
+            h("button", { className: "sk-btn", type: "button", disabled: !canNavigate,
+              onClick: () => goToBackup("file") }, fullBlocked ? t("预览 JSON 备份") : t("预览正常备份")),
+            h("button", { className: "sk-btn", type: "button", disabled: !canNavigate,
+              onClick: () => goToBackup("points") }, t("查看本机恢复点")))),
+        h("li", null,
+          h("p", null, standalone ? t("没有可用备份时，请先核对当前的 {0} 项任务和清单。", [count])
+            : t("没有可用备份时，请先核对当前的 {0} 项任务、清单和忽略项。", [count])),
+          adoptBlocked && h("p", { role: "status" }, adoptBlocked),
+          adopt && !adoptBlocked && h("p", { role: "alert" }, t("确认后将以当前的 {0} 项任务为准。", [adopt.count]), " ", afterRecovery),
+          h("div", { className: "sk-inline-actions" },
+            h("button", { ref: adoptRef, className: "sk-btn", type: "button", disabled: busy || (!adopt && Boolean(adoptBlocked || navigationBlocked)),
+              onClick: () => setAdopt(adopt ? null : { count, payload: { expectedSavedAt: storage.savedAt,
+                recoveryToken: storage.recoveryToken, confirmed: true } }) }, adopt ? t("暂不确认") : t("使用当前看板")),
+            adopt && h("button", { className: "sk-btn danger", type: "button", disabled: busy || Boolean(adoptBlocked),
+              onClick: acceptBoard }, t("确认使用抢救结果"))))),
+      navigationBlocked && !(adopt && adoptBlocked) && h("p", { role: "status" }, navigationBlocked,
+        reviewPending && h("button", { type: "button", className: "sk-text", onClick: () => reveal(resultRef.current) }, t("返回当前预览")))),
+    adopted && !recovery && h("section", { ref: adoptRef, tabIndex: -1, className: "sk-management-card", role: "status" },
+      h("strong", null, t("已确认当前看板")), h("p", null, afterRecovery)),
     standalone && data.storage?.writable === false ? h("section", { className: "sk-management-card" },
       h("p", { role: "alert" }, data.storage.conflict === "state"
         ? t("其他实例已更新看板。请关闭共用此目录的实例，再重新打开看板以载入最新数据。")
@@ -273,28 +360,27 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
       !onBack && h("h3", null, t("维护与备份")),
       maintenance.recovery?.length ? h("button", { type: "button", className: "sk-text",
         onClick: () => reveal(trashSearch.current) }, t("找回单个任务 · 回收站（{0}）", [maintenance.recovery.length])) : null,
+      transferBlocked && h("p", null, transferBlocked),
       h("div", { className: "sk-backup-goals", role: "group", "aria-label": t("选择操作") },
         [["full", t("备份到文件")], ["restore", t("从备份恢复")],
-          ["migrate", t("复制到另一个应用")], ["sync", t("保持两边更新")]].map(([key, label]) =>
-          h("button", { key, type: "button", className: "sk-btn", "aria-pressed": goal === key, disabled: busy,
+          ["migrate", t("复制到另一个应用")], ["sync", recovery ? t("同步记录与配对") : t("保持两边更新")]].map(([key, label]) =>
+          h("button", { key, type: "button", className: "sk-btn", "aria-pressed": goal === key,
+            disabled: !canNavigate || Boolean(recovery && key === "migrate"),
             onClick: () => { if (goal !== key) { clearPreview(); setGoal(key); } } }, label))),
-      h(BoardPackages, { goal, picker, busy, run, clearPreview, standalone, pushToast, onOpen, panelActive, reviewVersion, onReviewed,
+      h(BoardPackages, { goal, picker, busy: busy || Boolean(recovery && adopt), run, clearPreview, standalone, pushToast, onOpen,
+        panelActive, reviewVersion, onReviewed, recovery, fullBlocked, exportRef, setHasDraft,
         syncAttention: maintenance.syncAttention }),
       goal === "full" && h("div", { className: "sk-record-export" },
-        h("button", { className: "sk-btn", type: "button", disabled: busy,
+        h("button", { ref: recordsRef, className: "sk-btn", type: "button", disabled: busy,
           onClick: () => run(downloadExport, t("已请求下载备份，请确认文件已保存。"), false) }, t("只导出记录 · 明文，不含文件")),
         h("p", { className: "sub" }, t("JSON 只保存看板记录，不受上方加密选项影响。恢复时会替换看板。"))),
       goal === "restore" && restored && h("div", { className: "sk-board-notice sk-restore-receipt", tabIndex: -1,
         ref: resultRef, role: "status" },
         h("strong", null, t("备份已恢复，已保留恢复前的快照")),
-        h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: () => {
-          const details = pointsRef.current;
-          if (!details) return;
-          if (details.open) void readPoints();
-          else details.open = true;
-          reveal(details.querySelector("summary"));
-        } }, t("查看恢复点"))),
+        h("button", { type: "button", className: "sk-btn", disabled: !canNavigate,
+          onClick: () => goToBackup("points") }, t("查看恢复点"))),
       goal === "restore" && h("p", null, t("先预览再确认。恢复会替换看板记录，已有文件副本会保留。")),
+      jsonOnly && h("p", { className: "sub" }, fullBlocked),
       goal !== "sync" && picker,
       goal === "restore" && h("details", { ref: pointsRef, onToggle: (event) => {
         if (event.currentTarget.open) void readPoints();
@@ -305,7 +391,7 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
             : point.reason === "merge" ? t("手动合并前") : t("恢复前");
           const label = (index + 1) + ". " + (point.at ? `${reason} · ${boardTime(point.at)}` : t("旧版恢复点"));
           return h("div", { className: "sk-management-row", key: point.id }, h("span", null, label),
-            h("button", { className: "sk-btn", type: "button", disabled: busy || data.scan?.state === "running",
+            h("button", { className: "sk-btn", type: "button", disabled: !canNavigate,
               onClick: event => {
                 previewOrigin.current = event.currentTarget;
                 return prepareBackup(label, () => ({ restorePointId: point.id }));
@@ -314,6 +400,7 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
         h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: readPoints }, t("刷新"))),
       lockedFile && h("form", { ref: backupError ? undefined : resultRef, tabIndex: -1, className: "sk-pack-unlock", onSubmit: e => {
         e.preventDefault();
+        if (busy || jsonOnly) return;
         const password = pass.current.value;
         pass.current.value = "";
         void run(async () => {
@@ -328,7 +415,7 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
         h("p", { className: "sub" }, t("文件和口令会提交给当前看板服务，预览和确认时各验证一次。")),
         h("div", { className: "sk-inline-actions" },
           h("button", { type: "button", className: "sk-btn", disabled: busy, onClick: cancelPreview }, t("取消")),
-          h("button", { type: "submit", className: "sk-btn primary", disabled: busy }, t("解锁并预览")))),
+          h("button", { type: "submit", className: "sk-btn primary", disabled: busy || jsonOnly }, t("解锁并预览")))),
       busy && h("p", { role: "status", className: "sub" }, t("正在处理，请稍候…")),
       backupError ? h("p", { ref: resultRef, tabIndex: -1, role: "alert", className: "sk-error-detail" }, backupError) : null,
       preview ? h("div", { ref: resultRef, tabIndex: -1, role: "region", "aria-label": t("预览恢复"), className: "sk-board-notice sk-restore-preview" },
@@ -357,10 +444,12 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
             t("恢复后将替换当前看板。系统会先保存恢复点，回退不会移除新增文件。")))),
         h("div", { className: "sk-inline-actions" },
           h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: cancelPreview }, t("取消")),
-          h("button", { className: ["migrate", "sync"].includes(preview.mode) ? "sk-btn primary" : "sk-btn danger", type: "button", disabled: busy || Boolean(restoreBlocked) || !!preview.conflicts?.some(c => !choices[c.id]), onClick: () => run(async () => {
+          h("button", { className: ["migrate", "sync"].includes(preview.mode) ? "sk-btn primary" : "sk-btn danger", type: "button",
+            disabled: busy || Boolean(restoreBlocked) || (preview.mode === "sync" && syncSelection(preview, choices).remaining > 0), onClick: () => run(async () => {
+            let result;
             try {
               if (backup.file) {
-                const result = await uploadBackupFile(backup, preview);
+                result = await uploadBackupFile(backup, preview);
                 if (preview.mode === "migrate" && result.data?.unchanged) { clearPreview(); pushToast(t("内容已存在，无需重复迁移。"), "info"); return; }
               }
               else await command("backup.restore", { ...backup, expectedSavedAt: preview.expectedSavedAt,
@@ -382,7 +471,7 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
             clearPreview();
             if (preview.mode === "sync") { setGoal("sync"); onReviewed(); }
             if (points) await readPoints();
-            if (preview.mode === "sync") pushToast(syncActionLabel(preview, choices, true), "info");
+            if (preview.mode === "sync") pushToast(syncResultLabel(result?.data, choices), "info");
             else if (preview.mode === "migrate") pushToast(t("迁移完成，原有记录和设置已保留。"), "info");
             else setRestored(true);
           }) }, preview.mode === "sync" ? syncActionLabel(preview, choices) : preview.mode === "migrate" ? t("确认追加") : t("确认恢复")))) : null),
@@ -409,7 +498,7 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
       h("div", { className: "sk-batchbar" },
         h("button", { className: "sk-btn", type: "button", onClick: () => startScan("full"), disabled: scanBlocked || data.scan?.state === "running" || busy }, t("扫描全部历史")),
         data.storage?.writable === false && !data.storage?.requiresRestart ? h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => run(() => command("storage.retry"), t("看板已保存")) }, t("重试保存")) : null),
-      h("details", { className: "sk-repair" }, h("summary", null, t("故障修复")),
+      !recovery && h("details", { className: "sk-repair" }, h("summary", null, t("故障修复")),
       h("div", { className: "sk-batchbar" },
         h("span", { className: "sk-batch-label" }, t("重置并重扫范围")),
         h(OptionPills, {

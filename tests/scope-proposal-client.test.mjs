@@ -6,6 +6,7 @@ import { assembleClient } from "../scripts/build-client.mjs";
 const app = new vm.Script(assembleClient({ web: true }) + `
   ;command = submit;
   ({ taskSignal, manualCompletionInfo, isReviewCard, TaskCard, todayCollection, todayRow, projectReviewSnapshot,
+    taskCollectionRows, createTaskSearch, projectTaskAction, scopeQueueSnapshot, ScopeResult,
     ScopeProposal: typeof ScopeProposal === "function" ? ScopeProposal : null })`);
 const now = Date.UTC(2026, 5, 10, 12);
 const stamp = new Date(now - 60_000).toISOString();
@@ -59,6 +60,42 @@ test("the card and Today separate the old receipt from the unaccepted proposal",
   assert.equal(api.manualCompletionInfo(resolved).label, "已人工验收");
 });
 
+test("scope review filters active proposals independently of the leading signal and searches only visible suggestions", () => {
+  const { api } = fixture();
+  const other = { ...card, id: "ordinary", scopeProposal: null, needsAcceptanceReview: true };
+  const archived = { ...card, id: "archived", archived: true };
+  const pending = { ...card, pendingSessions: [{ label: "Respond first" }] };
+  const signal = api.taskSignal(pending, new Map(), now);
+  assert.equal(signal.rank, 0);
+  assert.notEqual(api.projectTaskAction(pending, signal).section, "scope");
+  assert.equal(api.projectTaskAction(card, api.taskSignal(card, new Map(), now)).section, "scope");
+  for (const mode of ["list", "project", "hierarchy"]) {
+    const rows = api.taskCollectionRows([pending, archived, other], mode, "scope", new Map(), now).rows;
+    assert.deepEqual(Array.from(rows, row => row.id), [card.id]);
+  }
+  const match = api.createTaskSearch();
+  assert.ok(match(card, ["application", "request", "mail", "signatures"]));
+  assert.ok(!match(card, ["source-synthetic"]) && !match(card, ["proposal-synthetic"]));
+  assert.ok(!match(archived, ["booth"]));
+  assert.ok(!match({ ...card, scopeProposal: null }, ["booth"]));
+});
+
+test("the explicit next action skips replaced cards and proposals and stays inside the original filters", () => {
+  const { api } = fixture();
+  const rows = ["first", "second", "third"].map(id => ({ ...card, id, title: id }));
+  const receipt = { queue: api.scopeQueueSnapshot(card, { key: "view", rows: [card, ...rows] }) };
+  const current = [{ ...rows[0], createdAt: "new" }, { ...rows[1], scopeProposal: { id: "new" } }, rows[2]];
+  const opened = [];
+  const render = (key, tasks) => api.ScopeResult({ receipt, task: card, tasks, queue: { key, rows: tasks },
+    onOpenTask: (id, section) => opened.push([id, section]) });
+  assert.equal(render("other", current), null);
+  assert.equal(render("view", current.slice(0, 2)), null);
+  const next = button(render("view", current), "继续核对下一条");
+  assert.deepEqual(opened, []);
+  next.props.onClick();
+  assert.deepEqual(opened, [["third", "scope"]]);
+});
+
 test("project review counts the original receipt and separately flags the proposal without sending any private text", () => {
   for (const lang of ["en", "zh"]) {
     const { api } = fixture(lang);
@@ -79,7 +116,7 @@ for (const [action, label, confirm] of [
   const f = fixture("zh", async (op, data) => {
     calls.push([op, { ...data }]);
     return { data: { task: { ...card, scopeProposal: undefined, status: action === "reopen" ? "in_progress" : "done" },
-      ...(action === "create" && { created: { id: "new-card", title: proposal.title, status: "backlog" } }) } };
+      ...(action === "create" && { created: { id: "new-card", createdAt: stamp, title: proposal.title, status: "backlog" } }) } };
   });
   const panel = f.render();
   for (const value of [proposal.title, proposal.goal, ...proposal.subtasks, ...proposal.nextSteps, "#12"]) {

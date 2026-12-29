@@ -1,3 +1,13 @@
+// Membership is independent of the leading signal. A live session request
+// can take priority without removing pending work from its review queue.
+function hasScopeProposal(task) {
+  return Boolean(task?.scopeProposal?.id && !task.archived);
+}
+
+function scopeReviewSection(task, signal) {
+  return signal?.kind === "scope" && hasScopeProposal(task) ? "scope" : null;
+}
+
 // A file can be inspected while the result is still unverified. Keep the
 // explicit human decision available in the drawer, away from bulk acceptance.
 function pendingProgressReview(task) {
@@ -43,7 +53,7 @@ function taskFollowUp(task, index, now) {
   if (task.writeOverlap) return { label: t("可能同时修改"), text: task.writeOverlap.path, rank: 1 };
   // A proposal requires a choice in the drawer. It cannot be accepted
   // through the card's delivery shortcut or supersede the earlier receipt.
-  if (task.scopeProposal?.id) return { kind: "scope", label: t("新范围待核对"),
+  if (hasScopeProposal(task)) return { kind: "scope", label: t("新范围待核对"),
     text: isAccepted(task) ? t("原范围已验收") : "", rank: 2 };
   const running = task.runningSessions ?? Number(Boolean(task.sessionContext?.isLive));
   const revised = task.needsAcceptanceReview === true && !running && !taskRunningLabel(task)
@@ -147,7 +157,7 @@ function taskOverviewProgress(task, items = subtasksOf(task)) {
 function manualCompletionInfo(task) {
   if (task.status !== "done" || task.completionBasis !== "user" || task.needsAcceptanceReview === true) return null;
   const verified = isAccepted(task);
-  return { verified, label: verified ? (task.scopeProposal?.id ? t("原范围已验收") : t("已人工验收")) : t("手动标记完成") };
+  return { verified, label: verified ? (hasScopeProposal(task) ? t("原范围已验收") : t("已人工验收")) : t("手动标记完成") };
 }
 
 function reviewedBatchPayload(tasks, payload) {

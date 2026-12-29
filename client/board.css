@@ -1703,6 +1703,18 @@ button.sk-pin-open::after{content:"";position:absolute;inset:0}
 .sk-scope-proposal ul{padding-inline-start:20px}
 .sk-scope-proposal>.sk-text{justify-self:start}
 .sk-scope-proposal .sk-btn{white-space:normal;max-width:100%}
+.sk-scope-filter{cursor:pointer;color:var(--sk-ink-2)}
+.sk-scope-filter:has(:checked){color:var(--sk-brand-accent);font-weight:600}
+.sk-scope-proposal h3,.sk-scope-result{scroll-margin-block:14px}
+.sk-scope-proposal h3:focus,.sk-scope-result:focus{outline:2px solid var(--sk-brand-accent);outline-offset:2px;border-radius:4px}
+.sk-scope-comparison{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
+.sk-scope-comparison>div,.sk-scope-result{display:grid;align-content:start;grid-template-columns:minmax(0,1fr);gap:6px;
+  padding:10px;border-radius:8px;background:var(--sk-surface);overflow-wrap:anywhere}
+.sk-scope-original{color:var(--sk-ink-2)}
+.sk-scope-comparison>div>strong,.sk-scope-diff{font-size:12px}
+.sk-scope-incoming{border-inline-start:3px solid var(--sk-amber)}
+.sk-scope-result{border:1px solid color-mix(in srgb,var(--sk-green) 45%,var(--sk-line));font-size:13px}
+.sk-scope-result .sk-btn{white-space:normal;height:auto;max-width:100%;min-height:32px}
 .sk-scope-confirm{display:grid;gap:8px;padding-top:8px;border-top:1px solid var(--sk-line)}
 .sk-version-actions{min-width:0;display:grid;gap:8px}
 .sk-version-actions>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
@@ -2862,13 +2874,33 @@ button.sk-focus-index{cursor:pointer}
 .sk-pack-snapshot small{display:block;color:var(--sk-ink-2)}
 .sk-pack-fields{display:grid;gap:4px 10px;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr))}
 .sk-pack-fields p{grid-column:1/-1}
-.sk-sync-conflicts{display:grid;gap:8px;margin-top:10px;max-height:52vh;overflow:auto;padding:0 4px}
+.sk-sync-review-actions,.sk-sync-export-result{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-top:10px;
+  max-width:100%;overflow-wrap:anywhere}
+.sk-sync-review-actions strong{margin-inline-end:auto;font-size:13px}
+.sk-sync-review-actions .sk-btn,.sk-sync-export-result .sk-btn,.sk-recovery-guide .sk-btn{
+  white-space:normal;max-width:100%;height:auto;min-height:32px;padding-block:5px;overflow-wrap:anywhere}
+.sk-sync-export-result{padding:10px 12px;border-radius:8px;background:var(--sk-surface-2)}
+.sk-sync-export-result p{margin:0;flex:1 1 240px;color:var(--sk-ink-2)}
+.sk-sync-export-result strong{display:block;color:var(--sk-ink)}
+.sk-sync-conflicts{display:grid;gap:8px;margin-top:10px;max-height:52vh;overflow:auto;padding:4px}
+.sk-sync-conflicts fieldset:focus{outline:2px solid var(--sk-brand-accent);outline-offset:1px;scroll-margin-block:4px}
 .sk-sync-conflicts fieldset{min-width:0;border:1px solid var(--sk-line);padding:6px;border-radius:8px;margin:0}
 .sk-sync-conflicts legend{padding-inline:4px;font-weight:600;overflow-wrap:anywhere;max-width:100%}
 .sk-sync-conflicts label{display:flex;align-items:baseline;gap:6px;border-radius:6px;padding:7px;cursor:pointer}
 .sk-sync-conflicts label:has(:checked){background:var(--sk-surface-2);outline:1px solid var(--sk-brand-accent)}
 .sk-sync-conflicts span{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .sk-sync-conflicts b{display:block;font-size:12px;color:var(--sk-ink-2)}
+.sk-recovery-guide{border-color:color-mix(in srgb,var(--sk-amber) 55%,var(--sk-line));overflow-wrap:anywhere}
+.sk-recovery-guide>strong{font-size:14px}
+.sk-recovery-guide p{color:var(--sk-ink-2);line-height:1.5;margin:4px 0}
+.sk-recovery-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,242px),1fr));gap:12px;
+  margin:12px 0 0;padding:0;border-top:1px solid var(--sk-line);counter-reset:step}
+.sk-recovery-steps>li{display:flex;position:relative;flex-direction:column;gap:6px;padding:10px 0 0;
+  padding-inline-start:28px;min-width:0;counter-increment:step}
+.sk-recovery-steps>li::before{content:counter(step);position:absolute;inset-inline-start:0;top:12px;
+  width:21px;height:21px;text-align:center;border-radius:50%;background:var(--sk-surface-2);color:var(--sk-ink);font-size:12px;line-height:21px;font-weight:600}
+.sk-recovery-steps .sk-inline-actions{margin-block-start:auto;gap:6px}
+.sk-recovery-steps p[role=alert]{color:var(--sk-ink);font-weight:550}
 .sk-sync-group,.sk-sync-receipts,.sk-sync-full{margin-block:8px;min-width:0;overflow-wrap:anywhere}
 .sk-sync-group ul,.sk-sync-receipts ul{max-height:min(42vh,400px);overflow:auto;padding-inline-start:20px}
 .sk-sync-group li,.sk-sync-receipts li{margin-block:6px}

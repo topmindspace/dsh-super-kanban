@@ -112,7 +112,7 @@ function todayRow(task, group, signal, today, scopeContext, onOpen, standalone) 
       task.followUpDate < today && t("原定 {0} 跟进", [task.followUpDate])),
     taskScopeLabel(task, scopeContext),
     status !== "backlog" && group !== "doing" &&
-      (task.scopeProposal?.id && manualCompletionInfo(task)?.label || STATUS_META[status].label),
+      (hasScopeProposal(task) && manualCompletionInfo(task)?.label || STATUS_META[status].label),
     !standalone && task.lockedFields?.includes("status") && t("状态已固定"),
     (progress?.value !== 0 || progress?.checklist || task.lockedFields?.includes("progress")) && progress?.label,
     taskRunningLabel(task),

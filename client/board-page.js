@@ -167,7 +167,11 @@ function useBoardTaskDrawer(pushToast, index) {
     if (live && !sameTaskChoice(selection, live)) return { task: null, replaced: true };
     return { task: live, missing: false };
   };
-  return { id: selection?.id, edit: Boolean(selection?.edit), section: selection?.section, timelineTrail: selection?.timelineTrail, rememberDraft, open, close, discard, resolve };
+  const openRelated = (id, section, receipt) => {
+    if (!selection || owner.current !== selection || (receipt && !sameTaskChoice(receipt, latest.current.get(id)))) return;
+    return open(id, false, selection.timelineTrail?.has(id) ? selection.timelineTrail : null, section, receipt);
+  };
+  return { id: selection?.id, edit: Boolean(selection?.edit), section: selection?.section, timelineTrail: selection?.timelineTrail, rememberDraft, open, openRelated, close, discard, resolve };
 }
 
 // Keep creation separate from the latest assessment. Old external imports also used
@@ -765,12 +769,13 @@ function BoardPage(props) {
       }
     }
     return list.map((task) => {
+      if (standalone && task.scopeProposal) task = { ...task, scopeProposal: undefined };
       const project = byProject.get(task.projectId);
       const projected = withSessionStatus(project ? { ...task, projectName: project.name, projectDisplayName: project.displayName } : task, statuses, now);
       const overlap = bySession.get(task.primarySessionId) || task.sessions?.map((session) => bySession.get(session.id)).find(Boolean);
       return overlap && !task.archived ? { ...projected, writeOverlap: overlap } : projected;
     });
-  }, [data?.tasks, data?.writeOverlaps, ctxProps.sessionStatuses, projects, estimateTime, activeLanguage()]);
+  }, [data?.tasks, data?.writeOverlaps, ctxProps.sessionStatuses, projects, estimateTime, activeLanguage(), standalone]);
   const settings = (data && data.settings) || {};
   const aiRoute = data?.aiRoute;
   const scan = (data && data.scan) || { state: "idle" };
@@ -1009,6 +1014,12 @@ function BoardPage(props) {
     ? visibleDependencySignals(reviewSignals(allSignals, tasks, filters.tools, taskIndex, nowTick), taskIndex, filters.hiddenTags, filters.onlyHidden)
     : projectSignals, [allSignals, tasks, filters.tools, filters.hiddenTags, filters.onlyHidden, taskIndex, nowTick, projectSignals]);
   const hasDrawer = Boolean(drawerId);
+  const reviewingScope = !standalone && mode === "list" && listPreset === "scope";
+  const openReviewTask = (id, section) => {
+    const task = taskIndex.get(id);
+    const target = reviewingScope && hasScopeProposal(task) ? "scope" : scopeReviewSection(task, signals.get(id));
+    return openTaskDrawer(id, false, null, section || target, task);
+  };
   const collectionMode = mode === "list" && listGroup !== "flat" ? listGroup : mode;
   const collection = React.useMemo(() => {
     if (collectionMode === "today") return todayCollection(visible, signals, nowTick, allSignals);
@@ -2075,7 +2086,7 @@ function BoardPage(props) {
         h(ProjectOverview, { summary: projectStripSummary, project: selectedProject, tasks: projectTasks, today: localDateKey(nowTick),
           total: projectAllTasks.length, onEdit: selectedProject && canCreate ? () => setProjectEditor(selectedProject.id) : null,
           historicalOpen, totalOpen: projectStripTotal.open,
-          onOpen: (id, section) => openTaskDrawer(id, false, null, section), onApproval: setApprovalKey, onHistory: () => {
+          onOpen: openReviewTask, onApproval: setApprovalKey, onHistory: () => {
             setFilters(value => ({ ...value, activity: "history", showArchived: false, onlyArchived: false }));
             setListGroup("flat"); setListPreset("open"); setMode("list");
           } }),
@@ -2133,7 +2144,7 @@ function BoardPage(props) {
           onPortfolio: portfolio.length > 1 ? () => setReviewPlan(portfolioSnapshot()) : null,
           onMemory: selectedProject ? () => setMemoryId(selectedProject.id) : null,
           onVersions: event => openVersionQueue(collection.versions, event.currentTarget), signals, scopeContext: filters, emptyText, emptyHelp, emptyAction,
-          onOpen: (id, section) => openTaskDrawer(id, false, null, section), otherMatches,
+          onOpen: openReviewTask, otherMatches,
           onBoard: () => {
             if (savedFilters.showArchived) setFilters(current => ({ ...current, showArchived: false, onlyArchived: false }));
             setMode("board");
@@ -2174,7 +2185,7 @@ function BoardPage(props) {
             emptyAction: hasTaskFilters || hiddenByTime ? emptyAction : null, host, desktopFiles, pushToast, onOpen: (id) => openTaskDrawer(id, false) })
         : mode !== "board"
           ? h(TaskCollection, { key: mode, mode, host, otherMatches, scopeContext: filters, pageKey, listGroup, onListGroup: setListGroup, tasks: visible, collection, projects, signals, allSignals, unlinkedPending: scopedUnlinkedPending,
-              onOpen: (id, section) => openTaskDrawer(id, false, null, section), onAccept: acceptTaskQuick, onContinue: (task, purpose) => beginContinuation(task, purpose), onPreviewArtifact: previewTaskArtifact, onSetDueDate: setTaskDueDate,
+              onOpen: openReviewTask, onAccept: acceptTaskQuick, onContinue: (task, purpose) => beginContinuation(task, purpose), onPreviewArtifact: previewTaskArtifact, onSetDueDate: setTaskDueDate,
               taskActions, openSession: openAttentionSession, reload, pushToast,
               preset: mode === "list" ? listPreset : "", onPreset: setListPreset,
               onOrganizeReview: () => { setListGroup("flat"); setListPreset("review"); setMode("list"); },
@@ -2209,7 +2220,7 @@ function BoardPage(props) {
               signals,
               highlights: taskHighlights,
               pageKey,
-              onOpen: (id, section) => openTaskDrawer(id, false, null, section),
+              onOpen: openReviewTask,
               onApprove: setApprovalKey,
               onAccept: acceptTaskQuick,
               taskActions,
@@ -2228,7 +2239,7 @@ function BoardPage(props) {
                   tasks: byStatus[status] || [],
                   signals,
                   highlights: taskHighlights,
-                  onOpen: (id, section) => openTaskDrawer(id, false, null, section),
+                  onOpen: openReviewTask,
                   onApprove: setApprovalKey,
                   onAccept: acceptTaskQuick,
                   taskActions,
@@ -2265,7 +2276,9 @@ function BoardPage(props) {
     }) : null,
     drawerTask
       ? h(TaskDrawer, { sessionFeed: feed, key: `${drawerTask.id}:${drawerInitialEdit ? "edit" : "view"}`, task: drawerTask, signal: allSignals.get(drawerTask.id), tasks, workspaces, projects,
-          onOpenTask: (id) => openTaskDrawer(id, false, mode === "timeline" && drawer.timelineTrail?.has(id) ? drawer.timelineTrail : null),
+          scopeQueue: reviewingScope ? { key: JSON.stringify([pageKey, listGroup, scanTaskIds && [...scanTaskIds]]), rows: collection.rows } : null,
+          onOpenTask: (id, section, receipt) => drawer.openRelated(id,
+            section || (reviewingScope && hasScopeProposal(taskIndex.get(id)) ? "scope" : null), receipt),
           memoryTasks: visible, prevTaskId: prevDrawerTaskId, nextTaskId: nextDrawerTaskId, initialEditing: drawerInitialEdit, initialSection: drawer.section,
           ctxProps, settings, aiRoute, budgetEmpty, desktopFiles, canUpdateProgress: !writeBlock && !drawerTaskMissing,
           simpleCompleted: isSimpleTodo(drawerTask, true),
@@ -2391,7 +2404,7 @@ function BoardPage(props) {
     reviewPlan ? h(ProjectReviewModal, { snapshot: reviewPlan, current: !connectionExpired && surfaceActive ?
       (reviewPlan.portfolio ? portfolioSnapshot() : reviewPlan.sample ? sampleProjectReview() : reviewSnapshot()) : null,
       board: data, refresh: () => reload(true).catch(() => {}),
-      onOpen: id => { setReviewPlan(null); openTaskDrawer(id, false); },
+      onOpen: id => { setReviewPlan(null); openReviewTask(id); },
       onPlan: canCreate && data?.capabilities?.projectPlan ? project => { setReviewPlan(null); setPlanningProject(project); } : null,
       project: reviewPlan.sample ? null : selectedProject, tasks: visible, route: aiRoute, host, pushToast, onClose: () => setReviewPlan(null) }) : null,
     rankPlan ? h(TodayRankModal, { snapshot: rankPlan, route: aiRoute, host,

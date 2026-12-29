@@ -22,6 +22,7 @@ function projectAgenda(project, tasks, summary, total, open, today) {
 // A preview can lead to the relevant part of the drawer. Reviewing a task
 // here never answers an approval, changes a verdict or starts a new session.
 function projectTaskAction(task, signal) {
+  if (scopeReviewSection(task, signal)) return { section: "scope", label: t("核对提案") };
   if (signal?.kind === "issue") return { section: "issues", label: t("查看问题") };
   if (signal?.kind === "version" && signal.versions?.length) return { section: "versions", label: deliveryActionLabel(signal.versions[0]) };
   if (signal?.kind === "acceptance" || signal?.kind === "review") {
@@ -94,6 +95,7 @@ function projectRecommendation(summary, tasks, nearest, today) {
       }
     }
   } else if (attentionSection(signal) === "unblock") heading = t("先查明受阻原因");
+  else if (signal.kind === "scope") heading = t("核对新范围");
   else if (signal.kind === "acceptance" || signal.kind === "review" || signal.kind === "version") heading = t("核对结果");
   else heading = t("核对任务进展");
   if (detail && detail !== task.title && detail !== reason) reason = [reason, detail].filter(Boolean).join(" · ");

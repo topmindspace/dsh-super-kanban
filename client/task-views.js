@@ -50,7 +50,7 @@ function taskHierarchy(tasks) {
 }
 
 function isReviewCard(task) {
-  return !task.archived && (Boolean(task.scopeProposal?.id) || task.needsAcceptanceReview === true ||
+  return !task.archived && (hasScopeProposal(task) || task.needsAcceptanceReview === true ||
     (task.status !== "done" && ["review", "acceptance"].includes(task.attention)));
 }
 
@@ -92,6 +92,7 @@ function taskCollectionRows(tasks, mode, preset, signals, now) {
     return { rows, attention };
   }
   let matches = tasks;
+  if (preset === "scope") matches = tasks.filter(hasScopeProposal);
   if (preset === "review") matches = tasks.filter(isReviewCard);
   if (preset === "open") matches = tasks.filter((task) => !task.archived && task.status !== "done");
   if (preset === "casual") matches = tasks.filter((task) => task.casualConversation);
@@ -322,6 +323,9 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
   });
   const casualCount = isListMode ? tasks.filter((task) => task.casualConversation).length : 0;
   const reviewCount = isListMode ? tasks.filter(isReviewCard).length : 0;
+  // Schedule omits completed cards, including most accepted originals.
+  const scopeCount = isListMode && !host?.standalone && effectiveMode !== "schedule"
+    ? tasks.filter(hasScopeProposal).length : 0;
   const togglePreset = (name, enabled) => {
     onPreset(enabled ? name : "");
     setChecked([]);
@@ -333,6 +337,9 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
   const reviewFilter = reviewCount || preset === "review" ? h("label", { className: "sk-inline-actions" },
     h("input", { type: "checkbox", checked: preset === "review", disabled: busy,
       onChange: (event) => togglePreset("review", event.target.checked) }), t("仅显示待确认（{0}）", [reviewCount])) : null;
+  const scopeFilter = scopeCount || preset === "scope" ? h("label", { className: "sk-inline-actions sk-scope-filter" },
+    h("input", { type: "checkbox", checked: preset === "scope", disabled: busy,
+      onChange: event => togglePreset("scope", event.target.checked) }), t("只看新范围（{0}）", [scopeCount])) : null;
   const openFilter = preset === "open" ? h("label", { className: "sk-inline-actions" },
     h("input", { type: "checkbox", checked: true, onChange: () => togglePreset("open", false) }), t("仅显示未完成")) : null;
   const dueFilter = effectiveMode === "schedule" ? h("label", { className: "sk-inline-actions sk-due-filter" },
@@ -387,7 +394,7 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
   }, [deleteReview, confirmBatchDelete, busy, pushToast]);
   const hasIncompleteSelection = selected.some((task) => unfinishedSubtasks(task) > 0);
   const unaccepted = selected.filter((task) => !isAccepted(task));
-  const needsIndividualReview = unaccepted.some(task => task.scopeProposal?.id || pendingProgressReview(task));
+  const needsIndividualReview = unaccepted.some(task => hasScopeProposal(task) || pendingProgressReview(task));
   const versionReview = unaccepted.find(task => allSignals.get(task.id)?.versions?.length);
   const canBatchAccept = unaccepted.length > 0 && !hasIncompleteSelection &&
     !needsIndividualReview && !versionReview && selected.every(task => canAcceptTask(task));
@@ -505,6 +512,7 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
         onChange: (next) => {
           setChecked([]); setDeleteReview(null);
           if (preset === "due" && next !== "schedule") onPreset("");
+          if (preset === "scope" && next === "schedule") onPreset("");
           onListGroup(next);
         },
         options: Object.entries(LIST_GROUP_LABELS).filter(([value]) => !host?.standalone || value !== "hierarchy").map(([value, label]) => ({ value, label })),
@@ -512,6 +520,7 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
     h("div", { className: "sk-batchbar", style: { margin: 0 } },
       dueFilter,
       reviewFilter,
+      scopeFilter,
       openFilter,
       casualFilter,
       effectiveMode === "list" && window.count > 1 && h("button", { className: "sk-btn", type: "button",
@@ -715,12 +724,14 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
   const attentionUnlinked = mode === "attention" ? unlinkedPending : [];
   if (!sorted.length && !attentionUnlinked.length) {
     if (otherMatches) return h("div", { className: "sk-collection" }, otherMatches);
-    const title = preset === "casual" ? t("当前范围没有闲聊任务") :
+    const title = preset === "scope" ? t("当前筛选下没有待核对的新范围") :
+      preset === "casual" ? t("当前范围没有闲聊任务") :
       preset === "review" ? t("当前范围没有待确认任务") :
       mode === "attention" && tasks.length ? t("当前没有待处理事项") : emptyText;
     return h("div", { className: "sk-collection" }, listHeaderBar,
       h(TaskEmptyState, { title, help: title === emptyText ? emptyHelp : null,
-        onAction: !preset ? onClear : null, label: clearLabel },
+        onAction: preset === "scope" ? () => togglePreset("scope", false) : !preset ? onClear : null,
+        label: preset === "scope" ? t("退出新范围筛选") : clearLabel },
         !isListMode ? h(React.Fragment, null, reviewFilter, openFilter, casualFilter) : null));
   }
   if (effectiveMode === "hierarchy" || effectiveMode === "project") {

@@ -80,7 +80,7 @@ import { verifyFloatingArchivedSource, verifyFloatingChecklistHandoff, verifyNat
 import { verifyTaskDraftSource, verifyBatchFilterSelection } from "./round-twenty-four-task-flow.mjs";
 import { verifyOverlayAiRecovery, verifyManualAiScanAndQuota } from "./round-twenty-five-ai-decisions.mjs";
 import { verifyColumnDraftLifetime, verifyExportResponse } from "./round-twenty-six-ux.mjs";
-import { scopeFixture, verifyScopeProposal } from "./scope-proposal.mjs";
+import { scopeFixture, queueFixture, verifyScopeProposal, verifyScopeQueue } from "./scope-proposal.mjs";
 import { verifyRecoveryIsolation, verifySourceIsolation } from "./recovery-isolation.mjs";
 import { verifyBackupGoals } from "./board-package.mjs";
 import { verifyFloatingLandingAndSearch, verifyFloatingForegroundEvents } from "./round-twenty-seven-floating.mjs";
@@ -170,6 +170,7 @@ try {
   for (const action of ["create", "reopen", "ignore"]) {
     await run("ScopeProposal-" + action, scopeFixture, (...args) => verifyScopeProposal(...args, action));
   }
+  await run("ScopeProposal-queue", queueFixture, verifyScopeQueue);
   await run("RecoveryIsolation", { extraTasks: 0, prepareState(state) { state.recoveryRequired = "partial"; } }, verifyRecoveryIsolation);
   await run("SourceRecoveryIsolation", { extraTasks: 0, prepareState(state) { state.recoveryRequired = "sources"; } }, verifySourceIsolation);
   await run("InstallGuide", { empty: true }, verifyInstallGuide);

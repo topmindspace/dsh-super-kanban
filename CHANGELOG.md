@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 改进
+
+- DSH 可在当前列表内查找和筛选待核对的新范围，对照原验收后自行打开另建的任务或继续核对下一条。
+- 两端同步可定位下一处未选，只为剩余项保留本机内容。核对结果按确认后实际返回的数据展示。手动导出后可核实包序号和类型，并为下次导出选好全量重发。
+- 两端恢复页可直达抢救副本导出、正常备份预览和本机恢复点。核对期间保留收发记录和断开配对入口。
+
+**English.** In DSH, search or filter pending proposals, compare them with accepted work and choose when to open a separate task or review the next proposal. Both apps can focus the next unresolved conflict and keep local values for the remaining choices. Review results use confirmed data. Manual exports show the available package number and type and offer a full sync for the next export. Recovery links lead to rescue export, backup preview and local restore points. Pairing history and disconnect remain available.
+
 ### 修复
 
 - DSH 扫描和单卡研判会核对日志中的真实工作目录。多个工作区共用目录时，显式会话归属也须登记该目录。扫描中临时排除再纳入工作区，要等新扫描才能读取对应的本机工具。部分发现不会重新授权未核实的工作区。
