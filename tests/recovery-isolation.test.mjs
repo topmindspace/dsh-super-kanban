@@ -11,7 +11,7 @@ import { createKanbanService } from "../server/service.mjs";
 import { createStore, createEmptyState } from "../server/store.mjs";
 import { runDueBackup } from "../server/backup-once.mjs";
 import { createBackupSchedule } from "../server/backup-schedule.mjs";
-import { cardFixture } from "./helpers/card-write-fixture.mjs";
+import { cardFixture, request } from "./helpers/card-write-fixture.mjs";
 import { board, duringTransfer, seed } from "./helpers/package-fixture.mjs";
 
 function temporary(t) {
@@ -140,6 +140,110 @@ test("a missing state with a prior ledger or saved cache cannot start a new boar
   }
 });
 
+test("losing a saved DSH state does not restore first-install scan permission", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const dshHome = temporary(t);
+  const open = () => createStore({ dshHome });
+  const store = open();
+  store.ensureDirs();
+  // Directory creation and a write lease alone are not a saved board.
+  store.withCurrentBoard(() => {});
+  const { state } = open().load();
+  assert.equal(state.settings.autoScan, true);
+  assert.equal(state.recoveryRequired, undefined);
+  const id = syntheticSession(dshHome);
+  state.settings.autoScan = false;
+  state.settings.excludeWorkspaces = ["ws"];
+  state.ignoredSessions = [id];
+  store.saveState(state);
+  fs.unlinkSync(store.stateFile);
+  const old = process.env.DSH_HOME;
+  process.env.DSH_HOME = dshHome;
+  t.after(() => { if (old === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = old; });
+  for (let cycle = 0; cycle < 2; cycle++) {
+    const service = createKanbanService({ ctx: {} });
+    try {
+      t.mock.timers.tick(4_000);
+      let view = (await request(service, "/state")).data;
+      for (let i = 0; i < 1000 && view.scan.state === "running"; i++) {
+        await delay(4);
+        view = (await request(service, "/state")).data;
+      }
+      assert.deepEqual(view.tasks.map(task => task.primarySessionId), []);
+      assert.equal(view.scan.startedAt, null);
+      assert.equal(view.storage.recoveryRequired, "corrupt");
+      assert.equal(view.settings.autoScan, false);
+    } finally { service.stop(); }
+  }
+});
+
+test("legacy milestones and sparse v2 rows can still be opened without quarantine", t => {
+  for (const version of [undefined, 1, 2]) {
+    const store = createStore({ dshHome: temporary(t) });
+    store.ensureDirs();
+    const task = { id: "legacy", title: "Before checklists", goal: "Legacy" };
+    if (version !== 2) task.milestones = [{ text: "Carry forward", done: true }];
+    const raw = { version, settings: { autoScan: false }, tasks: [task] };
+    fs.writeFileSync(store.stateFile, JSON.stringify(raw));
+    const { state } = store.load();
+    assert.equal(state.recoveryRequired, undefined);
+    assert.equal(state.tasks[0].goal.text, "Legacy");
+    assert.deepEqual(state.tasks[0].subtasks.map(row => row.text), version === 2 ? [] : ["Carry forward"]);
+    if (version === 2) assert.equal(store.readBackup(raw).recoveryRequired, undefined);
+  }
+});
+
+test("failed first publication leaves an unused DSH installation usable", t => {
+  const dshHome = temporary(t);
+  const store = createStore({ dshHome });
+  const rename = fs.renameSync;
+  t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === store.stateFile) throw new Error("publication-failed");
+    return rename(from, to);
+  });
+  assert.throws(() => store.saveState(createEmptyState()), /publication-failed/);
+  const { state } = createStore({ dshHome }).load();
+  assert.equal(state.recoveryRequired, undefined);
+  assert.equal(state.settings.autoScan, true);
+});
+
+for (const host of ["dsh", "minimax"]) {
+  test(host + " rejects a damaged modern task in a reviewed JSON replacement", async t => {
+    const f = board(t, host);
+    const task = await f.cmd("task.create", { title: "Print", goal: "Check", notes: "Important", acceptanceCriteria: "Reviewed" });
+    await f.cmd("task.addSubtask", { id: task.id, text: "Booklet" });
+    const backup = await f.call("/export");
+    const preview = value => f.rawRequest("/backup/preview", value);
+    assert.equal((await preview(backup)).status, 200);
+    const before = fs.readFileSync(f.disk);
+    for (const key of ["subtasks", "notes", "acceptanceCriteria", "goal", "nextSteps", "done", "text"]) {
+      const copy = structuredClone(backup), [row] = copy.state.tasks;
+      if (key === "done") row.subtasks[0].done = null;
+      else if (key === "text") row.goal.text = {};
+      else delete row[key];
+      assert.equal((await preview(copy)).status, 400, key);
+    }
+    assert.deepEqual(fs.readFileSync(f.disk), before);
+  });
+}
+
+for (const mode of ["sync", "scheduled"]) {
+  test(mode + " as the first action on a new installation does not trigger recovery on restart", async t => {
+    const f = board(t, "minimax");
+    assert.equal(fs.existsSync(f.disk), false);
+    if (mode === "sync") await f.pack("sync");
+    else {
+      const { data } = await f.call("/backup-schedule", { op: "set", enabled: true,
+        expectedRevision: "initial", time: "00:00", password: randomBytes(20).toString("hex") });
+      assert.equal(data.history.length, 1);
+    }
+    f.restart();
+    const view = await f.call("/state");
+    assert.equal(view.storage.recoveryRequired, undefined);
+    assert.equal(view.tasks.length, 0);
+  });
+}
+
 test("invalid UTF-8 in a title never authorizes a boot scan, including after a second restart", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const f = board(t, "dsh");
@@ -173,7 +277,7 @@ const pair = async (f, op = "read", input = {}) => (await f.call("/paired-sync",
 const run = async f => pair(f, "run", { revision: (await pair(f)).revision });
 async function paired(t) {
   const home = temporary(t), mini = board(t, "minimax", home), dsh = board(t, "dsh", home);
-  const task = await mini.cmd("task.create", { title: "Print" });
+  const task = await mini.cmd("task.create", { title: "Print", notes: "Two copies", acceptanceCriteria: "Owner review" });
   await mini.cmd("task.addSubtask", { id: task.id, text: "Check proof" });
   await pair(mini, "setExchange", { enabled: true });
   const { code } = await pair(mini, "invite", { consent: true });
@@ -187,6 +291,49 @@ async function paired(t) {
 }
 
 const checklist = async f => (await f.call("/state")).tasks[0].subtasks.map(row => row.text);
+const damageCases = {
+  "null text": row => { row.subtasks[0].text = null; },
+  "missing checklist": row => { delete row.subtasks; },
+  "empty row": row => { row.subtasks[0] = {}; },
+  "invalid notes": row => { row.notes = {}; },
+  "invalid criteria": row => { row.acceptanceCriteria = {}; },
+  "missing version": (_, raw) => { delete raw.version; },
+};
+for (const host of ["dsh", "mini"]) {
+  for (const [label, mutate] of Object.entries(damageCases)) {
+    test(host + " quarantines lossy task normalization: " + label, async t => {
+      t.mock.timers.enable({ apis: ["setInterval"] });
+      const peers = await paired(t);
+      const local = peers[host], peer = host === "mini" ? peers.dsh : peers.mini;
+      const raw = JSON.parse(fs.readFileSync(local.disk));
+      mutate(raw.tasks[0], raw);
+      const bytes = Buffer.from(JSON.stringify(raw));
+      const ledger = join(dirname(local.disk), "paired-ledger.json"), before = fs.readFileSync(ledger);
+      fs.writeFileSync(local.disk, bytes);
+      local.restart();
+      t.mock.timers.tick(20_000);
+      const current = (await peer.call("/state")).tasks[0];
+      assert.deepEqual([current.notes, current.acceptanceCriteria, ...await checklist(peer)],
+        ["Two copies", "Owner review", "Check proof"]);
+      const storage = (await local.call("/state")).storage;
+      assert.equal(storage.recoveryRequired, "partial");
+      assert.equal(storage.partialBackup, true);
+      if (label === "missing version") assert.deepEqual(await checklist(local), ["Check proof"]);
+      const dir = join(dirname(local.disk), "backups");
+      assert.ok(fs.readdirSync(dir).some(name => fs.readFileSync(join(dir, name)).equals(bytes)));
+      assert.equal((await local.rawRequest("/paired-sync", { op: "run", revision: (await pair(local)).revision })).status, 409);
+      await run(peer);
+      assert.deepEqual(fs.readFileSync(ledger), before);
+      const store = createStore({ dataDir: dirname(dirname(local.disk)) });
+      assert.throws(() => store.readBackup(structuredClone(raw), { native: host === "dsh" }));
+      assert.equal((await local.call("/export")).state.recoveryRequired, "partial");
+      await local.cmd("task.create", { title: "Keep salvage" });
+      local.restart();
+      assert.equal((await local.call("/state")).storage.recoveryRequired, "partial");
+    });
+  }
+}
+
 function damage(f) {
   const raw = JSON.parse(fs.readFileSync(f.disk));
   raw.tasks[0].subtasks = { damaged: true };
@@ -332,6 +479,10 @@ test("scheduled and one-shot backups keep all seven healthy files until a review
   const original = fs.readFileSync(f.disk), bytes = Buffer.from(original);
   bytes[bytes.indexOf("Original title")] = 0xff;
   fs.writeFileSync(f.disk, bytes);
+  await assert.rejects(runDueBackup(dir));
+  const rejected = JSON.parse(original);
+  rejected.tasks[0].subtasks = [{ id: "proof", text: null, source: "manual", done: false }];
+  fs.writeFileSync(f.disk, JSON.stringify(rejected));
   await assert.rejects(runDueBackup(dir));
   fs.writeFileSync(f.disk, original);
   damage(f);

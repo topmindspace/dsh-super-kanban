@@ -1,6 +1,7 @@
 // File exchange is peer-to-peer. The ledger maintains separate send and
 // receive cursors. Only a confirmed import advances the receive cursor.
 import { createHash } from "node:crypto";
+import { currentAcceptanceReceipt } from "./acceptance.mjs";
 import { deliveryBinding } from "./delivery-files.mjs";
 import { validDeliverySeries } from "./delivery-versions.mjs";
 import { badRequest, clipText } from "./http.mjs";
@@ -9,7 +10,7 @@ import { portableState, taskId } from "./portable-state.mjs";
 import { portfolioActionKind } from "./portfolio-actions.mjs";
 import { sameMemoryContent } from "./projects.mjs";
 import { recordManualChange } from "./store.mjs";
-import { progressFromSubtasks, syncProgressFromSubtasks } from "./task-merge.mjs";
+import { progressFromSubtasks, reopenIfSubtasksUnfinished, syncGoalStatus, syncProgressFromSubtasks } from "./task-merge.mjs";
 import { editRelation } from "./task-relations.mjs";
 
 const fields = {
@@ -340,6 +341,8 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
       detail(kind, before, field, reason, { ...(task && { taskId: target.id }), ...comparison(here, there, field, projects) });
     if (task) permitted.add(source.id);
     const closed = task && (target.status === "done" || source.status === "done");
+    const accepted = task && (currentAcceptanceReceipt(target) || target.needsAcceptanceReview === true);
+    let adoptedScope = false;
     for (const field of fields[kind]) {
       if (field === "followUpDate" && !Object.hasOwn(source, field)) continue;
       const here = value(before, field), there = value(source, field);
@@ -376,12 +379,17 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
         }
         continue;
       }
-      if (target.archived || field === "archived" ||
-          (closed && !["pinned", "tags", "notes", "priority", "dueDate"].includes(field)) ||
-          (field === "projectId" && (rejected.has(there) || target.workspaceId || target.externalRefs?.length)) ||
-          (field === "goal" && target.goal?.source === "session") ||
-          (["issues", "milestones", "subtasks"].includes(field) && target[field]?.some(entry =>
-            entry.sessionId || entry.seq != null || (entry.source && entry.source !== "manual")))) {
+      // Compare the scope that was actually accepted. A goal's derived
+      // status is not a new goal. Portable checklist IDs are positional,
+      // so their only varying fields here are the text and completion bit.
+      const scope = accepted && (field === "acceptanceCriteria" || field === "nextSteps" || field === "subtasks" ||
+        (field === "goal" && here.text !== there.text) || (field === "title" && !before.goal?.text));
+      const protectedField = (closed && !["pinned", "tags", "notes", "priority", "dueDate"].includes(field)) ||
+        (field === "projectId" && (rejected.has(there) || target.workspaceId || target.externalRefs?.length)) ||
+        (field === "goal" && target.goal?.source === "session") ||
+        (["issues", "milestones", "subtasks"].includes(field) && target[field]?.some(entry =>
+          entry.sessionId || entry.seq != null || (entry.source && entry.source !== "manual")));
+      if (target.archived || field === "archived" || (!scope && protectedField)) {
         const review = closed && field === "status" && source.status === "done" && target.status !== "done" && !target.archived;
         if (archive) decisions[reviewKey] = decision;
         retained.push({ ...describe(field, target.archived || field === "archived" ? t("归档状态由本机管理") :
@@ -399,12 +407,13 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
       // A peer that kept an archived project unassigned must not silently
       // erase the original assignment on the return trip.
       const archivedAssignment = field === "projectId" && projects.get(there)?.archived;
-      const confirm = archivedAssignment || (field === "projectId" && here && (!there || archivedPeers.has(here))) ||
+      const confirm = scope || archivedAssignment || (field === "projectId" && here && (!there || archivedPeers.has(here))) ||
         uncertain || unverified || current !== original || target.lockedFields?.includes(field) ||
         (kind === "memory" && (field === "disabledAt" && !there || field === "expiresOn" && here && (!there || there > here)));
       if (confirm) {
         const choice = digest([id, field, current, hashes[field]]);
-        conflicts.push({ id: choice, ...describe(field, archivedAssignment ? archiveReason() : unverified ? t("改动来源不明，请核对后选择") :
+        conflicts.push({ id: choice, ...describe(field, scope ? t("采用此项会使本机原验收失效，请重新核对。") :
+          archivedAssignment ? archiveReason() : unverified ? t("改动来源不明，请核对后选择") :
           target.lockedFields?.includes(field) ? t("本机已固定此项") : t("两端内容不同，请选择保留哪一份"), here, there) });
         if (choices[choice] !== "incoming") {
           if (field === "progress") progressChoice = choices[choice] ?? "pending";
@@ -414,7 +423,9 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
           // peer's independent decision or start an endless reply loop.
           if (choices[choice] === "local") {
             if (reviewKey) decisions[reviewKey] = decision;
-            touched.add(id);
+            // Keeping an acceptance local is not an instruction to
+            // overwrite the peer's new scope on the return trip.
+            if (!scope) touched.add(id);
           }
           result.kept = true;
           continue;
@@ -424,6 +435,7 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
       else if (task && (actor.by === "user" || confirm)) changed.push({ field, here, there, actor });
       if (source[field] === undefined) delete target[field];
       else target[field] = source[field];
+      if (scope) adoptedScope = true;
       if (field === "subtasks") checklistChange = true;
       if (field !== "progress") result.updated = true;
     }
@@ -492,6 +504,16 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
       }
     }
     if (result.updated) {
+      if (adoptedScope) {
+        // Do not copy a peer receipt or settle any native proposal. A new
+        // open item reopens work exactly like a local checklist edit.
+        delete target.acceptedAt;
+        delete target.acceptedScope;
+        target.completionBasis = null;
+        target.needsAcceptanceReview = true;
+        reopenIfSubtasksUnfinished(target, before.subtasks);
+        syncGoalStatus(target);
+      }
       if (task) applyHumanChanges(target, changed);
       touched.add(id);
       // Preserve a later peer revision only on a clean fast-forward. A

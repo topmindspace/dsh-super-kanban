@@ -120,7 +120,7 @@ const task = shape({
   goal: shape({ text: text(limits.goal), source: oneOf("task"), status: oneOf("none", "active", "done") }, ["text"]),
   createdAt: stamp, updatedAt: stamp, lastActivityAt: uint, status, progress, priority: oneOf("P0", "P1", "P2", "P3"),
   origin: manual, creationSource: manual, projectId: value => nil(value) || text(38)(value),
-  notes: text(limits.notes), dueDate: due, followUpDate: due, archived: bool, pinned: bool, acceptedAt: stamp,
+  notes: text(limits.notes), dueDate: due, followUpDate: due, archived: bool, pinned: bool, acceptedAt: stamp, acceptedScope: hash,
   completionBasis: oneOf(null, "user"), needsAcceptanceReview: bool,
   tags: list(text(limits.tagText), limits.tags), lockedFields: list(text(32), 20),
   nextSteps: list(text(limits.nextStepText), limits.nextSteps), resolvedIssues: list(text(512), 50),

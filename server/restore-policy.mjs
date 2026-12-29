@@ -2,9 +2,9 @@
 // widen its scope or grant automated imports that the local owner stopped.
 import { t } from "./i18n.mjs";
 import { WORKSPACE_EXCLUSION_LIMIT } from "./store.mjs";
-import { SOURCE_IGNORE_LIMIT, importStart, importTarget, normalizeExternalExclusions, sameConnection, suppressExternalRefs } from "./source-records.mjs";
+import { SOURCE_IGNORE_LIMIT, importStart, importTarget, indexDirectory, normalizeExternalExclusions, sameConnection, suppressExternalRefs } from "./source-records.mjs";
 
-export function preserveRestoreConsent(current, restored) {
+export function preserveRestoreConsent(current, restored, workspaces) {
   const saved = restored.settings, local = current.settings;
   saved.initialDays = Math.min(local.initialDays, saved.initialDays);
   saved.scanIntervalSeconds = Math.max(local.scanIntervalSeconds, saved.scanIntervalSeconds);
@@ -23,7 +23,10 @@ export function preserveRestoreConsent(current, restored) {
   const excluded = new Set([...saved.excludeWorkspaces, ...local.excludeWorkspaces]);
   if (excluded.size > WORKSPACE_EXCLUSION_LIMIT) throw new TypeError(t("最多可排除 100 个工作区"));
   saved.excludeWorkspaces = [...excluded];
-  restored.workspaces = restored.workspaces.map(workspace => ({ ...workspace, included: !excluded.has(workspace.id) }));
+  // Workspace rows are a local discovery cache. Backup-only IDs must never
+  // reappear as evidence of ownership, even on a later restart.
+  const directories = workspaces && new Map(workspaces.map(w => ["ws:" + w.id, indexDirectory(w.path)]));
+  restored.workspaces = (workspaces ?? current.workspaces).map(w => ({ ...w, included: !excluded.has(w.id) }));
   restored.ignoredSessions = [...new Set([...restored.ignoredSessions, ...current.ignoredSessions])];
   // A board predating a deleted automatic card cannot authorize recreating
   // that card on the next scan. A backup that actually brings its linked card
@@ -42,18 +45,22 @@ export function preserveRestoreConsent(current, restored) {
   const deleted = current.recovery.filter(row => row.kind === "delete").flatMap(row => row.task?.externalRefs || []);
   suppressExternalRefs(restored, deleted);
 
-  const before = targets(current), after = targets(restored);
+  const before = targets(current, directories), after = targets(restored, directories);
   for (const [id, group] of after) {
     const old = before.get(id);
-    const contested = group.destinations > 1 || old?.destinations > 1;
+    // Only an active local grant can survive the intersection. A conflict
+    // here must stay blocked even if the backup omits a destination, but
+    // a destination already disabled locally cannot compete on restore.
+    const contested = old?.destinations > 1;
     const missing = new Set(old?.connections.flatMap(c => c.ignored));
     for (const c of group.connections) {
-      const live = old?.connections.find(row => sameConnection(row, c));
+      const match = old?.connections.find(row => sameConnection(row, c));
+      const live = c.scope.startsWith("ws:") && directories?.get(c.scope) !== c.directory ? null : match;
       if (!live?.autoRefresh) delete c.autoRefresh;
       if (!contested && importStart(live) && importStart(c)) c.autoImportSince = Math.max(importStart(live), importStart(c));
       else { delete c.autoImport; delete c.autoImportSince; }
       if (!live || live.paused || !old.active.has(live) && group.active.has(c)) c.paused = true;
-      mergeIgnores(c, live?.ignored || []);
+      mergeIgnores(c, match?.ignored || []);
       for (const key of c.ignored) missing.delete(key);
     }
     // Preserve the owning scope where it still exists. Only orphaned decisions
@@ -71,15 +78,17 @@ function mergeIgnores(c, ids) {
   c.ignored = [...ignored];
 }
 
-function targets(state) {
+function targets(state, directories) {
   const groups = new Map(), excluded = new Set(state.settings.excludeWorkspaces);
   const projects = new Set(state.projects.filter(p => !p.archived && !excluded.has(p.workspaceId)).map(p => "project:" + p.id));
   for (const c of state.localSources) {
     const id = importTarget(c);
     const group = groups.get(id) || { connections: [], active: new Set(), destinations: 0 };
     group.connections.push(c);
-    // Reserve an unknown workspace without opening the host registry in preview.
-    if (c.scope.startsWith("ws:") ? !excluded.has(c.scope.slice(3)) : projects.has(c.scope)) {
+    // An unavailable registry reserves possible conflicts but cannot verify
+    // the workspace grant itself.
+    if (c.scope.startsWith("ws:") ? !excluded.has(c.scope.slice(3)) &&
+        (!directories || directories.get(c.scope) === c.directory) : projects.has(c.scope)) {
       group.active.add(c);
       if (!c.paused && importStart(c)) group.destinations++;
     }

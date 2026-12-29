@@ -18,7 +18,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import crypto from "node:crypto";
 import { deliveryVersionMap, validDeliverySeries } from "./delivery-versions.mjs";
-import { currentAcceptanceReceipt } from "./acceptance.mjs";
+import { currentAcceptanceReceipt, proposalKey, reconcileAcceptance } from "./acceptance.mjs";
 import { budgetStorageError, createAiBudgetLedger } from "./ai-budget-ledger.mjs";
 import { nativeOwnershipConflict } from "./native-session-ownership.mjs";
 import { normalizeRelations, validateRelationGraph } from "./task-relations.mjs";
@@ -527,8 +527,6 @@ export function truncateTask(task, projectIds) {
   // Migrate a real legacy acceptance before its limited history rolls off.
   // Ordinary status edits, revisions to criteria and reopenings invalidate it.
   const accepted = currentAcceptanceReceipt(task);
-  if (accepted?.at) task.acceptedAt = accepted.at;
-  else delete task.acceptedAt;
   task.history = Array.isArray(task.history) ? task.history.filter(isRecord).slice(-HISTORY_LIMIT).map(entry => {
     if (!Object.hasOwn(entry,"engine") || (entry.by === "ai" && ["rules","llm"].includes(entry.engine))) return entry;
     const {engine, ...rest} = entry;
@@ -582,6 +580,21 @@ export function truncateTask(task, projectIds) {
   }
   if (!isRecord(task.sessionContext) || (task.primarySessionId && task.sessionContext.sessionId &&
       task.primarySessionId !== task.sessionContext.sessionId)) task.sessionContext = null;
+  reconcileAcceptance(task, accepted);
+  const proposal = task.scopeProposal;
+  if (proposal && validSessionId(proposal.sessionId) && ["llm", "rules"].includes(proposal.engine) &&
+      typeof proposal.title === "string" && typeof proposal.goal === "string" &&
+      Array.isArray(proposal.nextSteps) && Array.isArray(proposal.subtasks)) {
+    const texts = (values, max, length) => values.slice(0, max).filter(value => typeof value === "string")
+      .map(value => clipText(value.trim(), length)).filter(Boolean);
+    const row = { sessionId: proposal.sessionId, seq: positiveSeqOrNull(proposal.seq), engine: proposal.engine,
+      title: clipText(proposal.title.trim(), TITLE_TEXT_LIMIT), goal: clipText(proposal.goal.trim(), GOAL_TEXT_LIMIT),
+      nextSteps: texts(proposal.nextSteps, NEXTSTEP_LIMIT, NEXTSTEP_TEXT_LIMIT),
+      subtasks: texts(proposal.subtasks, SUBTASK_LIMIT, SUBTASK_TEXT_LIMIT) };
+    if (row.title && proposal.id === proposalKey(row)) task.scopeProposal = { id: proposal.id, ...row };
+    else delete task.scopeProposal;
+  } else delete task.scopeProposal;
+  if (typeof task.ignoredScope !== "string" || !/^[0-9a-f]{64}$/.test(task.ignoredScope)) delete task.ignoredScope;
   task.review = normalizeTaskReview(task.review);
   if (task.maintenanceRetained === true) task.maintenanceRetained = true;
   else delete task.maintenanceRetained;
@@ -704,6 +717,10 @@ function damagedScanScope(raw) {
     (Array.isArray(excluded) && new Set(excluded).size > WORKSPACE_EXCLUSION_LIMIT);
 }
 
+function modernBoard(raw) {
+  return ["externalImportExclusions", "pairEpoch", "syncEpoch"].some(key => Object.hasOwn(raw, key));
+}
+
 // An empty installation can use the defaults. Existing data has to carry
 // its own authorization. Older boards may predate the separate AI switch.
 function missingConsent(raw) {
@@ -712,7 +729,7 @@ function missingConsent(raw) {
       (settings.aiEnabled !== undefined && typeof settings.aiEnabled !== "boolean")) return true;
   // The v2 schema predates several fields. Only require their presence
   // when later fields prove that this writer already knew about them.
-  const modern = ["externalImportExclusions", "pairEpoch", "syncEpoch"].some(key => Object.hasOwn(raw, key));
+  const modern = modernBoard(raw);
   if (modern && (!Array.isArray(raw.ignoredSessions) || !Array.isArray(raw.suppressedSessions) ||
       !Array.isArray(settings.excludeWorkspaces))) return true;
   const normalized = normalizeSettingsPatch(settings);
@@ -788,13 +805,35 @@ function lostCollectionRows(raw, state) {
 
 // Keep references only until this row is normalized. truncateTask replaces
 // these arrays, so length comparisons need no second copy of the board.
-const reviewedCollections = ["sessions", "relations", "subtasks", "externalRefs", "localFiles",
+const savedCollections = ["sessions", "relations", "subtasks", "tags",
   "lockedFields", "nextSteps", "issues", "resolvedIssues", "milestones"];
-function normalizeLoadedTask(task, projectIds) {
+const reviewedCollections = [...savedCollections, "externalRefs", "localFiles"];
+function readableSubtask(row, complete) {
+  return isRecord(row) && typeof row.text === "string" && Boolean(row.text.trim()) &&
+    ((!complete && row.done === undefined) || typeof row.done === "boolean") &&
+    ((!complete && row.source === undefined) || (typeof row.source === "string" && row.source)) &&
+    ((!complete && row.id === undefined) || (typeof row.id === "string" && row.id)) &&
+    (row.doneByUser === undefined || typeof row.doneByUser === "boolean");
+}
+
+function normalizeLoadedTask(task, projectIds, modern) {
   const project = task.projectId;
   const before = reviewedCollections.map(key => task[key]);
+  // Persisted tasks have these local fields even without session evidence.
+  // MiniMax full backups strip board metadata but keep creationSource.
+  // Older sparse rows and portable projections can omit the local fields.
+  const complete = (modern || Object.hasOwn(task, "creationSource")) &&
+    Object.hasOwn(task, "sessionContext") && Object.hasOwn(task, "keyFacts");
+  const damaged = (complete && savedCollections.some(key => !Object.hasOwn(task, key))) ||
+    ["notes", "acceptanceCriteria"].some(key => (complete || Object.hasOwn(task, key)) && typeof task[key] !== "string") ||
+    ((complete || task.goal !== undefined) && typeof task.goal !== "string" && typeof task.goal?.text !== "string");
+  if (Array.isArray(task.subtasks)) {
+    // Keep salvage exportable, especially in the strict standalone format.
+    // The pre-normalization length below still detects every removed row.
+    task.subtasks = task.subtasks.filter(row => readableSubtask(row, complete && Boolean(task.creationSource)));
+  }
   truncateTask(task, projectIds);
-  return (project && project !== task.projectId) || before.some((rows, index) => rows !== undefined &&
+  return damaged || (project && project !== task.projectId) || before.some((rows, index) => rows !== undefined &&
     (!Array.isArray(rows) || rows.length !== task[reviewedCollections[index]]?.length));
 }
 
@@ -879,6 +918,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
   const dir = path.join(standalone ? dataDir : path.join(dshHome, "storages"), "super-kanban");
   const backupsDir = path.join(dir, "backups");
   const stateFile = path.join(dir, "state.json");
+  const initializedFile = path.join(dir, ".board-initialized");
   const cacheFile = path.join(dir, "sessions-cache.json");
   const budgetFile = path.join(dir, "ai-budget.json");
   const budgetLedger = standalone ? null : createAiBudgetLedger({ file: budgetFile, write: record => writeJson(budgetFile, record, true) });
@@ -1053,8 +1093,16 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     ensureDirs();
     writeSeq = (writeSeq + 1) % 1000000;
     const tmp = `${file}.${process.pid}.${Date.now()}.${writeSeq}.tmp`;
+    let firstWrite = false;
     try {
       fs.writeFileSync(tmp, json, { encoding: "utf8", mode: 0o600, flush, flag: "wx" });
+      // DSH grants scan permission by default only on first installation.
+      // A lease or a cache lookup alone does not count. Persist an empty
+      // marker under the same lease before publishing any board content.
+      if (file === stateFile && !standalone && stamp(initializedFile) === null) {
+        writeJson(initializedFile, null, true, "");
+        firstWrite = stamps.get(stateFile) === null;
+      }
       fs.renameSync(tmp, file);
       if (durable && process.platform !== "win32") {
         // Persist the directory entry too before a model call or board replacement.
@@ -1062,6 +1110,9 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       }
     } catch (error) {
+      if (firstWrite) {
+        try { fs.unlinkSync(initializedFile); } catch { /* fail closed if rollback fails */ }
+      }
       if (error.code === "EEXIST") throw error;
       try {
         fs.unlinkSync(tmp);
@@ -1137,7 +1188,8 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
       try {
         const entries = fs.readdirSync(dir);
         const names = entries.includes("backups") ? fs.readdirSync(backupsDir) : [];
-        const prior = ["paired-ledger.json", "paired-sync.json", "sync-ledger.json", "scheduled", "delivery-files.sqlite"];
+        const prior = [path.basename(initializedFile), "paired-ledger.json", "paired-sync.json", "sync-ledger.json",
+          "scheduled", "delivery-files.sqlite"];
         if (names.some(name => name.startsWith("state.json.") || name.startsWith("point-") ||
             name === "before-restore.json") || prior.some(name => entries.includes(name))) recovery = "corrupt";
       } catch (error) {
@@ -1168,7 +1220,10 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
       }
       try {
         if (!Number.isSafeInteger(version) || version < 1) throw new Error("invalid-board-version");
-        if (version >= STORE_VERSION) {
+        // A missing or reverted version alone must never let the v1 migration
+        // replace an existing checklist with the (possibly empty) milestones.
+        const lostVersion = version === 1 && (modernBoard(raw) || taskList(raw.tasks).some(task => Object.hasOwn(task, "subtasks")));
+        if (version >= STORE_VERSION || lostVersion) {
           state = createEmptyState();
           const losesHistory = damagedHistory(raw);
           const lostTaskData = copyFields(state, raw);
@@ -1185,7 +1240,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
             state.syncEpoch = stateRead.data.syncEpoch;
           if (typeof stateRead.data.pairEpoch === "string" && /^[a-f0-9-]{36}$/.test(stateRead.data.pairEpoch))
             state.pairEpoch = stateRead.data.pairEpoch;
-          const lost = unsafeScope || losesHistory || lostTaskData || lostCollectionRows(raw, state);
+          const lost = lostVersion || unsafeScope || losesHistory || lostTaskData || lostCollectionRows(raw, state);
           if (version > STORE_VERSION) stateWriteBlocked = true;
           else if (lost || unsafeSources) {
             // The tolerant loader can salvage valid rows, but those rows are
@@ -1319,14 +1374,15 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     if (typeof raw.savedAt === "string" && Number.isFinite(Date.parse(raw.savedAt))) target.savedAt = raw.savedAt;
     target.usage = rolloverUsage(raw.usage);
     let lostTaskData = false;
+    const modern = modernBoard(raw);
     for (const task of target.tasks) {
-      if (normalizeLoadedTask(task, projectIds)) lostTaskData = true;
+      if (normalizeLoadedTask(task, projectIds, modern)) lostTaskData = true;
     }
     if (Array.isArray(raw.recovery)) {
       target.recovery = retainRecovery(raw.recovery.filter(recoverableEntry));
       for (const entry of target.recovery) {
         if (Object.hasOwn(entry, "batchId") && !recoveryBatchId(entry)) delete entry.batchId;
-        truncateTask(entry.task, projectIds);
+        if (normalizeLoadedTask(entry.task, projectIds, modern)) lostTaskData = true;
         // Missing or malformed provenance on older/portable recovery entries
         // never grants permission to share a source. Preserve only exact peers.
         if (entry.splitSiblings !== undefined) {
@@ -1337,7 +1393,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
                 .slice(0, RECOVERY_LIMIT).map(({ id, createdAt }) => ({ id, createdAt }))
             : [];
         }
-        if (entry.kind === "merge") truncateTask(entry.beforeTarget, projectIds);
+        if (entry.kind === "merge" && normalizeLoadedTask(entry.beforeTarget, projectIds, modern)) lostTaskData = true;
       }
     }
     return lostTaskData;
@@ -1504,7 +1560,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
       // that fallback for a modern state just because its digest looks like v4.
       const legacy = !standalone && (id === "before-restore.json" ||
         (/^point-\d{13}-(reset|restore)-[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}\.json$/.test(id) &&
-          !["externalImportExclusions", "pairEpoch", "syncEpoch"].some(key => Object.hasOwn(state, key))));
+          !modernBoard(state)));
       if (!verified && !legacy) throw new Error("invalid-restore-point");
       return { state, verified };
     } finally { fs.closeSync(fd); }

@@ -80,9 +80,9 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { homedir } from "node:os";
 
-import { currentAcceptanceReceipt } from "./acceptance.mjs";
+import { currentAcceptanceReceipt, proposalKey } from "./acceptance.mjs";
 import { BACKUP_FILE_LIMIT, encodeBackupFile, FILE_DIGEST, readBackupFile, standaloneBackupState, standaloneExport } from "./backup-file.mjs";
-import { sourceKey, suppressExternalRefs } from "./source-records.mjs";
+import { indexDirectory, sourceKey, suppressExternalRefs } from "./source-records.mjs";
 import { implicitNativePrimary as splitPrimary, nativeOwnershipConflict, ownsNativeSession } from "./native-session-ownership.mjs";
 import { createTranscriptReview } from "./transcript-review.mjs";
 import { previewLocalIndex } from "./local-sources.mjs";
@@ -647,7 +647,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       const restored = store.readBackup(content);
       // Never apply DSH's default model or restore host settings in a Mini App.
       if (standalone) restored.settings = content.settings;
-      else preserveRestoreConsent(state, restored);
+      else preserveRestoreConsent(state, restored, boardWorkspaces({ forSources: true }));
       if (state.recoveryRequired || restored.recoveryRequired) suspendReaders(restored);
       const hasIdeas = Object.hasOwn(raw, "ideas");
       if (!hasIdeas) restored.ideas = structuredClone(state.ideas);
@@ -823,7 +823,10 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       included: !excluded.has(workspace.id),
     }));
     const registered = new Set(current.map((workspace) => workspace.id));
-    return [...current, ...state.workspaces.filter((workspace) => workspace.source === "discovered" && !registered.has(workspace.id))];
+    // A cwd-derived ID stops owning its directory as soon as the host claims
+    // it, including via a secondary root, even before the next DSH scan.
+    return [...current, ...state.workspaces.filter(workspace => workspace.source === "discovered" &&
+      !registered.has(workspace.id) && !registry.byDirectory?.has(indexDirectory(workspace.path)))];
   }
 
   function computeStats() {
@@ -1034,6 +1037,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   /** Keep deterministic fields fresh, replacing a verdict only on new evidence. */
   function refreshTaskDeterministic(task, meta, context, rules, taskIndex) {
     if (!task || task.archived) return false;
+    if (currentAcceptanceReceipt(task)) return reviewAcceptedWork(task, rules.tasks[0], meta, { engine: "rules", context });
     // A session-wide outcome cannot be assigned to one of several subjects.
     if (hasNewNativeVerdict(task, meta, context) && !splitReviewPeers(task, meta.id, taskIndex)) {
       const before = task.updatedAt;
@@ -1870,7 +1874,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
             scanAccess.currentOwner(discoveredById.get(id))) verified.set(id, rows.get(id));
         else if (!scanDetails.failures.has(id)) recordScanFailure(children.get(id), "apply", "session-changed");
       });
-      if (!verified.size) continue;
+      if (!verified.size || currentAcceptanceReceipt(owner)) continue;
       const evidence = replaceChildRows(owner.evidence || [], verified);
       if (JSON.stringify(evidence) === JSON.stringify(owner.evidence)) continue;
       owner.evidence = evidence;
@@ -1894,12 +1898,24 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     const { date, budgetUsed } = store.todayUsage(state.usage);
     return createHash("sha256").update(JSON.stringify([boardId, initialDays, excludeWorkspaces,
       state.ignoredSessions, state.suppressedSessions, maxTasksPerSession, aiBudgetMode, maxAiCallsPerScan,
-      dailyAiCallLimit, date, budgetUsed])).digest("hex");
+      dailyAiCallLimit, date, budgetUsed, localSources.scanScope()])).digest("hex");
   }
 
   function checkScanScope(payload) {
     if (Object.hasOwn(payload, "expectedScope") && payload.expectedScope !== scanScopeRevision()) {
       throw Object.assign(new Error(t("{0}已更新，请核对最新内容后再操作", [t("看板设置")])), { code: "revision-conflict" });
+    }
+  }
+
+  // A second host can revoke permissions without changing our in-memory
+  // settings. Never dispatch or apply against a lost storage revision.
+  function scanBoardCurrent() {
+    if (stopped || scanCancel) return false;
+    try { store.assertStateCurrent(); return true; }
+    catch {
+      scanCancel = true;
+      scanAbort?.abort();
+      return false;
     }
   }
 
@@ -1938,6 +1954,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     }
     scanAccess = {
       route, remaining: dailyAiRemaining(), perScan: perScanAiLimit(), at: Date.now(),
+      sourcePlans: manual && !targets ? localSources.captureScanPlan(workspace?.id) : undefined,
       days: state.settings.initialDays, maxTasks: state.settings.maxTasksPerSession,
       excluded: new Set(state.settings.excludeWorkspaces),
       blocked: new Set([...state.ignoredSessions, ...state.suppressedSessions]),
@@ -2105,11 +2122,13 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
 
   // A parent can provide the workspace for a child even when their logs
   // live in different stores. Follow only the bounded, discovered lineage.
-  async function currentVersions(row, rows, signal, lane) {
+  async function currentVersions(row, rows, signal, lane, phase) {
     try {
+      const lineage = [];
       for (let depth = row.delegationDepth || 0; depth >= 0; depth--) {
         if (signal.aborted || !await transcriptCurrent(row, signal, lane)) return false;
-        if (!row.parentSession) return true;
+        lineage.push([row.id, row.parentSession || null]);
+        if (!row.parentSession) return await lane.read({ kind: "parentClaims", lineage, phase }, signal);
         row = rows.get(row.parentSession);
         if (!row) return false;
       }
@@ -2128,12 +2147,15 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   // Check at apply, not just at dispatch: a later AI batch may keep a verdict waiting.
   async function scanSourceStillCurrent(meta, signal = scanAbort.signal) {
     const rows = scanAccess.discovered;
-    return await currentVersions(rows.get(meta.id), rows, signal, scanReads) && !signal.aborted && currentScanOwner(meta);
+    return await currentVersions(rows.get(meta.id), rows, signal, scanReads, state.scan.phase) &&
+      !signal.aborted && currentScanOwner(meta);
   }
 
   async function runScanBody(mode, workspaceId, targets) {
+    if (!scanBoardCurrent()) return;
     const indexTicket = requestIndex.ticket();
     const discovery = await scanReads.read({ kind: "discover" }, scanAbort.signal);
+    if (!scanBoardCurrent()) return;
     state.scan.discoveryIncomplete = discovery.inaccessible || Boolean(discovery.segmented);
     const registryIssue = discovery.diagnostics?.find(entry => entry.kind === "workspace-registry");
     if (registryIssue) {
@@ -2205,7 +2227,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         await new Promise(setImmediate);
         yieldAt = performance.now() + SCAN_SLICE_MS;
       }
-      if (stopped || scanCancel) break;
+      if (!scanBoardCurrent()) break;
       if (!inScanScope(discovered)) continue;
       const cutoff = currentCutoff();
       state.scan.processed += 1;
@@ -2286,7 +2308,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
             prepared = await scanReads.read({ kind: "scanRules", meta: scanInput, expectedSig: discovered.sigKey,
               maxTasks: scanAccess.maxTasks, withPlan: !bound?.archived,
             }, scanAbort.signal);
-            if (stopped || scanCancel) break;
+            if (!scanBoardCurrent()) break;
             if (prepared.changed) throw Object.assign(new Error("session-changed"), { retryableRead: true });
             const entry = finishCacheMeta(prepared.parsedMeta, discovered, meta.turnOutline, prepared.casual);
             meta = entry.meta;
@@ -2398,6 +2420,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       job.hint.text === analysisCardHint(bound));
     const modelAbort = scanModelAbort;
     const checkScanRoute = (current = aiSelection(llmService())) => {
+      if (!scanBoardCurrent()) return;
       if (!state.settings.aiEnabled || !current.ok || aiRouteKey(current) !== aiRouteKey(startingRoute)) modelAbort.abort();
     };
     checkScanRoute(currentRoute);
@@ -2475,7 +2498,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
                     job.needsFreshRead = true;
                     return;
                   }
-                  if (phaseSignal.aborted || providerStopCode || !isAiCandidate(job)) return;
+                  if (!scanBoardCurrent() || phaseSignal.aborted || providerStopCode || !isAiCandidate(job)) return;
                   let digest;
                   try {
                     const result = await scanReads.read({ kind: "scanDigest", meta: job.scanInput,
@@ -2518,7 +2541,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
                   });
                   if (result.ok) {
                     state.scan.aiCalls += 1; // dispatched usage survives aborts and stale/rejected projections
-                    if (!phaseSignal.aborted) {
+                    if (!phaseSignal.aborted && scanBoardCurrent()) {
                       try {
                         const checked = result.ignore ? {} : await scanReads.read({ kind: "taskCitations",
                           meta: job.scanInput, expectedSig: job.meta.sigKey, tasks: result.tasks.slice(0, 10),
@@ -2626,7 +2649,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       if (stopped || scanCancel) break;
       const { meta, rules, context } = job;
       const currentSource = !job.needsFreshRead && await scanSourceStillCurrent(meta);
-      if (stopped || scanCancel) break;
+      if (!scanBoardCurrent()) break;
       if (job.llm) checkScanRoute();
       if (job.llm && scanModelAbort?.signal.aborted) {
         job.llm = null;
@@ -2750,9 +2773,11 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       if (!stopped && !scanCancel) scanRetiredMaintenanceCards += await retireStaleReviewAttention();
     }
     // Phase D: also sync connected external local tools in scope so one scan refreshes everything.
-    if (!scanCancel && !targets) {
+    if (!targets && scanBoardCurrent()) {
       try {
-        const { updated, created = [], issues } = await localSources.refreshConnectedForScan(workspaceId, scanAbort.signal, { automatic: !state.scan.manual });
+        const { updated, created = [], issues } = await localSources.refreshConnectedForScan(workspaceId, scanAbort.signal, {
+          automatic: !state.scan.manual, plans: scanAccess.sourcePlans, boardCurrent: scanBoardCurrent,
+        });
         state.scan.externalSourceIssues = issues;
         for (const id of created) { scanDetails.created.add(id); scanDetails.updated.delete(id); }
         state.scan.newTasks = scanDetails.created.size;
@@ -2835,6 +2860,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   }
 
   function updateSupportingSession(task, meta, context, evidence) {
+    if (currentAcceptanceReceipt(task)) return false;
     const snapshot = () => JSON.stringify([task.artifacts, task.evidence, task.sessions, task.lastActivityAt]);
     const before = snapshot();
     if (!(task.lockedFields || []).includes("artifacts")) task.artifacts = mergeArtifacts(task.artifacts, context.artifacts);
@@ -2855,6 +2881,13 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     const bound = taskIndex.bySession(meta.id);
     const explicit = isSupportingSession(bound, meta.id) ||
       bound?.origin === "manual" || bound?.sessions?.some((session) => session.id === meta.id && session.linkedByUser);
+    // A new subject in a later response needs an owner decision. Never
+    // allocate another slot on behalf of an already accepted single card.
+    if (bound && currentAcceptanceReceipt(bound) && multipleSubjects && !splitReviewPeers(bound, meta.id, taskIndex)) {
+      const candidate = analyses.find(item => item.goalText && item.goalText !== bound.goal?.text) || analyses[0];
+      if (reviewAcceptedWork(bound, candidate, meta, options)) updated.push(bound.id);
+      return { created, updated };
+    }
     const deletedSlots = new Set();
     if (!explicit && bound && splitPrimary(bound) === meta.id) {
       for (const entry of state.recovery) {
@@ -3017,8 +3050,66 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     return task;
   }
 
+  // An acceptance is an approval of a specific result. Keep the source,
+  // facts and checklist on the card intact even on an explicit reanalysis.
+  function reviewAcceptedWork(task, analysis, meta, options) {
+    const { engine, context } = options;
+    if (!analysis || task.archived) return false;
+    const prior = task.sessionContext?.lastEventSeq || 0;
+    const seq = positiveSeqOrNull(meta.lastEventSeq || context.sessionContext?.lastEventSeq);
+    const model = engine === "llm";
+    const revised = context.revisedGoalSeq > prior;
+    if (revised && model) analysis = trustedAnalysis(analysis, options, task);
+    const goal = clipText(((revised || model) && analysis.goalText ||
+      context.sessionGoal?.text || "").trim(), GOAL_TEXT_LIMIT);
+    const changedGoal = goal && goal !== (task.goal?.text || task.title);
+    const extra = (values, existing, max, size) => [...new Set(values.map(text => clipText(text.trim(), size)))]
+      .filter(text => text && !existing.has(text)).slice(0, max);
+    const checklist = new Set(task.subtasks.map(item => item.text));
+    const native = (context.subtasks || []).filter(item => item.seq > prior);
+    // A later native snapshot can request another pass over an item that
+    // the owner already checked. Its earlier check stays intact until adoption.
+    const steps = [...(model ? analysis.subtasks || [] : []), ...native];
+    const reopened = new Set(native.filter(item => !item.done).map(item => item.text));
+    const subtasks = extra(steps.map(item => item.text), new Set([...checklist].filter(text => !reopened.has(text))),
+      SUBTASK_LIMIT, SUBTASK_TEXT_LIMIT);
+    const nextSteps = extra(model || revised || native.length ? analysis.nextSteps || [] : [],
+      new Set([...task.nextSteps, ...checklist]), NEXTSTEP_LIMIT, NEXTSTEP_TEXT_LIMIT);
+    if (changedGoal || nextSteps.length || subtasks.length) {
+      const title = changedGoal ? clipText((analysis.title || goal).trim(), TITLE_TEXT_LIMIT) : task.title;
+      const proposal = { sessionId: meta.id, seq, engine, title, goal: goal || task.goal?.text || "", nextSteps, subtasks };
+      const id = proposalKey(proposal);
+      if (task.ignoredScope === id || task.scopeProposal?.id === id) return false;
+      // A repeat rules-only pass must not replace a richer proposal from the same turn.
+      if (!model && task.scopeProposal?.engine === "llm" && task.scopeProposal.seq === seq) return false;
+      task.scopeProposal = { id, ...proposal };
+    } else {
+      // Same-goal corroboration can use spare evidence slots only. New
+      // requests and superseded citations never evict the reviewed evidence.
+      // A placeholder can still acquire its real session title when the
+      // accepted goal is independently recorded.
+      const renamed = task.goal?.text && task.title === sessionPlaceholderTitle(meta.id) &&
+        syncTaskTitleFromSession(task, meta);
+      const additions = model && goal && !task.scopeProposal
+        ? (analysis.evidence || []).filter(row => row.seq > prior && row.kind !== "user") : [];
+      const old = task.evidence;
+      const merged = mergeTaskEvidence(old, additions, Infinity);
+      const fresh = merged.filter(row => !old.includes(row)).slice(0, EVIDENCE_LIMIT - old.length);
+      if (!fresh.length && !renamed) return false;
+      task.evidence = [...old, ...fresh];
+      refreshSessionEvidenceCounts(task);
+    }
+    task.lastActivityAt = Math.max(task.lastActivityAt || 0, meta.lastActivityAt || 0);
+    touchTask(task);
+    return true;
+  }
+
   function updateTaskFromAnalysis(task, analysis, meta, options) {
     if (task.archived) return;
+    if (currentAcceptanceReceipt(task)) {
+      reviewAcceptedWork(task, analysis, meta, options);
+      return task;
+    }
     const before = options.engine === "rules" && !options.explicit ? JSON.stringify(task) : null;
     const priorHistory = before === null ? null : (task.history || []).slice();
     const supplied = field => !analysis.supplied || analysis.supplied[field] === true;
@@ -3349,6 +3440,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     const updatedAt = initial.updatedAt, id = targetId(initial);
     if (!id) throw badRequest("task-has-no-session");
     function current() {
+      if (analyzing) store.assertStateCurrent();
       const task = requireTask(payload);
       if (analyzing) assertStatusEditable(task);
       if (task.updatedAt !== updatedAt || targetId(task) !== id) {
@@ -3401,7 +3493,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       }
       // The projection worker verifies the selected log. A parent that
       // supplied its workspace can have a different, independently moving head.
-      if (original?.parentSession && !await currentVersions(original, rows, signal, sessionReads)) stale = true;
+      if (original && !await currentVersions(original, rows, signal, sessionReads)) stale = true;
       signal.throwIfAborted();
       check();
       if (result.changed) sessionChanged();
@@ -3495,6 +3587,10 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     getState: () => state,
     isStopped: () => stopped,
     isStateWriteBlocked: () => loaded.stateWriteBlocked,
+    isBoardCurrent() {
+      try { store.assertStateCurrent(); return true; }
+      catch { return false; }
+    },
     localPreview,
     boardWorkspaces: () => boardWorkspaces({ forSources: true }),
     workspaceFromPayload: ({ workspaceId }) => boardWorkspaces({ forSources: true })?.find(w => w.id === workspaceId),
@@ -3941,6 +4037,48 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
           expectedCreatedAts: payload.expectedCreatedAts, accept: true });
       }
       return ops["task.accept"](payload);
+    },
+
+    "task.resolveScope"(payload) {
+      const task = requireTask(payload), proposal = task.scopeProposal;
+      if (!proposal || proposal.id !== payload.proposalId || task.archived ||
+          payload.expectedCreatedAt !== (task.createdAt ?? null) || typeof payload.expectedUpdatedAt !== "string" ||
+          task.updatedAt !== payload.expectedUpdatedAt) throw conflict(t("任务已更新，请查看最新状态后再确认。"));
+      const { action } = payload;
+      if (!["create", "reopen", "ignore"].includes(action)) throw badRequest("invalid-scope-decision");
+      let created;
+      if (action === "create") {
+        created = ops["task.create"]({ title: proposal.title, goal: proposal.goal, projectId: task.projectId });
+        created.nextSteps = proposal.nextSteps;
+        if (proposal.subtasks.length) appendManualSteps(created, proposal.subtasks);
+      } else if (action === "reopen") {
+        const proposed = new Set(proposal.subtasks);
+        if (task.subtasks.filter(item => isUserSubtask(item) && !proposed.has(item.text)).length + proposed.size > MANUAL_SUBTASK_LIMIT)
+          throw conflict(t("清单已满，请先整理清单或另建任务。"));
+        const from = task.status;
+        task.status = "in_progress";
+        task.completionBasis = null;
+        task.attention = null;
+        delete task.needsAcceptanceReview;
+        delete task.acceptedAt;
+        delete task.acceptedScope;
+        task.goal = { text: proposal.goal, status: proposal.goal ? "active" : "none", source: "task" };
+        task.nextSteps = proposal.nextSteps;
+        if (proposed.size) {
+          task.subtasks = task.subtasks.filter(item => !proposed.has(item.text));
+          appendManualSteps(task, proposal.subtasks);
+        }
+        if (!task.lockedFields.includes("progress") && task.progress === 100) task.progress = null;
+        task.lockedFields = [...new Set([...task.lockedFields, "goal", "nextSteps"])];
+        pushHistory(task, { kind: "status", by: "user", from, to: task.status, note: t("采纳新提案并重开任务") });
+      }
+      if (action !== "reopen") pushHistory(task, { kind: "edit", by: "user",
+        note: created ? t("已将提案另建为任务") : t("已忽略本次提案") });
+      task.ignoredScope = proposal.id;
+      delete task.scopeProposal;
+      if (task.review?.sessionId === proposal.sessionId && task.review.seq <= proposal.seq) dismissReview(task);
+      touchTask(task);
+      return { task, ...(created && { created }) };
     },
 
     "task.accept"(payload, task = requireTask(payload)) {
@@ -4837,6 +4975,9 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       const previous = task.subtasks || [];
       task.subtasks = previous.filter(item => item.id !== subtaskId);
       if (task.subtasks.length === previous.length) throw notFound("subtask-not-found");
+      // Explicitly retiring checked items only narrows the signed scope.
+      // Rebind the receipt on normalization without changing its timestamp.
+      if (currentAcceptanceReceipt(task) && previous.every(item => item.done)) delete task.acceptedScope;
       markUserEdited(task);
       reopenIfSubtasksUnfinished(task, previous);
       syncProgressFromSubtasks(task, { clearWhenEmpty: true });

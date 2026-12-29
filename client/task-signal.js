@@ -41,6 +41,10 @@ function taskFollowUp(task, index, now) {
   if (pending.length === 1) return { label: pending[0].label, text: pending[0].title, rank: 0 };
   if (pending.length > 1) return { label: t("{0} 个会话待处理", [pending.length]), rank: 0 };
   if (task.writeOverlap) return { label: t("可能同时修改"), text: task.writeOverlap.path, rank: 1 };
+  // A proposal requires a choice in the drawer. It cannot be accepted
+  // through the card's delivery shortcut or supersede the earlier receipt.
+  if (task.scopeProposal?.id) return { kind: "scope", label: t("新范围待核对"),
+    text: isAccepted(task) ? t("原范围已验收") : "", rank: 2 };
   const running = task.runningSessions ?? Number(Boolean(task.sessionContext?.isLive));
   const revised = task.needsAcceptanceReview === true && !running && !taskRunningLabel(task)
     ? { kind: "acceptance", label: t("待重新验收"), text: t("验收条件已变更，需重新验收。"), rank: 2 } : null;
@@ -143,7 +147,7 @@ function taskOverviewProgress(task, items = subtasksOf(task)) {
 function manualCompletionInfo(task) {
   if (task.status !== "done" || task.completionBasis !== "user" || task.needsAcceptanceReview === true) return null;
   const verified = isAccepted(task);
-  return { verified, label: verified ? t("已人工验收") : t("手动标记完成") };
+  return { verified, label: verified ? (task.scopeProposal?.id ? t("原范围已验收") : t("已人工验收")) : t("手动标记完成") };
 }
 
 function reviewedBatchPayload(tasks, payload) {

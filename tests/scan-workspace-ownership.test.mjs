@@ -5,13 +5,34 @@ import path from "node:path";
 import { createKanbanService } from "../server/service.mjs";
 import { createSessionSource } from "../server/sessions.mjs";
 import { createEmptyState, createStore } from "../server/store.mjs";
-import { cardFixture } from "./helpers/card-write-fixture.mjs";
+import { cardFixture, request } from "./helpers/card-write-fixture.mjs";
 
 const id = "fixture-release";
 function replace(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file + ".new", typeof data === "string" || Buffer.isBuffer(data) ? data : JSON.stringify(data));
   fs.renameSync(file + ".new", file);
+}
+
+for (const pause of ["prepare", "retry", "response"]) {
+  for (const patch of [{ aiEnabled: false }, { excludeWorkspaces: ["a", "b"] }]) {
+    test("a second host revoking " + Object.keys(patch)[0] + " during " + pause + " stops the old scan",
+      { timeout: 12_000 }, async t => {
+        const f = fixture(t, pause);
+        await f.start();
+        const second = createKanbanService({ ctx: { logger: { info() {}, warn() {} } } });
+        try {
+          const write = await request(second, "/command", { op: "settings.update", payload: { patch } });
+          assert.equal(write.status, 200);
+        } finally { second.stop(); }
+        const disk = () => JSON.parse(fs.readFileSync(path.join(f.home, "storages", "super-kanban", "state.json")));
+        const [key] = Object.keys(patch);
+        assert.deepEqual(disk().settings[key], patch[key]);
+        const board = await f.finish();
+        assert.deepEqual({ streams: f.calls()[1], cards: board.tasks.length, disk: disk().tasks.length,
+          conflict: board.storage.conflict }, { streams: pause === "prepare" ? 0 : 1, cards: 0, disk: 0, conflict: "state" });
+      });
+  }
 }
 
 function corruptText(file, text) {
@@ -59,10 +80,13 @@ function fixture(t, pause, excludeWorkspaces = ["b"]) {
   const ev = (type, seq, data) => ({ type, seq, time: ts + seq, data });
   const log = sid => path.join(f.home, "sessions", "synthetic", sid, "session.v4.jsonl");
   const projection = sid => path.join(f.home, "storages", "session_projcache", "sessions", sid + ".json");
-  const project = (sid, cwd, children = []) => replace(projection(sid),
-    { record: { identity: { cwd }, rows: {
+  function project(sid, cwd, children = [], inPlace = false) {
+    const data = { record: { identity: { cwd }, rows: {
       subagentCatalog: { val: { head: { values: children.map(childId => ({ childId })) } } },
-    } } });
+    } } };
+    if (inPlace) fs.writeFileSync(projection(sid), JSON.stringify(data));
+    else replace(projection(sid), data);
+  }
   const rows = [ev("session", 1, { id, cwd: a.path, createdAt: ts }), ev("session/title", 2, { title: id }),
     ev("user/message", 3, { content: "Prepare and check the delivery plan for release" }),
     ev("turn/start", 4, { turn: 1 }),
@@ -73,7 +97,9 @@ function fixture(t, pause, excludeWorkspaces = ["b"]) {
   replace(log(id), rows.map(row => JSON.stringify(row)).join("\n") + "\n");
   const discover = () => createSessionSource({ dshHome: f.home }).discover();
   const start = async (workspaceId = null) => {
-    assert.equal((await f.command("scan.start", { mode: "full", workspaceId })).status, 200);
+    const { scanScope } = (await f.board()).data;
+    assert.equal((await f.command("scan.start", { mode: "full", workspaceId, expectedScope: scanScope,
+      expectedRoute: { provider: "fixture", model: "offline" } })).status, 200);
     if (pause) await pending.promise;
   };
   const finish = async () => {
@@ -154,22 +180,70 @@ test("a child directory cannot send evidence across an explicit parent workspace
   assert.deepEqual(board.tasks[0].evidence.filter(row => row.sessionId === child), []);
 });
 
-test("a newly claimed child cannot be dispatched using a previous directory-only match", { timeout: 12_000 }, async t => {
-  const f = fixture(t, "prepare");
-  const parent = "fixture-new-parent";
-  replace(f.log(parent), fs.readFileSync(f.log(id), "utf8").replaceAll(id, parent));
-  f.project(id, f.a.path);
-  f.project(parent, f.b.path);
-  f.a.sessionIds = [];
-  f.b.sessionIds = [parent];
-  f.save();
-  await f.start();
-  f.project(parent, f.b.path, [id]);
-  assert.equal(f.discover().sessions.find(row => row.id === id).parentSession, parent);
-  const board = await f.finish();
-  assert.deepEqual(f.calls(), [1, 0]);
-  assert.deepEqual(board.tasks, []);
-});
+for (const explicit of [true, false]) {
+  const mode = explicit ? "explicit owner, atomic replacement" : "directory match, in-place update";
+  for (const pause of ["prepare", "retry", "response", "unrelated"]) {
+    test("a newly claimed child during " + pause + " (" + mode + ")", { timeout: 12_000 }, async t => {
+      const control = pause === "unrelated";
+      const f = fixture(t, control ? "prepare" : pause);
+      const parent = "fixture-new-parent";
+      replace(f.log(parent), fs.readFileSync(f.log(id), "utf8").replaceAll(id, parent));
+      f.project(id, f.a.path);
+      f.project(parent, f.b.path);
+      if (!explicit) f.a.sessionIds = [];
+      f.b.sessionIds = [parent];
+      f.save();
+      await f.start();
+      f.project(parent, f.b.path, [control ? "another-child" : id], !explicit);
+      const after = f.discover(), row = after.sessions.find(item => item.id === id);
+      assert.deepEqual([row.origin, row.parentSession, after.ownership.get(id).ambiguous],
+        control ? ["main", null, false] : ["subagent", parent, true]);
+      const board = await f.finish();
+      assert.deepEqual({ calls: f.calls(), cards: board.tasks.map(item => item.workspaceId) },
+        { calls: [pause === "retry" ? 2 : 1, pause === "prepare" ? 0 : 1], cards: control ? ["a"] : [] });
+      assert.equal(board.scan.resultKind, control ? "complete" : "partial");
+    });
+  }
+}
+
+for (const fresh of [false, true]) {
+  test("an unrelated projection without a session leaves " + (fresh ? "a new profile" : "an inferred directory") +
+      " unchanged", { timeout: 12_000 }, async t => {
+    const f = fixture(t, "prepare", fresh ? [] : ["b"]);
+    f.a.sessionIds = [];
+    f.save();
+    if (fresh) fs.unlinkSync(f.file);
+    f.project(id, f.a.path);
+    const before = f.discover();
+    await f.start();
+    f.project("unrelated", f.b.path);
+    const after = f.discover();
+    assert.deepEqual(after.sessions, before.sessions);
+    assert.deepEqual(after.ownership, before.ownership);
+    const board = await f.finish();
+    assert.deepEqual(f.calls(), [1, 1]);
+    assert.deepEqual(board.tasks.map(task => task.workspaceId), [before.sessions[0].workspaceId]);
+    assert.equal(board.scan.resultKind, "complete");
+  });
+}
+
+for (const withLog of [false, true]) {
+  test("a projection arriving during preparation needs its own session to claim a child (" + withLog + ")",
+    { timeout: 12_000 }, async t => {
+      const f = fixture(t, "prepare");
+      const parent = "fixture-arriving-parent";
+      f.b.sessionIds = [parent];
+      f.save();
+      await f.start();
+      if (withLog) replace(f.log(parent), fs.readFileSync(f.log(id), "utf8").replaceAll(id, parent));
+      f.project(parent, f.b.path, [id]);
+      const after = f.discover();
+      assert.equal(after.ownership.get(id).ambiguous, withLog);
+      const board = await f.finish();
+      assert.deepEqual([f.calls(), board.tasks.length, board.scan.resultKind],
+        withLog ? [[1, 0], 0, "partial"] : [[1, 1], 1, "complete"]);
+    });
+}
 
 for (const pause of ["prepare", "retry", "response"]) {
   test("moving to an excluded workspace during " + pause + " invalidates the entire stale scan job", { timeout: 12_000 }, async t => {
@@ -286,4 +360,45 @@ test("repeated checks reuse the workspace index without rediscovering or opening
   assert.equal(walk.mock.callCount(), 0);
   assert.equal(reads.length, 2, "one read per changed version, including broken files");
   assert.deepEqual(reads, [f.file, f.file]);
+});
+
+test("a failed parent refresh cannot publish file versions without the corresponding edges", t => {
+  const f = fixture(t);
+  f.project(id, f.a.path);
+  for (const sid of ["fixture-added-parent", "fixture-truncated"]) {
+    replace(f.log(sid), JSON.stringify({ type: "session", id: sid }) + "\n");
+  }
+  const source = createSessionSource({ dshHome: f.home });
+  const [parent, broken] = source.discover({ trackParents: true }).sessions.map(row => row.id).filter(sid => sid !== id);
+  const check = () => source.parentClaimsCurrent([[id, null]]);
+  assert.equal(check(), true);
+  f.project(parent, f.b.path, [id], true);
+  fs.writeFileSync(f.projection(broken), "{");
+  assert.equal(check(), false);
+  fs.unlinkSync(f.projection(broken));
+  assert.equal(check(), false, "the newly added edge must survive the repair of a different file");
+  assert.equal(source.parentClaimsCurrent([[id, parent], [parent, null]]), true);
+});
+
+test("unchanged parent checks share one metadata pass per rules phase and read only changed projections", t => {
+  const f = fixture(t);
+  const parent = "fixture-parent";
+  replace(f.log(parent), JSON.stringify({ type: "session", id: parent }) + "\n");
+  f.project(id, f.a.path);
+  f.project(parent, f.b.path);
+  const source = createSessionSource({ dshHome: f.home });
+  source.discover({ trackParents: true });
+  const read = fs.readFileSync, stat = fs.lstatSync, reads = [], stats = [];
+  t.mock.method(fs, "readFileSync", (name, ...opts) => { reads.push(name); return read(name, ...opts); });
+  t.mock.method(fs, "lstatSync", (name, ...opts) => { if (name.endsWith(".json")) stats.push(name); return stat(name, ...opts); });
+  const walk = t.mock.method(fs, "readdirSync");
+  const check = phase => source.parentClaimsCurrent([[id, null]], phase);
+  for (let i = 0; i < 200; i++) assert.equal(check("apply"), true);
+  assert.equal(stats.length, 2);
+  assert.deepEqual(reads, []);
+  f.project(parent, f.b.path, [id], true);
+  assert.equal(check(), false);
+  assert.equal(check(), false);
+  assert.deepEqual(reads, [f.projection(parent)]);
+  assert.equal(walk.mock.callCount(), 0);
 });

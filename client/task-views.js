@@ -50,7 +50,8 @@ function taskHierarchy(tasks) {
 }
 
 function isReviewCard(task) {
-  return !task.archived && (task.needsAcceptanceReview === true || (task.status !== "done" && ["review", "acceptance"].includes(task.attention)));
+  return !task.archived && (Boolean(task.scopeProposal?.id) || task.needsAcceptanceReview === true ||
+    (task.status !== "done" && ["review", "acceptance"].includes(task.attention)));
 }
 
 // Group the selected signal, not every fact on the card. A session asking
@@ -59,7 +60,7 @@ function attentionSection(signal) {
   if (signal.rank === 0 || signal.kind === "waiting_user") return "reply";
   if (signal.rank === 1 || signal.kind === "interrupted") return "unblock";
   if (signal.kind === "version") return "versions";
-  if (signal.kind === "review" || signal.kind === "acceptance") return "review";
+  if (signal.kind === "review" || signal.kind === "acceptance" || signal.kind === "scope") return "review";
   return "follow";
 }
 
@@ -386,7 +387,7 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
   }, [deleteReview, confirmBatchDelete, busy, pushToast]);
   const hasIncompleteSelection = selected.some((task) => unfinishedSubtasks(task) > 0);
   const unaccepted = selected.filter((task) => !isAccepted(task));
-  const needsIndividualReview = unaccepted.some(task => pendingProgressReview(task));
+  const needsIndividualReview = unaccepted.some(task => task.scopeProposal?.id || pendingProgressReview(task));
   const versionReview = unaccepted.find(task => allSignals.get(task.id)?.versions?.length);
   const canBatchAccept = unaccepted.length > 0 && !hasIncompleteSelection &&
     !needsIndividualReview && !versionReview && selected.every(task => canAcceptTask(task));
@@ -620,7 +621,7 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
       : taskOverviewProgress(task)?.label;
     const summary = pending.length ? null : signal
       ? [signal.label !== progress && signal.label, signal.versions?.length && signal.kind === "acceptance"
-          ? deliveryActionText(signal.versions[0]) : signal.text].filter(Boolean).join(" · ")
+          ? deliveryActionText(signal.versions[0]) : signal.text !== progress && signal.text].filter(Boolean).join(" · ")
       : task.status === "done" ? null : task.nextSteps?.[0] || goalInfoOf(task)?.text;
     const rowMeta = [offPageParent ? t("父任务") + ": " + offPageParent.title : "",
       effectiveMode === "project" ? (scopeContext?.workspace === task.workspaceId ? "" : task.workspaceTitle) :
@@ -643,7 +644,7 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
       const issue = task.issues?.length && onOpen ? ["issues", t("查看问题"), () => onOpen(task.id, "issues")] : null;
       const dependency = signal?.kind === "dependency" && signal.taskId && onOpen
         ? ["dependency", t("查看前置任务"), () => onOpen(signal.taskId)] : null;
-      const details = onOpen ? ["details", t("查看任务详情"), () => onOpen(task.id)] : null;
+      const details = onOpen ? ["details", signal?.kind === "scope" ? t("核对提案") : t("查看任务详情"), () => onOpen(task.id)] : null;
       const receipt = reviewDelivery ? ["delivery", primaryArtifact?.kind === "deliverable" ? t("查看交付物") :
         t("查看文件引用"), () => onOpen(task.id, "delivery")] : null;
       const preview = !receipt && primaryArtifact?.path && onPreviewArtifact
@@ -655,7 +656,7 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
       const version = signal?.versions?.[0];
       const reviewVersion = version && ["version", "acceptance", "review", "due"].includes(signal.kind)
         ? ["version", deliveryActionLabel(version), () => taskActions.version(task, version)] : null;
-      const lead = reviewVersion || checklist || (failedId && session) || dependency || issue || receipt || accept ||
+      const lead = (signal?.kind === "scope" && details) || reviewVersion || checklist || (failedId && session) || dependency || issue || receipt || accept ||
         (signal?.kind === "waiting_user" && session) || details || resume || session || preview;
       if (lead) actions.push(lead, ...[issue, receipt || preview, session, resume, accept].filter(a => a && a !== lead));
     }

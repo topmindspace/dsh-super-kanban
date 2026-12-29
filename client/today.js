@@ -82,6 +82,7 @@ function todayPreview(group, expanded, today, searching, signals) {
 }
 
 function todayNote(task, signal) {
+  if (signal?.kind === "scope") return signal.label;
   if (!signal || signal.kind === "due" || signal.kind === "version" || signal.kind === "followup") {
     if (hasPendingSessionTurn(task) || taskRunningLabel(task) || boundedTodoProgress(task)?.historical) return "";
     const next = subtasksOf(task).find(item => !item.done)?.text ||
@@ -110,7 +111,8 @@ function todayRow(task, group, signal, today, scopeContext, onOpen, standalone) 
     taskFollowUpDue(task, today) && (group !== "followup" ? t("跟进提醒") :
       task.followUpDate < today && t("原定 {0} 跟进", [task.followUpDate])),
     taskScopeLabel(task, scopeContext),
-    status !== "backlog" && group !== "doing" && STATUS_META[status].label,
+    status !== "backlog" && group !== "doing" &&
+      (task.scopeProposal?.id && manualCompletionInfo(task)?.label || STATUS_META[status].label),
     !standalone && task.lockedFields?.includes("status") && t("状态已固定"),
     (progress?.value !== 0 || progress?.checklist || task.lockedFields?.includes("progress")) && progress?.label,
     taskRunningLabel(task),
@@ -190,7 +192,7 @@ function readTodayFocus(value, now, taskIndex, savedAt) {
 // Keep the user's choice through ordinary task edits, but invalidate an
 // outstanding draft or ranking whenever its reviewed inputs change.
 function todayPlanVersion(task, signals) {
-  return JSON.stringify([taskChoiceKey(task), task.updatedAt, task.status, task.title, task.dueDate,
+  return JSON.stringify([taskChoiceKey(task), task.updatedAt, task.scopeProposal?.id, task.status, task.title, task.dueDate,
     task.priority, task.pinned, task.projectId, task.projectName, task.projectDisplayName, task.followUpDate, taskRunningLabel(task),
     task.sessionContext?.pendingUserSeq, task.pendingSessions?.length, signals.get(task.id)?.label,
     signals.get(task.id)?.kind, signals.get(task.id)?.versions?.map(item => [item.versionId, item.state])]);

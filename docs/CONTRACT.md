@@ -178,6 +178,8 @@ type Priority = "P0" | "P1" | "P2" | "P3";
 
 ### GET `/state`
 
+DSH 在首次正式保存看板时写入空标记 `.board-initialized`。新建目录和写锁不代表保存过看板。标记仍在而主文件丢失时按损坏处理。
+
 `storage.recoveryRequired` 区分 `corrupt`（JSON 或编码损坏）、`migration`（迁移失败）、`partial`（部分救回）和 `unavailable`（不可安全读写或版本不支持）。真正新板仍按宿主默认设置启动。恢复期暂停后台扫描、AI 分析、外部自动读取、定时备份轮换及增量收发。可以下载 JSON 或完整包，救援文件与对应恢复点带 `recoveryRequired` 标记，恢复后仍需核对。恢复已验证的健康备份或主动确认当前板才可解除。可写时在 `POST /command` 调用 `backup.acceptRecovery`，传首次核对时的 `{expectedSavedAt, recoveryToken, confirmed:true}`，跨重启、换板或修订冲突返回 409。解除后 DSH 自动扫描、AI 与外部自动读取保持关闭，原同步关系需重新建立。
 
 发现损坏的集合并保留原件后，`storage.partialBackup: true` 提醒用户核对本地备份。DSH 英文文本投影仅在显示值发生变化时附带原文。任务的 `editText` 按需包含 `title`、`goal`（目标文本）、`acceptanceCriteria`、`notes` 或完整 `nextSteps`，问题条目的 `originalText` 用于按原文确定身份。这些字段仅供客户端核对和编辑，不作为任务修改字段，也不随任务导出。
@@ -361,6 +363,7 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 | `task.unlock` | `{id, fields?: string[], expectedUpdatedAt?}` | 仅解除指定的保护。省略 fields 表示全部解除，空数组、未知字段和错误类型返回 400。解锁不触发研判 |
 | `task.analyze` | `{id, expectedUpdatedAt?, expectedRoute?}` | 只重判主来源会话（`primarySessionId`，旧卡回退 `sessions[0]`）。一次最多 1 个预算单位。与扫描和其他 AI 命令互斥，模型不可用或超预算时使用本地规则 |
 | `task.continuePrompt` | `{id, target: "session"\|"newSession", purpose?, sessionId?, destinationInEditor?}` | 本地生成续做草稿，`sessionId` 可指定当前任务的任一关联会话 |
+| `task.resolveScope` | `{id, expectedCreatedAt, expectedUpdatedAt, proposalId, action}` | DSH 按核对的任务与提案版本处理。 `create` 另建未绑定的手工任务，`reopen` 在原卡重开并采纳，`ignore` 忽略本次提案。返回 `{task, created?}`，过期返回 409。 |
 | `task.accept` | `{id, expectedCreatedAt?, expectedUpdatedAt?, keepDeliveryVersionIds?}` | 人工验收并锁定完成状态，同时清空 `review`。归档任务须先恢复。还有未完成子任务或修订过期时返回 409。 |
 | `task.confirmCompleted` | `{id, expectedCreatedAt?, expectedUpdatedAt?, keepDeliveryVersionIds?}` 或 `{ids, revisions?, expectedCreatedAts?}` | 对含手动完成但未验收任务的单项或整批选择明确记录验收。旧 Host 不认识此命令时提示更新并重启，不降级为可能假成功的旧命令。 |
 | `task.acknowledgeReview` | `{ id, sessionId, seq, at, expectedUpdatedAt? }` | 确认已查看指定会话轮次，保留任务状态和进度。轮次变化返回 409。 |
@@ -395,7 +398,7 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 
 清理确认只覆盖清单内的便签。清单内仍存在的便签如有更新，整批返回 `409`，用户刷新后可重新确认。重复 ID 或缺少版本返回 `400`。已删除的条目可安全重试，确认期间在其他窗口新增的完成项会保留。
 
-DSH 的 `scan.start`、`scan.retry` 和要求重扫的 `board.reset` 使用点击时的 `expectedRoute`（`null` 表示只在本机，或 `{provider, model}`）及 `expectedScope`（取自 `GET /state.scanScope`）。后者绑定看板、原生排除与忽略、活跃周期、任务数、预算、当日已用额度。范围版本过期时在发现或重置前返回 409。路由不匹配或不可用时仅运行本机规则。旧调用从受理时绑定，定时任务按当时有效授权开始。执行中仅可收窄，重试保持原扫描模式。派发、重试和写回前按当前工作区注册表、来源版本与父链复核，`global.workspaceIds` 只作展示排序，漏列的显式归属仍有效。
+DSH 的 `scan.start`、`scan.retry` 和要求重扫的 `board.reset` 使用点击时的 `expectedRoute`（`null` 表示只在本机，或 `{provider, model}`）及 `expectedScope`（取自 `GET /state.scanScope`）。后者绑定看板、原生排除与忽略、本机连接及其授权、活跃周期、任务数、预算、当日已用额度。范围版本过期时在发现或重置前返回 409。路由不匹配或不可用时仅运行本机规则。旧调用从受理时绑定，定时任务按当时有效授权开始。执行中仅可收窄，重试保持原扫描模式。派发、重试和写回前复核持久看板版本、当前工作区注册表、来源版本与父链。若另一实例改写了看板，旧扫描停止并提示存储冲突，`global.workspaceIds` 只作展示排序，漏列的显式归属仍有效。
 
 灵感便签保存在看板本机存储中。全局看板和会话右侧看板共用同一组便签。`GET /state` 和 JSON 备份的 `state` 均含 `ideas`，每条包含 `id, text, pinned, done, createdAt, updatedAt`。最多 200 条，每条正文去除首尾空白后最多 1000 字符。旧备份缺少 `ideas` 字段时，恢复会保留当前便签。带 `expectedUpdatedAt` 的操作遇到过期版本时返回 `409`。单条删除确认固定首次核对的版本，不使用后来刷新的版本替代它。已完成的便签需要重新标为未完成后才可再转为任务。
 
@@ -592,6 +595,8 @@ Host 只构造用户文本和助手文本消息。
 `GET /state` 为来源均被判定为纯闲聊且未人工编辑的自动任务附加 `casualConversation: true`。该标记来自当前会话缓存，列表可据此筛选。用户的消息和助手的回复都必须符合寒暄模式，图片、目标、工具活动和子代理等工作信号会保留会话。
 
 `review` 不是人工字段：`task.update` / `task.create` 不接受它，只有 Host 在观察到 `turn/end` 时写入，并在验收、手动改状态或忽略会话时清空（忽略与验收、改状态走同一套 `dismissReview`，会把该轮记入账本）。`state.json` 另含 Host 内部账本 `reviewSeen`（`sessionId → 已处理的 turn/end seq`，上限 500）和 `reviewDeferred`（`sessionId → 清除时刻的毫秒时间戳`，上限 500）：暂存「`seq` 为 0 时已被用户清除」的会话。结算扫描若观察到的轮次结束时间不晚于该时刻，只补记真实序号、不再钉卡；若在清除之后又结束了新轮次（即使发生在结算扫描之前），仍会钉一张新卡。若本次观察本就不会钉卡（例如日志还停在账本已记录的更早序号），则保留该标记，等真正对应的轮次落盘后再处理。二者均不进入 `/state` 响应和可移植备份。导入时只从本机保留同一原生来源、同一个卡片身份及创建时间的账本；不信任文件带来的账本，不跳过较新待确认回合。可信本机恢复点仍用自己的快照。
+
+已验收任务的 `acceptedScope` 绑定目标（空目标按标题）、验收条件、下一步及清单内容与完成情况。历史轮换后仍核对。后续研判不得改写已验收的范围和证据。DSH 将新工作暂存为 `scopeProposal`（`id, title, goal, nextSteps, subtasks, sessionId, seq, engine`），保留原验收并单列核对。提案和已处理标记 `ignoredScope` 仅随同宿主备份保留，续办不引用提案正文，跨端不传播。未验收的手动完成仍无验收凭据。
 
 `acceptanceCriteria` 是用户填写的多行验收条件，上限 600 字。`task.create` 接受该字段，`task.update` 在 `patch` 中接受，空字符串清空。自动研判保留此字段。有验收条件的未完成任务在会话提供完成依据时标为 `attention: "acceptance"`。`task.accept` 写入 `completionBasis: "user"`，并保留子任务的人工勾选状态。显式合并保留双方验收条件，超出上限时返回错误，合并撤销恢复各自条件。 已人工验收的卡片在实际更改或清空条件时撤销当前凭据（`completionBasis: null`、`needsAcceptanceReview: true`），保留完成列、状态锁与历史；仅改备注或首尾空白不撤销。再次验收清除该标记，合并撤销恢复原卡快照。
 

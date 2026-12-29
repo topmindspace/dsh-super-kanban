@@ -15,8 +15,8 @@ function reviewTaskFacts(task, signal, today) {
   const reply = !!task.pendingSessions?.length ||
     (!done && !taskRunningLabel(task) && (section === "reply" || task.attention === "waiting_user"));
   const blocked = !done && (status === "blocked" || !!task.issues?.length || section === "unblock");
-  const review = !receipt && (task.needsAcceptanceReview === true || section === "review" ||
-    (!done && !taskRunningLabel(task) && ["review", "acceptance"].includes(task.attention)));
+  const review = Boolean(task.scopeProposal?.id) || (!receipt && (task.needsAcceptanceReview === true || section === "review" ||
+    (!done && !taskRunningLabel(task) && ["review", "acceptance"].includes(task.attention))));
   const due = done ? "" : reviewDate(task.dueDate);
   const versions = { accepted: 0, revise: 0, pending: 0, changed: 0 };
   // Use the inventory's source check. A retired file stays in the event

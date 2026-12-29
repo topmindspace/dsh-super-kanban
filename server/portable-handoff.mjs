@@ -45,6 +45,7 @@ export function continuationWork(task) {
 export function continuationCaution(task, t, selected = null) {
   const session = task.sessionContext || {};
   const warnings = [];
+  if (task.scopeProposal) warnings.push(t("新提案尚未采纳。仅按原任务范围核对，不要继续新事项。"));
   if (boundedTodoProgress(task)?.historical)
     warnings.push(t("请先确认上一轮的清单是否仍适用。"));
   if (task.pendingSessions?.length || task.attention === "waiting_user" || selected?.pendingInteraction)

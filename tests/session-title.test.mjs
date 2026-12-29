@@ -322,6 +322,7 @@ test("accepting a card does not freeze a placeholder title; a later session titl
   ]);
   const second = await scanBoard(service);
   assert.equal(autoTask(second).title, REAL_TITLE);
+  assert.equal(autoTask(second).acceptedAt, accepted.json.data.acceptedAt);
   assert.equal(autoTask(second).status, "done");
 });
 

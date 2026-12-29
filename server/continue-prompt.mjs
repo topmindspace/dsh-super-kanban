@@ -121,7 +121,7 @@ export function buildContinuePrompt(task, payload, { metaForSessionId, sessionCo
     if (positiveSeqOrNull(seq)) since.set(id, Math.max(since.get(id) || 0, seq));
   };
   consider(primaryId, task.sessionContext?.pendingUserSeq);
-  consider(selected, meta?.lastOwnerIntentSeq);
+  if (!task.scopeProposal) consider(selected, meta?.lastOwnerIntentSeq);
   consider(selected, sessionContext?.pendingUserSeq);
   for (const item of sources) if (item.kind === "user") consider(item.sessionId || primaryId, item.seq);
   const evidence = sources.filter(item => item.seq >= (since.get(item.sessionId || primaryId) || 0)).slice(-3);

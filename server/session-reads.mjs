@@ -84,7 +84,8 @@ if (!isMainThread && workerData?.sessionReads) {
     try {
       let value;
       switch (task.kind) {
-        case "discover": value = source.discover(); break;
+        case "discover": value = source.discover({ trackParents: true }); break;
+        case "parentClaims": value = source.parentClaimsCurrent(task.lineage, task.phase); break;
         case "liveReview": value = liveReviewSource(source, task.sessionId); break;
         case "nativeArchiveReason": value = source.nativeArchiveReason(task.sessionId); break;
         case "scanRules": case "scanDigest": case "taskRules": case "taskCitations": case "taskVersion": case "taskTodos":

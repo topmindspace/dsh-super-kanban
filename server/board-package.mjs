@@ -110,6 +110,11 @@ function prepare({ store, standalone, current }, mode, { reset, channel, schedul
     if (state.recoveryRequired && (mode !== "full" || scheduled)) throw recoveryConflict();
     return state;
   }
+  // An empty board has no file until its first edit. Persist that baseline
+  // before writing a sync cursor or scheduled history that outlives the app.
+  if ((mode === "sync" || scheduled) && !fs.lstatSync(store.stateFile, { throwIfNoEntry: false })) {
+    store.saveState(checkedBoard());
+  }
   const { state, rows } = store.withCurrentBoard(() => ({
     state: checkedBoard(), rows: withArchiveReader(dir, rows => rows),
   }));

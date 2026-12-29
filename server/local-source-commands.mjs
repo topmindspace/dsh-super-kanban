@@ -43,6 +43,7 @@ export function createLocalSourceController({
   getState,
   isStopped,
   isStateWriteBlocked,
+  isBoardCurrent = () => true,
   localPreview,
   boardWorkspaces,
   workspaceFromPayload,
@@ -284,8 +285,16 @@ export function createLocalSourceController({
   const nextRefreshAt = key => refreshStatus.get(connectionId(key))?.next || 0;
   const dueForAutoRefresh = (c, now = Date.now()) =>
     (c?.autoRefresh === true || importStart(c)) && !c.paused && nextRefreshAt(c) <= now;
-  const readPlan = key => ({ key, binding: epoch(bindingEpoch, key), refresh: epoch(refreshEpoch, key),
+  const readPlan = key => ({ key, generation: sourceGeneration, binding: epoch(bindingEpoch, key), refresh: epoch(refreshEpoch, key),
     intake: epoch(importEpoch, key), grant: importStart(key), linked: key.autoRefresh === true });
+
+  function scanScope() {
+    const state = getState();
+    if (!state.localSources.length) return [];
+    const active = scopeLookup();
+    const bindings = new Map(state.projects.map(p => ["project:" + p.id, p.workspaceId]));
+    return [state.localSources.map(c => [readPlan(c), bindings.get(c.scope), active(c)]), state.externalImportExclusions];
+  }
 
   function excludedForIntake(key) {
     const state = getState();
@@ -323,7 +332,7 @@ export function createLocalSourceController({
 
   // The scan and the timer share the same lane. Explicit scans may refresh
   // existing refs, but only an exact, still-current intake grant can add cards.
-  async function refreshConnection(plan, { generation, signal, automatic, remaining }) {
+  async function refreshConnection(plan, { signal, automatic, remaining, boardCurrent = isBoardCurrent }) {
     const { key } = plan, id = connectionId(key);
     const job = pendingAutoSource = { key, automatic, cancelled: false, abort: new AbortController() };
     const readSignal = signal ? AbortSignal.any([signal, job.abort.signal]) : job.abort.signal;
@@ -335,8 +344,8 @@ export function createLocalSourceController({
     const halt = () => {
       const c = current();
       if (automatic && !dueForAutoRefresh(c)) return { status: "skipped", updated: [] };
-      if (isStopped() || isStateWriteBlocked() || signal?.aborted) return { status: "deferred", reason: "unavailable", updated: [] };
-      if (job.cancelled || generation !== sourceGeneration || epoch(bindingEpoch, key) !== plan.binding || !c || c.paused || !activeScope(c))
+      if (isStopped() || isStateWriteBlocked() || signal?.aborted || !boardCurrent()) return { status: "deferred", reason: "unavailable", updated: [] };
+      if (job.cancelled || plan.generation !== sourceGeneration || epoch(bindingEpoch, key) !== plan.binding || !c || c.paused || !activeScope(c))
         return { status: "deferred", reason: "changed", updated: [] };
       return null;
     };
@@ -408,8 +417,10 @@ export function createLocalSourceController({
     } finally { pendingAutoSource = null; }
   }
 
-  async function refreshConnectedForScan(workspaceId = null, signal, { automatic = false } = {}) {
-    matchCache.clear();
+  // Manual scans capture all eligible connections before DSH discovery.
+  // A later grant or the disappearance of a competing grant must wait for
+  // a new operation. Each read and write also checks current permission.
+  function captureScanPlan(workspaceId, automatic = false) {
     const state = getState();
     const projects = new Set(state.projects.filter((p) => !p.archived && (!workspaceId || p.workspaceId === workspaceId))
       .map((p) => "project:" + p.id));
@@ -417,21 +428,31 @@ export function createLocalSourceController({
     const active = scopeLookup();
     const targets = state.localSources.filter((c) => (automatic ? dueForAutoRefresh(c, now) : !c.paused) &&
       (c.scope.startsWith("project:") ? projects.has(c.scope) : !workspaceId || c.scope === "ws:" + workspaceId) && active(c));
-    if (!targets.length) return { updated: [], issues: [] };
-    for (const key of targets) invalidateActivity(key);
+    const conflicts = conflictingTargets(active);
+    if (targets.some(c => importStart(c))) targets.sort((a, b) => nextRefreshAt(a) - nextRefreshAt(b));
+    return targets.map(key => {
+      const plan = readPlan(key);
+      if (conflicts.has(importTarget(key))) plan.grant = 0;
+      return plan;
+    });
+  }
+
+  async function refreshConnectedForScan(workspaceId = null, signal,
+    { automatic = false, plans = captureScanPlan(workspaceId, automatic), boardCurrent } = {}) {
+    matchCache.clear();
+    if (!plans.length) return { updated: [], issues: [] };
+    for (const { key } of plans) invalidateActivity(key);
     const unavailable = isStopped() || isStateWriteBlocked() || signal?.aborted;
     if (unavailable || backgroundBusy || pendingManualSource) {
       const reason = unavailable ? "unavailable" : "busy";
-      return { updated: [], issues: normalizeSourceScanIssues(targets.map(({ tool }) => ({ tool, status: "deferred", reason }))) };
+      return { updated: [], issues: normalizeSourceScanIssues(plans.map(({ key }) => ({ tool: key.tool, status: "deferred", reason }))) };
     }
-    const generation = sourceGeneration;
     const updated = new Set(), created = new Set(), issues = [];
-    // Capture every grant before any I/O, not when a queued operation starts.
-    const plans = (targets.some(c => importStart(c)) ? targets.sort((a, b) => nextRefreshAt(a) - nextRefreshAt(b)) : targets).map(readPlan);
     backgroundBusy = true;
     try {
       for (const plan of plans) {
-        const result = await refreshConnection(plan, { generation, signal, automatic, remaining: intakeLimit - created.size });
+        if (signal?.aborted) break;
+        const result = await refreshConnection(plan, { signal, automatic, boardCurrent, remaining: intakeLimit - created.size });
         for (const id of result.updated) updated.add(id);
         for (const id of result.created || []) created.add(id);
         if (result.status === "failed" || result.status === "deferred") {
@@ -450,7 +471,7 @@ export function createLocalSourceController({
     const key = eligible.sort((a, b) => nextRefreshAt(a) - nextRefreshAt(b))[0];
     if (!key) return;
     backgroundBusy = true;
-    try { await refreshConnection(readPlan(key), { generation: sourceGeneration, automatic: true, remaining: intakeLimit }); }
+    try { await refreshConnection(readPlan(key), { automatic: true, remaining: intakeLimit }); }
     finally { backgroundBusy = false; }
   }
 
@@ -838,10 +859,10 @@ export function createLocalSourceController({
     },
 
     "source.restoreIgnored"(payload) {
-      const connection = getConnection(localScope(payload));
+      const key = localScope(payload), connection = getConnection(key);
       connection.ignored = connection.ignored.filter((id) => id !== payload.nativeId);
       invalidateActivity(connection);
-      return { ignored: false };
+      return { ignored: false, _key: key };
     },
 
     "source.pause"(payload) {
@@ -1028,7 +1049,26 @@ export function createLocalSourceController({
   }
 
   function onCommandSettled(op, payload, connKey) {
+    // Remember revocations even if a later edit reverses them before the
+    // local-tool phase or before an outstanding read completes.
+    if ((op === "settings.update" && payload.patch?.excludeWorkspaces) ||
+        (op === "project.update" && (payload.patch?.archived || Object.hasOwn(payload.patch || {}, "workspaceId")))) {
+      const active = scopeLookup();
+      for (const c of getState().localSources) {
+        if (active(c) && !(op === "project.update" && c.scope === "project:" + payload.id)) continue;
+        advance(bindingEpoch, c);
+        if (pendingAutoSource && sameConnection(pendingAutoSource.key, c)) cancelSourceJob(pendingAutoSource);
+      }
+    }
     if (op === "source.apply" && payload.action === "ignore") revokeBodyReads(connKey, payload.nativeId);
+    // Ignores cover the whole tool directory, including grants on sibling
+    // projects. Removing an ignore cannot expand an already queued intake.
+    if (op === "source.restoreIgnored" || (op === "source.apply" && payload.action === "unignore") ||
+        op === "source.disconnect") {
+      for (const c of getState().localSources) {
+        if (c.tool === connKey.tool && c.directory === connKey.directory) advance(importEpoch, c);
+      }
+    }
     if (op === "source.disconnect" || (op === "source.pause" && payload.paused)) revokeBodyReads(connKey);
     if (op === "source.autoImport" && connKey.changed) {
       advance(importEpoch, connKey);
@@ -1100,6 +1140,8 @@ export function createLocalSourceController({
     commands,
     applyPreview,
     transcriptSelection,
+    scanScope,
+    captureScanPlan,
     refreshNextSource,
     refreshConnectedForScan,
     onCommandSettled,

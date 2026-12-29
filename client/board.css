@@ -1696,6 +1696,14 @@ button.sk-pin-open::after{content:"";position:absolute;inset:0}
 .sk-acceptance-state{padding:2px 7px;border-radius:6px;background:color-mix(in srgb,var(--sk-amber) 12%,var(--sk-surface));
   color:color-mix(in srgb,var(--sk-amber) 64%,var(--sk-ink));font-size:11px}
 .sk-acceptance-summary.is-accepted{border-color:color-mix(in srgb,var(--sk-green) 34%,var(--sk-line))}
+.sk-scope-proposal{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;padding:11px 12px;
+  border:1px solid color-mix(in srgb,var(--sk-amber) 45%,var(--sk-line));border-radius:10px;
+  background:color-mix(in srgb,var(--sk-amber) 6%,var(--sk-surface));font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.sk-scope-proposal p,.sk-scope-proposal ul{margin:0;white-space:pre-wrap}
+.sk-scope-proposal ul{padding-inline-start:20px}
+.sk-scope-proposal>.sk-text{justify-self:start}
+.sk-scope-proposal .sk-btn{white-space:normal;max-width:100%}
+.sk-scope-confirm{display:grid;gap:8px;padding-top:8px;border-top:1px solid var(--sk-line)}
 .sk-version-actions{min-width:0;display:grid;gap:8px}
 .sk-version-actions>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .sk-version-actions>div>:first-child{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}

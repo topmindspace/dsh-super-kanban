@@ -47,7 +47,8 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
       !done ? 5 : acceptedWeek ? 6 : active ? 7 : 8;
     // Signal labels and descriptions may name other projects, paths or people.
     // Build the model-facing facts exclusively from known categories.
-    const current = receipt ? t("已人工验收") : done ? t("已完成，尚无有效验收记录") : STATUS_META[status].label;
+    const current = receipt ? (task.scopeProposal?.id ? t("原范围已验收") : t("已人工验收")) :
+      done ? t("已完成，尚无有效验收记录") : STATUS_META[status].label;
     const manual = projectManualSteps(task), checked = manual.filter(step => step.done).length;
     steps.total += manual.length;
     steps.checked += checked;
@@ -59,7 +60,7 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
       overdue && t("已逾期"),
       versions.pending > 0 && t("版本待验收"),
       versions.changed > 0 && t("来源有变化"),
-      review && (task.needsAcceptanceReview ? t("待重新验收") : t("待核对的结果")),
+      review && (task.scopeProposal?.id ? t("新范围待核对") : task.needsAcceptanceReview ? t("待重新验收") : t("待核对的结果")),
       due === today && t("今天到期"),
       followUp && t("跟进提醒"),
       moved ? STATUS_META[lastMove.from].label + " → " + current : current,
@@ -110,7 +111,7 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
   // A restored card can keep the same timestamps. Invalidate a changed
   // local title key even though titles never appear in the outgoing input.
   const version = JSON.stringify([scope, input, priorities.map(row => row.title),
-    rows.map(({ task }) => [task.id, task.createdAt, task.updatedAt])]);
+    rows.map(({ task }) => [task.id, task.createdAt, task.updatedAt, task.scopeProposal?.id])]);
   return { today, since, days, projectId: field === "projectId" ? target[2] : null,
     total, open: total - counts.done, ...counts, stepSummary, priorities, count: priorities.length, input, version };
 }

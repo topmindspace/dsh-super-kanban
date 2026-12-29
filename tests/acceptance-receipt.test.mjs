@@ -89,3 +89,15 @@ test("guarded mixed batch is atomic on stale revisions and open checklists and c
   assert.equal((await ok(f,"task.confirmCompleted",args)).count,2);
   assert.ok(f.disk().tasks.every(task=>task.acceptedAt && accepts(task).length===1));
 });
+
+test("edits to an accepted goal or next step invalidate the receipt even after history rotates", async t => {
+  const f = fixture(t);
+  for (const patch of [{ goal: "A different assignment" }, { nextSteps: ["Review the new brief"] }]) {
+    const accepted = await ok(f, "task.accept", { id });
+    for (let i = 0; i <= HISTORY_LIMIT; i++) await ok(f, "task.update", { id, patch: { notes: String(i) } });
+    assert.equal(get(f).acceptedAt, accepted.acceptedAt);
+    const changed = await ok(f, "task.update", { id, patch });
+    assert.equal(currentAcceptanceReceipt(changed), null);
+    assert.equal(changed.needsAcceptanceReview, true);
+  }
+});

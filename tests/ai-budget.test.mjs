@@ -2441,3 +2441,104 @@ test("a planning-only conversation consumes no model allowance or card until wor
   assert.equal(updated.tasks[0].progress, 50);
   assert.equal(host.streams.length, 1);
 });
+
+for (const action of ["create", "reopen", "ignore", "same", "steps", "checklist", "repeat-todo", "native-goal", "rule-todo"]) {
+  test("accepted session scope keeps the signed work and reviews a later request: " + action, async t => {
+    const id = "approved-scope", initial = TASK_PAYLOAD(), next = TASK_PAYLOAD();
+    const changedGoal = ["create", "reopen", "ignore"].includes(action);
+    if (changedGoal) Object.assign(next.tasks[0], { title: "申请展位", goal: "完成展位申请", nextSteps: ["邮寄资料"] });
+    if (action === "same") next.tasks[0].evidence = [{ kind: "assistant", seq: 13, quote: "记录了新进展" }];
+    if (action === "steps") next.tasks[0].nextSteps = ["检查移动端"];
+    if (action === "checklist") next.tasks[0].subtasks = [{ text: "检查移动端", done: false }];
+    const host = makeHost({ scripts: [okScript(initial), okScript(next), okScript(next)] });
+    const { home, service } = await setup(t, { sessionIds: [id], host });
+    const op = async (name, args) => {
+      const result = await command(service, name, args);
+      assert.equal(result.status, 200, name + " " + result.json.message);
+      return result.json.data;
+    };
+    const original = (await runScan(service)).tasks[0];
+    const ref = { id: original.id };
+    for (const item of original.subtasks.filter(row => !row.done)) {
+      await op("task.toggleSubtask", { ...ref, subtaskId: item.id, done: true });
+    }
+    const accepted = await op("task.accept", ref);
+    assert.ok(accepted.acceptedAt);
+    const rulesOnly = action === "rule-todo" || action === "repeat-todo";
+    if (rulesOnly) await op("settings.update", { patch: { aiEnabled: false } });
+    const request = action === "native-goal" ? "放弃修复登录流程并补测试，改为完成展位申请。" : changedGoal ? "帮我申请展位并邮寄资料" : action === "same" ? "补充登录验证截图" : "还需检查移动端";
+    const rows = [
+      event("user/message", 11, T0 + 60_000, { content: [{ type: "text", text: request }] }),
+      event("turn/start", 12, T0 + 61_000, { turn: 2 }),
+      event("assistant/message", 13, T0 + 62_000, { message: { content: [{ type: "text", text: "记录了新进展" }] } }),
+      ...(rulesOnly ? [event("todo/write", 14, T0 + 62_500, { todos: [
+        { content: action === "repeat-todo" ? "补充测试" : "检查移动端", status: "pending" },
+      ] })] : []),
+      event("turn/end", 15, T0 + 63_000, { turn: 2, reason: { kind: "completed" } }),
+    ];
+    fs.appendFileSync(path.join(home, "sessions", "escaped-demo", id, SESSION_FILE_NAME),
+      zlib.zstdCompressSync(Buffer.from(rows.map(row => JSON.stringify(row)).join("\n") + "\n")));
+    const clock = Date.now;
+    t.mock.method(Date, "now", () => clock() + 200_000);
+    if (["steps", "ignore"].includes(action)) await op("task.analyze", ref);
+    else await runScan(service);
+    assert.equal(host.streams.length, rulesOnly ? 1 : 2);
+    const exported = (await call(service, { route: "/export" })).json;
+    const [card] = exported.state.tasks;
+    for (const key of ["goal", "title", "subtasks", "nextSteps", "acceptedAt", "status", "completionBasis", "keyFacts"]) {
+      assert.deepEqual(card[key], accepted[key], key);
+    }
+    assert.ok(accepted.evidence.every(e => card.evidence.some(row => row.id === e.id && row.quote === e.quote)));
+    if (action === "same") {
+      assert.ok(card.evidence.some(row => row.seq === 13 && row.quote === "记录了新进展"));
+      return assert.equal(card.scopeProposal, undefined);
+    }
+    const proposal = card.scopeProposal;
+    assert.equal(proposal.sessionId, id);
+    if (action === "native-goal") return assert.equal(proposal.goal, "完成展位申请");
+    if (action === "repeat-todo") {
+      assert.deepEqual(proposal.subtasks, ["补充测试"]);
+      const { task } = await op("task.resolveScope", { ...ref, expectedCreatedAt: card.createdAt,
+        expectedUpdatedAt: card.updatedAt, proposalId: proposal.id, action: "reopen" });
+      assert.deepEqual(task.subtasks.filter(item => item.text === "补充测试").map(item => item.done), [false]);
+      return assert.equal(task.acceptedAt, undefined);
+    }
+    if (!changedGoal) return assert.deepEqual(proposal[action === "steps" ? "nextSteps" : "subtasks"], ["检查移动端"]);
+    assert.equal(proposal.goal, "完成展位申请");
+    assert.deepEqual(proposal.nextSteps, ["邮寄资料"]);
+    for (const purpose of ["continue", "portable"]) {
+      const { prompt } = await op("task.continuePrompt", { ...ref, purpose });
+      assert.doesNotMatch(prompt, /展位|邮寄资料/);
+      assert.match(prompt, /提案/);
+    }
+    const preview = await op("backup.preview", { backup: exported });
+    await op("backup.restore", { backup: exported, ...preview });
+    const current = (await getState(service)).tasks[0];
+    assert.deepEqual(current.scopeProposal, proposal);
+    const choose = { ...ref, expectedUpdatedAt: current.updatedAt, expectedCreatedAt: current.createdAt, action, proposalId: proposal.id };
+    for (const stale of [{ expectedUpdatedAt: card.updatedAt }, { proposalId: "other" }, { expectedCreatedAt: null }]) {
+      assert.equal((await command(service, "task.resolveScope", { ...choose, ...stale })).status, 409);
+    }
+    const { task, created } = await op("task.resolveScope", choose);
+    assert.equal(task.scopeProposal, undefined);
+    assert.equal((await command(service, "task.resolveScope", choose)).status, 409);
+    if (action !== "reopen") assert.equal(task.acceptedAt, accepted.acceptedAt);
+    if (action === "ignore") {
+      const repeated = await op("task.analyze", ref);
+      assert.equal(repeated.task.scopeProposal, undefined);
+      assert.equal(repeated.task.acceptedAt, accepted.acceptedAt);
+      return;
+    }
+    const adopted = action === "create" ? created : task;
+    assert.equal(adopted.goal.text, proposal.goal);
+    assert.equal(adopted.goal.status, "active");
+    assert.deepEqual(adopted.nextSteps, proposal.nextSteps);
+    assert.equal(adopted.acceptedAt, undefined);
+    assert.notEqual(adopted.status, "done");
+    if (created) {
+      assert.notEqual(created.id, task.id);
+      assert.equal(created.primarySessionId, null);
+      assert.deepEqual(created.evidence, []);
+    }
+  });
+}
