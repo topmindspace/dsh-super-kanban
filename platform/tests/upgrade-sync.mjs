@@ -47,7 +47,13 @@ async function release({ pluginRoot }) {
 // The DSH plugin's HTTP handler is real. Only the host route mount is supplied here.
 async function dsh(home) {
   process.env.DSH_HOME = home;
-  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(home);
+  // This synthetic peer exercises transfers. Disable the delayed startup
+  // scan before service creation so it cannot race a preview or decision.
+  const { createEmptyState, createStore } = await import("../../server/store.mjs");
+  const state = createEmptyState();
+  state.settings.autoScan = false;
+  createStore({ dshHome: home }).saveState(state);
   const { createKanbanService } = await import("../../server/service.mjs");
   const service = createKanbanService({ ctx: {}, syncHome: homedir() });
   const guard = { "x-test-dsh": randomUUID() };
@@ -95,7 +101,6 @@ function api(port, close, guard = {}) {
   const pair = async (op = "read", payload = {}, status = 200) =>
     (await call("paired-sync", { op, ...payload }, { status }))?.data;
   const step = async (op = "run", args = {}, status) => {
-    // DSH's delayed startup scan can claim the board during a transfer.
     // Retry only the relay pump, never a review decision or a pending conflict.
     const deadline = performance.now() + 5000;
     for (;;) {
