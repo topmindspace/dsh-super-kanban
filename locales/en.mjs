@@ -107,7 +107,6 @@ export default Object.freeze({
   "粘贴 AI 回复": "Paste AI reply",
   "仅在本机整理回复，保存时只更新「{0}」。不读取或关联会话，不发送给模型。": "Review the reply locally. Saving updates only “{0}”. No chat is read or linked and nothing is sent to a model.",
   "原任务或项目已变化，无法追加。请先保留编辑，再返回原卡核对。": "The task or project changed. Copy your edits before returning to the card to review it again.",
-  "已返回原任务，手写进展未改动。": "Back on the original task. Your draft note is unchanged.",
   "逐项核对结果、范围提案和交付版本": "Review results, scope proposals and delivery versions one task at a time.",
   "采用此项会使本机原验收失效，请重新核对。": "Using this change invalidates local acceptance. Review the work again.",
   "新提案尚未采纳。仅按原任务范围核对，不要继续新事项。": "The new proposal is pending. Check only the original scope and leave the proposed work untouched.",

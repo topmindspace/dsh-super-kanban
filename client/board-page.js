@@ -1031,6 +1031,9 @@ function BoardPage(props) {
   const signals = React.useMemo(() => visibleDependencySignals(
     reviewSignals(allSignals, tasks, filters.tools, taskIndex, nowTick), taskIndex, filters.hiddenTags, filters.onlyHidden, dependencyScope),
     [allSignals, tasks, filters.tools, filters.hiddenTags, filters.onlyHidden, taskIndex, nowTick, dependencyScope]);
+  const attentionSignals = React.useMemo(() => attentionWithHandoffs(signals, handoffDates, localDateKey(nowTick)),
+    [signals, handoffDates, nowTick]);
+  const listSignals = mode === "attention" ? attentionSignals : signals;
   const impact = React.useMemo(() => mode === "projects" || (mode !== "today" && !drawerId) ? null :
     dependencyImpact(dependencyScope, signals, localDateKey(nowTick), handoffDates),
     [mode, drawerId, dependencyScope, signals, nowTick, handoffDates]);
@@ -1051,8 +1054,8 @@ function BoardPage(props) {
   const collection = React.useMemo(() => {
     if (collectionMode === "today") return todayCollection(visible, signals, nowTick, allSignals, handoffDates);
     if (!["list", "project", "hierarchy", "schedule", "attention"].includes(collectionMode)) return null;
-    return taskCollectionRows(visible, collectionMode, mode === "list" ? listPreset : "", signals, nowTick);
-  }, [visible, collectionMode, mode, listPreset, signals, nowTick, allSignals, handoffDates]);
+    return taskCollectionRows(visible, collectionMode, mode === "list" ? listPreset : "", listSignals, nowTick);
+  }, [visible, collectionMode, mode, listPreset, signals, listSignals, nowTick, allSignals, handoffDates]);
   const orderedDrawerIds = React.useMemo(() => {
     if (!hasDrawer || mode === "projects") return [];
     if (mode === "board") {
@@ -1089,8 +1092,8 @@ function BoardPage(props) {
     [hasNarrowingTaskFilter, liveApprovals.actionable, currentOnly, sessionId],
   );
   const attentionCount = React.useMemo(() => attentionTaskCount(tasks, visible, filters, attentionFilters,
-    mode === "list" && scanTaskIds, sessionId, currentOnly, matchesSearch, historicalIds, signals),
-    [tasks, visible, filters, attentionFilters, mode, scanTaskIds, sessionId, currentOnly, matchesSearch, historicalIds, signals]) +
+    mode === "list" && scanTaskIds, sessionId, currentOnly, matchesSearch, historicalIds, attentionSignals),
+    [tasks, visible, filters, attentionFilters, mode, scanTaskIds, sessionId, currentOnly, matchesSearch, historicalIds, attentionSignals]) +
     scopedUnlinkedPending.length;
   const runningCount = visible.filter(taskRunningLabel).length;
   const emptyProject = selectedProject && !selectedProject.archived &&
@@ -1796,7 +1799,7 @@ function BoardPage(props) {
   const reviewSnapshot = () => (showProjectOverview || todayProject) && projectReviewSnapshot({ scope: discoveryScope, tasks: reviewTasks,
     now: Date.now(), signals, dueDate: selectedProject?.dueDate });
   const portfolioSnapshot = () => portfolioReviewSnapshot(portfolio, signals, Date.now());
-  const projectStripSummary = showProjectOverview ? projectSnapshot(projectTasks, signals) : null;
+  const projectStripSummary = showProjectOverview ? projectSnapshot(projectTasks, attentionSignals) : null;
   const scopeDone = projectAllTasks.reduce((n, task) => n + Number(statusOf(task) === "done"), 0);
   const projectStripTotal = { done: scopeDone, open: projectAllTasks.length - scopeDone };
   const projectHomeOpen = projectHomeExpanded?.scope === discoveryScope
@@ -2207,7 +2210,7 @@ function BoardPage(props) {
             searchRef, pageRef: artifactPage,
             emptyAction: hasTaskFilters || hiddenByTime ? emptyAction : null, host, desktopFiles, pushToast, onOpen: (id) => openTaskDrawer(id, false) })
         : mode !== "board"
-          ? h(TaskCollection, { key: mode, mode, host, otherMatches, scopeContext: filters, pageKey, listGroup, onListGroup: setListGroup, tasks: visible, collection, projects, signals, allSignals, unlinkedPending: scopedUnlinkedPending,
+          ? h(TaskCollection, { key: mode, mode, host, otherMatches, scopeContext: filters, pageKey, listGroup, onListGroup: setListGroup, tasks: visible, collection, projects, signals: listSignals, allSignals, unlinkedPending: scopedUnlinkedPending,
               onOpen: openReviewTask, onAccept: acceptTaskQuick, onContinue: (task, purpose) => beginContinuation(task, purpose), onPreviewArtifact: previewTaskArtifact, onSetDueDate: setTaskDueDate,
               taskActions, openSession: openAttentionSession, reload, pushToast,
               preset: mode === "list" ? listPreset : "", onPreset: setListPreset,

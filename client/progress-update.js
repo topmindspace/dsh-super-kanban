@@ -146,7 +146,6 @@ function TaskProgressDialog({ task, handoffBoard, onWaitOpen, tasks, draft, setD
           if (!sameTaskChoice(picker.choice.target, current)) return;
           picker.back();
           if (!draft.trim()) onClose();
-          pushToast(t("已返回原任务，手写进展未改动。"), "info");
         } })));
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "",
     onMouseDown: event => { if (event.target === event.currentTarget && !discard) back(); } },

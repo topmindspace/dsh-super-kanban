@@ -30,6 +30,11 @@ test("a current acceptance supplies an editable lesson from the criteria and com
   assert.equal(draft.source.createdAt, task.createdAt);
   assert.equal(draft.source.updatedAt, task.updatedAt);
   assert.equal(project.memories, undefined);
+  for (const [lang, criteria] of [["zh", "画面清晰。"], ["en", "Both edges align."]]) {
+    const card = { ...task, acceptanceCriteria: criteria };
+    const lesson = board(lang).acceptanceLessonDraft(project, card, [card], boardId);
+    assert.doesNotMatch(lesson.text, /。」。|\.”/);
+  }
 });
 
 test("manual Done, approval of a single version, changed files and obsolete receipts supply no lesson", () => {

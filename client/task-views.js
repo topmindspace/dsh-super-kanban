@@ -55,6 +55,24 @@ function isReviewCard(task) {
     (task.status !== "done" && ["review", "acceptance"].includes(task.attention)));
 }
 
+// This projection belongs only to local attention queues. BoardPage has
+// already matched each date to a live task by ID and creation time.
+function attentionWithHandoffs(signals, dates, today) {
+  if (!dates?.size) return signals;
+  const result = new Map(signals);
+  for (const [id, date] of dates) {
+    if (!reviewDate(date)) continue;
+    const prior = signals.get(id);
+    if (prior && (!["followup", "quiet", "due"].includes(prior.kind) || prior.versions?.length)) continue;
+    if (date > today) {
+      if (prior?.kind === "quiet") result.delete(id);
+      continue;
+    }
+    result.set(id, { kind: "handoff", label: t("交接跟进"), text: date, rank: prior?.kind === "due" ? 2 : 3 });
+  }
+  return result;
+}
+
 // Group the selected signal, not every fact on the card. A session asking
 // for input stays visible even when its task also has a blocker or deadline.
 function attentionSection(signal) {
@@ -639,6 +657,8 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
 
   const row = (task, depth = 0, { allowQuickDate = false, offPageParent } = {}) => {
     const signal = signals.get(task.id);
+    const handoff = mode === "attention" && signal?.kind === "handoff";
+    const openRow = () => handoff ? onOpen(task.id, "handoff", taskChoice(task)) : onOpen(task.id);
     const pending = mode === "attention" ? task.pendingSessions || [] : [];
     const artifacts = scopeContext?.tools?.length && !scopeContext.tools.includes("dsh") ? [] : artifactsOf(task), primaryArtifact = primaryArtifactOf(artifacts);
     const sessionState = sessionLiveState(task, host), status = STATUS_META[statusOf(task)].label;
@@ -682,7 +702,8 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
       const version = signal?.versions?.[0];
       const reviewVersion = version && ["version", "acceptance", "review", "due"].includes(signal.kind)
         ? ["version", deliveryActionLabel(version), () => taskActions.version(task, version)] : null;
-      const lead = (signal?.kind === "scope" && details) || reviewVersion || checklist || (failedId && session) || dependency || issue || receipt || accept ||
+      const lead = (handoff && ["handoff", t("核对交接回复"), openRow]) ||
+        (signal?.kind === "scope" && details) || reviewVersion || checklist || (failedId && session) || dependency || issue || receipt || accept ||
         (signal?.kind === "waiting_user" && session) || details || resume || session || preview;
       if (lead) actions.push(lead, ...[issue, receipt || preview, session, resume, accept].filter(a => a && a !== lead));
     }
@@ -694,7 +715,7 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
         onChange: (event) => toggleRowCheck(task, event.target.checked, Boolean(event.nativeEvent?.shiftKey || event.shiftKey)),
       }) : null,
       h("button", { className: "sk-task-row-main", type: "button", "data-sk-date-row": effectiveMode === "schedule" ? task.id : undefined,
-        "aria-haspopup": "dialog", onClick: () => onOpen(task.id) },
+        "aria-haspopup": "dialog", onClick: openRow },
         h("span", { className: "sk-task-row-title" }, h("span", { className: cx("sk-dot", "is-" + statusOf(task)) }), task.title),
         summary ? h("span", { className: "sk-task-row-summary" }, summary) : null,
         h("span", { className: "sk-task-row-meta" },
@@ -712,7 +733,7 @@ function TaskCollection({ mode, host, otherMatches, scopeContext, pageKey = "", 
       actions.length ? h("div", { className: "sk-attention-actions" },
         actions.map(([key, label, invoke], index) => h("button", {
           key, className: cx("sk-btn", index === 0 ? "primary" : "ghost"), type:"button", onClick: (event) => {
-            if (["delivery", "checklist", "issues", "dependency", "details"].includes(key)) event?.currentTarget?.focus({ preventScroll: true });
+            if (["delivery", "checklist", "issues", "dependency", "details", "handoff"].includes(key)) event?.currentTarget?.focus({ preventScroll: true });
             invoke();
           },
         }, label))) : null,

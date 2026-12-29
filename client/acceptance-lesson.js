@@ -19,7 +19,7 @@ function acceptanceLessonDraft(project, task, tasks, boardId) {
     return value.trim();
   };
   const criteria = take(current.acceptanceCriteria);
-  let text = criteria && t("下次验收时核对「{0}」。", [criteria]);
+  let text = criteria && t("下次验收时核对「{0}」。", [criteria.replace(/[。.]+$/, "").trimEnd()]);
   if (text && !safeMemoryText(text)) text = criteria;
   let steps = 0;
   for (const item of current.subtasks || []) {

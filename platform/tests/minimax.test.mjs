@@ -271,7 +271,9 @@ test("MiniMax ZIP installs independently and serves only the standalone owner bo
   const client = String(await read("miniapp/client/board.js"));
   assert.doesNotMatch(client, /__ModuleLoader__|require\("react"\)/);
   assert.match(client, /app\.session\.get\(\)/);
-  assert.match(client, /app\.host\.composer\.append\(text\)/);
+  assert.match(client, /const composer = app\?\.host\?\.composer;\s*const append = composer\?\.append;/);
+  assert.match(client, /composer\?\.append === append && miniMaxSupports\(app, "host\.composer\.append", append\)/);
+  assert.match(client, /if \(!canAppend\(\)\) return "unavailable";\s*try \{\s*await append\.call\(composer, text\);/);
   const { mcode } = JSON.parse(await read("package.json"));
   assert.deepEqual(mcode, { schemaVersion: 2, miniApp: "./miniapp/miniapp.json" });
   const manifest = JSON.parse(await read(mcode.miniApp));

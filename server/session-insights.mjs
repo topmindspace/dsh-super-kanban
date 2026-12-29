@@ -454,7 +454,11 @@ export function createSessionInsights(t) {
           : /目标|goal|objective/i.test(label) ? "goal"
           : /验收|acceptance|definition/i.test(label) ? "criteria"
           : /下一步|后续|待办|next|to-?do|remaining/i.test(label) ? "steps" : "summary";
-        if (match[2]) { fields[section].push(match[2]); section = ""; }
+        // Keep the result label with its counts. Without it a runner's
+        // "4 passed | 1 failed" looks like unrelated numbers.
+        const verification = /^(?:验证结果|测试结果|verification|test results?)/i.test(label);
+        if (verification || match[2]) fields[section].push(verification ? item : match[2]);
+        if (match[2]) section = "";
       } else if (row.startsWith("#")) {
         section = "";
         heading ||= item;

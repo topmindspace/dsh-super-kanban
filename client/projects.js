@@ -33,6 +33,7 @@ function projectAgenda(project, tasks, summary, total, open, today) {
 // A preview can lead to the relevant part of the drawer. Reviewing a task
 // here never answers an approval, changes a verdict or starts a new session.
 function projectTaskAction(task, signal, tools) {
+  if (signal?.kind === "handoff") return { section: "handoff", label: t("核对交接回复") };
   if (scopeReviewSection(task, signal)) return { section: "scope", label: t("核对提案") };
   if (signal?.kind === "issue") return { section: "issues", label: t("查看问题") };
   if (signal?.kind === "version" && signal.versions?.length)
@@ -1107,7 +1108,7 @@ function projectPreview({ snapshot, priorities, nearest, members, week }, mode, 
   const task = mode === "priority" ? priorities[0] : mode === "soon" ? nearest :
     mode === "follow" ? waiting[0]?.task : selected;
   if (!task) return null;
-  const lead = signals.get(task.id);
+  const lead = mode === "follow" ? waiting[0].signal : signals.get(task.id);
   // A blocker may lead the normal queue while the same card also has a
   // version to check. Only the explicit review filter follows that version.
   const signal = mode === "review" && lead.versions?.length && attentionSection(lead) !== "review"
@@ -1244,13 +1245,14 @@ function ProjectsView({ standalone, projectChoices, recovering, onLinked, listCa
       (trigger.isConnected ? trigger : cardMenu.fallback)?.focus({ preventScroll: true });
     }
   }, [cardMenu, folderChoices, query]);
+  const followSignals = attentionWithHandoffs(signals, projectChoices?.handoffDates, today);
   const describe = (project, isWorkspace = false) => {
     const group = (isWorkspace ? byWorkspace : byProject).get(project.id) || [];
     // The standalone list has no Recent/History selector and includes both.
     const members = standalone ? group : group.filter((task) => !historicalIds.has(task.id));
     const historical = group.length - members.length;
     const done = group.filter((task) => task.status === "done").length;
-    const snapshot = projectSnapshot(members, signals);
+    const snapshot = projectSnapshot(members, followSignals);
     const priorities = project.archived ? [] : priorityTasks(members, signals);
     const reviews = snapshot.attention.filter(({ signal }) => attentionSection(signal) === "review" || signal.versions?.length);
     return { project, isWorkspace, group, members, historical, done, snapshot, priorities, priority: priorities.length > 0,

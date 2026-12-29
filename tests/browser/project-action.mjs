@@ -14,6 +14,7 @@ export async function projectAction(page, url, language = "zh", mini = false) {
   const state = async () => (await page.request.get(api + "state")).json();
   const project = await command("project.create", { name: "Library fair" });
   const other = await command("project.create", { name: "Book exchange" });
+  const later = await command("project.create", { name: "Interviews" });
   const create = (title, fields) => command("task.create", { projectId: project.id, title, ...fields });
   const step = (task, text) => command("task.addSubtask", { id: task.id, expectedUpdatedAt: task.updatedAt, text });
   const depends = (task, target) => command("task.relate", { id: task.id, type: "depends_on", taskId: target.id });
@@ -31,10 +32,14 @@ export async function projectAction(page, url, language = "zh", mini = false) {
   await command("handoff.wait", { boardId: (await state()).storage.boardId, id: handoff.id,
     expectedCreatedAt: handoff.createdAt, expectedUpdatedAt: handoff.updatedAt, expectedRevision: null,
     wait: { who: "Private crew", what: "Private time slot", followUpDate: today } });
+  const call = await create("Call tomorrow", { projectId: later.id, status: "in_progress" });
+  await command("task.update", { id: call.id, expectedCreatedAt: call.createdAt, expectedUpdatedAt: call.updatedAt,
+    patch: { followUpDate: "2099-01-02" } });
   const before = await state();
   const go = mode => page.locator('[data-sk-view="' + mode + '"]').press("Enter");
   const card = name => page.locator(".sk-project-card").filter({ has: page.getByRole("heading", { name, exact: true }) });
   const lead = card(project.name).locator(".sk-project-attention");
+  const filter = name => page.locator(".sk-project-filters").getByRole("button", { name: t(name), exact: true });
   const search = page.locator(".sk-projects-head input");
   const query = page.getByLabel(t(mini ? "搜索任务或标签" : "搜索任务、会话或标签"), { exact: true });
   const overview = page.locator(".sk-project-overview .sk-overview-next");
@@ -65,6 +70,14 @@ export async function projectAction(page, url, language = "zh", mini = false) {
     const checkIn = card(other.name).locator(".sk-project-attention");
     assert.doesNotMatch(await checkIn.innerText(), /Private|Move chairs/);
     await inspect(checkIn, handoff, ".sk-handoff-wait strong");
+    await filter("待跟进").press("Enter");
+    assert.equal(await filter("待跟进").locator("span").innerText(), "2");
+    assert.equal(await card(later.name).count(), 0);
+    assert.ok((await checkIn.innerText()).includes(t("核对交接回复")));
+    assert.doesNotMatch(await checkIn.innerText(), /Private|Move chairs/);
+    await inspect(checkIn, handoff, ".sk-handoff-wait strong");
+    assert.equal(await filter("待跟进").getAttribute("aria-pressed"), "true");
+    await filter("全部").press("Enter");
     await search.fill(project.name);
     await lead.filter({ hasText: "Check the entrance" }).waitFor();
     assert.ok((await lead.innerText()).includes(t("{0} 项只差这一步").replace("{0}", "2")));
@@ -111,6 +124,26 @@ export async function projectAction(page, url, language = "zh", mini = false) {
     await launch.press("Enter");
     await local.filter({ hasText: route.title }).waitFor();
     await page.keyboard.press("Escape");
+    // A regular reminder and a local handoff share a row. A blocker
+    // still leads the project, and both the row and its action open the wait.
+    await command("task.update", { id: handoff.id, expectedCreatedAt: handoff.createdAt, expectedUpdatedAt: handoff.updatedAt,
+      patch: { followUpDate: today } });
+    const blocked = await create("Missing materials", { projectId: other.id, status: "blocked" });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await go("projects");
+    await search.fill("");
+    await filter("待跟进").press("Enter");
+    await checkIn.filter({ hasText: blocked.title }).waitFor();
+    assert.ok((await checkIn.innerText()).includes(t("查看 {0} 项待处理任务").replace("{0}", "2")));
+    await checkIn.press("Enter");
+    const rows = page.locator(".sk-attention-section .sk-task-row");
+    const row = rows.filter({ hasText: handoff.title });
+    await row.waitFor();
+    assert.equal(await rows.count(), 2);
+    assert.ok((await rows.first().innerText()).includes(blocked.title));
+    assert.doesNotMatch(await row.innerText(), /Private|Move chairs/);
+    await inspect(row.getByRole("button", { name: t("核对交接回复"), exact: true }), handoff, ".sk-handoff-wait strong");
+    await inspect(row.locator(".sk-task-row-main"), handoff, ".sk-handoff-wait strong");
     assert.deepEqual(changes.filter(op => !["source.matches", "source.activity", "source.suggest"].includes(op)), [],
       "opening a recommendation never edits work, sends a prompt or grants approval");
   } finally {

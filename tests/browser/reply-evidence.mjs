@@ -76,6 +76,7 @@ export async function replyEvidence(page, url, language = "zh", mini = false) {
     assert.deepEqual(requests, [{ op: "transcript.preview", payload: { detached: true, manual: true } }]);
 
     await button("粘贴 AI 回复").click();
+    await page.setViewportSize({ width: 405, height: 710 });
     await paste.fill("Title: Exhibition guide\nGoal: Change the posters\nAcceptance criteria: Check the margins\nSummary: Drafted");
     await button("本地提取").click();
     const warning = dialog.locator(".sk-diff");
@@ -84,6 +85,7 @@ export async function replyEvidence(page, url, language = "zh", mini = false) {
     await edit.fill("Reviewed the alternate proposal");
     assert.ok(await button("保存进展").isDisabled());
     await warning.getByRole("checkbox").check();
+    assert.equal(await page.locator(".sk-toasts").filter({ hasText: /已返回原任务|Back on the original task/ }).count(), 0);
     await button("保存进展").click();
     await note.waitFor();
     assert.equal(await note.inputValue(), "Unsent personal draft");

@@ -57,6 +57,34 @@ function fixture() {
   return { render, overview, opened, priorityRows };
 }
 
+test("Follow-up includes a due handoff once, keeps urgent replies first and omits future waits", () => {
+  const { render, opened } = fixture();
+  const projects = ["proof", "calls", "fair"].map(id => project(id));
+  const tasks = [
+    card("print", "proof", { status: "in_progress", subtasks: [{ text: "Other step" }], followUpDate: today }),
+    card("tomorrow", "calls", { status: "in_progress", updatedAt: "2026-01-01" }),
+    card("later", "calls", { status: "in_progress", followUpDate: "2026-03-17" }),
+    card("urgent", "fair", { attention: "waiting_user" }),
+    card("handoff", "fair"),
+  ];
+  const handoffDates = new Map([["print", today], ["tomorrow", "2026-03-17"], ["urgent", today], ["handoff", today]]);
+  const view = () => render(projects, tasks, { projectChoices: { handoffDates } });
+  click(filter(view(), "待跟进"));
+  assert.equal(text(filter(view(), "待跟进")), "待跟进2");
+  assert.deepEqual(headings(view()), ["fair", "proof"]);
+  const [multi, one] = nodes(view()).filter(node => node.props.className === "sk-project-attention");
+  assert.match(text(multi), /2 项待处理任务.*urgent/);
+  assert.match(text(one), /核对交接回复.*print/);
+  assert.doesNotMatch(text(one), /Other step/);
+  click(multi);
+  click(one);
+  assert.deepEqual(opened, [["project", "fair", "attention"], ["task", "print", "handoff"]]);
+  handoffDates.delete("print");
+  view();
+  click(one);
+  assert.equal(opened.length, 2, "the old trigger is retired when the target changes");
+});
+
 test("project-wide deadlines still apply when a filter hides the open tasks, without exposing those tasks", () => {
   const { overview } = fixture();
   const extra = { project: project("scope", { dueDate: "2026-03-15" }), total: 4, totalOpen: 1 };
