@@ -10,8 +10,25 @@ async function until(predicate, explanation) {
 }
 
 // Run the actual UI, fetch abort, HTTP handler and synthetic native model.
-export async function verifyDiscardCancelsPolish(page, fixture) {
+export async function verifyDiscardCancelsPolish(page, fixture, detached = false) {
   const endpoint = fixture.url + "/super-kanban/api/command";
+  const cancellations = [];
+  page.on("request", event => {
+    if (event.url() === endpoint && event.postDataJSON()?.op === "task.cancelPolish") cancellations.push(event.postDataJSON().payload);
+  });
+  // A desktop bridge can cancel the renderer request while keeping its
+  // own HTTP connection to the plugin alive.
+  if (detached) await page.addInitScript(() => {
+    const send = window.fetch;
+    window.fetch = (url, init) => {
+      if (init?.body && String(url).endsWith("/command") && JSON.parse(init.body).op === "task.polishPrompt") {
+        const { signal, ...forwarded } = init;
+        return Promise.race([send(url, forwarded), new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true }))]);
+      }
+      return send(url, init);
+    };
+  });
   const requestScan = () => page.request.post(endpoint, {
     headers: { Origin: fixture.url },
     data: { op: "scan.start", payload: { mode: "incremental" } },
@@ -29,7 +46,8 @@ export async function verifyDiscardCancelsPolish(page, fixture) {
   await dialog.getByText(/当前草稿发送给 fixture \/ offline/).waitFor();
   const dispatch = page.waitForRequest(r => r.url() === endpoint && r.postDataJSON()?.op === "task.polishPrompt");
   await button("AI 润色").click();
-  assert.deepEqual((await dispatch).postDataJSON().payload.expectedRoute, { provider: "fixture", model: "offline" });
+  const request = (await dispatch).postDataJSON().payload;
+  assert.deepEqual(request.expectedRoute, { provider: "fixture", model: "offline" });
   await until(() => fixture.polishRuns.length === 1, "the fake provider was not called");
   const run = fixture.polishRuns[0];
   assert.equal((await requestScan()).status(), 409, "the running polish should own the mutex");
@@ -38,10 +56,14 @@ export async function verifyDiscardCancelsPolish(page, fixture) {
   await button("继续编辑").click();
   assert.equal(run.signal.aborted, false, "staying in the editor must not cancel the request");
   assert.equal(await draft.inputValue(), note);
-  await button("取消").click();
+  await page.keyboard.press("Escape");
   await button("确认放弃草稿").click();
   await dialog.waitFor({ state: "hidden" });
   await until(() => run.signal.aborted, "closing the draft aborted the browser fetch but not the host model");
+  if (detached) {
+    assert.match(request.cancelToken, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(cancellations, [{ cancelToken: request.cancelToken }]);
+  }
   await until(async () => {
     const response = await requestScan();
     if (response.status() === 409) return false;

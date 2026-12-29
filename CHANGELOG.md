@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 修复
+
+- DSH 识别出多个主题但限建一张卡时，重启后仍按主题更新。其他主题的待办、目标和交付物不会写入原卡。
+- DSH 恢复项目时，若已连接的项目丢失归档或工作区信息，暂停相关来源读取。其他窗口撤销权限后，旧窗口停止返回工具匹配和连接建议。
+- 新版 DSH 恢复会话后，PTC 审批和交付物按当前工作区根目录核对。写入回执与文件路径不一致时，跳过该文件。
+- DSH 全局看板切到关联会话后，若输入框已有草稿或未确认放入，回原卡点「继续此任务」可取回本窗口保留的续做稿。关闭「使用 AI 分析会话」也会禁用续做草稿润色。放弃正在润色的草稿时，看板单独请求停止本次调用。
+- 在 DSH 起草补缺追问或补验请求时，只有当前台会话与所选目标一致才会放入草稿。其他情况下保留编辑内容并提示复制，避免切换会话丢稿。
+
+**English.** DSH keeps split subjects separate after restart even when the creation limit allows just one card. Missing project access information pauses affected sources, and stale windows stop returning tool suggestions after access is revoked. PTC previews and writes use the resumed workspace root and reject conflicting file paths. Follow-up and verification drafts go directly into the current linked session only. Otherwise the editor stays open for copying. Reopen the original task in the same window to recover an unplaced continuation draft. Disabling chat analysis disables continuation polishing. Discarding a draft requests cancellation of that specific model call.
+
 ## [0.14.0] - 2026-12-30
 
 **候选版 · DSH 插件 0.14.0 · MiniMax Code 轻应用 0.3.0**。以上为候选准备日期，两端均未发布。公开安装仍用 DSH 插件 0.13.1 和 MiniMax Code 轻应用 0.2.2。涉及 `v0.14.0` 的比较链接待正式打标后生效。

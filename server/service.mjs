@@ -334,6 +334,9 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       if (typeof directory?.host === "function" && typeof directory.get === "function") {
         return workspaceRootContext({ cwd: directory.get(session), host: directory.host(session) });
       }
+      if (typeof directory?.environment === "function" && typeof directory.get === "function") {
+        return workspaceRootContext({ cwd: directory.get(session), environment: directory.environment(session) });
+      }
     } catch {
       return liveRoots.get(id)?.context || { cwd: null, hostId: null };
     }
@@ -364,6 +367,26 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   let aiBusy = false;
   let explicitAiAbort = null;
   let explicitExcluded = null;
+  // A desktop bridge can keep the HTTP connection alive after the editor
+  // aborts fetch. Only the holder of this one draft's token may cancel it.
+  let activePolish = null;
+  const retiredPolishes = new Map();
+  function checkPolishToken(token) {
+    if (typeof token !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(token))
+      throw badRequest("invalid-cancel-token");
+    const now = performance.now();
+    for (const [key, until] of retiredPolishes) {
+      if (until > now) break;
+      retiredPolishes.delete(key);
+    }
+  }
+  // The cancel POST may reach us before the original POST. Fence that
+  // request and late replays without retaining drafts or changing the board.
+  function retirePolish(token) {
+    if (retiredPolishes.has(token)) return;
+    if (retiredPolishes.size >= 256) retiredPolishes.delete(retiredPolishes.keys().next().value);
+    retiredPolishes.set(token, performance.now() + 60_000);
+  }
   let lastAiBusySkipLoggedAt = 0;
   let startupTimer = null;
   let autoTimer = null;
@@ -1717,8 +1740,10 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     const peers = index ? index.implicitPrimaries(sessionId).filter(other => other.id !== task.id) :
       state.tasks.filter(other => other.id !== task.id && splitPrimary(other) === sessionId);
     for (const entry of state.recovery) if (recordedSibling(entry, task)) peers.push(entry.task);
+    // A creation cap can leave slot zero alone. Keep the subject boundary
+    // on the native link even when no sibling made it onto the board.
+    if (peers.length || task.sessions.some(row => row.id === sessionId && row.splitSubject === true)) return peers;
     // A generated non-zero slot is still a split even if the original sibling is no longer in recovery.
-    if (peers.length) return peers;
     if (task.id === stableTaskId(sessionId)) return null;
     for (let slot = 1; slot < 10; slot++) if (stableTaskId(sessionId, slot) === task.id) return peers;
     return null;
@@ -2965,7 +2990,9 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       const peers = splitReviewPeers(bound, meta.id, taskIndex);
       if (peers || (analyses.length > 1 && (bound.ai?.engine === "llm" || bound.origin === "auto+edited"))) {
         const known = [bound, ...(peers || [])];
-        const matches = matchSplitSubjects(analyses, known, !peers || peers.length > 0);
+        // A capped first card can gain a sibling if the limit is raised
+        // and the new response still identifies every known subject.
+        const matches = matchSplitSubjects(analyses, known, !peers || peers.length > 0 || bound.id === stableTaskId(meta.id));
         const unmatched = { updated, created, unmatched: true };
         if (!matches) return unmatched;
         const occupied = new Set(known.map(task => task.id));
@@ -3092,6 +3119,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       archived: false,
       history: [],
     };
+    if (options.multipleSubjects) task.sessions[0].splitSubject = true;
     closeSubtasksForDoneTask(task);
     syncProgressFromSubtasks(task);
     if (task.status === "done" && trustedUnfinishedSubtasks(task).length === 0) task.progress = 100;
@@ -3385,6 +3413,9 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     }
     attachSession(task, meta, (analysis.evidence || []).length);
     if (!task.primarySessionId) task.primarySessionId = meta.id;
+    if (options.multipleSubjects && splitPrimary(task) === meta.id) {
+      task.sessions.find(row => row.id === meta.id).splitSubject = true;
+    }
     if (!task.workspaceId && meta.workspaceId) {
       task.workspaceId = meta.workspaceId;
       task.workspaceTitle = meta.workspaceTitle;
@@ -5140,13 +5171,34 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       return task;
     },
 
+    "task.cancelPolish"(payload) {
+      const { cancelToken } = payload;
+      checkPolishToken(cancelToken);
+      if (Object.keys(payload).length !== 1) throw badRequest("invalid-cancel-token");
+      if (activePolish?.token !== cancelToken) {
+        retirePolish(cancelToken);
+        return { cancelled: false };
+      }
+      const { controller } = activePolish;
+      if (controller.signal.aborted) return { cancelled: false };
+      controller.abort(conflict("polish-cancelled"));
+      return { cancelled: true };
+    },
+
     async "task.polishPrompt"(payload, clientSignal) {
       const original = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
       if (!original) throw badRequest("prompt-required");
       if (original.length > PROMPT_POLISH_LIMIT) throw badRequest("prompt-too-long");
+      const { cancelToken } = payload;
+      if (cancelToken !== undefined) {
+        checkPolishToken(cancelToken);
+        if (retiredPolishes.has(cancelToken)) throw conflict("polish-token-used");
+      }
       const aiSignal = acquireAiTask();
       try {
-        const signal = AbortSignal.any([aiSignal, clientSignal]);
+        if (cancelToken) activePolish = { token: cancelToken, controller: new AbortController() };
+        const requestSignal = activePolish ? AbortSignal.any([clientSignal, activePolish.controller.signal]) : clientSignal;
+        const signal = AbortSignal.any([aiSignal, requestSignal]);
         const route = resolveAiRoute();
         const dailyRemaining = dailyAiRemaining();
         if (!state.settings.aiEnabled) {
@@ -5163,8 +5215,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         const result = await analyzer.polish({ provider: route.provider, model: route.model, prompt: analysisText(original), signal });
         // A dispatched unit and observed usage remain spent; a discarded draft
         // does not publish a successful polish, even if the provider finishes late.
-        persistExplicitAiUsage(clientSignal.aborted ? { ok: false } : result);
-        clientSignal.throwIfAborted();
+        persistExplicitAiUsage(requestSignal.aborted ? { ok: false } : result);
+        requestSignal.throwIfAborted();
         if (aiSignal.aborted && !stopped) {
           return { prompt: original, polished: false, reason: "settings-changed", message: t("研判设置已更新，请重试") };
         }
@@ -5181,6 +5233,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         }
         return { prompt: result.prompt || original, polished: Boolean(result.prompt) };
       } finally {
+        if (cancelToken) retirePolish(cancelToken);
+        activePolish = null;
         releaseAiTask();
       }
     },

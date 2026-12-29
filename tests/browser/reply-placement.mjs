@@ -27,11 +27,11 @@ export async function replyPlacement(page, url, language = "zh", mini = false) {
   } else {
     await page.route("**/host.js", async route => {
       const response = await route.fetch(), original = await response.text();
-      const probe = `window.inbox = ["Existing text"]; window.calls = []; window.current = "fixture-session";
+      const probe = `window.inbox = ["Existing text"]; window.calls = []; window.moves = []; window.current = "fixture-session";
         const testDraft = {
           layout: { panelInfo: { getSnapshot: () => ({activePanelId:null}) } },
           sidebarRight: { mounted: { getSnapshot: () => window.current } },
-          uiWorkspace: { openSession: id => { window.current = id; } },
+          uiWorkspace: { openSession: id => { window.moves.push(id); window.current = id; } },
           sessions: { binding: id => { window.bound = true; return window.hold ? null : {id}; } },
           conversation: { input: { requestDraftInitialization(binding, draft) {
             window.calls.push([binding.id,draft.prompt,draft.whenDraftExists]);
@@ -40,7 +40,8 @@ export async function replyPlacement(page, url, language = "zh", mini = false) {
           } } }
         };`;
       assert.ok(original.includes(" : undefined,"));
-      await route.fulfill({ response, body: probe + original.replace(" : undefined,", " : testDraft[name],") });
+      await route.fulfill({ response, body: probe + original.replace(" : undefined,", " : testDraft[name],")
+        .replace('name === "main"', 'name === "sidebar.right.pane.tab"') });
     });
   }
   const state = async () => (await page.request.get(api + "state")).json();
@@ -84,17 +85,25 @@ export async function replyPlacement(page, url, language = "zh", mini = false) {
   if (!mini) {
     await select.selectOption("fixture-alternate");
     await place.press("Enter");
+    // Switching away from this sidebar can dispose the unsaved progress
+    // underneath the question. Only the foreground session can receive it.
+    await dialog.getByRole("status").filter({ hasText: /复制|copy/i }).filter({ hasText: /右侧|sidebar/i }).waitFor();
+    assert.deepEqual(await page.evaluate(() => [window.moves, window.calls]), [[], []]);
+    assert.equal(await question.inputValue(), prompt);
+    await page.evaluate(() => { window.current = "fixture-alternate"; });
+    await place.press("Enter");
     await dialog.getByText(t("输入框已有草稿，已保留原草稿"), { exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(() => window.calls), [["fixture-alternate", prompt, "keep"]]);
     assert.deepEqual(await page.evaluate(() => window.inbox), ["Existing text"]);
     // Change the foreground session while DSH is waiting for a binding.
-    await page.evaluate(() => { window.inbox = []; window.bound = false; window.hold = true; });
+    await page.evaluate(() => { window.current = "fixture-session"; window.inbox = []; window.bound = false; window.hold = true; });
     await select.selectOption("fixture-session");
     await place.press("Enter");
     await page.waitForFunction(() => window.bound);
     await page.evaluate(() => { window.current = "unrelated"; window.hold = false; });
     await dialog.getByText(t("原目标已不可用，请重新选择。"), { exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(() => window.inbox), []);
+    await page.evaluate(() => { window.current = "fixture-alternate"; });
     await select.selectOption("fixture-alternate");
   } else {
     await place.press("Enter");

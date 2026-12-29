@@ -510,6 +510,7 @@ export function createLocalSourceController({
       }
     }));
     if (isStopped() || job.abort.signal.aborted) throw conflict(t("项目已变化，请重新选择目标"));
+    requireCurrentBoard();
     verifyProjectDirectory(scope, directory);
     const tools = results.filter((r) => r.matched).map((r) => r.tool);
     const errors = results.filter((r) => r.error);
@@ -539,6 +540,7 @@ export function createLocalSourceController({
         }
       }));
       if (generation !== sourceGeneration || isStopped()) throw conflict(t("项目已变化，请重新选择目标"));
+      requireCurrentBoard();
       if (matchCache.size >= 16) matchCache.delete(matchCache.keys().next().value);
       matchCache.set(key, { results, expires: Date.now() + 300000 });
       return results;
@@ -659,6 +661,7 @@ export function createLocalSourceController({
     },
 
     async "source.matches"({ targets, refresh }) {
+      requireCurrentBoard();
       if (!Array.isArray(targets) || !targets.length || targets.length > SOURCE_LIMIT) {
         throw badRequest(t("请选择可用项目"));
       }
@@ -669,6 +672,7 @@ export function createLocalSourceController({
       const generation = sourceGeneration;
       const results = await matchDirectories([...new Set(entries.map((item) => item.directory))].sort(), refresh === true);
       if (generation !== sourceGeneration || isStopped()) throw conflict(t("项目已变化，请重新选择目标"));
+      requireCurrentBoard();
       const matches = [];
       for (const { scope, directory } of entries) {
         verifyProjectDirectory(scope, directory);
@@ -680,6 +684,7 @@ export function createLocalSourceController({
     },
 
     async "source.suggest"(payload) {
+      requireCurrentBoard();
       const scope = payload.scope;
       const directory = verifyProjectDirectory(scope, payload.directory);
       // The MiniMax index cannot prove the current account. Only an explicit

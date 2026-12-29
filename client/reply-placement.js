@@ -45,6 +45,10 @@ function ReplyPlacement({ host, choice, value, field, blocked, busy, setBusy, re
     let message = changed, applied = false, unknown = false, placing = false;
     try {
       const before = !mini && host.currentSession?.();
+      if (!mini && before !== selected) {
+        message = t("目标会话不在前台。可复制草稿后手动粘贴，或从目标会话右侧的看板放入草稿。");
+        return;
+      }
       const state = (!mini || preflight) &&
         await inboxRequest(signal => apiRequest("/state?maintenance=summary", { signal }), null, 5000);
       if (!current() || (state && verify && !verify(choice, state))) return;
@@ -70,7 +74,7 @@ function ReplyPlacement({ host, choice, value, field, blocked, busy, setBusy, re
             (target.projectId && (!project || project.archived || project.updatedAt !== projectUpdatedAt)) ||
             !card.sessions?.some(row => row.id === selected && row.title === session.title)) return;
         placing = true;
-        const outcome = await host.placeDraft(selected, value, current);
+        const outcome = await host.placeDraft(selected, value, current, { foregroundOnly: true });
         if (outcome?.reason === "superseded") return;
         applied = outcome?.ok && outcome.result === "applied";
         message = applied ? t("已放入会话输入框，确认后发送") : outcome?.result === "preserved"

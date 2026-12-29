@@ -87,7 +87,9 @@ export function createPtcTurn(detail, { live = false } = {}) {
       children.set(id, { seq, program, hash, target, cwd, preview });
     } else if (!live && type === "tool/ptc-dispatch" && old && !old.write && old.target && old.program === program &&
         seq > old.seq && data.isError === false && data.error == null && Array.isArray(data.content) && signature(data) === old.hash) {
-      children.set(id, { write: { seq, time, absPath: old.target, cwd: old.cwd } });
+      const reportedPath = data.meta?.path;
+      if (reportedPath !== undefined && typeof reportedPath !== "string") return;
+      children.set(id, { write: { seq, time, absPath: old.target, cwd: old.cwd, reportedPath } });
     }
   }
   function lookup(id) {

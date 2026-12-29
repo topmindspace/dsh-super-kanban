@@ -801,9 +801,18 @@ function damagedSourceScope(raw) {
   const marked = hasModernMarker(raw);
   let invalid = invalidGlobal;
   const targets = new Set();
+  // Projects written with these planning fields also persist both reader
+  // guards. Missing guards would normalize to an active, unbound project.
+  // Sparse legacy rows and projects without a reader need no new grant.
+  const unsafeProjects = new Set();
+  for (const p of Array.isArray(raw.projects) ? raw.projects : []) {
+    if (typeof p?.id !== "string" || !["notes", "dueDate", "updatedAt"].every(key => Object.hasOwn(p, key))) continue;
+    if (!Object.hasOwn(p, "archived") || (p.workspaceId !== null && (typeof p.workspaceId !== "string" || !p.workspaceId)))
+      unsafeProjects.add("project:" + p.id);
+  }
   for (const c of Array.isArray(raw.localSources) ? raw.localSources : []) {
     if (typeof c?.tool !== "string" || typeof c.directory !== "string") continue;
-    if ((c.paused !== undefined && typeof c.paused !== "boolean") ||
+    if ((!c.paused && unsafeProjects.has(c.scope)) || (c.paused !== undefined && typeof c.paused !== "boolean") ||
         ((marked || c.ignored !== undefined) && (!Array.isArray(c.ignored) || !c.ignored.every(validSourceId) ||
           new Set(c.ignored).size > SOURCE_IGNORE_LIMIT))) {
       invalid = true;

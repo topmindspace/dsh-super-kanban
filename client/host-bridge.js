@@ -5,6 +5,9 @@ function apply(ctx) {
   // DSH may reapply this factory before running the previous effect's destructor.
   retireHost?.();
   const lifetime = boardLifetime = { active: true };
+  // Opening a conversation can unmount the main panel. Only this host
+  // instance retains unconfirmed drafts, never the board or browser storage.
+  const unplacedDrafts = new Map();
   let releaseHints;
   ctx.effect(() => {
     releaseHints = installActionHints(lifetime);
@@ -52,6 +55,7 @@ function apply(ctx) {
     cancelSide();
     resourceRequest += 1;
     pendingHandoff = null;
+    unplacedDrafts.clear();
     aiCatalogCache = null;
     aiCatalogProviders = [];
     retireToolCallDetails();
@@ -169,7 +173,7 @@ function apply(ctx) {
   // DSH may keep an old Session binding and sidebar alive behind a global panel.
   // Resolve a *current* surface on each check. null is superseded, false is unavailable;
   // the action returns undefined only when its selected surface is not ready yet.
-  async function withSourceSession(id, readSurface, action, timeout = 2000) {
+  async function withSourceSession(id, readSurface, action, timeout = 2000, { foregroundOnly = false } = {}) {
     const request = ++resourceRequest;
     try {
       if (!lifetime.active) return null;
@@ -177,6 +181,9 @@ function apply(ctx) {
       if (!initial) return false;
       let navigation, waiting = false, refused = false, seen = false;
       if (initial.id !== id || initialPanel != null) {
+        // Revealing a session replaces the keyed main panel and can retire a
+        // different session's sidebar before the draft result is known.
+        if (foregroundOnly) return false;
         const ui = ctx.get("uiWorkspace");
         if (typeof ui?.openSession !== "function") return false;
         cancelSide();
@@ -226,6 +233,10 @@ function apply(ctx) {
     return { id: sidebar.mounted.getSnapshot(), sidebar };
   }
   const hostApi = {
+    unplacedDrafts,
+    draftNotice(text) {
+      if (lifetime.active) floatNoticeStore.set({ text });
+    },
     conversations: dshConversations(),
     nativeArchiveState,
     nativeArchiveRevision,
@@ -677,7 +688,7 @@ function apply(ctx) {
       return withSourceSession(sessionId, () => ctx.get("sidebarRightTabs")?.get?.("terminal") ? sidebarSurface("openTab") : null,
         ({ sidebar }, deadline) => sidebarReceipt(sidebar.openTab("terminal", { params: {} }), deadline)); // show a tab; never run a command
     },
-    async placeDraft(sessionId, prompt, mayPlace) {
+    async placeDraft(sessionId, prompt, mayPlace, options) {
       const sid = String(sessionId || "");
       if (!sid) return { ok: false, reason: "missing-session" };
       const readSurface = () => {
@@ -698,7 +709,7 @@ function apply(ctx) {
         if (binding) return { ok: true, result: input.requestDraftInitialization(binding, {
           prompt: String(prompt || ""), whenDraftExists: "keep",
         }) };
-      }, 3000);
+      }, 3000, options);
       return outcome || { ok: false, reason: outcome === null ? "superseded" : "unavailable" };
     },
   };

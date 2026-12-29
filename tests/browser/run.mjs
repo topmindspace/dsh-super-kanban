@@ -47,7 +47,7 @@ import { verifyBoundedAttention, verifyIdeaPromotionRebases, verifyQuickChatKeep
 import { verifyArchivedTaskStatus } from "./round-six-archive.mjs";
 import { verifyBulkDeleteConfirmation } from "./round-six-bulk.mjs";
 import { verifyArchiveEmptyRecovery } from "./round-six-empty.mjs";
-import { verifyContinuationDraftExit } from "./round-six-continuation.mjs";
+import { verifyContinuationDraftExit, verifyDetachedDraft } from "./round-six-continuation.mjs";
 import { verifyHiddenSideSync, verifyHiddenSideSyncCache, verifyHiddenSideSyncFailures,
   verifyHiddenMaintenance, verifySideInboxDraft } from "./round-six-side.mjs";
 
@@ -195,7 +195,7 @@ try {
   await run("RecoveryIsolation", { extraTasks: 0, prepareState(state) { state.recoveryRequired = "partial"; } }, verifyRecoveryIsolation);
   await run("SourceRecoveryIsolation", { extraTasks: 0, prepareState(state) { state.recoveryRequired = "sources"; } }, verifySourceIsolation);
   await run("InstallGuide", { empty: true }, verifyInstallGuide);
-  await run("Board", { linkedContinuation: true }, async (page, url) => {
+  await run("Board", { linkedContinuation: true, prepareState(state) { state.settings.aiEnabled = true; } }, async (page, url) => {
     await page.goto(url);
     await verifyBoard(page);
     report("Passed navigation, idea promotion, continuation review, delivery acceptance, session linking and backup recovery.");
@@ -358,7 +358,12 @@ try {
     await run("BulkDeleteConfirmation", { extraTasks: 2 }, (page, _url, fixture) => verifyBulkDeleteConfirmation(page, fixture));
     report("Passed archived-card status guards and cross-window bulk delete confirmation.");
     await run("ArchiveEmptyRecovery", { empty: true }, (page, _url, fixture) => verifyArchiveEmptyRecovery(page, fixture));
-    await run("ContinuationDraftExit", {}, (page, _url, fixture) => verifyContinuationDraftExit(page, fixture));
+    await run("ContinuationDraftExit", { gatedPolish: true }, (page, _url, fixture) => verifyContinuationDraftExit(page, fixture));
+    for (const lang of ["zh", "en"]) await run("DetachedDraft-" + lang, {
+      linkedContinuation: true, extraTasks: 0, chatAnswer: "Unused", prepareState(state) {
+        state.tasks[0].createdAt = state.tasks[0].updatedAt;
+      },
+    }, (page, url, fixture) => verifyDetachedDraft(page, url, fixture, lang));
     await run("HiddenSideSync", { extraTasks: 0 }, verifyHiddenSideSync);
     await run("HiddenSideSyncCache", { extraTasks: 0 }, verifyHiddenSideSyncCache);
     await run("HiddenSideSyncFailures", {}, verifyHiddenSideSyncFailures);
@@ -392,6 +397,7 @@ try {
     report("Passed guarded bulk updates, source folder choice and paginated artifacts.");
     await run("RecoveryRelationshipOrder", { empty: true }, (page, _url, fixture) => verifyRecoveryRelationshipOrder(page, fixture));
     await run("DiscardCancelsPolish", { gatedPolish: true, extraTasks: 0 }, (page, _url, fixture) => verifyDiscardCancelsPolish(page, fixture));
+    await run("DetachedPolish", { gatedPolish: true, extraTasks: 0 }, (page, _url, fixture) => verifyDiscardCancelsPolish(page, fixture, true));
     await run("IdeaDeleteReview", { empty: true }, (page, _url, fixture) => verifyIdeaDeleteReview(page, fixture));
     await run("ImportTargetOwnership", {}, (page, _url, fixture) => verifyImportTargetOwnership(page, fixture));
     await run("ImportTargetOwnership", {}, async (page, _url, fixture) => {

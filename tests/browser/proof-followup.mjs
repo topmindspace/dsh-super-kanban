@@ -31,9 +31,10 @@ export async function proofFollowup(page, url, language = "zh", mini = false, fi
   } else {
     await page.route("**/host.js", async route => {
       const response = await route.fetch(), original = await response.text();
-      const probe = `window.proofCalls = []; window.proofInbox = ["Keep me"];
+      const probe = `window.proofCalls = []; window.proofInbox = ["Keep me"]; window.proofPanel = "super-kanban";
         const proofServices = {
-          layout: { panelInfo: { getSnapshot: () => ({activePanelId:null}) } },
+          layout: { panelInfo: { getSnapshot: () => ({activePanelId:window.proofPanel}) } },
+          uiWorkspace: { openSession: () => { window.proofPanel = null; window.leaveBoard(); } },
           sidebarRight: { mounted: { getSnapshot: () => "fixture-session" } },
           sessions: { binding: id => ({id}) },
           conversation: { input: { requestDraftInitialization(binding, draft) {
@@ -44,7 +45,11 @@ export async function proofFollowup(page, url, language = "zh", mini = false, fi
           } } }
         };`;
       assert.ok(original.includes(" : undefined,"));
-      await route.fulfill({ response, body: probe + original.replace(" : undefined,", " : proofServices[name],") });
+      // DSH's main slot is keyed by panel. Revealing the conversation
+      // unmounts the board even if the exact session is already retained.
+      await route.fulfill({ response, body: probe + original.replace(" : undefined,", " : proofServices[name],")
+        .replace('window.ReactDOM.createRoot(document.getElementById("root")).render(render({}));',
+          'const root = window.ReactDOM.createRoot(document.getElementById("root")); window.leaveBoard = () => root.render(null); root.render(render({}));') });
     });
   }
   const proof = page.locator(".sk-drawer .sk-acceptance-proof");
@@ -115,6 +120,12 @@ export async function proofFollowup(page, url, language = "zh", mini = false, fi
       await draft.fill(edited);
       await preflight.press("Enter");
       assert.deepEqual(await page.evaluate(() => window.proofCalls), []);
+    } else {
+      await place.press("Enter");
+      await dialog.getByRole("status").filter({ hasText: /复制|copy/i }).filter({ hasText: /右侧|sidebar/i }).waitFor();
+      assert.equal(await draft.inputValue(), edited);
+      assert.deepEqual(await page.evaluate(() => [window.proofPanel, window.proofCalls]), ["super-kanban", []]);
+      await page.evaluate(() => { window.proofPanel = null; });
     }
     await place.press("Enter");
     await dialog.getByText(t(mini ? "已取消追加，草稿仍在。" : "输入框已有草稿，已保留原草稿"), { exact: true }).waitFor();

@@ -79,7 +79,7 @@ const DIRECT = new Set([
   "handoff.wait",
   "idea.add", "project.create", "project.retryCreate", "project.applyPlan", "source.activity",
   "source.matches", "source.suggest", "source.directories", "source.preview", "source.list",
-  "task.continuePrompt", "backup.preview", "backup.points", "board.resetPreview",
+  "task.continuePrompt", "task.cancelPolish", "backup.preview", "backup.points", "board.resetPreview",
 ]);
 const SESSION_READS = new Set(["task.analyze", "task.importTodos", "task.nativeArchivePreview"]);
 const TASK_CHANGES = new Set(["idea.promote", "source.apply", "source.attachFile", "source.removeFile",

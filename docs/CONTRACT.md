@@ -182,7 +182,7 @@ DSH 首次正式保存看板或首次读取有效的旧版看板时，持写锁�
 
 `storage.recoveryRequired` 区分 `corrupt`（JSON 或编码损坏）、`migration`（迁移失败）、`partial`（部分救回）和 `unavailable`（不可安全读写或版本不支持）。真正新板仍按宿主默认设置启动。恢复期暂停后台扫描、AI 分析、外部自动读取、定时备份轮换及增量收发。可以下载 JSON 或完整包，救援文件与对应恢复点带 `recoveryRequired` 标记，恢复后仍需核对。恢复已验证的健康备份或主动确认当前板才可解除。可写时在 `POST /command` 调用 `backup.acceptRecovery`，传首次核对时的 `{expectedSavedAt, recoveryToken, confirmed:true}`，跨重启、换板或修订冲突返回 409。解除后 DSH 自动扫描、AI 与外部自动读取保持关闭，原同步关系需重新建立。
 
-开发版在首次正常写入前，先在同一写锁下保存新板的空基线，再发布无变化的首收游标或创建首次恢复点。初始化失败不发布游标或快照。后续缺失已有主文件仍按损坏处理。DSH 看板只要有 `externalImportExclusions`、`pairEpoch`、`syncEpoch` 或任一连接的有效建卡授权（`autoImport: true` 且 `autoImportSince` 有效），就要求全板保留原生会话忽略、抑制和工作区排除清单。缺少其中一项时暂停全部后台读取。连接缺少 `ignored` 时隔离同工具同目录的所有项目。存在建卡授权却缺失全局解除关联和删除排除清单时，停用全板工具自动建卡，保留其他连接单独获准的关联刷新。启动时保留原件，定时备份暂停轮换。之前允许导入的缺字段备份仍可预览并按降权结果确认恢复，保留当前已知排除。仅有 `autoRefresh` 的旧板仍兼容。仅来源受损时，手动核对指定工具的 `source.preview` 仍可用，自动发现和轮询命令 `source.matches`、`source.suggest`、`source.activity` 返回 409。
+开发版在首次正常写入前，先在同一写锁下保存新板的空基线，再发布无变化的首收游标或创建首次恢复点。初始化失败不发布游标或快照。后续缺失已有主文件仍按损坏处理。DSH 看板只要有 `externalImportExclusions`、`pairEpoch`、`syncEpoch` 或任一连接的有效建卡授权（`autoImport: true` 且 `autoImportSince` 有效），就要求全板保留原生会话忽略、抑制和工作区排除清单。缺少其中一项时暂停全部后台读取。连接缺少 `ignored` 时隔离同工具同目录的所有项目。存在建卡授权却缺失全局解除关联和删除排除清单时，停用全板工具自动建卡，保留其他连接单独获准的关联刷新。启动时保留原件，定时备份暂停轮换。之前允许导入的缺字段备份仍可预览并按降权结果确认恢复，保留当前已知排除。仅有 `autoRefresh` 的旧板仍兼容。对于带 `notes`、`dueDate` 和 `updatedAt` 且有未暂停连接的项目，缺失 `archived` 或 `workspaceId` 会隔离同工具同目录的读取，拒绝从损坏的备份重新授予访问。没有连接的项目和早期精简记录仍可读取。仅来源受损时，手动核对指定工具的 `source.preview` 仍可用，自动发现和轮询命令 `source.matches`、`source.suggest`、`source.activity` 返回 409。
 
 发现损坏的集合并保留原件后，`storage.partialBackup: true` 提醒用户核对本地备份。DSH 英文文本投影仅在显示值发生变化时附带原文。任务的 `editText` 按需包含 `title`、`goal`（目标文本）、`acceptanceCriteria`、`notes` 或完整 `nextSteps`，问题条目的 `originalText` 用于按原文确定身份。这些字段仅供客户端核对和编辑，不作为任务修改字段，也不随任务导出。
 
@@ -370,7 +370,7 @@ DSH 模型变更事件可使缓存失效。`?refresh=1` 可主动刷新，距上
 | `task.accept` | `{id, expectedCreatedAt?, expectedUpdatedAt?, keepDeliveryVersionIds?}` | 人工验收并锁定完成状态，同时清空 `review`。归档任务须先恢复。还有未完成子任务或修订过期时返回 409。 |
 | `task.confirmCompleted` | `{id, expectedCreatedAt?, expectedUpdatedAt?, keepDeliveryVersionIds?}` 或 `{ids, revisions?, expectedCreatedAts?}` | 对含手动完成但未验收任务的单项或整批选择明确记录验收。旧 Host 不认识此命令时提示更新并重启，不降级为可能假成功的旧命令。 |
 | `task.acknowledgeReview` | `{ id, sessionId, seq, at, expectedUpdatedAt? }` | 确认已查看指定会话轮次，保留任务状态和进度。轮次变化返回 409。 |
-| `task.polishPrompt` | `{id?, prompt, expectedRoute?}` | 返回可核对的 AI 润色稿。输入和输出上限均为 3000 字符，超长或截断的模型结果返回原稿。与扫描及其他 AI 命令互斥，模型调用计 1 个预算单位 |
+| `task.polishPrompt` | `{id?, prompt, expectedRoute?, cancelToken?}` | 返回可核对的 AI 润色稿。输入和输出上限均为 3000 字符，超长或截断的模型结果返回原稿。与扫描及其他 AI 命令互斥，模型调用计 1 个预算单位 |
 | `task.importTodos` | `{id, expectedUpdatedAt?}` | 从主会话导入待办。可完整核对的新快照（含显式空清单）替换该来源未手改的旧项；无快照、无法证明来源、清单已锁定或快照不完整时不据此移除旧项。导入后有未完成项，活跃的已完成卡会重开并保留旧验收记录；归档的已完成卡不可因此增加未完成项 |
 | `task.toggleSubtask` | `{id, subtaskId, done, expectedUpdatedAt?}` | 更改单项完成状态并保留人工决定 |
 | `task.addSubtask` | `{id, text, expectedUpdatedAt?}` | 新增子任务 |
@@ -414,6 +414,8 @@ DSH 的 `scan.start`、`scan.retry` 和要求重扫的 `board.reset` 使用点�
 `scan.start` 遇到扫描运行中 →「扫描正在进行中」、遇到显式 AI 命令 →「AI 任务进行中，请稍后再试」），
 并发的自动扫描会顺延到下一 tick。
 
+DSH 续做润色受 `aiEnabled` 控制。每次新请求用独立的随机 UUID v4 作 `cancelToken`。确认放弃或卸载编辑器时，客户端中止原请求，并独立提交 `task.cancelPolish`，载荷只有同一枚票据。只有匹配正在进行的请求时才中止并返回 `cancelled: true`，不能据此推断上游已断开。未匹配返回 `false`。先到的取消和用过的票据在当前进程内保留 60 秒，最多 256 条，期间拒绝同票派发。旧客户端不带票据仍支持 HTTP 断连取消。已派发的调用只结算一次，已取消的结果不记为成功。MiniMax 不开放该命令。
+
 相同文字的会话待办在卡上显示为一行。跨来源合并时可附 `otherTodoSources`（最多 11 条额外来源，每条记录 ID、最新勾选状态、序号及已知的会话 ID）；主来源删除该项时，保留其他来源的记录和勾选。来源溢出或不完整时保守保留，不推断删除。
 
 归档卡的 `task.analyze` 在读取会话或调用模型前返回 409；归档期间不写回后台研判，也不为该归档来源另建替身卡。同一会话的其他活跃卡仍可更新。若在手动重判期间归档或恢复，旧结果不会覆盖当前卡片；已发出的模型请求仍记入看板预算。
@@ -436,7 +438,7 @@ DSH 的 `scan.start`、`scan.retry` 和要求重扫的 `board.reset` 使用点�
   请求期间自动扫描顺延到下一 tick。
 - 模型按 §5.2 解析。成功写入时，任务的 `ai.provider/model` 记录实际使用的模型。用于模型判断的是该会话的紧凑摘要，以及已绑定的当前卡片标题与状态（如有）；不会发送相邻卡片或看板任务 ID。
 - 当同一会话对应多张拆分卡时，显式重判只尝试更新所选卡。没有唯一可靠结果时返回 `unchanged: true`，保留原卡和修订号；已经发生的模型用量仍按实记账，不以此将整条会话视为已处理。
-- 拆分时只采纳各主题自身的研判和核对过的引文。会话级待办、交付物、子会话证据和回合提醒不能按卡片顺序或同名标题分配。归档或仍在回收站的同源兄弟卡也参与归属检查。只解锁状态不改变归属。
+- 拆分时只采纳各主题自身的研判和核对过的引文。会话级待办、交付物、子会话证据和回合提醒不能按卡片顺序或同名标题分配。归档或仍在回收站的同源兄弟卡也参与归属检查。只解锁状态不改变归属。自动拆分只建成一张卡时，对应的本机主会话关联仍记录 `splitSubject: true`。重启后，单条研判仍须匹配原主题。提高上限后，只有全部已知主题均可核对时才允许补建新主题。
 - `creationSource` 区分首次创建与最近引擎；编辑或重新研判不会改写创建来源。新研判事件可以带 `history.engine`。旧记录缺少该字段时不推断是模型还是规则。人工验收继续用独立的人工确认凭据，不从引擎、进度或状态倒推。
 - **一次 `task.analyze` 最多消耗 1 个预算单位**（一次 analyze，内部重试不重复计）：即使判定「无需建卡」
   （`ignore: true` 且任务列表为空）也消耗 1 次。通常返回 `ignored: true`，保留原卡字段和修订号。若原来的自动完成依据已失效，则用当前规则重新核对，返回 `engine: "rules"` 和 `ignored: false`。空任务但未明确跳过时先请求模型纠正。返回的 `tokens` 包含本次操作所有已报告用量的尝试。
@@ -521,7 +523,7 @@ JSON `op` 支持 `invite/join`、`read/receipts`、`run`、`pause/resume`、`rev
 
 ### GET `/session/:sessionId/tool-call`
 
-DSH 的 PTC 子调用以不透明的 `subCallId` 单独查询。仅在同轮活动的原生 `run_code` 下，`rootCallId` 与 `parentCallId` 一致、开始时可确定本机执行目录且未结束的子调用才提供详情。父调用审批仍按父 ID 展示。缺失、重复、已结束或来源不明的子调用不借用父调用参数。截断的参数仍受完整性检查限制。两个 PTC 日志事件的参数和输出不进入模型摘要。
+DSH 的 PTC 子调用以不透明的 `subCallId` 单独查询。仅在同轮活动的原生 `run_code` 下，`rootCallId` 与 `parentCallId` 一致、开始时可确定本机执行目录且未结束的子调用才提供详情。父调用审批仍按父 ID 展示。缺失、重复、已结束或来源不明的子调用不借用父调用参数。截断的参数仍受完整性检查限制。回放 `run_code` 及其子调用时，按会话头的 `cwd` 或最新的 `workspace-root/change` 确定目录。旧 `working-directory/change` 仅影响历史普通调用。写入回执若带 `meta.path`，必须与本机解析的规范路径一致，否则不收录该产物。两个 PTC 日志事件的参数和输出不进入模型摘要。
 
 查询单次工具调用的结构化只读详情，供看板内「知情审批」展示待执行命令、工作目录与参数摘要。
 必选 query：`?callId=<callId>`（长度 1–200 且不含控制字符）；`sessionId` 同样经 `decodeId` 校验，非法参数返回 `400 invalid-input`。
@@ -670,7 +672,7 @@ data: {"reason":"init"|"scan"|"task"|"settings","tasksChanged":2}
 - 全局、右侧、悬浮三种形态互斥。打开悬浮看板时用 `ctx.get("layout").selectPanel(null)` 回到会话，并只关闭看板自己的右侧栏标签页
   （已挂载的右侧看板调用自身 `tab.actions.close()`，否则用 `sidebarRight.active()` 核对 `kind` 后 `close(tab.id)`）。
   全局看板是否正在显示读取 `layout.panelInfo`，读不到时入口保持显示。
-- 把内容放入会话输入框使用 `conversation.input.requestDraftInitialization(binding, { prompt, whenDraftExists: "keep" })`，只填草稿，由用户发送。
+- 把内容放入会话输入框使用 `conversation.input.requestDraftInitialization(binding, { prompt, whenDraftExists: "keep" })`，只填草稿，由用户发送。主续办打开已关联会话前，在当前插件实例内存中按看板、任务 ID 与创建时间暂存本稿。未确认放入时可从原卡取回，版本或关联失效时只能复制。成功、确认放弃或插件卸载时清除，不读取输入框原稿，不写入看板、备份、同步或浏览器存储。补缺追问和补验请求只向已在前台的关联会话放入草稿。不可确认时保留编辑内容并提示复制，不调用 `openSession` 切走当前面板。
 - 打开会话使用 `ctx.get("uiWorkspace")?.openSession(sessionId)`。
 - 只允许同源 fetch；不得访问外部网络、不得加载外部字体 / 图片。
 - 样式只使用 DSH 设计 token（`--dsw-alias-*` 等）与插件自有 CSS 变量，深浅色自适应。
@@ -816,7 +818,7 @@ DSH 的 `source.*` 命令识别 `codex`、`opencode`、`claude`、`workbuddy`、
 |---|---|---|
 |`source.activity`|`scope, refresh?, joinableOnly?`|按服务端已保存且启用的连接读近 7 天会话。检查前 10 个连接并合并去重，按活动排序取最近 6 条，返回 `rows[{tool,nativeId,directory,title,at,token}],more,errors,coverage:{read,total}`；read 为成功读取的来源数，total 为该范围启用的来源总数。读取缓存一分钟；刷新可绕过缓存。每条操作句柄仅授权该来源返回的会话，继续使用 `source.apply`。读取不会写入看板。传 `joinableOnly: true` 时，在最多 6 条的截断前排除已被任何任务跟踪的会话，旧调用保留原范围。|
 |`source.pause`|`scope,tool,directory,paused`|暂停或恢复项目动态及关联会话自动刷新。暂停会使对应动态的操作句柄失效，保留连接、忽略项和任务记录。|
-|`source.matches`|`targets[{scope,directory}]`|项目列表每批传入最多 50 个已知项目目录。按去重目录检查五个索引，返回 `matches[{scope,directory,tools}], errors`。结果仅含待连接工具。目录匹配缓存五分钟，命中缓存时仍校验归属并排除已连接来源。|
+|`source.matches`|`targets[{scope,directory}]`|项目列表每批传入最多 50 个已知项目目录。按去重目录检查五个索引，返回 `matches[{scope,directory,tools}], errors`。结果仅含待连接工具。目录匹配缓存五分钟，命中缓存时仍校验归属并排除已连接来源。`source.matches` 和 `source.suggest` 在读取及复用缓存前检查磁盘看板，结果写缓存或发出发现句柄前再次核对。另一实例已修改范围时返回 409。|
 |`source.suggest`|`scope, directory, refresh?`|限已登记工作区、项目绑定工作区或项目已连接目录。返回 `tools, errors, scope, directory, token, expires`。仅检查近 7 天是否有可见匹配，未安装的工具略过，其他读取失败按工具返回。发现句柄在内存中保留最多 5 分钟，同目录并发复用。|
 |`source.connectSuggested`|`token, tools[]`|一次保存已确认的候选连接，重复确认相同连接去重，返回 `scope, directory, tools`。确认时再次验证目录、项目与容量；断开来源会使同项目同目录的发现句柄和在途发现失效。重置或恢复备份会使全部发现句柄失效。|
 |`source.directories`|`tools[]` 或兼容参数 `tool`|多选返回 `directories[{directory,at,tools}], more, errors[{tool,error}]`。精确目录合并，取最近活动时间排序，最多 50 个。某一来源失败时保留其余结果。旧单工具参数沿用原返回结构和错误码。|

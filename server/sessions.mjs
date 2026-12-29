@@ -343,6 +343,9 @@ const TOOL_CALL_TEXT_LIMIT = 600;
 // subsequent tools target a different machine. Preserve an invalid selection
 // as unknown, never as a fallback to local execution.
 export function workspaceRootContext(data) {
+  // DSH 0.2.3-alpha.4 used "environment" for a non-local selection.
+  // Its local cwd cannot identify the target, even for identical paths.
+  if (data?.environment !== undefined) return { cwd: null, hostId: null };
   const remote = data?.host !== undefined;
   const cwd = remote ? data.host?.cwd : data?.cwd;
   const id = data?.host?.id;
@@ -544,7 +547,10 @@ export function extractArtifacts(parsed, { workspacePath = null, max = LOCAL_ART
     // Only advertise artifacts that still exist on disk (DSH preview must open).
     try {
       if (candidate.cwd) {
-        const relative = path.relative(fs.realpathSync(candidate.cwd), fs.realpathSync(candidate.absPath));
+        const target = fs.realpathSync.native(candidate.absPath);
+        // PTC mutation metadata can corroborate the path, never redirect it.
+        if (candidate.reportedPath !== undefined && candidate.reportedPath !== target) continue;
+        const relative = path.relative(fs.realpathSync.native(candidate.cwd), target);
         if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) continue;
       }
       if (!fs.statSync(candidate.absPath, { throwIfNoEntry:false })?.isFile()) continue;
@@ -1756,6 +1762,9 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     let goalFromLog = fork, goalChangeSeq = 0;
     const initialCwd = typeof sessionInfo.cwd === "string" ? sessionInfo.cwd : meta.cwd;
     let root = { cwd: typeof initialCwd === "string" && path.isAbsolute(initialCwd) ? initialCwd : null };
+    // DSH workingDirectory v3 resumes in the header directory until a
+    // workspace-root/change. Only historical native calls follow legacy moves.
+    let ptcRoot = workspaceRootContext({ cwd: sessionInfo.cwd });
     let hasHostRoot = false;
     let ptc;
     const ptcWrites = [];
@@ -1771,9 +1780,12 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       // selection, never a parent's work or tool output, belongs to the child.
       if (event.type === "workspace-root/change") {
         root = workspaceRootContext(data);
+        ptcRoot = root;
         hasHostRoot = true;
       } else if (!hasHostRoot && event.type === "working-directory/change") {
         root = workspaceRootContext(data);
+        // A host selection or invalid cwd is not a valid legacy move.
+        if (Object.hasOwn(root, "hostId")) ptcRoot = { cwd: null, hostId: null };
       }
       if (index < start) continue;
       // buildForkSeed closes the inherited open turn *after* its cut. These
@@ -1785,7 +1797,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       if (event.type === "tool/call" && data.name === "run_code" && !ptc) ptc = createPtcTurn(extractToolCallDetail);
       if (ptc && (event.type === "tool/call" || event.type === "tool/result" ||
           event.type === "tool/ptc-dispatch-start" || event.type === "tool/ptc-dispatch")) {
-        ptc.observe(event, hasHostRoot || sessionInfo.cwd ? root : null);
+        ptc.observe(event, ptcRoot);
       }
       if (event.time > lastActivityAt) lastActivityAt = event.time;
       lastEvent = event;
@@ -1848,7 +1860,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
                 time: event.time,
                 name: String(content.name),
                 callId: content.id,
-                ...root,
+                ...(content.name === "run_code" ? ptcRoot : root),
                 args: typeof content.arguments === "string" ? content.arguments : JSON.stringify(content.arguments ?? ""),
               });
             }
@@ -1863,7 +1875,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
               name: String(data.name),
               callId: data.callId || null,
               ...(data.name === "bash" ? { nativeCall: true, nativeTurn: data.turn } : {}),
-              ...root,
+              ...(data.name === "run_code" ? ptcRoot : root),
               args: typeof data.arguments === "string" ? data.arguments : JSON.stringify(data.arguments ?? ""),
             });
           }

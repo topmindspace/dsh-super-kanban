@@ -53,6 +53,46 @@ test("nested writes require a successful dispatch, using the start root without 
   assert.deepEqual(extractArtifacts(explicit).map(row => row.kind), ["deliverable"]);
 });
 
+test("a resumed PTC program ignores an old working-directory change but historical calls keep it", t => {
+  const { parse, source, local, other } = fixture(t);
+  const history = [
+    { type: "working-directory/change", data: { cwd: other } },
+    { type: "tool/call", data: { name: "bash", arguments: '{"command":"pwd"}', callId: "legacy" } },
+    { type: "tool/result", data: { toolCallId: "legacy" } },
+    { type: "turn/end", data: { turn: 1, reason: { kind: "completed" } } },
+    { type: "turn/start", data: { turn: 2 } },
+  ];
+  const program = { ...root, data: { ...root.data, turn: 2 } };
+  const pending = parse([...history, program, start()]);
+  assert.equal(source.findToolCall(pending, "legacy").cwd, other);
+  assert.equal(source.findToolCall(pending, "run").cwd, local);
+  assert.equal(source.findToolCall(pending, sub.subCallId).cwd, local);
+  for (const [events, directory] of [[[], local], [[move({ cwd: other })], other]]) {
+    const target = path.join(directory, "plan.md");
+    const settled = end({ ...sub, meta: { path: fs.realpathSync.native(target), operation: "update", diffs: [] } });
+    const log = parse([...history, ...events, program, start(), settled, finish]);
+    assert.deepEqual(extractArtifacts(log).map(row => row.absPath), [target]);
+  }
+});
+
+test("a conflicting PTC mutation receipt cannot attribute a same-named local file", t => {
+  const { parse, other } = fixture(t);
+  for (const reportedPath of [path.join(other, "plan.md"), null]) {
+    const settled = end({ ...sub, meta: { path: reportedPath, operation: "update", diffs: [] } });
+    assert.deepEqual(extractArtifacts(parse([root, start(), settled, finish])), []);
+  }
+});
+
+test("a legacy execution environment cannot supply a local preview or a same-path PTC artifact", t => {
+  const { parse, source, local } = fixture(t);
+  const remote = move({ cwd: local, environment: { id: "old-remote", cwd: local } });
+  const settled = end({ ...sub, meta: { path: fs.realpathSync.native(path.join(local, "plan.md")) } });
+  assert.equal(source.findToolCall(parse([remote, root, start()]), sub.subCallId), null);
+  assert.deepEqual(extractArtifacts(parse([remote, root, start(), settled, finish])), []);
+  assert.deepEqual(extractArtifacts(parse([remote, move({ cwd: local }), root, start(), settled, finish]))
+    .map(row => row.absPath), [path.join(local, "plan.md")]);
+});
+
 test("nested calls fail closed for reused IDs, changed arguments, parent mismatch, error, partial and remote writes", t => {
   const { parse, local, other } = fixture(t);
   const remote = move({ cwd: local, host: { id: "other-host", cwd: local } });

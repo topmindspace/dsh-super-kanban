@@ -222,6 +222,51 @@ test("the one-card creation limit does not select an unrelated first result on l
   assert.equal(f.calls(), 2);
 });
 
+for (const mode of ["rules", "scan", "explicit", "matching", "raised limit"]) {
+  test("one retained split subject stays isolated across restart: " + mode, async t => {
+    const f = seed(t, { settings: { maxTasksPerSession: 1 }, answer(n, tasks) {
+      if (n === 1) return { tasks };
+      if (mode === "raised limit") return { tasks: tasks.reverse() };
+      const part = mode === "matching" ? tasks[0] : tasks[1];
+      return { tasks: [{ ...part, goal: "Revised " + part.title }] };
+    } });
+    const first = await f.scan();
+    assert.deepEqual(first.tasks.map(row => row.title), ["Migration"]);
+    const { id } = first.tasks[0];
+    const events = [
+      ["user/message", { content: [{ type: "text", text: "Only work on Verification." }] }],
+      ["turn/start", { turn: 2 }],
+      ["todo/write", { todos: [{ content: "Adjust diagram contrast", status: "pending" }] }],
+      ["deliverables/presented", { files: [{ path: "diagram.svg", description: "Diagram proof" }] }],
+      ["turn/end", { turn: 2, reason: { kind: "completed" } }],
+    ].map(([type, data], i) => JSON.stringify({ type, seq: 11 + i, time: f.now + 60_000 + i, data }));
+    fs.writeFileSync(path.join(f.home, "diagram.svg"), "fixture");
+    fs.appendFileSync(f.file(f.ids[0]), zlib.zstdCompressSync(Buffer.from(events.join("\n") + "\n")));
+    f.restart();
+    const clock = Date.now;
+    t.mock.method(Date, "now", () => clock() + 240_000);
+    if (mode === "rules" || mode === "raised limit") {
+      const patch = mode === "rules" ? { aiEnabled: false } : { maxTasksPerSession: 2 };
+      assert.equal((await f.command("settings.update", { patch })).status, 200);
+    }
+    const before = (await f.board()).tasks;
+    if (mode === "explicit") {
+      const result = await f.command("task.analyze", { id });
+      assert.equal(result.status, 200);
+      assert.equal(result.data.data.unchanged, true);
+    } else await f.scan("incremental");
+    const { tasks } = await f.board();
+    assert.equal(f.calls(), mode === "rules" ? 1 : 2);
+    assert.equal(tasks.length, mode === "raised limit" ? 2 : 1);
+    const original = tasks.find(row => row.id === id);
+    assert.equal(original.title, "Migration");
+    assert.deepEqual([original.subtasks, original.artifacts], [[], []]);
+    if (mode === "matching") assert.equal(original.goal.text, "Revised Migration");
+    else if (mode === "raised limit") assert.equal(tasks.find(row => row.id !== id).title, "Verification");
+    else assert.deepEqual(tasks, before);
+  });
+}
+
 test("an explicitly bound card keeps the owner's progress and only the matching subject's next steps", async t => {
   const f = seed(t, { settings: { maxTasksPerSession: 1 }, answer(_n, tasks) {
     return { tasks: [

@@ -3565,9 +3565,10 @@ test("board.reset saves a restore point, clears auto cards, preserves manual/usa
 });
 
 test("PTC live child approval uses its own exact call ID without replacing or reusing the parent preview", async t => {
-  let emit;
+  let emit, directory;
   const { service } = await setup(t, { ctx: {
     on(name, fn) { if (name === "session/event") emit = fn; },
+    get(name) { if (name === "workingDirectory") return directory; },
   } });
   const session = { id: "ptc-live", header: { cwd: os.tmpdir() } };
   let seq = 0;
@@ -3594,6 +3595,12 @@ test("PTC live child approval uses its own exact call ID without replacing or re
   assert.equal((await lookup("long")).approvalContextComplete, false);
   event("tool/result", { toolCallId: "program" });
   assert.equal(await lookup("long"), null);
+  // DSH 0.2.3-alpha.4 may have selected a remote environment before startup.
+  directory = { get: () => os.tmpdir(), environment: () => ({ id: "old-remote", cwd: os.tmpdir() }) };
+  event("turn/start", { turn: 2 });
+  event("tool/call", { name: "run_code", callId: "program", arguments: '{"code":"run()"}' });
+  event("tool/ptc-dispatch-start", { ...child, subCallId: "resumed" });
+  assert.equal(await lookup("resumed"), null);
 });
 
 test("live approval previews pin the DSH execution host and directory at call time, including resumed sessions", async t => {

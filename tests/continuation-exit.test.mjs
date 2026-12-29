@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { randomUUID } from "node:crypto";
 import { createSessionInsights } from "../server/session-insights.mjs";
 import { continuationCaution, portableHandoff } from "../server/portable-handoff.mjs";
 
@@ -43,6 +44,8 @@ async function mount({ target = "session", placeDraft, prepareSession, onCommand
     t: (text, values = []) => text.replace(/\{(\d+)\}/g, (_, i) => values[i] ?? _), cx: (...parts) => parts.filter(Boolean).join(" "), inertProp: x => x ? "" : undefined,
     displayLocale: () => "zh-CN", isComposingKey: () => false, sessionContextOf: () => ({ sessionId: "old" }), useBodyScrollLock: noop,
     useDialogFocus: (_dialog, callback) => { escape = callback; }, pendingHandoff: null,
+    newCreationIntentId: randomUUID,
+    apiRequest: async (path, options) => { state.cancellation = { path, ...JSON.parse(options.body), keepalive: options.keepalive }; },
     copyToClipboard: async text => { state.clipboard.push(text); return clipboard(text); },
     command: async (op, payload, signal) => {
       state.calls.push({ op, payload: structuredClone(payload), signal });
@@ -248,6 +251,8 @@ test("only confirmed discard aborts a polish for an edited prompt, and a late an
   const signal = f.state.calls.at(-1).signal;
   f.pressEscape(); assert.equal(signal.aborted, false); assert.equal(f.state.closed, 0);
   f.click("确认放弃草稿"); assert.equal(signal.aborted, true);
+  assert.deepEqual(f.state.cancellation, { path: "/command", op: "task.cancelPolish",
+    payload: { cancelToken: f.state.calls.at(-1).payload.cancelToken }, keepalive: true });
   result.resolve({ data: { polished: true, prompt: "late" } }); await waiting; f.paint();
   assert.equal(f.state.closed, 1); assert.equal(f.state.done, 0);
   assert.equal(f.draft().props.value, "manual");

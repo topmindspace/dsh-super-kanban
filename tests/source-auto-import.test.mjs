@@ -66,7 +66,9 @@ for (const archived of ["true", null, true, false, undefined]) {
     f.restart();
     t.mock.timers.tick(5000);
     await tick();
-    const damaged = archived !== undefined && typeof archived !== "boolean";
+    // This project was just archived by the service. Removing the field
+    // from this complete record cannot authorize the reader to run again.
+    const damaged = typeof archived !== "boolean";
     const read = () => createStore({ dshHome: f.home }).readBackup(JSON.parse(bytes), { native: true });
     if (!damaged && !archived) {
       await eventually(async () => (await f.board()).data.tasks.length === 1);
