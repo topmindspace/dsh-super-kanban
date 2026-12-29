@@ -833,7 +833,20 @@ function BoardPage(props) {
     (mode === "board" && (filters.project || filters.workspace))) ? tasks.filter(tagVisibility(filters)) : tasks,
     [tasks, filters.hiddenTags, filters.onlyHidden, filters.project, filters.workspace, mode]);
   const matchesSearch = React.useMemo(createTaskSearch, [data?.tasks, projects]);
-  const historicalIds = React.useMemo(() => new Set(tasks.filter((task) => isHistoricalTask(task, cutoff, nowTick)).map((task) => task.id)), [tasks, cutoff, nowTick]);
+  const taskIndex = React.useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
+  // Only dates enter local queue logic. Never decorate shared task objects
+  // with the recipient, the reply being awaited or a replacement reminder.
+  const handoffDates = React.useMemo(() => {
+    const dates = new Map();
+    for (const wait of data?.handoffWaits || []) {
+      const task = taskIndex.get(wait.id);
+      if (wait.followUpDate && task && task.createdAt === wait.createdAt && !task.archived && task.status !== "done")
+        dates.set(task.id, wait.followUpDate);
+    }
+    return dates;
+  }, [taskIndex, data?.handoffWaits]);
+  const historicalIds = React.useMemo(() => new Set(tasks.filter((task) => !handoffDates.has(task.id) &&
+    isHistoricalTask(task, cutoff, nowTick)).map((task) => task.id)), [tasks, cutoff, nowTick, handoffDates]);
   const matchesBoardTask = React.useMemo(() => boardTaskMatcher(filters, sessionId, currentOnly, mode === "list" ? scanTaskIds : null, matchesSearch),
     [filters, sessionId, currentOnly, mode, scanTaskIds, matchesSearch]);
   const filteredTasks = React.useMemo(() => tasks.filter((task) => (filters.showArchived || !task.archived) && matchesBoardTask(task)),
@@ -902,7 +915,6 @@ function BoardPage(props) {
     : byStatus.in_progress.length ? "in_progress" : STATUS_ORDER.find((status) => byStatus[status].length) || "backlog";
   const setSideStatus = (status) => setColumnChoice({ key: pageKey, status });
 
-  const taskIndex = React.useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
   React.useLayoutEffect(() => {
     for (const toast of toasts) {
       if (toast.stillCurrent && !toast.stillCurrent(taskIndex)) toast.dismiss();
@@ -1013,9 +1025,14 @@ function BoardPage(props) {
   }, [tasks, taskIndex, nowTick]);
   const projectSignals = React.useMemo(() => visibleDependencySignals(allSignals, taskIndex, filters.hiddenTags, filters.onlyHidden),
     [allSignals, taskIndex, filters.hiddenTags, filters.onlyHidden]);
-  const signals = React.useMemo(() => filters.tools.length
-    ? visibleDependencySignals(reviewSignals(allSignals, tasks, filters.tools, taskIndex, nowTick), taskIndex, filters.hiddenTags, filters.onlyHidden)
-    : projectSignals, [allSignals, tasks, filters.tools, filters.hiddenTags, filters.onlyHidden, taskIndex, nowTick, projectSignals]);
+  const dependencyScope = React.useMemo(() => dependencyIndex(visible, projects), [visible, projects]);
+  const signals = React.useMemo(() => visibleDependencySignals(
+    reviewSignals(allSignals, tasks, filters.tools, taskIndex, nowTick), taskIndex, filters.hiddenTags, filters.onlyHidden, dependencyScope),
+    [allSignals, tasks, filters.tools, filters.hiddenTags, filters.onlyHidden, taskIndex, nowTick, dependencyScope]);
+  const impact = React.useMemo(() => mode === "projects" || (mode !== "today" && !drawerId) ? null :
+    dependencyImpact(dependencyScope, signals, localDateKey(nowTick)), [mode, drawerId, dependencyScope, signals, nowTick]);
+  const relationScope = React.useMemo(() => drawerId ? dependencyIndex(tasks.filter(tagVisibility(filters)), projects) : null,
+    [drawerId, tasks, filters.hiddenTags, filters.onlyHidden, projects]);
   const hasDrawer = Boolean(drawerId);
   const reviewingScope = !standalone && mode === "list" && listPreset === "scope";
   const openReviewTask = (id, section) => {
@@ -1025,10 +1042,10 @@ function BoardPage(props) {
   };
   const collectionMode = mode === "list" && listGroup !== "flat" ? listGroup : mode;
   const collection = React.useMemo(() => {
-    if (collectionMode === "today") return todayCollection(visible, signals, nowTick, allSignals);
+    if (collectionMode === "today") return todayCollection(visible, signals, nowTick, allSignals, handoffDates);
     if (!["list", "project", "hierarchy", "schedule", "attention"].includes(collectionMode)) return null;
     return taskCollectionRows(visible, collectionMode, mode === "list" ? listPreset : "", signals, nowTick);
-  }, [visible, collectionMode, mode, listPreset, signals, nowTick, allSignals]);
+  }, [visible, collectionMode, mode, listPreset, signals, nowTick, allSignals, handoffDates]);
   const orderedDrawerIds = React.useMemo(() => {
     if (!hasDrawer || mode === "projects") return [];
     if (mode === "board") {
@@ -2127,7 +2144,7 @@ function BoardPage(props) {
           h("button", { type: "button", className: "sk-text", onClick: () => { pendingHandoff = null; setHandoffTick((value) => value + 1); } }, t("关闭")))
       : null,
     mode === "today"
-      ? h(TodayView, { pageKey, focusCache: todayFocus, boardId: data.storage?.boardId, savedAt: data.storage?.savedAt, taskIndex, taskActions,
+      ? h(TodayView, { pageKey, impact, focusCache: todayFocus, boardId: data.storage?.boardId, savedAt: data.storage?.savedAt, taskIndex, taskActions,
           scheduleDraft, scheduleCache, panelActive, sessionScope: currentOnly ? sessionId : null, standalone,
           briefTasks: reviewTasks, pushToast, collection, welcome: startCard,
           olderCount: filters.activity === "recent" && !filters.query.trim() && visible.length
@@ -2275,6 +2292,7 @@ function BoardPage(props) {
     }) : null,
     drawerTask
       ? h(TaskDrawer, { sessionFeed: feed, key: `${drawerTask.id}:${drawerInitialEdit ? "edit" : "view"}`, task: drawerTask, signal: allSignals.get(drawerTask.id), tasks, workspaces, projects,
+          impact, relationScope, handoffBoard: data,
           scopeQueue: reviewingScope ? { key: JSON.stringify([pageKey, listGroup, scanTaskIds && [...scanTaskIds]]), rows: collection.rows } : null,
           onOpenTask: (id, section, receipt) => drawer.openRelated(id,
             section || (reviewingScope && hasScopeProposal(taskIndex.get(id)) ? "scope" : null), receipt),
@@ -2297,6 +2315,8 @@ function BoardPage(props) {
       canReview: surfaceActive && canCreate, reload, onClose: () => setVersionReview(null) }) : null,
     // Keep the editor outside the live drawer/row so a board refresh cannot unmount the user's text.
     continueSource ? h(ContinueTaskModal, {
+      handoffBoard: data,
+      memoryTasks: memoryInventory && !recovering ? (mode === "projects" ? projectInventory : visible) : null,
       ...continueSource, initialTarget: quickContinue.target, initialPurpose: quickContinue.purpose, initialSessionId: quickContinue.sessionId, itemFocus: quickContinue.itemFocus,
       ctxProps, workspaces, pushToast, returnFocus: continuationTrigger,
       expectedRoute: expectedModelRoute(settings, aiRoute, budgetEmpty), onRefreshRoute: () => reload(true),

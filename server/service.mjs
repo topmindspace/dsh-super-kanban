@@ -8,6 +8,7 @@ import { createPairedSync } from "./paired-sync.mjs";
 import { describeBackupAgent } from "./backup-agent.mjs";
 import { createBackupSchedule } from "./backup-schedule.mjs";
 import { createBriefSchedule } from "./brief-schedule.mjs";
+import { createHandoffWaits } from "./handoff-wait.mjs";
 import { commandPlan, standaloneCommand, standaloneDataDir, standaloneRoute } from "./board-runtime.mjs";
 import { isSimpleTodo, sessionStepChoices } from "./session-plan.mjs";
 import { captureFields, applyCaptureFields, assertCaptureOwner, mergedCapturesMatch, assertInboxVersion, inboxVersion } from "./session-capture.mjs";
@@ -238,6 +239,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   // Scope on-device preferences without returning a home or workspace path.
   const boardId = createHash("sha256").update(JSON.stringify(["board/v1", standalone, store.dir])).digest("hex");
   const briefSchedule = createBriefSchedule(store);
+  const waits = createHandoffWaits(store, boardId);
   function currentForBackup() {
     if (stopped) throw Object.assign(new Error(t("服务已停止")), { code: "stopped" });
     if (scanPromise || aiBusy || queuedStateSave) throw conflict(t("请等待扫描或研判结束后再恢复"));
@@ -736,12 +738,14 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     return { count: state.tasks.length };
   }
 
-  function rebuildableTasks() {
+  function rebuildableTasks(local = waits.snapshot(state.tasks)) {
+    if (local.handoffWaitUnavailable) return [];
     const protectedIds = new Set(state.tasks.filter((task) => task.origin !== "auto" || task.pinned || task.archived || task.review ||
       task.completionBasis === "user" || task.lockedFields?.length || task.externalRefs?.length || task.localFiles?.length ||
       task.notes || task.acceptanceCriteria || task.dueDate || task.followUpDate || task.subtasks?.some(isUserSubtask) ||
       task.issues?.some((item) => item.source === "manual") || task.history?.some((entry) => entry.by === "user") ||
       task.sessions?.some((entry) => entry.linkedByUser) || task.relations?.length).map((task) => task.id));
+    for (const row of local.handoffWaits) protectedIds.add(row.id);
     for (const id of unsafeRecoveryIds()) protectedIds.add(id);
     const relatedIds = new Set(state.tasks.flatMap((task) => (task.relations || []).map((relation) => relation.taskId)));
     for (const entry of state.recovery) {
@@ -956,9 +960,11 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   }
 
   function boardMetadata(projection = textProjection, summary = false) {
+    const local = state.recoveryRequired ? { handoffWaitUnavailable: true } : waits.snapshot(state.tasks);
     return {
       ok: true,
-      capabilities: { standalone, personalPlan: true, projectPlan: true, portfolioActions: true, sessionChecklistLimit: MANUAL_SUBTASK_LIMIT, sourceAutoImport: !standalone, projectCreateReceipts: true, projectCreateMissingGuard: true, taskCreateReceipts: true, ideaCreateReceipts: true },
+      ...local,
+      capabilities: { standalone, handoffWait: !local.handoffWaitUnavailable, personalPlan: true, projectPlan: true, portfolioActions: true, sessionChecklistLimit: MANUAL_SUBTASK_LIMIT, sourceAutoImport: !standalone, projectCreateReceipts: true, projectCreateMissingGuard: true, taskCreateReceipts: true, ideaCreateReceipts: true },
       projects: state.projects,
       ideas: state.ideas,
       localSources: localSources?.metadataSources() || [],
@@ -974,7 +980,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       maintenance: {
         ...(pairedSync.attention() && { syncAttention: pairedSync.attention() }),
         backupFileMaxBytes: BACKUP_FILE_LIMIT,
-        resetCount: rebuildableTasks().length,
+        resetCount: rebuildableTasks(local).length,
         recovery: state.recovery.map((entry) => ({ id: entry.task.id, title: projection.text(entry.task.title),
           projectId: entry.task.projectId || null, at: entry.at, kind: entry.kind, receipt: recoveryReceipt(entry) })),
         ...(summary ? { ignoredSessionCount: state.ignoredSessions.length } :
@@ -1381,6 +1387,9 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     }
     const removedIds = new Set();
     const unsafe = unsafeRecoveryIds();
+    const local = waits.snapshot(state.tasks);
+    if (local.handoffWaitUnavailable) return 0;
+    for (const row of local.handoffWaits) unsafe.add(row.id);
     for (const task of state.tasks) {
       if (task.archived || unsafe.has(task.id)) continue;
       if (task.review?.sessionId) {
@@ -3820,6 +3829,13 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     ...localSources?.commands,
     ...externalImport?.commands,
     ...transcriptReview.commands,
+    "handoff.wait"(payload) {
+      if (state.recoveryRequired) throw recoveryConflict();
+      if (loaded.stateWriteBlocked || storageFailed) throw stateStorageError();
+      const saved = waits.save(payload, state.tasks);
+      emitChanged("settings");
+      return saved;
+    },
     "project.applyPlan"(payload) {
       return applyProjectPlan(payload, { boardId, state, limits: TEXT_LIMITS,
         receipt: manualCreateReceipt, create: ops["task.create"], commit: commitState });

@@ -9,10 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 改进
 
+- 两端都可在「换工具续做」中预览并附上最多 3 条当前项目记忆。需要等回复时，在原卡「记下交接」，可单独改期或结束。复制不会发送消息或设置提醒。交接跟进只保存在本机，普通提醒保持不变。
+- 「今日」、项目和任务详情可查看直接依赖的影响。区分只差这一步的任务、仍有其他前置或问题的任务。只统计当前可见范围，保留手排优先级和今日重点。
 - 两端在「补充进展」里可直接粘贴 AI 回复，核对新增备注、下一步和文件引用后只更新原卡。保留手写草稿、原状态和进度。拆分项目时，每张卡可单独补填目标和验收条件。
 - 在项目页逐项查看风险和待核对任务，从「今日」直达问题、剩余步骤或交付详情。项目复盘可分页查看全部任务，区分完成未验收、整项验收和单个版本的决定。处理后可回到原页。
 
-**English.** Paste an AI reply from **Add update** on the original task. Review additions locally while keeping your draft note, status and progress. Add an optional goal and acceptance criteria to each task when planning a project. Work through risks and pending reviews from Projects. Open the relevant details from Today, or check all tasks in Project review and return to the same page.
+**English.** Preview up to three project memories in a handoff. Track a reply locally on the original card and reschedule or stop waiting independently of regular reminders. Copying sends nothing and sets no reminder. See which visible tasks could move ahead after a prerequisite is complete. Your priorities and Today focus stay in place.
+
+Paste an AI reply from **Add update** on the original task. Review additions locally while keeping your draft note, status and progress. Add an optional goal and acceptance criteria to each task when planning a project. Work through risks and pending reviews from Projects. Open the relevant details from Today, or check all tasks in Project review and return to the same page.
 
 - DSH 保留明确改向，在原摘要预算内优先保留末句限制和失败报告。减少引用、否定和零失败统计触发的误报，避免把尚待执行的计划标成完成。去掉重复的模型建议。对“先不合并不发版”等明确要求，下一步和子任务会逐项过滤模型建议。
 - 两端提取会话时，示例不再提供进度，计划和验收标准中的文件不计为交付。Codex 排除过程消息回显，Claude Code 核对分行返回的并行工具结果，旧版 Grok Build 排除子代理记录。

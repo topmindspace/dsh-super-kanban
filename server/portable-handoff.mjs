@@ -1,6 +1,10 @@
 import { analysisLabelKey } from "./analysis-text.mjs";
 import { boundedTodoProgress } from "./todo-progress.mjs";
 
+// The UI and local reminder writer agree on lengths. The private values
+// are never supplied to the portable text builder.
+export const HANDOFF_WAIT_LIMITS = Object.freeze({ who: 80, what: 280 });
+
 // Tool-generated title placeholders can contain all or part of a native ID.
 // A renamed task is safe to consider independently of the old fallback.
 export function sourcePlaceholder(ref) {

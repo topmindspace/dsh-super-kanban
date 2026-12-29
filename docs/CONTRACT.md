@@ -449,6 +449,9 @@ DSH 的 `scan.start`、`scan.retry` 和要求重扫的 `board.reset` 使用点�
 
 ### 双端命令与恢复
 
+- 两端本地 `/state` 用 `capabilities.handoffWait` 表示支持交接跟进，`handoffWaits` 返回原卡的记录。命令 `handoff.wait` 传 `boardId, id, expectedCreatedAt, expectedUpdatedAt, expectedRevision, wait`。首次保存的修订为 `null`，之后使用记录的 `revision` 或结束后 `handoffWaitRevisions[id]` 的修订。版本冲突返回 409。保存时 `wait` 含字符串 `who`（最多 80 字）、`what`（最多 280 字）和 `followUpDate`（本地日期或空串），至少一项非空。显式结束传 `wait: null`。完成或归档后只可结束。
+- 跟进单独保存在本机看板目录的 `handoff-waits.json`，在看板写锁内核对版本并原子写入，不改任务、普通提醒或同步游标。删除、合并后隐去记录，原 ID 和创建时间同时匹配的卡恢复后才重新显示，不转给合并目标。结束后只保留标识与修订。旧版可忽略此文件。整板恢复不会回滚本机跟进，迁移到另一台设备也不会携带。私有文件异常或看板处于恢复隔离时返回 `handoffWaitUnavailable`，不覆盖原件。
+- 交接稿引用在客户端临时保存，默认零条、最多三条。复制前重新读取当前看板，核对看板、原卡与项目修订、可见来源、内容和有效期。不会修改任务、宿主草稿或请求模型。前置影响只读取当前可见任务之间的显式 `depends_on`，未能核实的前置不算完成。
 - `project.applyPlan` 传 `boardId, projectId, expectedUpdatedAt, expectedSavedAt, items`。每项有独立 `requestId, title`，可带 `plannedSteps, dueDate`，以及用户在预览中补填的字符串 `goal`（最多 280 个字符）和 `acceptanceCriteria`（最多 600 个字符）。这两项只随勾选的任务提交，留空时省略，不参与拆分项目的模型请求或模型输出。类型错误或超长时拒绝整批写入，不截断。按整批顺序和内容校验回执，核对同项目重名，成功返回 `tasks: [{ id, createdAt }]`。原样重试沿用回执，部分回执、请求内容变化、旧版本或重名均停止整批写入。
 - `task.delivery` 传任务标识、修订、交付物 `key` 和 `action`。用 `register` 登记，`accepted` 验收或 `revise` 要求修改。审核时核对 `versionId`，登记和要求修改时需填 `note`。交付物验收不会自动验收任务。
 - `task.batch` 删除时加 `includeDeleteReceipt: true` 可得到 `deletedTasks: [{ id, receipt }]`。将原数组提交给 `task.restoreBatchReviewed`。同批记录须完整、唯一且仍然有效，按删除的逆序恢复。任何一项冲突都回滚。整板替换和进程重启使旧回执失效。单条恢复用 `task.restoreReviewed`。归档用 `includeArchiveReceipt` 取得本次新归档的版本，撤销时带回这些版本。

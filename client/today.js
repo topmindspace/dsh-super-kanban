@@ -9,8 +9,13 @@ function compareTodayOverdue(a, b) {
 
 // Only categorize the current filtered scope. The drawer traverses these same
 // rows, including the off-page items in each group, without changing a task.
-function todayCollection(tasks, signals, now, allSignals = signals) {
+function todayCollection(tasks, signals, now, allSignals = signals, handoffDates) {
   const today = localDateKey(now);
+  const handoffDue = new Map();
+  const followDate = task => {
+    const date = handoffDue.get(task.id);
+    return date && (!task.followUpDate || date < task.followUpDate) ? date : task.followUpDate;
+  };
   const buckets = { reply: [], unblock: [], review: [], overdue: [], today: [], followup: [], doing: [], next: [], undated: [] };
   const seen = new Set();
   const versions = [];
@@ -20,6 +25,8 @@ function todayCollection(tasks, signals, now, allSignals = signals) {
   for (const task of tasks) {
     if (task.archived || seen.has(task.id)) continue;
     seen.add(task.id);
+    const date = handoffDates?.get(task.id);
+    if (task.status !== "done" && date && date <= today && reviewDate(date)) handoffDue.set(task.id, date);
     const signal = signals.get(task.id);
     for (const version of allSignals.get(task.id)?.versions || []) versions.push({ task, version });
     const deadline = deadlineKind(task, today);
@@ -33,7 +40,7 @@ function todayCollection(tasks, signals, now, allSignals = signals) {
     // A completed card is only relevant above if it actually needs attention
     // (e.g. changed acceptance criteria). A moved card is not a receipt.
     else if (task.status === "done") continue;
-    else if (taskFollowUpDue(task, today)) buckets.followup.push(task);
+    else if (handoffDue.has(task.id) || taskFollowUpDue(task, today)) buckets.followup.push(task);
     else if (task.status === "in_progress") buckets.doing.push(task);
     else if (todayPriority(task)) buckets.next.push(task);
     else if (!task.dueDate) buckets.undated.push(task);
@@ -50,33 +57,33 @@ function todayCollection(tasks, signals, now, allSignals = signals) {
   // deadlines into the preview before ordinary work, including after collapse.
   const urgency = task => {
     const kind = deadlineKind(task, today);
-    return kind === "overdue" ? 0 : kind === "today" ? 1 : taskFollowUpDue(task, today) ? 2 :
+    return kind === "overdue" ? 0 : kind === "today" ? 1 : handoffDue.has(task.id) || taskFollowUpDue(task, today) ? 2 :
       todayCriticalIssue(task, signals.get(task.id)) ? 3 : 4;
   };
   const compareQueue = (a, b) => urgency(a) - urgency(b) || compareTasks(a, b);
   const groups = [];
   for (const [key, items] of Object.entries(buckets)) {
     if (!items.length) continue;
-    items.sort(key === "followup" ? (a, b) => a.followUpDate.localeCompare(b.followUpDate) || compareTasks(a, b) :
+    items.sort(key === "followup" ? (a, b) => followDate(a).localeCompare(followDate(b)) || compareTasks(a, b) :
       key === "overdue" ? compareTodayOverdue :
       key === "review" || key === "unblock" ? compareQueue :
       key === "reply" ? (a, b) => compareAttentionTasks(a, signals.get(a.id), b, signals.get(b.id)) : compareTasks);
     groups.push({ key, items });
   }
   return {
-    rows: groups.flatMap(group => group.items), groups, today, now, deferred, versions, upcoming,
+    rows: groups.flatMap(group => group.items), groups, today, now, deferred, versions, upcoming, handoffDue,
     counts: { overdue, today: dueToday, visible: seen.size },
   };
 }
 
 // Preview repetitive queues, but never fold a pin, a high priority item, a
 // deadline, a direct request for a reply or an explicit search result.
-function todayPreview(group, expanded, today, searching, signals) {
+function todayPreview(group, expanded, today, searching, signals, handoffDue) {
   const { key, items } = group;
   if (searching || items.length <= 3 || !["undated", "review", "unblock"].includes(key)) return group;
   let limit = 3;
   while (limit < items.length && (todayPriority(items[limit]) || deadlineKind(items[limit], today) ||
-    taskFollowUpDue(items[limit], today) || todayCriticalIssue(items[limit], signals.get(items[limit].id)))) limit++;
+    handoffDue?.has(items[limit].id) || taskFollowUpDue(items[limit], today) || todayCriticalIssue(items[limit], signals.get(items[limit].id)))) limit++;
   if (limit === items.length) return group;
   return { key, items: expanded ? items : items.slice(0, limit), total: items.length, expanded };
 }
@@ -100,19 +107,22 @@ function todayNote(task, signal, step) {
   return [signal.label, detail].filter(Boolean).join(" · ");
 }
 
-function todayRow(task, group, signal, today, scopeContext, onOpen, standalone) {
+function todayRow(task, group, signal, today, scopeContext, onOpen, standalone, waitDate) {
   const status = statusOf(task);
   // Follow the displayed cue without adding another button. Versions have
   // their own rows, so a regular work row still leads to its next step.
   const work = !signal || ["due", "version", "followup"].includes(signal.kind);
   const step = work && projectNextStep(task);
-  const note = todayNote(task, signal, step);
-  const action = work ? step?.section && { section: step.section, label: t("查看子任务") }
+  const waiting = waitDate && group === "followup";
+  const note = waiting ? t("交接跟进 · {0}", [waitDate]) : todayNote(task, signal, step);
+  const action = waiting ? { section: "handoff", label: t("交接跟进") }
+    : work ? step?.section && { section: step.section, label: t("查看子任务") }
     : projectTaskAction(task, signal, scopeContext?.tools);
   const progress = taskOverviewProgress(task);
   const meta = [
     task.status !== "done" && group !== "today" && (group === "overdue" ? task.dueDate : dueLabel(task, today)),
-    taskFollowUpDue(task, today) && (group !== "followup" ? t("跟进提醒") :
+    waitDate && !waiting && t("交接跟进 · {0}", [waitDate]),
+    taskFollowUpDue(task, today) && (group !== "followup" || waiting ? t("跟进提醒") :
       task.followUpDate < today && t("原定 {0} 跟进", [task.followUpDate])),
     taskScopeLabel(task, scopeContext),
     status !== "backlog" && group !== "doing" &&
@@ -123,6 +133,7 @@ function todayRow(task, group, signal, today, scopeContext, onOpen, standalone) 
   ].filter(Boolean).join(" · ");
   return h("button", {
     type: "button", key: taskChoiceKey(task), className: "sk-today-row", "data-task-id": task.id,
+    "data-handoff-due": waitDate ? "" : undefined,
     "aria-haspopup": "dialog", "aria-description": action?.section ? action.label : undefined,
     onClick: event => {
       event?.currentTarget?.focus({ preventScroll: true });
@@ -243,7 +254,7 @@ function todayFocusRow(task, row, focus) {
       disabled: focus.full, onClick: event => focus.toggle(task, event) }, h(Icon, { name: "target", size: 16 })));
 }
 
-function TodayGroup({ group, signals, today, scopeContext, onOpen, onToggle, standalone, focus }) {
+function TodayGroup({ group, signals, today, scopeContext, onOpen, onToggle, standalone, focus, handoffDue }) {
   const [requested, setPage] = React.useState(0);
   const { key, items } = group;
   const label = key === "overdue" ? t("已逾期") : key === "today" ? t("今天到期")
@@ -256,7 +267,7 @@ function TodayGroup({ group, signals, today, scopeContext, onOpen, onToggle, sta
   return h("section", { className: "sk-today-group", "data-group": key, "aria-label": label },
     h("h3", null, label, h("span", null, group.total || items.length)),
     items.slice(page.start, page.end).map(task => todayFocusRow(task,
-      todayRow(task, key, signals.get(task.id), today, scopeContext, onOpen, standalone), focus)),
+      todayRow(task, key, signals.get(task.id), today, scopeContext, onOpen, standalone, handoffDue?.get(task.id)), focus)),
     page.count > 1 ? h("div", { className: "sk-today-more" },
       taskCollectionPager(label, page, items.length, setPage, false)) : null,
     group.total ? h("button", {
@@ -267,7 +278,7 @@ function TodayGroup({ group, signals, today, scopeContext, onOpen, onToggle, sta
 }
 
 function TodayView({ otherMatches, olderCount, onShowOlder, pageKey, focusCache, taskIndex, boardId, savedAt, taskActions, capture, welcome,
-  scheduleDraft, scheduleCache, panelActive, sessionScope, collection, briefTasks, pushToast, onMemory, onVersions,
+  scheduleDraft, scheduleCache, panelActive, sessionScope, collection, briefTasks, pushToast, onMemory, onVersions, impact,
   onVersion, onPortfolio, onProjectReview, canReviewAI, onRank, onContinue, signals, scopeContext, emptyText,
   emptyHelp, emptyAction, onOpen, onNew, onBoard, onPlan, onProject, onInbox, inboxCount = 0, tracking, standalone }) {
   const { rows, groups, counts, today, now, deferred, versions = [] } = collection;
@@ -335,13 +346,13 @@ function TodayView({ otherMatches, olderCount, onShowOlder, pageKey, focusCache,
   const display = [];
   for (const group of groups) {
     const items = selected.length ? group.items.filter(task => !selected.includes(task)) : group.items;
-    if (items.length) display.push(todayPreview({ ...group, items }, !!expanded[group.key], today, scopeContext?.query?.trim(), signals));
+    if (items.length) display.push(todayPreview({ ...group, items }, !!expanded[group.key], today, scopeContext?.query?.trim(), signals, collection.handoffDue));
   }
   const onToggle = key => setExpanded({ pageKey, groups: { ...expanded, [key]: !expanded[key] } });
   // The last visible task still needs a way to undo an earlier deferral.
   const candidateLimit = rows.length < 2 ? 0 : onRank ? 12 : 3 + previous.length;
   const { candidates, later } = !focused && canPlan && !scopeContext?.query?.trim()
-    ? todaySuggestions(display, today, now, signals, scopeContext?.tools, paused, candidateLimit)
+    ? todaySuggestions(display, today, now, signals, scopeContext?.tools, paused, candidateLimit, impact)
     : { candidates: [], later: [] };
   // One disclosure even after a weekend. Do not repeat a carry-over as
   // another local recommendation. It can still be compared in AI ranking.
@@ -350,11 +361,13 @@ function TodayView({ otherMatches, olderCount, onShowOlder, pageKey, focusCache,
   const suggestionCount = previous.length + suggestions.length;
   const heading = previous.length ? (focus.earlier ? t("{0} 还有 {1} 项重点未完成", [focus.earlier, previous.length]) :
     t("昨天还有 {0} 项重点未完成", [previous.length])) : suggestions.length ? t("建议先做") : t("明天再看");
-  const hint = lead ? [lead.why, lead.action.label, taskScopeLabel(lead.task, scopeContext)].filter(Boolean).join(" · ") : "";
+  const hint = lead ? [lead.why, lead.lane === "prerequisite" ? lead.task.title : lead.action.label,
+    taskScopeLabel(lead.task, scopeContext)].filter(Boolean).join(" · ") : "";
   const planRows = focused ? selected : display.flatMap(group => group.items);
   const version = JSON.stringify([today, store.key, sessionScope, scopeContext, rawFocus, focused, !!onRank, display.map(group => [group.key, !!group.expanded]),
     previous.map(task => todayPlanVersion(task, signals)),
-    candidates.map(({ task }) => todayPlanVersion(task, signals)), planRows.slice(0, 12).map(task => todayPlanVersion(task, signals))]);
+    candidates.map(({ task, lane, why }) => [todayPlanVersion(task, signals), lane === "prerequisite" && why]),
+    planRows.slice(0, 12).map(task => todayPlanVersion(task, signals))]);
   const live = React.useRef({}).current;
   React.useLayoutEffect(() => { live.version = version; live.notify?.(); }, [live, version]);
   React.useLayoutEffect(() => () => { live.version = null; live.notify?.(); }, [live]);
@@ -426,6 +439,7 @@ function TodayView({ otherMatches, olderCount, onShowOlder, pageKey, focusCache,
   const future = !otherMatches && !scopeContext?.query?.trim() && collection.upcoming?.length ? collection.upcoming : [];
   const renderGroup = group =>
       h(TodayGroup, { key: group.key + ":" + pageKey, group, signals, today, scopeContext, onOpen, onToggle, standalone,
+        handoffDue: collection.handoffDue,
         focus: canPlan ? { full: picks.length === 3, toggle, complete: taskActions?.complete } : null });
   return h("section", { className: "sk-today-view", "aria-label": t("今日"), "data-capture": capture ? "" : undefined },
     h("div", { className: "sk-today-header" },
@@ -520,7 +534,8 @@ function TodayView({ otherMatches, olderCount, onShowOlder, pageKey, focusCache,
       selected.map((task, i) => {
         const action = focusShortcut(task, signals.get(task.id), scopeContext?.tools);
         const signal = signals.get(task.id);
-        const context = [signal?.kind !== "due" && signal?.label,
+        const dueWait = collection.handoffDue?.has(task.id);
+        const context = [signal?.kind !== "due" && signal?.label, dueWait && t("交接跟进"),
           signal?.kind !== "followup" && taskFollowUpDue(task, today) && t("跟进提醒"), dueLabel(task, today),
           taskRunningLabel(task), taskScopeLabel(task, scopeContext)].filter(Boolean).join(" · ");
         return h("div", { className: "sk-focus-item", key: taskChoiceKey(task) },
@@ -530,8 +545,9 @@ function TodayView({ otherMatches, olderCount, onShowOlder, pageKey, focusCache,
               "data-sk-tip": t("上移一位"), onClick: event => moveUp(event, i) },
               i + 1, h(Icon, { name: "chevronDown", size: 12 })),
           h("button", { className: "sk-today-chip", type: "button", "aria-haspopup": "dialog", title: task.title, "data-task-id": task.id,
+            "data-handoff-due": dueWait ? "" : undefined,
             "aria-label": (i + 1) + " · " + [task.title, context].filter(Boolean).join(" · "),
-            onClick: () => { if (current()) onOpen(task.id); } },
+            onClick: () => { if (current()) onOpen(task.id, dueWait ? "handoff" : undefined); } },
             h("span", null, task.title, context && h("small", null, context))),
           action && (!action.purpose || onContinue) && h("button", {
             className: "sk-focus-go", type: "button", "aria-haspopup": "dialog",
@@ -560,6 +576,7 @@ function TodayView({ otherMatches, olderCount, onShowOlder, pageKey, focusCache,
       h("span", { className: "sk-today-meta" }, deliveryActionLabel(version)))),
       (hiddenVersions || versions.length > 3) && onVersions ? h("button", { type: "button", className: "sk-text",
         "aria-haspopup": "dialog", onClick: onVersions }, t("查看待处理版本")) : null) : null,
+    impact?.ranked.length ? h(DependencySuggestions, { key: pageKey, impact, onInspect: task => onOpen(task.id) }) : null,
     groups.length || versions.length ? h("div", { className: "sk-today-groups" }, display.filter(group => group.key !== "reply").map(renderGroup))
       : otherMatches ? null : welcome || h("div", { className: "sk-today-empty" },
         h("strong", null, filteredEmpty ? emptyText : t("今天没有要跟进的任务")),

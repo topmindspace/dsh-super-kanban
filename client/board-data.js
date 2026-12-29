@@ -18,6 +18,8 @@ function stateSignature(payload) {
       scan: payload.scan || null,
       lastManualScan: payload.lastManualScan || null,
       capabilities: payload.capabilities || null,
+      handoffWaits: payload.handoffWaits?.map(row => row.revision),
+      handoffWaitRevisions: payload.handoffWaitRevisions,
       storage: payload.storage || null,
       maintenance: payload.maintenance || null,
       writeOverlaps: payload.writeOverlaps || null,

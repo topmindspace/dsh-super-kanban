@@ -209,6 +209,7 @@ window.__ModuleLoader__.load({
     }
 
     /* include:task-signal.js */
+    /* include:dependency-impact.js */
 
     function hasPendingSessionTurn(task) {
       return task.status !== "done" && seqOf(task.sessionContext?.pendingUserSeq) !== null;
@@ -949,7 +950,7 @@ window.__ModuleLoader__.load({
 
     /* ============================== drawer v2 ============================= */
 
-    async function copyToClipboard(text) {
+    async function copyToClipboard(text, stillCurrent) {
       const value = String(text || "");
       if (!value) return false;
       try {
@@ -960,6 +961,7 @@ window.__ModuleLoader__.load({
       } catch {
         /* fall through */
       }
+      if (stillCurrent && !stillCurrent()) return false;
       let area;
       const previous = document.activeElement;
       try {
@@ -979,6 +981,8 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /* include:handoff-wait.js */
+    /* include:handoff-memory.js */
     /* include:continuation.js */
 
     function TaskIssues({ task, text, change, submit, busy, clear, inputRef, openSourceSession, onDraft, panelRef }) {
@@ -1019,7 +1023,7 @@ window.__ModuleLoader__.load({
       for (const item of tasks) {
         if (item.id === currentId) continue;
         if (terms.length) {
-          const fields = [item.id, item.title, item.workspaceTitle, item.projectName,
+          const fields = [item.id, item.title, item.workspaceTitle, item.projectName, item.projectDisplayName,
             ...(item.sessions || []).flatMap((entry) => [entry.title, entry.id])];
           if (!terms.every((term) => fields.some((value) => value?.toLowerCase().includes(term)))) continue;
         }
@@ -1060,9 +1064,10 @@ window.__ModuleLoader__.load({
         card.notes ? h("p", { className: "sk-preserve-lines" }, t("备注"), ": ", card.notes) : null);
     }
 
-    function TaskLinksBody({ task, tasks, projects = [], host, run, onOpenTask, beforeOpenSession, reviewArchivedSession, pushToast }) {
+    function TaskLinksBody({ task, tasks, projects = [], impact, relationScope, host, run, onOpenTask, beforeOpenSession, reviewArchivedSession, pushToast }) {
       const [type, setType] = React.useState("parent");
-      const [other, setOther] = React.useState("");
+      const [other, setOther] = React.useState(null);
+      const [acrossProjects, setAcrossProjects] = React.useState(false);
       const [relationQuery, setRelationQuery] = React.useState("");
       const [query, setQuery] = React.useState("");
       const [catalog, setCatalog] = React.useState(null);
@@ -1132,13 +1137,19 @@ window.__ModuleLoader__.load({
         const picker = mergeSelect.current, doc = picker?.ownerDocument;
         if (doc && doc.activeElement === doc.body) picker.focus({ preventScroll: true });
       }, [busy, mergeId]);
-      const relationOptions = React.useMemo(() => taskPickerOptions(tasks, task.id, relationQuery, index.get(other)),
-        [tasks, task.id, relationQuery, index, other]);
+      // Widen only on deliberate request. Even then the board has removed
+      // hidden tags, retired cards and archived projects from relationScope.
+      const relationIndex = acrossProjects ? relationScope : impact?.index || (relationScope ? null : index);
+      const relationTasks = React.useMemo(() => relationIndex ? [...relationIndex.values()] : [], [relationIndex]);
+      const choice = relationIndex?.get(other?.id);
+      const selected = sameTaskChoice(other, choice) ? choice : null;
+      const relationOptions = React.useMemo(() => taskPickerOptions(relationTasks, task.id, relationQuery, selected),
+        [relationTasks, task.id, relationQuery, selected]);
       const mergeOptions = React.useMemo(() => taskPickerOptions(tasks, task.id, mergeQuery, mergeSource),
         [tasks, task.id, mergeQuery, mergeSource]);
-      const incoming = React.useMemo(() => tasks.flatMap((item) => (item.relations || [])
+      const incoming = React.useMemo(() => relationTasks.flatMap((item) => (item.relations || [])
         .filter((link) => link.taskId === task.id)
-        .map((link) => ({ taskId: item.id, type: link.type }))), [tasks, task.id]);
+        .map((link) => ({ taskId: item.id, type: link.type }))), [relationTasks, task.id]);
       const chooseMergeSource = (id, focusPicker = true) => {
         if (busy || mergeGate.current.pending) return;
         const source = index.get(id);
@@ -1253,25 +1264,35 @@ window.__ModuleLoader__.load({
                 await lookup(query);
               } }, entry.ignored ? t("已忽略") : t("忽略扫描")));
           })) : null,
-        (task.relations || []).map((link) => h("div", { className: "sk-management-row", key: link.type + link.taskId },
+        (task.relations || []).filter(link => relationIndex?.has(link.taskId) || !index.has(link.taskId))
+          .map((link) => h("div", { className: "sk-management-row sk-relation-row", key: link.type + link.taskId },
           h("span", null, RELATION_LABELS[link.type]),
-          h("button", { className: "sk-text", type: "button", disabled: !index.has(link.taskId),
-            onClick: () => onOpenTask(link.taskId) }, index.get(link.taskId)?.title || t("关联任务不可用")),
+          h("button", { className: "sk-text", type: "button", disabled: !relationIndex?.has(link.taskId),
+            onClick: () => onOpenTask(link.taskId, null, taskChoice(relationIndex.get(link.taskId))) },
+            relationIndex?.has(link.taskId) ? dependencyLabel(relationIndex.get(link.taskId)) : t("关联任务不可用")),
           h("button", { className: "sk-btn", type: "button", disabled: busy,
             onClick: () => call("task.relate", { ...link, remove: true, expectedUpdatedAt: task.updatedAt }, t("已移除任务关系")) }, t("移除")))),
-        incoming.map((link) => h("div", { className: "sk-management-row", key: "in:" + link.type + link.taskId },
+        incoming.map((link) => h("div", { className: "sk-management-row sk-relation-row", key: "in:" + link.type + link.taskId },
           h("span", null, link.type === "parent" ? t("子任务卡") : link.type === "depends_on" ? t("依赖此任务") : t("相关任务")),
-          h("button", { className: "sk-text", type: "button", onClick: () => onOpenTask(link.taskId) }, index.get(link.taskId)?.title))),
+          h("button", { className: "sk-text", type: "button", onClick: () => onOpenTask(link.taskId, null, taskChoice(relationIndex.get(link.taskId))) },
+            dependencyLabel(relationIndex.get(link.taskId))))),
+        relationScope && h("label", { className: "sk-check" },
+          h("input", { type: "checkbox", checked: acrossProjects, onChange: event => {
+            setAcrossProjects(event.target.checked); setOther(null);
+          } }), t("跨项目查找，忽略当前筛选（仍排除隐藏和归档任务）")),
         h("div", { className: "sk-batchbar" },
           h("select", { className: "sk-select", "aria-label": t("任务关系类型"), value: type, onChange: (event) => setType(event.target.value) },
             Object.entries(RELATION_LABELS).map(([value, label]) => h("option", { key: value, value }, label))),
           h("input", { className: "sk-input", value: relationQuery, maxLength: 100, "aria-label": t("搜索关系目标"),
             placeholder: host?.standalone ? t("搜索任务") : t("搜索任务、会话或工作区"), onChange: (event) => setRelationQuery(event.target.value) }),
-          h("select", { className: "sk-select", "aria-label": t("关系目标任务"), value: other, onChange: (event) => setOther(event.target.value) },
+          h("select", { className: "sk-select", "aria-label": t("关系目标任务"), value: selected?.id || "",
+            onChange: event => setOther(event.target.value ? taskChoice(relationIndex.get(event.target.value)) : null) },
             h("option", { value: "" }, t("选择任务")),
-            relationOptions.options.map((item) => h("option", { key: item.id, value: item.id }, item.title))),
-          h("button", { className: "sk-btn", type: "button", disabled: busy || !other,
-            onClick: () => call("task.relate", { taskId: other, type, expectedUpdatedAt: task.updatedAt }, t("已更新任务关系"), () => { setOther(""); setRelationQuery(""); }) }, t("添加关系"))),
+            relationOptions.options.map((item) => h("option", { key: item.id, value: item.id }, dependencyLabel(item)))),
+          h("button", { className: "sk-btn", type: "button", disabled: busy || !selected,
+            onClick: () => selected && call("task.relate", { taskId: selected.id, type, expectedUpdatedAt: task.updatedAt }, t("已更新任务关系"), () => { setOther(null); setRelationQuery(""); }) }, t("添加关系"))),
+        type === "depends_on" && h("p", { className: "sk-note-tiny" }, selected
+          ? t("当前任务要等「{0}」完成。", [dependencyLabel(selected)]) : t("请选择当前任务需要等待的前置任务。")),
         relationOptions.more ? h("p", { className: "sk-note-tiny" }, t("显示前 50 项，输入关键词可缩小范围")) : null,
         relationQuery.trim() && relationOptions.empty ? h("p", { className: "sk-note-tiny" }, t("没有匹配的任务")) : null,
         h("section", { className: "sk-management-card", "aria-label": t("合并到当前任务") },

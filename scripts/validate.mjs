@@ -168,6 +168,7 @@ export const REQUIRED_SERVER_FILES = [
   "server/paired-sync.mjs",
   "server/portfolio-actions.mjs",
   "server/private-sidecar.mjs",
+  "server/handoff-wait.mjs",
   "server/package-lock.mjs",
   "server/sync-plan.mjs",
   "server/sync-ledger.mjs",

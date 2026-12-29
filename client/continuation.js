@@ -87,7 +87,7 @@ function continuationOption(item, items, primary) {
   return label + " · " + suffix;
 }
 
-function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPurpose, initialSessionId, itemFocus, ctxProps, workspaces, pushToast, feedback, returnFocus, onClose, onDone, expectedRoute = null, onRefreshRoute }) {
+function ContinueTaskModal({ task, handoffBoard, memoryTasks, unavailable = false, initialTarget, initialPurpose, initialSessionId, itemFocus, ctxProps, workspaces, pushToast, feedback, returnFocus, onClose, onDone, expectedRoute = null, onRefreshRoute }) {
   const host = (ctxProps && ctxProps.host) || {};
   const standalone = host.standalone === true;
   const [placementResult, setPlacementResult] = React.useState("");
@@ -106,6 +106,10 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
   // and the host draft never copies the user's private edits across.
   const [portable, setPortable] = React.useState(false);
   const [handoff, setHandoff] = React.useState(null);
+  const [picked, setPicked] = React.useState(null);
+  const [memoryFailure, setMemoryFailure] = React.useState(false);
+  const [copyNotice, setCopyNotice] = React.useState("");
+  const copying = React.useRef(null);
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState("");
   const [note, setNote] = React.useState("");
@@ -124,11 +128,15 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
   const draftMemory = React.useRef({ text: "", template: "", undoEdited: false, proposal: false });
   const handoffEdited = handoff && handoff.text !== handoff.initial;
   const switchDraft = () => {
-    if (busy || lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed) return;
-    if (!portable && !handoffEdited) {
+    if (busy || copying.current || lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed) return;
+    if (!portable && !handoff) {
       const text = portableHandoff(task, t, insightSource);
-      setHandoff({ text, initial: text, updatedAt: task.updatedAt });
+      setHandoff({ text, initial: text, updatedAt: task.updatedAt, waitReview: handoffWaitReview(handoffBoard, task),
+        owner: { ...taskChoice(task), updatedAt: task.updatedAt, projectId: task.projectId, boardId: handoffBoard?.storage?.boardId } });
     }
+    setPicked(null);
+    setCopyNotice("");
+    setMemoryFailure(false);
     lifecycle.current.portable = !portable;
     setPortable(!portable);
   };
@@ -174,6 +182,42 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
     (step ? task.status === "done" || !task.subtasks?.some(item => item.id === step.id && !item.done && item.text === step.text)
       : !task.issues?.some(issue => issue.text === itemFocus.issue.text)));
   const copyOnly = unavailable || lostSource.current || linkConflict || itemUnverified || itemChanged;
+  const owner = portable && !copyOnly && sameTaskChoice(handoff.owner, task) && task.projectId === handoff.owner.projectId &&
+    task.updatedAt === handoff.owner.updatedAt ? handoff.owner : null;
+  const memoryDay = owner?.projectId && localDateKey(Date.now());
+  const available = React.useMemo(() => owner ? handoffMemoryOptions(owner, handoffBoard, memoryTasks) : null,
+    [owner, handoffBoard, memoryTasks, memoryDay]);
+  const combined = picked && composeHandoffMemory(handoff.text, available, picked);
+  const invalidMemory = picked && (memoryFailure || !combined || (picked.preview && picked.preview !== combined));
+  const preview = !invalidMemory && picked?.preview;
+  const reviewed = React.useRef(null);
+  React.useEffect(() => {
+    if (invalidMemory) setMemoryFailure(true);
+  }, [invalidMemory]);
+  React.useLayoutEffect(() => {
+    reviewed.current = !confirmClose && !invalidMemory && !copyOnly && portable ? picked : null;
+    return () => { reviewed.current = null; };
+  });
+  const changeMemories = next => {
+    if (copying.current) return;
+    setCopyNotice("");
+    setMemoryFailure(false);
+    setPicked(next);
+  };
+  React.useLayoutEffect(() => {
+    if (preview) {
+      draftRef.current?.focus();
+      if (draftRef.current) draftRef.current.scrollTop = draftRef.current.scrollHeight;
+    }
+  }, [preview]);
+  const waiting = useHandoffWait({ board: handoffBoard, task, original: handoff?.waitReview,
+    disabled: copyOnly || !portable || confirmClose || !!busy, onChanged: onRefreshRoute, pushToast,
+    // A successful wait operation advances only its own revision. Never
+    // rebase a portable draft onto a newer task from the refresh.
+    onSaved: (record, fresh) => setHandoff(previous => ({ ...previous,
+      waitReview: { ...previous.waitReview, record, revision: record?.revision || fresh?.handoffWaitRevisions?.[task.id] },
+    })),
+  });
   const blockItem = () => { lostSource.current = true; setItemUnverified(true); };
   const verifyItem = async (signal) => {
     const { issue, createdAt, updatedAt } = itemFocus;
@@ -287,11 +331,42 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
   };
 
   const copy = async () => {
-    if (!!lifecycle.current.portable !== portable || lifecycle.current.confirming || lifecycle.current.closed) return;
-    const ok = await copyToClipboard(portable ? handoff.text : prompt);
-    if (!ok) { draftRef.current?.focus(); draftRef.current?.select?.(); }
-    pushToast(ok ? t("提示词已复制") : t("浏览器拦截了剪贴板，请手动选择文本复制"), ok ? "info" : "error");
-    return ok;
+    const field = draftRef.current;
+    const value = portable ? picked ? preview : handoff.text : prompt;
+    if (copying.current || !value || !field || field.value !== value) return;
+    const valid = () => mountedRef.current && !!lifecycle.current.portable === portable &&
+      !lifecycle.current.closed && !lifecycle.current.confirming && draftRef.current === field &&
+      field.value === value && (!picked || reviewed.current === picked);
+    if (!valid()) return;
+    copying.current = field;
+    if (portable) { setBusy("copy"); setCopyNotice(""); }
+    // A remote edit or midnight expiry can precede the next board poll.
+    const verify = async () => {
+      const fresh = await inboxRequest(signal => apiRequest("/state?maintenance=summary", { signal }), null, 10000);
+      if (!valid()) return false;
+      if (handoffMemoryText(handoff.text, handoff.owner, fresh, memoryTasks, picked) === value) return true;
+      setMemoryFailure(true);
+      void onRefreshRoute?.();
+      return false;
+    };
+    try {
+      if (picked && !(await verify())) return;
+      if (!valid()) return;
+      // Don't retry a rejected clipboard write with stale memory text.
+      const ok = await copyToClipboard(value, () => !picked && valid());
+      if (!ok && picked && valid() && !(await verify())) return;
+      if (!valid()) return;
+      if (!ok) { field.focus(); field.select(); }
+      const manual = t("浏览器拦截了剪贴板，请手动选择文本复制");
+      if (portable) setCopyNotice(ok ? t("交接稿已复制，未发送。") : manual);
+      else pushToast(ok ? t("提示词已复制") : manual, ok ? "info" : "error");
+      return ok;
+    } catch {
+      if (valid()) setMemoryFailure(true);
+    } finally {
+      copying.current = null;
+      if (portable && mountedRef.current) setBusy("");
+    }
   };
   const toastCopiedOrManual = async (text) => {
     if (step) {
@@ -473,7 +548,8 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
         className: "sk-modal sk-continue-modal",
         ref: dialogRef,
         role: "dialog",
-        "aria-modal": "true",
+        "aria-modal": waiting.dialog ? undefined : "true",
+        inert: inertProp(!!waiting.dialog),
         "aria-labelledby": titleId,
         "aria-describedby": confirmClose ? titleId + "-discard" : undefined,
       },
@@ -486,20 +562,25 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
           !itemFocus && (!copyOnly || portable || handoff) && h("button", { type: "button", className: "sk-text",
             onClick: switchDraft, disabled: !!busy }, portable ? t("返回原草稿") : t("换工具续做"))),
         portable ? h(React.Fragment, null,
-          h("p", { className: "sub" }, t("只用这张卡片整理交接。请删去私密信息后复制，粘贴到其他工具。不会自动发送。")),
+          h("p", { className: "sub" }, t("复制前请删去私密信息。复制不会发送消息、设置提醒或更改任务状态。")),
           (copyOnly || task.updatedAt !== handoff.updatedAt) && h("p", { className: "sk-note-tiny", role: "status" },
             t("任务已变化，保留了这份交接稿。复制前请核对最新进展。")),
           h("label", { className: "sk-field sk-continue-draft-field" },
-            h("span", { className: "sk-field-label" }, t("交接草稿")),
-            h("textarea", { className: "sk-continue-textarea", ref: draftRef, "aria-label": t("交接草稿"),
-              value: handoff.text, spellCheck: false, rows: 12, onChange: event => {
-                if (lifecycle.current.confirming || !lifecycle.current.portable || lifecycle.current.closed) return;
+            h("span", { className: "sk-field-label" }, preview ? t("交接稿预览") : t("交接草稿")),
+            h("textarea", { className: "sk-continue-textarea", ref: draftRef, "aria-label": preview ? t("交接稿预览") : t("交接草稿"),
+              value: preview || handoff.text, readOnly: !!preview || busy === "copy", spellCheck: false, rows: 12, onChange: event => {
+                if (preview || copying.current || lifecycle.current.confirming || !lifecycle.current.portable || lifecycle.current.closed) return;
                 lifecycle.current.handoffEdited = event.target.value !== handoff.initial;
+                setCopyNotice("");
                 setHandoff({ ...handoff, text: event.target.value });
               } })),
-          h("p", { className: "sub" }, task.status !== "done" && !task.archived && task.createdAt && (task.projectId || !task.workspaceId)
+          invalidMemory ? h("p", { role: "alert", className: "sk-note-tiny" },
+            t("无法核对任务或项目记忆，未复制。移除引用后可继续编辑原稿。")) :
+            available && !preview && h(HandoffMemoryPicker, { options: available, picked, onChange: changeMemories }),
+          !preview && h("p", { className: "sub" }, task.status !== "done" && !task.archived && task.createdAt && (task.projectId || !task.workspaceId)
             ? t("收到回复后，回到原卡，点“补充进展 → 粘贴 AI 回复”核对后保存。")
-            : t("收到回复后，可用“补充进展”追加备注。"))) :
+            : t("收到回复后，可用“补充进展”追加备注。")),
+          !preview && waiting.section) :
         h(React.Fragment, null,
         copyOnly
           ? h("p", { className: "sk-note-tiny", role: "status" }, linkConflict
@@ -625,8 +706,14 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
         h("button", { type: "button", className: "sk-btn danger", onClick: () => {
           if (lifecycle.current.confirming && !lifecycle.current.placing) finishClose();
         } }, t("确认放弃草稿"))) : portable ? h("div", { className: "sk-modal-foot" },
-          h("button", { type: "button", className: "sk-btn ghost", onClick: close }, t("取消")),
-          h("button", { type: "button", className: "sk-btn primary", onClick: copy, disabled: !handoff.text.trim() }, t("复制交接稿"))) : h(
+          copyNotice && !invalidMemory && h("div", { role: "status", className: "sk-preserved" }, copyNotice),
+          h("button", { type: "button", className: "sk-btn ghost", disabled: !!busy,
+            onClick: preview ? () => changeMemories({ ...picked, preview: null }) : close }, preview ? t("返回修改") : t("取消")),
+          picked && h("button", { type: "button", className: "sk-btn", disabled: !!busy,
+            onClick: () => changeMemories(null) }, t("移除引用")),
+          !invalidMemory && h("button", { type: "button", className: "sk-btn primary", disabled: !!busy || !handoff.text.trim(),
+            onClick: picked && !preview ? () => changeMemories({ ...picked, preview: combined }) : copy },
+            picked && !preview ? t("预览交接稿") : t("复制交接稿"))) : h(
         "div",
         { className: "sk-modal-foot" },
         !standalone && !copyOnly && placementResult === "preserved" && h("div", { className: "sk-preserved", role: "status" },
@@ -657,5 +744,6 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
         ),
       ),
     ),
+    waiting.dialog,
   );
 }

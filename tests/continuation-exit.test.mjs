@@ -5,7 +5,7 @@ import vm from "node:vm";
 import { createSessionInsights } from "../server/session-insights.mjs";
 import { continuationCaution, portableHandoff } from "../server/portable-handoff.mjs";
 
-const source = ["session-feed", "continuation"].map(name =>
+const source = ["session-feed", "task-views", "task-create", "handoff-wait", "handoff-memory", "continuation"].map(name =>
   fs.readFileSync(new URL(`../client/${name}.js`, import.meta.url), "utf8")).join("\n");
 const tick = () => new Promise(setImmediate);
 const noop = () => {};
@@ -29,6 +29,7 @@ async function mount({ target = "session", placeDraft, prepareSession, onCommand
     }
   };
   const React = {
+    useMemo: calculate => calculate(),
     useState(seed) {
       const n = index++;
       if (!(n in cells)) cells[n] = typeof seed === "function" ? seed() : seed;
@@ -55,7 +56,8 @@ async function mount({ target = "session", placeDraft, prepareSession, onCommand
     root = renderComponent({ task, unavailable, itemFocus: issueFocus, initialTarget: target, ctxProps: { host: { placeDraft, prepareSession } },
       workspaces: [{ id: "ws", title: "Test" }], pushToast: (...args) => state.toasts.push(args), onClose: () => { state.closed++; }, onDone: () => { state.done++; } });
     for (const n of walk(root)) if (n.props.ref) {
-      n.props.ref.current = { focus() { state.focus = n.props["aria-label"] || n.children[0]; } };
+      n.props.ref.current = { value: n.props.value, select() { state.selected = n.props.value; },
+        focus() { state.focus = n.props["aria-label"] || n.children[0]; } };
     }
     for (const fn of [...layout, ...effects]) fn();
   };
@@ -114,6 +116,22 @@ test("a portable handoff has independent edits and never places, polishes, or co
   f.archive(); f.paint();
   assert.match(f.find(node => node.props.role === "status").children[0], /任务已变化/);
   assert.equal(handoff().props.value, "Reviewed transfer");
+});
+
+test("a late clipboard rejection cannot select the private host draft", async () => {
+  const pending = Promise.withResolvers(), f = await mount({ clipboard: () => pending.promise });
+  Object.assign(f.env, { portableHandoff, ...createSessionInsights(f.env.t) });
+  f.edit("Private host draft");
+  f.click("换工具续做"); f.paint();
+  const queued = f.button("返回原草稿").props.onClick;
+  const copying = f.click("复制交接稿");
+  queued(); f.paint();
+  assert.equal(f.draft(), undefined);
+  pending.resolve(false);
+  await copying; f.paint();
+  assert.notEqual(f.state.selected, "Private host draft");
+  f.click("返回原草稿"); f.paint();
+  assert.equal(f.draft().props.value, "Private host draft");
 });
 
 test("returning to the host draft cannot lose a handoff edit on placement, even through a queued action", async () => {

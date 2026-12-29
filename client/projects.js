@@ -1186,6 +1186,18 @@ function projectPreview({ snapshot, priorities, nearest, members }, focus, signa
   return { task, direct, headline, preview, destination, action };
 }
 
+// A card can also appear in its workspace. Respect the custom project
+// search and count that card once, under its own project.
+function projectImpactTasks(groups) {
+  const tasks = [];
+  for (const group of groups) {
+    for (const task of group.members) {
+      if (group.isWorkspace ? !task.projectId : task.projectId === group.project.id) tasks.push(task);
+    }
+  }
+  return tasks;
+}
+
 function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, onPlan, onInbox, onExample, onMemory, memoryInventory, searchFieldRef, pageHeading = false, onSources, onExternal, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onInspect, inspecting, onEdit, onNew, projectSave, today, onScan, scanBusy }) {
   const [query, setQuery] = React.useState(listCache?.current?.query || "");
   const [focus, setFocus] = React.useState(listCache?.current?.focus || "all");
@@ -1458,6 +1470,7 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
     if (item.review) counts.review++;
     if (filtered && item[focus]) focused.push(item);
   }
+  const impact = dependencyImpact(dependencyIndex(projectImpactTasks(filtered ? focused : active), projects), signals, today);
   const byAttention = (a, b) => compareAttentionTasks(a.task, a.signal, b.task, b.signal);
   if (focus === "soon") focused.sort((a, b) => a.soon.localeCompare(b.soon));
   if (focus === "risk") focused.sort((a, b) => {
@@ -1555,6 +1568,7 @@ function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, 
           "aria-label": label, "aria-description": key !== "all" ? t("匹配项目数 · {0}", [counts[key]]) : undefined,
           onClick: () => { setCardMenu(null); setFocus(key); } }, label,
           key !== "all" && h("span", { "aria-hidden": true }, counts[key])))) : null,
+    impact.ranked.length && onInspect ? h(DependencySuggestions, { key: pageKey, impact, onInspect }) : null,
     filtered && focused.length ? h("section", { className: "sk-project-section", "aria-label": focusLabel },
       h(groupHeading, { className: "sk-project-focus-note" }, order || description),
       grid("focused", focusLabel, focused)) : null,

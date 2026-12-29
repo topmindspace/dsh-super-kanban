@@ -415,7 +415,8 @@ test("selecting a linked session as the merge source focuses the merge picker", 
   assert.equal(changes.pop(), true);
   seedNextState(true, false);
   const body = plugin.TaskLinks(props).children[1];
-  seedNextState({ total: 1, sessions: [{ id: "linked", title: "A source session" }] });
+  // The first nullable hook holds the selected relation identity, the second the session catalog.
+  seedNextState({ total: 1, sessions: [{ id: "linked", title: "A source session" }] }, null, 1);
   const view = body.type(body.props);
   const merge = [...elements(view)].find((node) => node.props?.["aria-label"] === "合并到当前任务");
   const picker = [...elements(merge)].find((node) => node.type === "select");

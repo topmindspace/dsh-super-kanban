@@ -77,7 +77,7 @@ function fixture(fetch, localStorage = localStore()) {
     const signals = new Map(tasks.map(task => [task.id, api.taskSignal(task, index, now)]));
     const filters = { query: "", tools: [], ...props.scopeContext };
     const visible = tasks.filter(api.boardTaskMatcher(filters, "", false, null, api.createTaskSearch()));
-    const collection = api.todayCollection(visible, signals, now);
+    const collection = api.todayCollection(visible, signals, now, signals, props.handoffDates);
     return { collection, tree: api.TodayView({ collection, signals, boardId: "fixture", taskIndex: index, ...props }),
       draft: (snapshot = collection) => api.dailyPlanDraft(snapshot, signals), inputLimit: api.CHAT_INPUT_LIMIT };
   };
@@ -91,6 +91,23 @@ function fixture(fetch, localStorage = localStore()) {
   render.unmount = () => { for (const effect of effects.values()) effect.cleanup?.(); };
   return render;
 }
+
+test("a local handoff shares the Today row with deadlines and regular reminders without changing drafts", () => {
+  const view = fixture();
+  const tasks = [card("proof", { dueDate: "2026-12-29" }), card("venue", { followUpDate: "2026-12-23" }),
+    card("print", { dueDate: "2026-12-23" }), card("closed", { status: "done" }), card("later", { dueDate: "2026-12-29" })];
+  const dates = new Map(tasks.map(task => [task.id, task.id === "later" ? "2026-12-25" : "2026-12-22"]));
+  const opened = [];
+  const result = view(tasks, { handoffDates: dates, onOpen: (...args) => opened.push(args) });
+  assert.deepEqual(rowIds(result.collection).sort(), ["print", "proof", "venue"]);
+  assert.equal(rows(result.tree).filter(row => row.props["data-handoff-due"] !== undefined).length, 3);
+  const proof = rows(result.tree).find(row => row.props["data-task-id"] === "proof");
+  proof.props.onClick();
+  assert.deepEqual(opened, [["proof", "handoff"]]);
+  assert.doesNotMatch(result.draft().input, /交接跟进|2026-12-22/);
+  assert.equal(result.collection.groups[0].key, "today");
+  assert.deepEqual(rowIds(view(tasks).collection), ["print", "venue"]);
+});
 
 test("today puts each task in its first actionable group and keeps the drawer in that order", () => {
   const due = card("due", { dueDate: "2026-12-23", attention: "acceptance", subtasks: [{ text: "验证", done: false }] });

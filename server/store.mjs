@@ -1814,6 +1814,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
       return fs.mkdtempSync(path.join(standalone ? dir : tmpdir(), "sk-transfer-"));
     },
     assertStateCurrent: assertBoardCurrent,
+    assertPrivateDirs,
     // A sidecar operation must see the same board revision as its caller.
     // Only synchronous callbacks can finish before the OS-backed lease closes.
     withBoardLease: writeLease,

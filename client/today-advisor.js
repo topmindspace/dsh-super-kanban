@@ -9,7 +9,7 @@ function readTodayLater(raw, today) {
   if (data?.day !== today || !Array.isArray(data.items) || data.items.length > TODAY_LATER_LIMIT) return entries;
   for (const item of data.items) {
     if (!item || typeof item.id !== "string" || !item.id || item.createdAt === undefined ||
-        !Number.isFinite(item.at) || !["unblock", "followup", "review", "important", "quiet", "doing"].includes(item.lane)) continue;
+        !Number.isFinite(item.at) || !["prerequisite", "unblock", "followup", "review", "important", "quiet", "doing"].includes(item.lane)) continue;
     entries.set(item.id, { ...taskChoice(item), at: item.at, lane: item.lane,
       priority: PRIORITY_ORDER.includes(item.priority) ? item.priority : undefined });
   }
@@ -61,10 +61,11 @@ function todaySuggestionReason({ lane, task, signal }, today) {
 
 // Keep the same candidates for local suggestions and optional ranking.
 // Never borrow a card from a collapsed group, hidden tag or future preview.
-function todaySuggestions(groups, today, now, signals, tools, deferred, limit) {
+function todaySuggestions(groups, today, now, signals, tools, deferred, limit, impact) {
   const urgent = { reply: [], overdue: [], priority: [], today: [], revise: [], critical: [] };
-  const lanes = { ...urgent, unblock: [], followup: [], review: [], important: [], quiet: [], doing: [] };
+  const lanes = { ...urgent, prerequisite: [], unblock: [], followup: [], review: [], important: [], quiet: [], doing: [] };
   const later = [];
+  const prerequisites = new Map();
   for (const { key, items } of groups) {
     for (const task of items) {
       if (task.archived || task.status === "done" ||
@@ -74,7 +75,8 @@ function todaySuggestions(groups, today, now, signals, tools, deferred, limit) {
       const revise = signal?.versions?.some(v => v.state === "revise" && versionMatchesTools(v, tools));
       const lane = key === "reply" ? "reply" : due === "overdue" ? "overdue" :
         task.priority === "P0" || task.pinned ? "priority" : due === "today" ? "today" :
-        revise ? "revise" : todayCriticalIssue(task, signal) ? "critical" : key === "unblock" ? "unblock" :
+        revise ? "revise" : todayCriticalIssue(task, signal) ? "critical" :
+        impact?.byTask.get(task.id)?.ready && !task.dueDate ? "prerequisite" : key === "unblock" ? "unblock" :
         taskFollowUpDue(task, today) ? "followup" : key === "review" ? "review" :
         task.priority === "P1" ? "important" : signal?.kind === "quiet" ? "quiet" : key === "doing" ? "doing" : null;
       if (!lane) continue;
@@ -88,8 +90,22 @@ function todaySuggestions(groups, today, now, signals, tools, deferred, limit) {
           continue;
         }
       }
-      lanes[lane].push({ task, signal, lane, urgent: protectedItem });
+      const candidate = { task, signal, lane, urgent: protectedItem };
+      if (lane === "prerequisite") prerequisites.set(task.id, candidate);
+      else lanes[lane].push(candidate);
     }
+  }
+  // Keep urgent and manually scheduled work ahead. Do not spend another
+  // focus slot on an ordinary task that still has to wait for this one.
+  if (prerequisites.size) {
+    const waiting = new Set();
+    for (const entry of impact.ranked) {
+      const candidate = prerequisites.get(entry.task.id);
+      if (!candidate) continue;
+      lanes.prerequisite.push(candidate);
+      for (const row of entry.affected) if (!row.reason) waiting.add(row.task.id);
+    }
+    lanes.unblock = lanes.unblock.filter(({ task }) => !waiting.has(task.id) || taskFollowUpDue(task, today));
   }
   const candidates = [], projects = new Set();
   for (const lane of Object.values(lanes)) {
@@ -97,13 +113,14 @@ function todaySuggestions(groups, today, now, signals, tools, deferred, limit) {
       // For routine work tied on priority, surface a different project
       // before repeating the same one. Preserve all urgent ordering.
       const first = lane[0];
-      const index = first.urgent ? 0 : lane.findIndex(({ task }) =>
+      const index = first.urgent || first.lane === "prerequisite" ? 0 : lane.findIndex(({ task }) =>
         task.priority === first.task.priority && task.followUpDate === first.task.followUpDate &&
         !projects.has(task.projectId || ""));
       const [entry] = lane.splice(Math.max(0, index), 1);
       const { task, signal } = entry;
       projects.add(task.projectId || "");
-      candidates.push({ ...entry, why: todaySuggestionReason(entry, today),
+      candidates.push({ ...entry, why: entry.lane === "prerequisite"
+        ? dependencyReadyLabel(impact.byTask.get(task.id).ready) : todaySuggestionReason(entry, today),
         action: todaySuggestionAction(task, signal, tools, today) });
     }
   }

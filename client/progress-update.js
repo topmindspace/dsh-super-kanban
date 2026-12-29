@@ -62,7 +62,7 @@ function taskProgressHints(task, tasks, addition) {
     dependent: dependent?.title };
 }
 
-function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, onClose, onChanged, picker, projects, standalone, pushToast }) {
+function TaskProgressDialog({ task, handoffBoard, onWaitOpen, tasks, draft, setDraft, writable, trigger, onClose, onChanged, picker, projects, standalone, pushToast }) {
   const [review, setReview] = React.useState(null);
   const [discard, setDiscard] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -71,6 +71,9 @@ function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, o
   const titleId = React.useId(), targetId = React.useId();
   const plan = review || taskProgressPlan(task, draft);
   const saved = !!review?.savedAt, undone = !!review?.undone;
+  const waiting = useHandoffWait({ board: handoffBoard, task, disabled: !writable || busy || discard, onChanged, pushToast });
+  const waitOpen = !!waiting.dialog;
+  React.useLayoutEffect(() => { onWaitOpen(waitOpen); }, [onWaitOpen, waitOpen]);
   const payload = taskProgressPayload(review, task);
   const warning = !writable ? t("暂时无法核对看板，请刷新后再保存。") :
     task.archived ? t("请先恢复归档任务再补充进展。") :
@@ -146,7 +149,8 @@ function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, o
         } })));
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "",
     onMouseDown: event => { if (event.target === event.currentTarget && !discard) back(); } },
-    h("section", { ref: dialog, className: "sk-modal sk-progress-dialog", role: "dialog", "aria-modal": "true",
+    h("section", { ref: dialog, className: "sk-modal sk-progress-dialog", role: "dialog",
+      "aria-modal": waiting.dialog ? undefined : "true", inert: inertProp(!!waiting.dialog),
       "aria-labelledby": titleId, "aria-describedby": targetId },
       h("h3", { id: titleId, tabIndex: -1, ref: review ? focus : null }, undone ? t("已撤销本次追加") :
         saved ? t("进展已追加到备注") : review ? t("预览进展") : t("补充进展")),
@@ -164,6 +168,8 @@ function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, o
           h("summary", null, t("保留原有备注")), h("p", { className: "sk-preserve-lines" }, plan.before)),
         !saved && plan.skipped > 0 && plan.addition && h("p", { className: "sub" }, t("已跳过 {0} 段重复进展。", [plan.skipped])),
         !saved && h("p", { className: "sub" }, t("只追加到这张卡的备注。状态、进度和子任务不变，不新建任务，也不发送消息。")),
+        !discard && (!review || saved) && waiting.section,
+        !discard && waiting.record && h("p", { className: "sub" }, t("补充进展不会结束等待。")),
         hints?.text && h("div", null, h("strong", null, hints.next), h("p", null, hints.text)),
         hints?.dependent && h("div", null, h("strong", null, t("依赖这项工作的任务")), h("p", null, hints.dependent)),
         related && h("div", { className: "sk-progress-related" },
@@ -184,5 +190,6 @@ function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, o
           canPaste && button(t("粘贴 AI 回复"), event => picker.start(event, { key: { detached: true },
             target: task, title: task.title, projectId: task.projectId, projectUpdatedAt: project?.updatedAt })),
           button(t("预览进展"), () => setReview(plan), true,
-          !plan.addition || !!warning)))));
+          !plan.addition || !!warning)))),
+    waiting.dialog);
 }

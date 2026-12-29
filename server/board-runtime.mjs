@@ -24,6 +24,7 @@ export function standaloneDataDir(runtime) {
 const READS = new Set(["/state", "/events", "/merge-candidates", "/export", "/brief-schedule"]);
 const WRITES = new Set(["/paired-sync", "/backup-schedule", "/package/export", "/package/preview", "/package/restore", "/brief-schedule", "/delivery-files", "/command", "/backup", "/backup/preview", "/backup/restore"]);
 const COMMANDS = new Set([
+  "handoff.wait",
   "transcript.preview", "transcript.apply",
   "external.folders", "external.sessions", "external.create",
   "project.create", "project.retryCreate", "project.update", "project.applyPlan",
@@ -75,6 +76,7 @@ const SINGLE_TASK_EDITS = new Set([
 ]);
 
 const DIRECT = new Set([
+  "handoff.wait",
   "idea.add", "project.create", "project.retryCreate", "project.applyPlan", "source.activity",
   "source.matches", "source.suggest", "source.directories", "source.preview", "source.list",
   "task.continuePrompt", "backup.preview", "backup.points", "board.resetPreview",

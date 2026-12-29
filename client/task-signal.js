@@ -47,6 +47,21 @@ function taskSignal(task, index, now) {
   };
 }
 
+// Resolve against the caller's scope. Unavailable links are one flag, not
+// a count, and never mask another prerequisite the user can actually open.
+function taskDependencies(task, index, included) {
+  if (!task.relations?.length) return null;
+  let unknown = false;
+  const open = new Set();
+  for (const link of task.relations) {
+    if (link?.type !== "depends_on") continue;
+    const target = index.get(link.taskId);
+    if (!target || target.archived || target.id === task.id || (included && !included(target))) unknown = true;
+    else if (target.status !== "done") open.add(target);
+  }
+  return unknown || open.size ? { unknown, open: [...open] } : null;
+}
+
 function taskFollowUp(task, index, now) {
   if (task.archived) return null;
   const pending = task.pendingSessions || [];
@@ -67,16 +82,15 @@ function taskFollowUp(task, index, now) {
     if (issue) return { kind: "issue", label: t("待处理问题"), text: issue.text, rank: 1 };
     return running ? null : pendingProgressReview(task) || revised;
   }
-  let missingDependency = false;
-  for (const link of task.relations || []) {
-    if (link.type !== "depends_on") continue;
-    const target = index.get(link.taskId);
-    if (!target || target.id === task.id) { missingDependency = true; continue; }
-    if (target.status !== "done") return { kind: "dependency", label: t("等待依赖"), text: target.title,
-      taskId: target.id, rank: 1 };
+  // A reply can itself move work forward. Keep it in the reply queue
+  // while the drawer independently lists all of its prerequisites.
+  const waiting = !running && task.attention === "waiting_user";
+  const dependencies = !waiting && taskDependencies(task, index);
+  if (dependencies) {
+    const target = dependencies.open[0];
+    return { kind: "dependency", label: t("等待依赖"), text: target ? target.title : t("关联任务不可用"),
+      taskId: target?.id, rank: 1 };
   }
-  // A stale reference is worth showing, but never hides a prerequisite we can open.
-  if (missingDependency) return { kind: "dependency", label: t("等待依赖"), text: t("关联任务不可用"), rank: 1 };
   const issue = task.issues?.find((item) => item.severity === "high") || task.issues?.[0];
   if (!hasPendingSessionTurn(task) && !task.sessionContext?.isLive) {
     // A merged card can still have an open issue from a supporting session.
@@ -94,7 +108,6 @@ function taskFollowUp(task, index, now) {
   }
   // A routine blocker must not turn a request for a reply into a
   // deferrable suggestion. Keep critical issues and live work visible.
-  const waiting = !running && task.attention === "waiting_user";
   if ((task.status === "blocked" || issue) && (!waiting || issue?.severity === "high")) {
     return { kind: issue ? "issue" : "blocked", label: t("待处理问题"), text: issue?.text || task.nextSteps?.[0], rank: 1 };
   }

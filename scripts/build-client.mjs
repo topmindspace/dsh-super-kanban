@@ -6,7 +6,7 @@ import { portfolioActionKind } from "../server/portfolio-actions.mjs";
 import { briefEvents, briefProjects } from "../server/brief-events.mjs";
 import { projectPlanDetails, projectPlanTitleKey } from "../server/project-plan.mjs";
 import { analysisLabelKey } from "../server/analysis-text.mjs";
-import { sourcePlaceholder, projectContextTitle, continuationWork, continuationCaution, portableHandoff } from "../server/portable-handoff.mjs";
+import { HANDOFF_WAIT_LIMITS, sourcePlaceholder, projectContextTitle, continuationWork, continuationCaution, portableHandoff } from "../server/portable-handoff.mjs";
 import { CAPTURE_LINK_LIMIT, captureLinks, isSimpleTodo, sessionStepChoices } from "../server/session-plan.mjs";
 import { boundedTodoProgress } from "../server/todo-progress.mjs";
 import { currentAcceptanceReceipt, taskVerificationPending } from "../server/acceptance.mjs";
@@ -50,6 +50,7 @@ export function assembleClient({ web = false, adapter = "", version } = {}) {
     read("main.js").replace(/^    \/\* include:([\w.-]+) \*\/$/gm, (_, name) => {
       if (name === "locale") return locale;
       if (name === "session-steps") return [
+        "    const HANDOFF_WAIT_LIMITS = Object.freeze(" + JSON.stringify(HANDOFF_WAIT_LIMITS) + ");",
         `    const CAPTURE_LINK_LIMIT = ${CAPTURE_LINK_LIMIT};`,
         "    " + readTranscriptRow.toString(),
         "    " + pastedAntigravity.toString(),
