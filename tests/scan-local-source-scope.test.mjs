@@ -67,9 +67,14 @@ function fixture(t, onImport) {
     }
   }
   const click = async () => ({ mode: "incremental", expectedScope: (await f.call("/state")).scanScope, expectedRoute: null });
-  async function scan(changes = [], anotherHost = false) {
+  async function scan(changes = [], anotherHost = false, startup = false) {
     reads.length = 0;
-    await f.cmd("scan.start", await click());
+    if (startup) {
+      await f.cmd("settings.update", { patch: { autoScan: true } });
+      f.restart();
+      t.mock.timers.tick(3000);
+      assert.equal((await f.call("/state")).scan.state, "running");
+    } else await f.cmd("scan.start", await click());
     try {
       await pending.promise;
       for (const action of changes) await change[action]();
@@ -102,6 +107,15 @@ for (const [before, during, allowed] of [
     for (const action of before) await f.change[action]();
     assert.deepEqual(await f.scan(during), allowed ? [1, 1] : [0, 0]);
     if (!allowed && during.length && during.at(-1) !== "exclude") assert.deepEqual(await f.scan(), [1, 1]);
+  });
+}
+
+for (const changes of [[], ["excludeInUi", "includeInUi"], ["disable", "enable"]]) {
+  test("automatic scan fixes eligible sources before discovery: " + changes.join("/"), async t => {
+    const f = fixture(t);
+    await f.change.connect();
+    assert.deepEqual(await f.scan(changes, false, true), changes.length ? [0, 0] : [1, 1]);
+    if (changes.length) assert.deepEqual(await f.scan(), [1, 1]);
   });
 }
 

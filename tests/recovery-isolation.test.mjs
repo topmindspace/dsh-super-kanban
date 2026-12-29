@@ -414,9 +414,11 @@ test("invalid UTF-8 in a title never authorizes a boot scan, including after a s
 
 const pair = async (f, op = "read", input = {}) => (await f.call("/paired-sync", { op, ...input })).data;
 const run = async f => pair(f, "run", { revision: (await pair(f)).revision });
-async function paired(t) {
+async function paired(t, planning) {
   const home = temporary(t), mini = board(t, "minimax", home), dsh = board(t, "dsh", home);
   const task = await mini.cmd("task.create", { title: "Print", notes: "Two copies", acceptanceCriteria: "Owner review" });
+  if (planning) await mini.cmd("task.update", { id: task.id, expectedCreatedAt: task.createdAt,
+    expectedUpdatedAt: task.updatedAt, patch: planning });
   await mini.cmd("task.addSubtask", { id: task.id, text: "Check proof" });
   await pair(mini, "setExchange", { enabled: true });
   const { code } = await pair(mini, "invite", { consent: true });
@@ -428,6 +430,57 @@ async function paired(t) {
   assert.equal((await pair(mini)).pending, undefined);
   return { mini, dsh };
 }
+
+const dates = { dueDate: "2030-03-10", followUpDate: "2030-03-01" };
+for (const side of ["mini", "dsh"]) for (const field of Object.keys(dates)) {
+  test(side + " quarantines an impossible " + field + " before paired sync", async t => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const peers = await paired(t, dates);
+    const local = peers[side], peer = local === peers.mini ? peers.dsh : peers.mini;
+    const getDates = async f => {
+      const [{ dueDate, followUpDate }] = (await f.call("/state")).tasks;
+      return { dueDate, followUpDate };
+    };
+    assert.deepEqual(await getDates(local), dates);
+    assert.deepEqual(await getDates(peer), dates);
+    const ledgers = () => [local, peer].map(f => fs.readFileSync(join(dirname(f.disk), "paired-ledger.json"), "utf8"));
+    const before = ledgers();
+    const raw = JSON.parse(fs.readFileSync(local.disk));
+    raw.tasks[0][field] = "2030-02-30";
+    const bytes = Buffer.from(JSON.stringify(raw));
+    fs.writeFileSync(local.disk, bytes);
+    local.restart();
+    t.mock.timers.tick(20_000);
+    assert.deepEqual(await getDates(peer), dates);
+    assert.deepEqual(ledgers(), before);
+    const storage = (await local.call("/state")).storage;
+    assert.equal(storage.recoveryRequired, "partial");
+    assert.equal(storage.partialBackup, true);
+    const dir = join(dirname(local.disk), "backups");
+    assert.ok(fs.readdirSync(dir).some(name => fs.readFileSync(join(dir, name)).equals(bytes)));
+    assert.throws(() => createStore({ dataDir: dirname(dirname(local.disk)) }).readBackup(raw, { native: side === "dsh" }));
+    local.restart();
+    assert.equal((await local.call("/state")).storage.recoveryRequired, "partial");
+  });
+}
+
+test("valid planning dates can still be explicitly cleared, and missing legacy fields remain readable", async t => {
+  const { mini, dsh } = await paired(t, dates);
+  const [task] = (await dsh.call("/state")).tasks;
+  await dsh.cmd("task.update", { id: task.id, expectedCreatedAt: task.createdAt, expectedUpdatedAt: task.updatedAt,
+    patch: { dueDate: null, followUpDate: null } });
+  dsh.restart();
+  await run(dsh);
+  await run(mini);
+  const [updated] = (await mini.call("/state")).tasks;
+  assert.equal(updated.dueDate, null);
+  assert.equal(updated.followUpDate ?? null, null);
+  const raw = JSON.parse(fs.readFileSync(dsh.disk));
+  for (const key of Object.keys(dates)) delete raw.tasks[0][key];
+  fs.writeFileSync(dsh.disk, JSON.stringify(raw));
+  dsh.restart();
+  assert.ok(!(await dsh.call("/state")).storage.recoveryRequired);
+});
 
 const checklist = async f => (await f.call("/state")).tasks[0].subtasks.map(row => row.text);
 const damageCases = {

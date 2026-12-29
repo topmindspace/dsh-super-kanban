@@ -417,7 +417,7 @@ export function createLocalSourceController({
     } finally { pendingAutoSource = null; }
   }
 
-  // Manual scans capture all eligible connections before DSH discovery.
+  // Both manual and automatic scans pin eligible connections before discovery.
   // A later grant or the disappearance of a competing grant must wait for
   // a new operation. Each read and write also checks current permission.
   function captureScanPlan(workspaceId, automatic = false) {

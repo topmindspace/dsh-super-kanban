@@ -24,7 +24,7 @@ import { budgetStorageError, createAiBudgetLedger } from "./ai-budget-ledger.mjs
 import { nativeOwnershipConflict } from "./native-session-ownership.mjs";
 import { normalizeRelations, validateRelationGraph } from "./task-relations.mjs";
 import { clipText, conflict, validSessionId } from "./http.mjs";
-import { validProjectMemories, normalizeProjects, normalizeTaskPlanning, NOTES_LIMIT, PROJECT_NAME_LIMIT } from "./projects.mjs";
+import { dateOnly, validProjectMemories, normalizeProjects, normalizeTaskPlanning, NOTES_LIMIT, PROJECT_NAME_LIMIT } from "./projects.mjs";
 
 import { importStart, importTarget, normalizeRefs, normalizeConnections, normalizeSourceScanIssues, normalizeExternalExclusions, validExternalExclusion, sourceKey, REF_LIMIT, SOURCE_IGNORE_LIMIT, validSourceId, localFileRecord, FILE_LIMIT } from "./source-records.mjs";
 
@@ -839,11 +839,22 @@ function recoverableEntry(entry) {
     (entry.kind !== "merge" || (canRecoverTask(entry.beforeTarget) && typeof entry.targetUpdatedAt === "string"));
 }
 
+// Missing legacy fields have safe defaults. A malformed archive flag can
+// reactivate a source, and a malformed date would sync as an intentional clear.
+function damagedProject(project) {
+  return (Object.hasOwn(project, "archived") && typeof project.archived !== "boolean") ||
+    (Object.hasOwn(project, "memories") && !validProjectMemories(project.memories));
+}
+
+function damagedPlanning(task) {
+  return [task.dueDate, task.followUpDate].some(value => value != null && value !== "" && !dateOnly(value));
+}
+
 function lostCollectionRows(raw, state) {
   const lost = key => !Array.isArray(raw[key]) || raw[key].length !== state[key].length;
   return lost("tasks") || ["projects", "ideas", "localSources"].some(key => Object.hasOwn(raw, key) && lost(key)) ||
     raw.projects?.some((project, i) =>
-      (Object.hasOwn(project, "memories") && !validProjectMemories(project.memories)) ||
+      damagedProject(project) ||
       (project.workspaceId && state.projects[i].workspaceId !== project.workspaceId));
 }
 
@@ -896,7 +907,7 @@ function normalizeLoadedTask(task, projectIds, modern, standalone) {
   // Older sparse rows and portable projections can omit the local fields.
   const complete = (modern || Object.hasOwn(task, "creationSource")) &&
     Object.hasOwn(task, "sessionContext") && Object.hasOwn(task, "keyFacts");
-  const damaged = (complete && savedCollections.some(key => !Object.hasOwn(task, key))) ||
+  const damaged = damagedPlanning(task) || (complete && savedCollections.some(key => !Object.hasOwn(task, key))) ||
     ["notes", "acceptanceCriteria"].some(key => (complete || Object.hasOwn(task, key)) && typeof task[key] !== "string") ||
     ((complete || task.goal !== undefined) && typeof task.goal !== "string" && typeof task.goal?.text !== "string");
   if (Array.isArray(task.subtasks)) {
@@ -1430,8 +1441,9 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         } else {
           // Keep a pristine copy of the v1 document before rewriting it.
           if (!guardedBackup(stateFile, () => copyToBackup(stateFile, "v1"))) stateWriteBlocked = true;
+          const lostDates = taskList(raw.tasks).some(damagedPlanning);
           state = migrateStateV1V2(stateRead.data);
-          if (unsafeScope || lostCollectionRows(raw, state)) {
+          if (unsafeScope || lostDates || lostCollectionRows(raw, state)) {
             recovery = "partial";
             partialBackup = !stateWriteBlocked;
           }
@@ -1665,7 +1677,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
       throw new TypeError(t("备份中有无效或重复的灵感便签"));
     }
     if (Object.hasOwn(raw, "projects") && (!Array.isArray(raw.projects) || projects.length !== raw.projects.length ||
-        raw.projects.some(item => Object.hasOwn(item, "memories") && !validProjectMemories(item.memories)) ||
+        raw.projects.some(damagedProject) ||
         projects.some((project, index) => project.workspaceId !== (raw.projects[index].workspaceId || null)))) {
       throw new TypeError(t("备份中有无效项目、重复项目或重复的工作区绑定"));
     }

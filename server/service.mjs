@@ -1977,7 +1977,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     }
     scanAccess = {
       route, remaining: dailyAiRemaining(), perScan: perScanAiLimit(), at: Date.now(),
-      sourcePlans: manual && !targets ? localSources.captureScanPlan(workspace?.id) : undefined,
+      sourcePlans: !targets ? localSources.captureScanPlan(workspace?.id, !manual) : undefined,
       days: state.settings.initialDays, maxTasks: state.settings.maxTasksPerSession,
       excluded: new Set(state.settings.excludeWorkspaces),
       blocked: new Set([...state.ignoredSessions, ...state.suppressedSessions]),

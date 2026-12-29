@@ -51,6 +51,42 @@ function board(t, connections, read, prep) {
   return { ...f, command, rawCommand: f.command, manual };
 }
 
+for (const archived of ["true", null, true, false, undefined]) {
+  test("source polling requires an intact project archive flag: " + JSON.stringify(archived), async t => {
+    const key = src(), calls = [];
+    const f = board(t, [key], input => { calls.push(input.tool); return { rows: [row(key, "poster")] }; });
+    await f.command("source.autoImport", { ...key, enabled: true });
+    await f.command("project.update", { id: p1, patch: { archived: true } });
+    const raw = f.disk();
+    assert.equal(raw.settings.autoScan, false);
+    assert.equal(raw.projects[0].archived, true);
+    raw.projects[0].archived = archived;
+    const bytes = Buffer.from(JSON.stringify(raw));
+    fs.writeFileSync(f.stateFile, bytes);
+    f.restart();
+    t.mock.timers.tick(5000);
+    await tick();
+    const damaged = archived !== undefined && typeof archived !== "boolean";
+    const read = () => createStore({ dshHome: f.home }).readBackup(JSON.parse(bytes), { native: true });
+    if (!damaged && !archived) {
+      await eventually(async () => (await f.board()).data.tasks.length === 1);
+      assert.deepEqual(calls, [key.tool]);
+    } else {
+      assert.deepEqual(calls, []);
+      assert.equal((await f.board()).data.tasks.length, 0);
+    }
+    if (!damaged) return assert.doesNotThrow(read);
+    assert.throws(read);
+    assert.equal((await f.board()).data.storage.recoveryRequired, "partial");
+    const dir = path.join(path.dirname(f.stateFile), "backups");
+    assert.ok(fs.readdirSync(dir).some(name => fs.readFileSync(path.join(dir, name)).equals(bytes)));
+    f.restart();
+    t.mock.timers.tick(5000);
+    await tick();
+    assert.deepEqual(calls, []);
+  });
+}
+
 test("one explicit grant survives restart; separate refresh never admits a new ID; created cards have truthful provenance and scan counts", async t => {
   const a = src(), calls = [];
   const f = board(t, [a, src("claude", { autoRefresh: true })], input => {

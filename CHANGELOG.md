@@ -54,6 +54,11 @@ Filter projects by risk, deadline, attention or high priority. Search by the num
 
 ### 修复
 
+- 看板中的任务日期或项目归档标记损坏时，保留原件并隔离恢复，暂停配对同步和后台读取。旧版缺省字段和主动清除日期仍可使用。
+- 自动扫描开始时固定当时到期且获授权的本机来源。扫描期间撤销再恢复授权，要到下一轮才会读取。
+
+**English.** Invalid task dates or damaged project archive flags now preserve the original and pause synchronization and background reads during recovery. Older records with omitted fields and intentional date clearing still work. Automatic scans capture eligible local sources at the start. Restored permissions take effect on a later scan.
+
 - 验证结果为零通过、部分通过或同时报告失败时，保留待核实的提示。MiniMax 回归用例分别验证手动状态锁定和显式解锁后的采纳。
 
 **English.** Zero passes, partial passes and mixed failures still require review. MiniMax regression coverage checks both a protected manual status and adoption after an explicit unlock.
