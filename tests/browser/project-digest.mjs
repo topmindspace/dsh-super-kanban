@@ -14,7 +14,7 @@ export async function projectDigest(page, url, language = "zh", mini = false, fi
   const create = (title, fields) => command("task.create", { projectId: project.id, title, ...fields });
   const modify = (op, task, fields) => command(op, { id: task.id, expectedCreatedAt: task.createdAt,
     expectedUpdatedAt: task.updatedAt, ...fields });
-  const [soon, late] = await page.evaluate(() => [2, 4].map(offset => {
+  const [soon, late, today, yesterday] = await page.evaluate(() => [2, 4, 0, -1].map(offset => {
     const d = new Date();
     d.setDate(d.getDate() + offset);
     return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
@@ -25,6 +25,17 @@ export async function projectDigest(page, url, language = "zh", mini = false, fi
   await modify("task.accept", await create("Gallery map", { acceptanceCriteria: "Private criterion" }));
   await modify("task.move", await create("Gallery map"), { status: "done" });
   await modify("task.accept", await create("Private outside", { projectId: "" }));
+  const tour = await command("project.create", { name: "City walk" });
+  const add = (title, fields) => create(title, { projectId: tour.id, ...fields });
+  await add("Opening time", { status: "blocked", priority: "P0", dueDate: yesterday });
+  await modify("task.accept", await add("Hall map"));
+  await modify("task.move", await add("Audio tour"), { status: "done" });
+  const poster = await add("Publish poster", { status: "in_progress", progress: 40 });
+  const regular = await add("Check seating");
+  await modify("task.update", regular, { patch: { followUpDate: today } });
+  const boardId = (await (await page.request.get(api + "state")).json()).storage.boardId;
+  await modify("handoff.wait", poster, { boardId, expectedRevision: null,
+    wait: { who: "Private printer", what: "Private quote", followUpDate: today } });
   const requests = [];
   const observe = req => {
     if (req.method() === "POST" && req.url().startsWith(api))
@@ -98,5 +109,35 @@ export async function projectDigest(page, url, language = "zh", mini = false, fi
       nodes => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className)), []);
     assert.deepEqual(requests, []);
     if (fixture?.readState) assert.equal(fixture.readState().tasks.find(row => row.id === proof.id).dueDate, late);
+
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await page.locator("[data-sk-view=projects]").press("Enter");
+    await page.locator(".sk-project-card").filter({ hasText: tour.name }).locator(".sk-project-open").press("Enter");
+    if (await fold.getAttribute("aria-expanded") === "false") await fold.press("Enter");
+    await page.locator(".sk-project-retro").press("Enter");
+    await toggle(digest);
+    const tourRows = digest.locator(".sk-retro-check");
+    await tourRows.first().waitFor();
+    assert.equal(await tourRows.count(), 5);
+    assert.match(await tourRows.first().innerText(), /Opening time/);
+    assert.doesNotMatch(await digest.innerText(), /Private/);
+    for (const [card, title, focus] of [[poster, "交接跟进", ".sk-handoff-wait strong"],
+      [regular, "跟进提醒", ".sk-followup-trigger"]]) {
+      const target = tourRows.filter({ hasText: card.title });
+      assert.equal(await target.count(), 1);
+      assert.ok((await target.innerText()).includes(t(title)));
+      await target.press("Enter");
+      await page.locator(".sk-drawer " + focus + ":focus").waitFor();
+      await page.keyboard.press("Escape");
+      await target.and(page.locator(":focus")).waitFor();
+    }
+    await toggle(report);
+    const tourPreview = await report.locator("pre").innerText();
+    for (const { title } of [poster, regular]) assert.equal(tourPreview.split(title).length, 2);
+    assert.doesNotMatch(tourPreview, /Private/);
+    await report.locator("button").press("Enter");
+    assert.equal(await page.evaluate(() => window.copied.at(-1)), tourPreview);
+    assert.deepEqual(requests, []);
   } finally { page.off("request", observe); }
 }

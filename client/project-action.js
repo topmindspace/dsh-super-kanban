@@ -21,6 +21,20 @@ const PROJECT_ACTION_ORDER = [
   "issue", "review", "prerequisite", "doing", "partial", "check", "waiting", "completed",
 ];
 
+// Use the same check-in rules for every row in the brief and the lead.
+// A new private handoff has its own reminder, independent of a deferral
+// of a routine Today suggestion on the same card.
+function projectActionTiming(task, today, choices) {
+  const { handoff, follow, next, paused } = projectTiming(task, choices);
+  const handoffDue = handoff && handoff <= today;
+  const followDue = follow && follow <= today;
+  const pick = choices.picks?.findIndex(item => sameTaskChoice(item, task)) ?? -1;
+  const running = taskRunningLabel(task) || (hasPendingSessionTurn(task) && t("等待会话回复"));
+  const future = !handoffDue && !followDue && next;
+  const quiet = !handoffDue && (running || future || (pick < 0 && paused && !task.pinned && task.priority !== "P0"));
+  return { handoff, handoffDue, followDue, pick, running, future, quiet };
+}
+
 // Compare only the tasks in this project. A broad board signal may contain
 // the title of a prerequisite outside the search or even a retired project.
 // Always resolve those links again against this view before naming a card.
@@ -40,20 +54,14 @@ function projectRecommendation(tasks, signals, today, choices = {}, { week, earl
     if (done && !reply && !review && !issue) continue;
     const date = reviewDate(task.dueDate) && deadlineKind(task, today);
     const critical = todayCriticalIssue(task, signal) || signal?.versions?.some(v => v.state === "revise");
-    const { handoff, follow, next, paused } = projectTiming(task, choices);
+    const { handoff, handoffDue, followDue, pick, running, future, quiet } = projectActionTiming(task, today, choices);
     const risk = early.get(task.id);
-    const handoffDue = handoff && handoff <= today;
-    const followDue = follow && follow <= today;
-    const pick = choices.picks?.findIndex(item => sameTaskChoice(item, task)) ?? -1;
     const entry = impact.byTask.get(task.id);
     const waiting = impact.waiting.get(task.id);
-    const running = taskRunningLabel(task) || (hasPendingSessionTurn(task) && t("等待会话回复"));
     // A future check-in, a running session and a deferral are not new
     // assignments. Keep real replies, deadlines and serious issues visible.
-    const future = !handoffDue && !followDue && next;
-    if (!reply && !date && !critical && !done && !handoffDue && !risk &&
-        (running || future || (pick < 0 && paused && !task.pinned && task.priority !== "P0"))) {
-      const reason = running || (future ? (future === handoff ? t("交接跟进 · {0}", [handoff]) : t("{0} 跟进", [follow])) : t("今天已暂缓"));
+    if (!reply && !date && !critical && !done && !risk && quiet) {
+      const reason = running || (future ? (future === handoff ? t("交接跟进 · {0}", [handoff]) : t("{0} 跟进", [future])) : t("今天已暂缓"));
       if (!pause || (future && (!pause.date || future < pause.date))) pause = { date: future, quiet: task.title + " · " + reason };
       continue;
     }

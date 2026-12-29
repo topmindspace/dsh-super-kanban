@@ -106,6 +106,7 @@ function phaseReport(rows, since, today) {
   // Keep a separate risk and each kind of evidence visible even with
   // more pending decisions than fit in the short report.
   const selected = new Set([rows[0], rows.find(row => row.decision), rows.find(row => row.risk && !row.decision),
+    rows.find(row => row.reminder === "handoff"), rows.find(row => row.reminder === "followup"),
     ...PHASE_ORDER.map(kind => rows.find(row => row.kind === kind))].filter(Boolean));
   for (const row of rows) {
     if (selected.size >= 12) break;

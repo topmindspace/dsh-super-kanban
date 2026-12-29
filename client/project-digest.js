@@ -1,10 +1,9 @@
 // Reuse the recommendation order, but rebuild explanations from categories.
 // A recommendation's human-readable reason may contain a session request,
 // private follow-up, filename, checklist step or another card's title.
-function digestReason(item, signal, impact, risk, choices, today) {
-  const { task, check, reply, due, followUp, result } = item;
+function digestReason(item, signal, impact, risk, pick, reminder, today) {
+  const { task, check, reply, due, result } = item;
   const affected = impact.byTask.get(task.id), waiting = impact.waiting.get(task.id);
-  const handoff = reviewDate(choices.handoffDates?.get(task.id));
   const reasons = [];
   if (reply) reasons.push(t("等你回应"));
   if (risk) reasons.push(risk.action.section === "handoff" ? t("交接跟进晚于截止日 {0}", [risk.deadline]) : risk.reason);
@@ -18,9 +17,8 @@ function digestReason(item, signal, impact, risk, choices, today) {
   }
   if (affected) reasons.push(affected.ready ? dependencyReadyLabel(affected.ready) : dependencySummary(affected));
   if (check.status !== "done") {
-    if (choices.picks?.some(pick => sameTaskChoice(pick, task))) reasons.push(t("今日重点"));
-    if (handoff && handoff <= today) reasons.push(t("交接跟进"));
-    else if (followUp) reasons.push(t("跟进提醒"));
+    if (pick >= 0) reasons.push(t("今日重点"));
+    if (reminder) reasons.push(reminder === "handoff" ? t("交接跟进") : t("跟进提醒"));
     if (task.pinned) reasons.push(t("已置顶"));
     else if (todayPriority(task) && ["P0", "P1"].includes(task.priority)) reasons.push(priorityOption(task.priority));
     if (!reasons.length && !result) {
@@ -36,7 +34,7 @@ function digestReason(item, signal, impact, risk, choices, today) {
 function digestGroup(row) {
   if (row.lead) return row.decision ? t("先处理 · 等你决定") : t("先处理");
   if (row.decision) return t("等你决定");
-  return row.risk ? t("风险与依赖") : t("近期进展");
+  return row.risk ? t("风险与依赖") : row.reminder ? t("待跟进") : t("近期进展");
 }
 
 function projectDigest(items, signals = new Map(), choices = {}, today, deadline) {
@@ -52,6 +50,8 @@ function projectDigest(items, signals = new Map(), choices = {}, today, deadline
     if (!index.has(task.id)) continue;
     const signal = signals.get(task.id), alert = early.get(task.id);
     const lead = next?.task === task;
+    const { handoffDue, followDue, quiet, pick } = projectActionTiming(task, today, choices);
+    const reminder = handoffDue ? "handoff" : followDue && !quiet ? "followup" : null;
     const decision = !!(reply || check.review || check.pending || result?.kind === "done");
     const waiting = impact.waiting.get(task.id);
     // If a direct prerequisite already explains a delay, don't repeat the
@@ -59,15 +59,15 @@ function projectDigest(items, signals = new Map(), choices = {}, today, deadline
     const explained = covered.has(task.id) || waiting?.open.some(card => card === next?.task);
     const risk = !!(alert || (due && due <= today) || check.issues || task.status === "blocked" ||
       (check.blocked && (waiting?.unknown || !explained)));
-    if (!result && !lead && !decision && !risk) continue;
+    if (!result && !lead && !decision && !risk && !reminder) continue;
     if (decision) decisions++;
     const title = result?.title || phaseTitle(task);
-    const reason = digestReason(item, signal, impact, alert, choices, today);
+    const reason = digestReason(item, signal, impact, alert, pick, reminder, today);
     const text = [reason, result?.text].filter(Boolean).join(" · ");
     const action = lead ? next.action : alert?.action;
-    const section = reply ? "reply" : check.scope ? "scope" : action?.section ||
+    const section = reply ? "reply" : check.scope ? "scope" : action?.section || reminder ||
       (result ? result.section : waiting ? "dependencies" : check.issues ? "issues" : due ? "deadline" : null);
-    const row = { ...taskChoice(task), title, text, section, lead, decision, risk,
+    const row = { ...taskChoice(task), title, text, section, lead, decision, risk, reminder,
       kind: result?.kind, at: result?.at || 0,
       line: result && !reason ? result.line : t("「{0}」{1}", [title, text]) };
     if (lead) {
@@ -89,7 +89,8 @@ function projectDigest(items, signals = new Map(), choices = {}, today, deadline
     });
   }
   rows.sort((a, b) => Number(b.lead) - Number(a.lead) || Number(b.decision) - Number(a.decision) ||
-    Number(b.risk) - Number(a.risk) || PHASE_ORDER.indexOf(a.kind) - PHASE_ORDER.indexOf(b.kind) ||
+    Number(b.risk) - Number(a.risk) || Number(!!b.reminder) - Number(!!a.reminder) ||
+    PHASE_ORDER.indexOf(a.kind) - PHASE_ORDER.indexOf(b.kind) ||
     b.at - a.at || a.id.localeCompare(b.id));
   // Keep the most conclusive dated event in the collapsed summary, even
   // when pending decisions head the expanded list.

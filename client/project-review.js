@@ -52,7 +52,7 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate, projectCho
       files.some(file => file.kind === "missing" && file.artifact.kind === "deliverable"));
     const result = phaseTaskResult(task, check, receipt, files, days[6].start, now);
     if (result) results.push(result);
-    items.push({ task, check, result, reply, due, followUp });
+    items.push({ task, check, result, reply, due });
     if (resultsOnly) continue;
     for (const key of Object.keys(versions)) counts.versions[key] += versions[key];
     const acceptedWeek = !!receipt && recent(timeValue(receipt.at));

@@ -91,10 +91,13 @@ test("a long queue of decisions cannot displace a separate deadline risk or a re
     attention: "waiting_user", nextSteps: ["Private request"],
   }));
   tasks.push(card("late", "Poster", { dueDate: "2026-03-08" }), card("done", "Postcard", accepted));
-  const { report } = review(tasks);
+  tasks.push(card("proof", "Check proof"), card("seats", "Check seats", { followUpDate: "2026-03-10" }));
+  const { report } = review(tasks, { projectChoices: { handoffDates: new Map([["proof", "2026-03-09"]]) } });
   assert.equal(report.match(/•/g).length, 12);
   assert.match(report, /Poster.*已逾期/);
   assert.match(report, /Postcard/);
+  assert.match(report, /Check proof.*交接跟进/);
+  assert.match(report, /Check seats.*跟进提醒/);
   assert.doesNotMatch(report, /Private/);
 });
 
@@ -109,6 +112,48 @@ test("a private handoff can flag a conflict without quoting the local follow-up 
     assert.equal(input, review([task], { lang }).input);
     if (lang === "en") assert.doesNotMatch(report, /\p{Script=Han}/u);
   }
+});
+
+test("a higher priority overdue task cannot hide today's private handoff or due ordinary reminder", () => {
+  const opening = card("time", "确认开幕时间", { priority: "P0", status: "blocked", dueDate: "2026-03-09" });
+  const map = card("map", "展厅导览图", accepted);
+  const audio = card("audio", "语音导览", { status: "done", history: [
+    { kind: "status", at: accepted.acceptedAt, from: "in_progress", to: "done", by: "user" }] });
+  const poster = card("poster", "发布展览海报", { status: "in_progress", progress: 40 });
+  const tasks = [opening, map, audio, poster];
+  const handoffDates = new Map([[poster.id, "2026-03-10"]]);
+  const current = review(tasks, { projectChoices: { handoffDates } });
+  assert.equal(current.digest.rows[0].id, opening.id);
+  assert.equal(current.digest.rows.length, 4);
+  assert.equal(current.digest.rows.find(row => row.id === poster.id)?.section, "handoff");
+  assert.match(current.report, /发布展览海报.*交接跟进/);
+  assert.equal(current.input, review(tasks).input);
+  const ordinary = { ...poster, followUpDate: "2026-03-09" };
+  const due = review([opening, ordinary]);
+  assert.equal(due.digest.rows[1]?.section, "followup");
+  assert.match(due.report, /发布展览海报.*跟进提醒/);
+  const both = review([opening, ordinary], { projectChoices: { handoffDates } });
+  assert.equal(both.digest.rows[1]?.section, "handoff");
+  assert.equal(both.report.match(/发布展览海报/g).length, 1);
+});
+
+test("a future, deferred, cleared or retired reminder cannot create a follow-up row", () => {
+  const lead = card("first", "First", { dueDate: "2026-03-09" });
+  const task = card("later", "Invitation", { status: "in_progress", followUpDate: "2026-03-10" });
+  const future = "2026-03-11", past = "2026-03-08";
+  const quiet = (card, choices) => {
+    const { report, digest } = review([lead, card], { projectChoices: { now, ...choices } });
+    assert.doesNotMatch(report, /Invitation/);
+    assert.deepEqual(Array.from(digest.rows, row => row.id), [lead.id]);
+  };
+  quiet({ ...task, followUpDate: future }, { handoffDates: new Map([[task.id, future]]) });
+  quiet({ ...task, followUpDate: null });
+  quiet(task, { deferred: new Map([[task.id, { ...task, lane: "followup", at: 0 }]]) });
+  quiet({ ...task, status: "done" }, { handoffDates: new Map([[task.id, past]]) });
+  quiet({ ...task, archived: true }, { handoffDates: new Map([[task.id, past]]) });
+  const prior = review([lead, { ...task, followUpDate: future }], { projectChoices: { handoffDates: new Map([[task.id, past]]) } });
+  assert.equal(prior.digest.rows[1]?.section, "handoff");
+  assert.doesNotMatch(JSON.stringify(prior.digest) + prior.report, /2026-03-08|2026-03-11/);
 });
 
 test("a lead with recent evidence still opens the evidence, and a tool filter can only narrow that shortcut", () => {

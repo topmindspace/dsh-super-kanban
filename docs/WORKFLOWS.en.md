@@ -173,6 +173,8 @@ Initial sync includes portable records and linked copies. Later syncs send only 
 
 Recent progress runs from local midnight six days ago through now. It distinguishes accepted work, approved versions, deliveries, resolved issues and completions awaiting acceptance. A previously accepted scope can have a new proposal or a version awaiting revision.
 
+Follow-ups due today or earlier appear even when another task is more urgent. Handoffs and regular reminders share one row per task. Open **Handoff follow-up** to check the wait on the task or **Follow-up** to check a regular reminder. The brief omits the recipient, message and private handoff date.
+
 In the review, choose **Preview and copy progress report**. Check the titles before copying to a report or handoff. The report shows up to 12 tasks and counts any additional ones. It stays local. The default AI outline still uses task numbers. Review again if the date, filters or tasks change.
 
 Open **Project review** on a project board. Check current blockers, overdue work and pending reviews in the selected scope, along with activity and still-valid acceptances from the past seven days. **Preview AI review** shows totals and numbered facts for up to 12 tasks. Selecting project memories includes their text. Check the preview before choosing **Send and review**. You can copy the outline even without a model.
