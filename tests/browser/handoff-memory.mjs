@@ -43,6 +43,30 @@ export async function handoffMemory(page, url, language = "zh", mini = false) {
   page.on("request", observe);
   try {
     await page.locator(".sk-drawer").getByRole("button", { name: t("继续此任务"), exact: true }).click();
+    // Return to an already loaded draft while the other template is pending.
+    await modal.locator("textarea:not([readonly])").waitFor();
+    const initial = await original.inputValue();
+    await page.evaluate(() => {
+      const originalFetch = window.fetch;
+      window.fetch = (url, init) => {
+        if (String(url).endsWith("/super-kanban/api/command") && init?.method === "POST" &&
+            JSON.parse(init.body).op === "task.continuePrompt") {
+          window.fetch = originalFetch;
+          return new Promise(resolve => {
+            window.finishTemplate = () => resolve(Response.json({ ok: true, data: { prompt: "Late template" } }));
+          });
+        }
+        return originalFetch(url, init);
+      };
+    });
+    await button("排查阻塞").press("Enter");
+    await page.waitForFunction(() => !!window.finishTemplate);
+    assert.ok(!await original.isEditable());
+    await button("继续执行").press("Enter");
+    await page.evaluate(() => window.finishTemplate());
+    assert.equal(await original.inputValue(), initial);
+    assert.ok(await original.isEditable(), "Returning to the previous template must unlock editing");
+    assert.ok(await button("复制草稿").isEnabled());
     await original.fill("Private host draft");
     await button("换工具续做").press("Enter");
     await draft.fill(manual);

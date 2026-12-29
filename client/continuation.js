@@ -276,7 +276,12 @@ function ContinueTaskModal({ task, handoffBoard, memoryTasks, unavailable = fals
       setNote(t("已保留编辑。请核对草稿与当前用途和目标。"));
       return undefined;
     }
-    if (promptKeyRef.current === key) return undefined;
+    if (promptKeyRef.current === key) {
+      // Returning to the displayed template cancels the intervening request.
+      // Its aborted completion will never release the editor.
+      setLoading(false);
+      return undefined;
+    }
     const controller = new AbortController();
     setLoading(true);
     setNote("");

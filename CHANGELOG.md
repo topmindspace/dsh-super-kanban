@@ -60,6 +60,10 @@ Filter projects by risk, deadline, attention or high priority. Search by the num
 
 ### 修复
 
+- 在「继续此任务」中快速切换用途再切回时，原草稿可继续编辑和复制。迟到的模板不会覆盖手写内容。
+
+**English.** Switching back to a previous task prompt while another template loads keeps the draft editable and ready to copy. A late response leaves your edits intact.
+
 - 同一会话拆成多张卡后，会话级待办、交付物、证据和回合提醒不再落到首卡。仅解锁状态也不会因其他主题的待办撤销验收。能唯一匹配的模型结果仍可更新对应的卡。
 
 **English.** When one session spans several tasks, session-wide checklists, deliveries, evidence and turn reminders stay off the individual cards. Unlocking a status no longer lets another subject’s checklist reopen accepted work. A uniquely matched model result can still update its own task.
