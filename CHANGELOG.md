@@ -60,6 +60,10 @@ Filter projects by risk, deadline, attention or high priority. Search by the num
 
 ### 修复
 
+- DSH 另一实例排除工作区后，旧窗口无法再列出、预览或根据过期预览导入本地会话。读取期间撤权也会拦截结果。
+
+**English.** After another DSH instance excludes a workspace, stale windows cannot list, preview or import its local sessions. Revocation during a read also blocks the result.
+
 - 项目备注意外损坏时保留原件并暂停配对同步。DSH 恢复已删除任务或撤销合并后，回退旧版扫描仍保护待核对的验收范围。单卡研判和待办导入会核对日志版本，登记表丢失时阻止不明归属的研判。另一窗口撤权后停止读取项目动态、交付会话正文。
 
 **English.** Damaged project notes suspend paired sync and preserve the original. Restoring a deleted card or undoing a merge keeps accepted work protected when an older DSH version scans it. Single-card analysis and checklist imports check the log version. Analysis stops if a missing registry obscures ownership. Revoking access in another window blocks stale activity reads and transcript delivery.

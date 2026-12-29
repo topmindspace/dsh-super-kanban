@@ -8,7 +8,7 @@ import { createKanbanService } from "../server/service.mjs";
 import { request } from "./helpers/card-write-fixture.mjs";
 import { board } from "./helpers/package-fixture.mjs";
 
-function fixture(t, onImport) {
+function fixture(t, onImport, onRead) {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const pending = Promise.withResolvers(), gate = Promise.withResolvers();
   const reads = [];
@@ -23,6 +23,7 @@ function fixture(t, onImport) {
     async localPreview({ directory, tool, importSince }) {
       reads.push(tool);
       if (importSince && onImport) await onImport();
+      if (onRead) await onRead();
       return { rows: [{ directory, tool, nativeId: "local", title: "Local", at: Date.now() }] };
     },
   });
@@ -162,6 +163,28 @@ test("an old host cannot poll project activity after another host excludes that 
   const result = await f.rawRequest("/command", { op: "source.activity", payload: { scope: f.key.scope, refresh: true } });
   assert.deepEqual([result.status, f.reads], [409, []]);
 });
+
+for (const op of ["source.list", "source.preview", "source.apply"]) {
+  for (const timing of ["before", "during"]) test(op + " rejects another host's exclusion " + timing + " the read", async t => {
+    // Keep the preview and the exact-ID recheck identical. Only consent changes.
+    const now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    let revoke = false;
+    const f = fixture(t, null, async () => { if (revoke) await f.otherHostExcludes(); });
+    const key = { ...f.key, tool: "pi" };
+    const { token } = await f.cmd("source.preview", key);
+    const payload = op === "source.apply" ? { token, nativeId: "local", action: "create" } : key;
+    if (timing === "before") await f.otherHostExcludes();
+    else revoke = true;
+    f.reads.length = 0;
+    const result = await f.rawRequest("/command", { op, payload });
+    assert.deepEqual([result.status, f.reads], [409, revoke ? ["pi"] : []]);
+    assert.equal(result.data.data, undefined);
+    const stored = JSON.parse(fs.readFileSync(f.disk, "utf8"));
+    assert.deepEqual(stored.settings.excludeWorkspaces, ["b"]);
+    assert.deepEqual(stored.tasks, []);
+  });
+}
 
 test("an independent timer checks the persisted board before reading any local tool", async t => {
   const f = fixture(t);

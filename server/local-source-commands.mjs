@@ -86,6 +86,9 @@ export function createLocalSourceController({
   };
   function startManualRead(keys) {
     if (pendingManualSource) throw conflict(t("正在读取本地会话，请稍后重试"));
+    // The explicit directory chooser has no board connection. Lists,
+    // previews and exact-ID rechecks all depend on the current board.
+    if (keys.length) requireCurrentBoard();
     return pendingManualSource = { keys, cancelled: false, abort: new AbortController() };
   }
   function finishManualRead(job) {
@@ -270,7 +273,7 @@ export function createLocalSourceController({
   const activeScope = key => scopeLookup()(key);
 
   // A second DSH host can revoke the connection without touching our
-  // in-memory epochs. Check before each poll/body read and before delivery.
+  // in-memory epochs. Check before a scoped read and before delivery.
   function requireCurrentBoard() {
     if (!isBoardCurrent()) throw conflict(t("来源已变化，请刷新来源"));
   }
@@ -779,6 +782,7 @@ export function createLocalSourceController({
         const firstPage = ignored.length ? { ...key, page: { filter: "all", ignored } } : key;
         const reads = await Promise.allSettled(keys.map((item, index) =>
           readSource(index === 0 ? firstPage : { ...item, matchOnly: true }, job.abort.signal)));
+        requireCurrentBoard();
         for (const [index, read] of reads.entries()) {
           if (read.status === "rejected") {
             if (keys.length > 1) read.reason.message = keys[index].tool + " · " + read.reason.message;
@@ -854,6 +858,7 @@ export function createLocalSourceController({
           result = await readSource({ ...key, page: { allTime, offset, query: query.trim(), filter, owned, ignored } }, job.abort.signal);
         }
         if (isStopped() || job.cancelled || generation !== sourceGeneration) throw conflict(t("连接未生效，请重新预览"));
+        requireCurrentBoard();
         // DSH can switch a workspace's default environment outside our
         // command queue. Recheck the live scope before returning any titles
         // (including ignored rows) or issuing a reusable preview token.
@@ -1046,6 +1051,7 @@ export function createLocalSourceController({
       const job = startManualRead([key]);
       try {
         const { rows } = await readSource({ ...key, ids: [ref.nativeId] }, AbortSignal.any([signal, job.abort.signal]));
+        requireCurrentBoard();
         if (isStopped() || job.cancelled || signal.aborted || rows.length !== 1 ||
             rows[0].title !== ref.title || rows[0].at !== ref.at || rows[0].titleFallback !== ref.titleFallback) {
           throw conflict(t("来源已变化，请刷新来源"));
