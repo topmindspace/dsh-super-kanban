@@ -53,8 +53,19 @@ function waitReport(record, quote, follows = false) {
   const author = who === "回复者" || who === EN_MESSAGES["回复者"].toLowerCase();
   const text = norm(quote).replace(/^(?:进展|结果|摘要|progress|summary|result):\s*/, "");
   const actor = author ? /^(?:我们?|i\b|we\b)/.exec(text)?.[0] : who;
+  const canRecall = !expected.action || /^(?:发送|提交|交付|send|submit|deliver|share)$/.test(expected.action);
+  const denies = (value, abbreviated = false) => {
+    const negative = /^(?:还没(?:有)?|尚?未能?|没有|没|(?:has|have|did)(?: not|n['’]t) (?:yet )?)(.+)$/.exec(value);
+    return negative && matches(negative[1].replace(/ yet$/, ""), /^did/.test(value) ? "base" : "past", abbreviated);
+  };
   if (follows) {
-    const denied = /^(.+?)(?:还没(?:有)?|尚未|没有|未|没)(.+)$/.exec(text);
+    // A bare retraction can only dispute the immediately preceding report.
+    // With a pronoun in place of the actor, require the full action and object.
+    if (/^(?:这条|上一?条)消息有误$/.test(text) || (canRecall && /^(?:后来|随后|之后)?(?:已(?:经)?)?撤回了?$/.test(text)))
+      return { kind: "negative" };
+    const pronoun = /^(?:(?:he|she|they) |[他她]们?)(.+)$/.exec(text);
+    if (pronoun && denies(pronoun[1])) return { kind: "negative" };
+    const denied = /^(.+?)(?:还没(?:有)?|尚?未能?|没有|没)(.+)$/.exec(text);
     if (denied && denied[1] === object && matches(denied[2] + object)) return { kind: "negative" };
     const passive = /^(?:the )?(.+?) (?:was not|wasn['’]t|has not been|hasn['’]t been) ([a-z]+)(?: by (.+))?$/.exec(text);
     if (passive && (!passive[3] || passive[3] === actor) && matches(passive[2] + " " + passive[1])) return { kind: "negative" };
@@ -82,12 +93,9 @@ function waitReport(record, quote, follows = false) {
   const canceled = /^(?:(?:已(?:经)?)?取消了?|不再|(?:表示|说)?(?:不用|无需)再?|(?:has |have )?cancel(?:l)?ed )(.+)$/.exec(body);
   if (canceled && matches(canceled[1], "ing")) return { kind: "cancelled" };
   const correction = body.replace(/^(?:更正|实际(?:上)?|其实|correction\b|actually\b)[:,]?\s*/, "");
-  const negative = /^(?:还没(?:有)?|尚未|没有|未|没|(?:has|have|did)(?: not|n['’]t) (?:yet )?)(.+)$/.exec(correction);
-  if (negative && matches(negative[1].replace(/ yet$/, ""), /^did/.test(correction) ? "base" : "past", true))
-    return { kind: "negative" };
+  if (denies(correction, true)) return { kind: "negative" };
   const recalled = /^(?:(?:已(?:经)?)?撤回了?|(?:(?:has|have) )?(?:retracted|recalled|withdrew|withdrawn) (?:the )?)(.+)$/.exec(correction);
-  if (recalled && recalled[1] === object && (!expected.action || /^(?:发送|提交|交付|send|submit|deliver|share)$/.test(expected.action)))
-    return { kind: "negative" };
+  if (canRecall && recalled && recalled[1] === object) return { kind: "negative" };
   const subject = /^(.+?)(?:已经|已)(.+)$/.exec(body);
   if (subject && subject[1] === object && matches(subject[2] + object)) return { kind: "done" };
   const report = body.replace(/^(?:已(?:经)?|刚刚|刚|(?:has |have )?(?:already )?)/, "").trim();

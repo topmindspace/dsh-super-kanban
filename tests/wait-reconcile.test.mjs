@@ -77,12 +77,16 @@ test("same-reply corrections block completion in pastes and linked chats without
   const card = { ...task, title: "发布展览海报" };
   for (const [fields, sent, corrections, unrelated] of [
     [{ who: "小林", what: "发送印刷样稿" }, "小林已发送印刷样稿。",
-      ["小林更正：还没发。", "小林只发了一半。", "小林已撤回印刷样稿。", "印刷样稿未发送。"],
-      ["小周更正：还没发。", "小林只发了一半报价。", "小林已撤回报价。", "印刷样稿未打印。"]],
+      ["小林更正：还没发。", "小林只发了一半。", "小林已撤回印刷样稿。", "印刷样稿未发送。",
+        "小林未能发送印刷样稿。", "后来撤回了。", "这条消息有误。"],
+      ["小周更正：还没发。", "小林只发了一半报价。", "小林已撤回报价。", "印刷样稿未打印。",
+        "小周未能发送印刷样稿。", "小林未能发送报价。", "后来撤回了报价。", "报价有误。", "小周已发送报价。后来撤回了。"]],
     [english, "Ava sent the proof.",
-      ["Ava hasn't sent it yet.", "Ava hasn’t sent it yet.", "Ava only sent half of it.", "The proof was not sent.", "Ava withdrew the proof."],
+      ["Ava hasn't sent it yet.", "Ava hasn’t sent it yet.", "Ava only sent half of it.", "The proof was not sent.",
+        "Ava withdrew the proof.", "She didn't send the proof."],
       ["Eva hasn't sent it yet.", "Ava only sent half of the quote.", "The proof was not printed.", "The quote was not sent.",
-        "‘Ava hasn’t sent it yet.’", "Ava sent the quote. Ava hasn't sent it yet."]],
+        "‘Ava hasn’t sent it yet.’", "Ava sent the quote. Ava hasn't sent it yet.", "She didn't send the quote.",
+        "She didn't print the proof.", "Eva sent the quote. She didn't send the proof."]],
   ]) {
     const wait = { ...record, ...fields };
     const target = api.waitTarget({ ...board, handoffWaits: [wait] }, card);

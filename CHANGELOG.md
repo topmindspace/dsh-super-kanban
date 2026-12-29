@@ -60,9 +60,11 @@ Filter projects by risk, deadline, attention or high priority. Search by the num
 
 ### 修复
 
-- 合并前须先在来源卡处理待核对的范围提案，合并后已忽略或另建的旧输入不会改写目标卡。等待对账遇到相关的否定、更正、撤回或部分完成时保留冲突原文，无法直接结束等待。打开任务或保存进展前会保护尚未复制或放入对话的手写追问稿，追问内容不会随进展保存。
+- 合并前须先在来源卡处理待核对的范围提案，合并后已忽略或另建的旧输入不会改写目标卡。
+- 同一回复先称已完成，随后否定、更正、撤回或说明只完成一部分时，等待对账会并列显示两句原文，保留等待。紧接上句的「后来撤回了」「这条消息有误」也会核对。
+- 打开任务或保存进展前会保护尚未复制或放入对话的手写追问稿，追问内容不会随进展保存。
 
-**English.** Resolve a pending scope proposal on the source card before merging. Inputs already dismissed or split into another task stay resolved. When a reply contradicts or retracts a completion claim, or reports partial delivery, both statements stay visible and the wait stays open. Opening a task or saving progress asks before discarding a handwritten follow-up that has yet to be copied or placed in a chat. The follow-up stays out of task updates.
+**English.** Resolve a pending scope proposal on the source card before merging. Inputs already dismissed or split into another task stay resolved. When a reply contradicts a completion claim, retracts it or reports partial delivery, both statements stay visible and the wait stays open. This includes an immediate correction such as “She didn’t send the proof.” Opening a task or saving progress asks before discarding an edited follow-up that has yet to be copied or placed in a chat. The follow-up stays out of task updates.
 
 - DSH 另一实例排除工作区后，旧窗口无法再列出、预览或根据过期预览导入本地会话。读取期间撤权也会拦截结果。
 
