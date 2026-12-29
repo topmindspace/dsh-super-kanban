@@ -6,10 +6,11 @@ import { createSessionInsights } from "../server/session-insights.mjs";
 import { captureLinks } from "../server/session-plan.mjs";
 
 const rules = createSessionInsights(key => key);
-const app = vm.runInNewContext(["task-views", "transcript-review", "session-review", "session-history", "progress-reconcile"]
+const app = vm.runInNewContext(["task-views", "transcript-review", "session-review", "session-history", "session-feed", "progress-reconcile"]
   .map(file => readFileSync(new URL("../client/" + file + ".js", import.meta.url), "utf8")).join("\n") +
   "\n;({ turnDestinations, suggestedTurnDestination, matchingLogTask, progressAddition, " +
-  "compareProgress, nativeProgressSources, transcriptProgressSources, progressGroup, selectedProgress, progressSelectable })",
+  "compareProgress, nativeProgressSources, transcriptProgressSources, progressGroup, selectedProgress, progressSelectable, " +
+  "sessionOwnerLookup, newProgressRows, listedProgressGroups })",
   { ...rules, captureLinks, TEXT_LIMITS: { notes: 4000 }, t: key => key, goalInfoOf: task => task.goal });
 const title = "Check exhibition route", first = "Checked the entrance and marked accessible routes.";
 const card = { id: "chosen", createdAt: "created", updatedAt: "revised", title, status: "in_progress", projectId: "north" };
@@ -83,6 +84,7 @@ for (const standalone of [false, true]) {
     assert.equal(find("Tests passed").reference, "Tests failed");
     assert.equal(find("40%").conflict, "decrease");
     assert.equal(find("Call owner").state, "new");
+    assert.deepEqual(Array.from(app.newProgressRows(group.rows), row => row.text), ["Tape measured", "Both signed."]);
     const { payload, notes } = app.selectedProgress(group, group.rows.filter(row => row.kind !== "step"));
     assert.equal(payload.addition, "Lights checked\n\nTape measured\n\nBoth signed.");
     assert.equal(payload.sources.length, 2);
@@ -99,6 +101,22 @@ for (const standalone of [false, true]) {
     const changed = { ...task, updatedAt: "later" };
     assert.notEqual(group.revision, app.progressGroup(changed, sources, project, "first-board").revision);
     assert.notEqual(group.revision, app.progressGroup(task, sources, project, "second-board").revision);
+  });
+  test((standalone ? "MiniMax" : "DSH") + " offers only the exact, visible and uniquely linked catch-up list", () => {
+    const { task, items } = linked(standalone);
+    const rows = items.map(item => ({ ...item, catchup: true, order: 7 }));
+    const check = { ids: new Set(rows.map(item => item.id)), order: 7 };
+    const projects = [{ id: task.projectId, updatedAt: "p1" }];
+    const list = (visible, owners = [task]) => app.listedProgressGroups(visible, check,
+      app.sessionOwnerLookup(owners, standalone).unique, projects, "board");
+    assert.equal(list(rows).length, 1);
+    for (const patch of [{ hidden: true }, { event: true }, { stamp: 0 }, { stamp: 1 }, { order: 8 },
+      { status: "running" }, { status: "pending" }, { shared: [task] }, { catchup: false }, { task: null }]) {
+      assert.equal(list([{ ...rows[0], ...patch }, rows[1]]).length, 0, JSON.stringify(patch));
+    }
+    assert.equal(list(rows, [task, { ...task, id: "old", status: "done" }]).length, 0);
+    check.ids.delete(rows[0].id);
+    assert.equal(list(rows).length, 0);
   });
   test((standalone ? "MiniMax" : "DSH") + " excludes metadata, pending, ambiguous, hidden, superseded and moved sessions", () => {
     const { task, items: [item] } = linked(standalone);

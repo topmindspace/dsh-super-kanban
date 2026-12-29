@@ -7,7 +7,7 @@ import { zstdCompressSync } from "node:zlib";
 import { SESSION_FILE_NAME } from "../../server/sessions.mjs";
 import en from "../../locales/en.mjs";
 
-function seedProgress(fixture, rows) {
+function seedProgress(fixture, rows, update = false) {
   const home = fixture.temporaryHome;
   assert.equal(home, process.env.DSH_HOME);
   assert.equal(path.dirname(home), path.resolve(os.tmpdir()));
@@ -15,12 +15,12 @@ function seedProgress(fixture, rows) {
   const write = (file, bytes) => {
     const name = path.join(home, file);
     fs.mkdirSync(path.dirname(name), { recursive: true });
-    fs.writeFileSync(name, bytes, { flag: "wx" });
+    fs.writeFileSync(name, bytes, { flag: update ? "w" : "wx" });
   };
   const hall = { path: home, title: "Hall plans", sessionIds: rows.map(item => item.sessionId) };
   write("storages/workspace.json", JSON.stringify({ global: { workspaceIds: ["hall"] }, tables: { workspaces: { hall } } }));
   for (const { sessionId: id, title, updatedAtMs: time, lastAssistantText: text } of rows) {
-    const identity = { createdAt: time - 5, cwd: home };
+    const identity = { createdAt: time - 5 - (update ? 60000 : 0), cwd: home };
     const turns = [
       ["session", { id, ...identity }], ["session/title", { title, source: { kind: "provider" } }],
       ["user/message", { content: [{ type: "text", text: "Private venue question" }] }],
@@ -41,7 +41,8 @@ function miniSessions({ rows, language }) {
       async list() { return { sessions: rows.map(({ lastAssistantText, ...meta }) => meta) }; },
       async get(id) {
         calls.reads.push(id || "current");
-        return id ? rows.find(item => item.sessionId === id) : rows[0];
+        const row = id ? rows.find(item => item.sessionId === id) : rows[0];
+        return window.changedDuringRead ? { ...row, updatedAtMs: row.updatedAtMs + 1 } : row;
       },
     },
     agent: { run() { calls.runs++; }, cancel() {} },
@@ -74,7 +75,8 @@ export async function progressReconcile(page, url, language = "zh", mini = false
     title: name, sessionId: "progress-chat-" + i, status: "idle", lastAssistantText, updatedAtMs: now - i * 1000,
   }));
   if (mini) await page.addInitScript(miniSessions, { rows, language });
-  else seedProgress(fixture || { temporaryHome: process.env.DSH_HOME }, rows);
+  else seedProgress(fixture || { temporaryHome: process.env.DSH_HOME },
+    rows.map(row => ({ ...row, updatedAtMs: row.updatedAtMs - 60000, lastAssistantText: "Original assignment" })));
   const target = board => board.find(item => item.id === card.id);
   for (const [index, row] of rows.slice(0, 2).entries()) {
     const entry = { id: card.id, expectedUpdatedAt: target(await tasks()).updatedAt };
@@ -83,6 +85,19 @@ export async function progressReconcile(page, url, language = "zh", mini = false
       captureStamp: 1, ...(index && { appendCapture: true }),
     } });
     else await cmd("task.linkSession", { ...entry, sessionId: row.sessionId });
+  }
+  if (!mini) {
+    seedProgress(fixture || { temporaryHome: process.env.DSH_HOME }, rows, true);
+    // Linking publishes a short-lived metadata index. Wait for the two
+    // simulated updates to be visible, without loading either reply.
+    const limit = Date.now() + 8000;
+    for (;;) {
+      const { sessions } = await (await page.request.get(api + "sessions")).json();
+      if (rows.slice(0, 2).every(row => sessions.some(item =>
+        item.id === row.sessionId && item.lastActivityAt === row.updatedAtMs))) break;
+      assert.ok(Date.now() < limit, "updated DSH metadata did not arrive");
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
   }
   const before = await tasks();
   const requests = [], reads = [];
@@ -98,19 +113,40 @@ export async function progressReconcile(page, url, language = "zh", mini = false
     await page.setViewportSize({ width: 320, height: 700 });
     await button(page.locator(".sk-today-view"), "会话收件箱").press("Enter");
     const inbox = page.locator(".sk-session-inbox");
-    if (mini) {
+    const quick = language === "zh";
+    if (quick) {
+      await button(inbox, "检查关联会话有没有更新").press("Enter");
+      await inbox.locator(".sk-catchup").waitFor();
+      const batch = inbox.locator(".sk-reconcile-batch");
+      assert.equal(await batch.count(), 1);
+      const scope = await batch.innerText();
+      for (const row of rows.slice(0, 2)) assert.ok(scope.includes(row.title));
+      assert.ok(scope.includes(title));
+      assert.doesNotMatch(scope, /Unrelated chat|Private venue|Ramp measured/);
+      assert.deepEqual(mini ? await page.evaluate(() => window.progressCalls.reads) : reads, []);
+      if (mini) {
+        await page.evaluate(() => { window.changedDuringRead = true; });
+        await batch.press("Enter");
+        await inbox.getByText(t("会话已变化，请重新补查。"), { exact: true }).waitFor();
+        assert.deepEqual(await page.evaluate(() => window.progressCalls.reads), [rows[0].sessionId]);
+        assert.equal(await inbox.locator(".sk-progress-merge,.sk-reconcile-open:not(.sk-reconcile-batch)").count(), 0);
+        await page.evaluate(() => { window.changedDuringRead = false; });
+        await button(inbox, "检查关联会话有没有更新").press("Enter");
+      }
+      await batch.press("Enter");
+    } else if (mini) {
       await button(inbox, "提取当前会话").click();
       await button(inbox, "返回列表").click();
     }
-    await button(inbox, "发现最近会话").click();
-    for (const { title: name } of rows.slice(mini ? 1 : 0, 2)) {
+    if (!quick) await button(inbox, "发现最近会话").click();
+    for (const { title: name } of quick ? [] : rows.slice(mini ? 1 : 0, 2)) {
       await inbox.locator(".sk-inbox-item").filter({ hasText: name }).locator("button").first().click();
       await button(inbox, "返回列表").click();
     }
     const panel = inbox.locator(".sk-progress-merge");
     const open = () => inbox.locator(".sk-reconcile-open").press("Enter");
     const save = button(panel, "确认追加所选进展");
-    await open();
+    if (!quick) await open();
     const facts = (state, text) => panel.locator('[data-state="' + state + '"]').filter({ hasText: text });
     await facts("repeat", "Shared result").waitFor();
     assert.ok(await facts("recorded", "Confirmed six seats").isVisible());
@@ -119,10 +155,30 @@ export async function progressReconcile(page, url, language = "zh", mini = false
     assert.equal(await panel.locator('[data-state="conflict"] input').count(), 0);
     assert.equal(await panel.locator('[data-state="conflict"]').count(), 3);
     assert.equal(await save.isDisabled(), true);
-    const choose = async () => {
+    const selectNew = panel.getByRole("button", { name: t("选中新增进展（{0}）").replace("{0}", 2) });
+    await selectNew.press("Enter");
+    assert.equal(await panel.locator("input:checked").count(), 2);
+    assert.equal(await panel.locator('[data-state="new"] input:checked').count(), 2);
+    await panel.getByRole("checkbox", { name: /Doors marked/ }).press("Space");
+    await button(panel, "取消选择新增进展").press("Enter");
+    assert.equal(await panel.locator("input:checked").count(), 1);
+    assert.ok(await panel.getByRole("checkbox", { name: /Doors marked/ }).isChecked());
+    await panel.getByRole("checkbox", { name: /Doors marked/ }).press("Space");
+    assert.ok(await save.isDisabled());
+    const choose = async (resumeFrame = false) => {
       for (const text of ["Shared result", "Ramp measured", "Doors marked"]) {
-        await panel.getByRole("checkbox", { name: new RegExp(text) }).press("Space");
+        const input = panel.getByRole("checkbox", { name: new RegExp(text) });
+        if (resumeFrame && text === "Shared result") {
+          await input.focus();
+          await page.keyboard.down("Space");
+          try { await page.evaluate(() => window.resumeComparisonFrame()); }
+          finally { await page.keyboard.up("Space"); }
+        } else await input.press("Space");
+        assert.ok(await input.isChecked(), text + " was not selected");
       }
+      assert.equal(await panel.locator("input:checked").count(), 3);
+      const addition = await panel.locator(".sk-progress-addition").innerText();
+      for (const text of ["Shared result", "Ramp measured", "Doors marked"]) assert.ok(addition.includes(text), text);
     };
     await choose();
     assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
@@ -139,15 +195,26 @@ export async function progressReconcile(page, url, language = "zh", mini = false
     assert.ok(await save.isDisabled());
     assert.equal(await panel.locator("input:checked").count(), 3);
     assert.equal(target(await tasks()).notes, edited);
+    // A late frame between Space down and up must not steal focus from
+    // a checkbox after a recheck. Run it at exactly that point.
+    await page.evaluate(() => {
+      const frame = window.requestAnimationFrame, pending = [];
+      window.requestAnimationFrame = callback => pending.push(callback);
+      window.resumeComparisonFrame = () => {
+        window.requestAnimationFrame = frame;
+        delete window.resumeComparisonFrame;
+        for (const callback of pending) callback(performance.now());
+      };
+    });
     await button(panel, "重新核对任务").press("Enter");
-    await choose();
+    await choose(true);
     await save.press("Enter");
     await button(panel, "关闭对账").click();
     const after = await tasks();
     const saved = target(after);
     assert.ok(saved.notes.startsWith(edited + "\n\n"));
     for (const word of ["Confirmed six seats", "Shared result", "Ramp measured", "Doors marked"])
-      assert.equal(saved.notes.split(word).length, 2);
+      assert.equal(saved.notes.split(word).length, 2, word);
     assert.doesNotMatch(saved.notes, /Tests|30%|Call venue/);
     assert.equal(after.length, before.length);
     assert.deepEqual(after.find(item => item.id === duplicate.id), before.find(item => item.id === duplicate.id));
@@ -160,7 +227,8 @@ export async function progressReconcile(page, url, language = "zh", mini = false
     assert.deepEqual(requests.map(item => item.op), ["task.reconcileProgress", "task.reconcileProgress"]);
     assert.equal(requests[1].payload.sources.length, 2);
     if (mini) {
-      assert.deepEqual(await page.evaluate(() => window.progressCalls), { runs: 0, reads: ["current", rows[1].sessionId] });
+      assert.deepEqual(await page.evaluate(() => window.progressCalls), {
+        runs: 0, reads: [...(quick ? [rows[0].sessionId, rows[0].sessionId] : ["current"]), rows[1].sessionId] });
       assert.doesNotMatch(JSON.stringify(requests), /progress-chat-/);
     } else assert.equal(reads.length, 2);
     assert.doesNotMatch(JSON.stringify(requests), /Tests|30%|Call venue|Private venue|Unrelated chat/);

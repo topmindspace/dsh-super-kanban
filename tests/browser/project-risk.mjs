@@ -38,7 +38,8 @@ export async function projectRisk(page, url, language = "zh", mini = false) {
     wait: { who: "Private crew", what: "Private reply", followUpDate: late } });
   const venue = await project("Main hall", milestone);
   const room = await create(venue, "Room layout", { status: "in_progress" });
-  await create(await project("Lighting"), "Test lights", { dueDate: next });
+  const normal = await project("Audio guide");
+  await create(normal, "Record introduction", { status: "in_progress", dueDate: next });
   const before = await state();
   const go = view => page.locator('[data-sk-view="' + view + '"]').press("Enter");
   const riskFilter = page.locator(".sk-project-filters").getByRole("button", { name: t("有风险"), exact: true });
@@ -66,6 +67,15 @@ export async function projectRisk(page, url, language = "zh", mini = false) {
     await page.goto(url + (mini ? "" : "/?lang=" + language));
     await go("projects");
     await alert(print).filter({ hasText: proof.title }).waitFor();
+    const icon = group => card(group).locator(".sk-project-attention svg").first().evaluate(svg => ({
+      color: getComputedStyle(svg).color, shape: svg.innerHTML,
+      neutral: getComputedStyle(svg.parentElement.querySelector(".sk-project-attention-chevron")).color,
+    }));
+    const routine = await icon(normal), conflict = await icon(print);
+    assert.equal(routine.color, routine.neutral);
+    assert.notEqual(conflict.color, routine.color);
+    assert.notEqual(conflict.shape, routine.shape);
+    assert.equal(await alert(normal).count(), 0);
     assert.equal(await riskFilter.locator("span").innerText(), "3");
     await riskFilter.press("Enter");
     await page.setViewportSize({ width: 320, height: 740 });

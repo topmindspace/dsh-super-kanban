@@ -1312,6 +1312,9 @@ function ProjectsView({ standalone, projectChoices, recovering, onLinked, listCa
       projectChoices, impact.index);
     const { task, direct, headline, preview, destination, action } = next || {};
     const upcoming = destination === "schedule";
+    const warning = task && item.risks.some(risk => risk.id === task.id);
+    const icon = warning ? "alert" : upcoming ? "calendar" : focus === "review" ? "file" :
+      destination === "priority" ? "pin" : action?.section === "reply" ? "chat" : task?.dueDate ? "calendar" : "target";
     if (direct) previews.set(scope, { task, section: action.section, pageKey, preview });
     const inspect = event => {
       const current = livePreviews.current?.get(scope);
@@ -1368,7 +1371,7 @@ function ProjectsView({ standalone, projectChoices, recovering, onLinked, listCa
           title: (direct ? action.label : upcoming ? t("查看项目日程 {0}", [displayName]) : headline) + " · " + preview,
           "aria-haspopup": direct ? "dialog" : undefined, "data-early-risk": next.early || undefined,
           onClick: direct ? inspect : () => open(destination),
-        }, h(Icon, { name: upcoming ? "calendar" : focus === "review" ? "file" : destination === "priority" ? "pin" : "alert", size: 13 }),
+        }, h(Icon, { name: icon, size: 13, className: warning ? "sk-project-warning" : undefined }),
           h("strong", null, headline),
           h("span", { className: "sk-project-attention-preview" }, preview),
           h(Icon, { name: "chevron", size: 12, className: "sk-project-attention-chevron" })) : null,

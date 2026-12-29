@@ -195,6 +195,25 @@ function SessionInbox({ feed, boardId, host, projects, tasks, visibleTasks, defa
     controller.current = null;
     setBusy("");
   }
+  async function compareListed(items) {
+    if (controller.current || busy || expired || feed.reconciliation || !canCreate) return;
+    setMessage("");
+    setBusy("read");
+    const run = new AbortController();
+    controller.current = run;
+    const entries = await feed.readLinked(items, run.signal);
+    if (controller.current !== run) return;
+    controller.current = null;
+    if (!run.signal.aborted && entries) {
+      const task = items[0].task;
+      const sources = nativeProgressSources(entries, task);
+      const group = progressGroup(task, sources, projects.find(row => row.id === task.projectId), boardId);
+      if (group.valid && group.rows.length && sources.filter(row => !row.earlier).length === items.length) {
+        feed.setReconciliation({ group, selected: [], batch: items.map(item => item.id) });
+      } else setMessage(t("会话已变化，请重新补查。"));
+    }
+    setBusy("");
+  }
   async function analyze() {
     if (!validPreview || busy || controller.current) return;
     const run = new AbortController();
@@ -315,6 +334,8 @@ function SessionInbox({ feed, boardId, host, projects, tasks, visibleTasks, defa
     ...(feed.check ? [["catchup", t("待补查"), matches.filter(item => item.catchup)]] : []),
   ];
   const visible = (buckets.find(([id]) => id === filter) || buckets[0])[2];
+  const batches = !draft && boardId && canCreate && !expired && filter === "catchup" && feed.check && !feed.reconciliation
+    ? listedProgressGroups(visible, feed.check, feed.uniqueOwner, projects, boardId) : [];
   const next = draft && !disabled && onRefresh && visible.find(item => item.id !== row.id && !item.hidden &&
     (item.unread || item.catchup) && !closedLabel(item.task) && !isActiveSession(item.status) && item.status !== "pending");
   const savedRow = receipt && feed.items.find(item => item.id === receipt.source);
@@ -351,7 +372,15 @@ function SessionInbox({ feed, boardId, host, projects, tasks, visibleTasks, defa
     feed.check && h("section", { className: "sk-catchup", role: "status" },
       h("strong", null, t("已核对 {0} 个关联会话 · {1} 个有更新", [feed.check.seen, feed.check.newer])),
       (feed.check.missing || feed.check.uncertain) ? note(t("{0} 个未在最近列表中，{1} 个时间不明。", [feed.check.missing, feed.check.uncertain])) : null,
-      note(t("仅核对最近列表。点选后读取最新回复，离线期间的中间回合可能缺失。"))),
+      note(t("仅核对最近列表。点选后读取最新回复，离线期间的中间回合可能缺失。")),
+      batches.map(items => {
+        const task = items[0].task;
+        return h("button", { type: "button", key: JSON.stringify(items.map(row => [row.id, row.order])),
+          className: "sk-btn sk-reconcile-open sk-reconcile-batch", disabled: !!busy, onClick: () => compareListed(items) },
+          h("b", null, [destinations.get(task.projectId), titles.get(task.id)].filter(Boolean).join(" · ")),
+          t("提取以下 {0} 条会话并对账", [items.length]),
+          items.map(item => h("small", { key: item.id }, [item.title, context(item), boardTime(item.stamp)].filter(Boolean).join(" · "))));
+      })),
     (feed.items.length > 0 || (feed.listed && source.searchMetadata)) && h(React.Fragment, null,
       h("input", { className: "sk-input", type: "search", placeholder: t("搜索会话或任务"), "aria-label": t("搜索会话或任务"),
         value: query, maxLength: source.searchMetadata ? 100 : undefined, disabled: !!busy,

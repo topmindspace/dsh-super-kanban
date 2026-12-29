@@ -181,6 +181,33 @@ function progressSelectable(row) {
     ![...INSIGHT_SECRET, ...INSIGHT_UNSAFE].some(rule => rule.test(row.text));
 }
 
+function newProgressRows(rows) {
+  return rows.filter(row => row.state === "new" && row.kind === "summary" && progressSelectable(row) &&
+    !/(?:\d\s*[%％]|^(?:进度|下一步|文件|交付物|progress|next steps?|files?|deliverables?)\s*[:：])/i.test(row.text) &&
+    !row.source.insight.artifacts?.some(file => file.ref && row.text.includes(file.ref)) &&
+    !row.source.insight.nextSteps?.some(step => stepKey(step) === stepKey(row.text)));
+}
+
+// Start only from the results of a deliberate linked-chat check. Exclude
+// watches, previous lists, and chats outside the user's current filter.
+function listedProgressGroups(items, check, uniqueOwner, projects, boardId) {
+  const groups = new Map();
+  for (const item of items) {
+    const task = item.task;
+    if (!item.catchup || item.hidden || item.event || !item.title || !item.stamp || item.order !== check.order ||
+        !check.ids.has(item.id) || !task || item.shared || uniqueOwner(item) !== task ||
+        isActiveSession(item.status) || item.status === "pending" || item.stamp <= sessionWatermark(task, item) ||
+        (!item.key && !task.sessions?.some(link => link.id === item.id))) continue;
+    if (!groups.has(task)) groups.set(task, []);
+    groups.get(task).push(item);
+  }
+  return [...groups.values()].filter(rows => {
+    if (rows.length < 2 || rows.length > 10) return false;
+    const task = rows[0].task;
+    return progressGroup(task, [], projects.find(row => row.id === task.projectId), boardId).valid;
+  });
+}
+
 function progressGroup(task, sources, project, boardId) {
   const rows = compareProgress(task, sources);
   const target = { id: task.id, expectedCreatedAt: task.createdAt, expectedUpdatedAt: task.updatedAt,
@@ -220,7 +247,8 @@ function ReconcileProgress({ feed, boardId, projects, target, disabled, onRefres
   }
   const groups = [];
   for (const task of tasks.values()) {
-    const sources = nativeProgressSources(feed.items, task);
+    const scope = draft?.batch && sameTaskChoice(task, draft.group.task) ? draft.batch : null;
+    const sources = nativeProgressSources(scope ? feed.items.filter(row => scope.includes(row.id)) : feed.items, task);
     if (!sources.length || (!target && sources.length < 2)) continue;
     const project = projects.find(row => row.id === task.projectId);
     const group = progressGroup(task, sources, project, boardId);
@@ -232,10 +260,10 @@ function ReconcileProgress({ feed, boardId, projects, target, disabled, onRefres
   const active = show && groups.find(group => sameTaskChoice(group.task, draft.group.task));
   const stale = show && (!active?.valid || active.revision !== draft.group.revision);
   const pending = React.useRef(false);
-  const freeze = group => {
-    change({ group, selected: [] });
-    requestAnimationFrame(() => controls.current?.focus());
-  };
+  const freeze = group => change({ group, selected: [], batch: draft?.batch });
+  React.useLayoutEffect(() => {
+    if (show) controls.current?.focus();
+  }, [show, draft?.group]);
   if (!show) return groups.map(group => h("button", { type: "button", key: taskChoiceKey(group.task),
     className: "sk-btn sk-reconcile-open", disabled: !!disabled || !!draft || !group.valid,
     onClick: () => freeze(group) },
@@ -250,6 +278,10 @@ function ReconcileProgress({ feed, boardId, projects, target, disabled, onRefres
     h("button", { type: "button", className: "sk-btn", disabled: !!busy, onClick: () => change(null) }, t("关闭对账")));
   const plan = selectedProgress(group, selected);
   const blocked = !!(busy || disabled || stale || failed || saved);
+  const fresh = newProgressRows(group.rows);
+  const allNew = fresh.every(row => selected.includes(row));
+  const toggleFresh = () => change({ ...draft, selected: allNew ? selected.filter(row => !fresh.includes(row)) :
+    [...new Set([...selected, ...fresh])] });
   const apply = async event => {
     if (pending.current || event.detail > 1 || blocked || !plan.payload.addition || plan.warning) return;
     if (!feed.canReconcile(group.sources)) return change(current => current?.group === group ?
@@ -278,6 +310,8 @@ function ReconcileProgress({ feed, boardId, projects, target, disabled, onRefres
     saved ? h("p", { role: "status" }, t("进展已追加到备注")) :
       h(React.Fragment, null, h("p", null, comparisonTitle(group.rows)),
         h("p", { className: "sub" }, t("只列出已提取的关联会话。勾选要追加到原卡备注的内容，冲突项留给你核对。")),
+        fresh.length > 1 && h("button", { type: "button", className: "sk-btn", disabled: blocked, onClick: toggleFresh },
+          allNew ? t("取消选择新增进展") : t("选中新增进展（{0}）", [fresh.length])),
         h(ProgressFacts, { rows: group.rows, selection: selected, disabled: blocked,
           toggle: (row, add) => change({ ...draft, selected: add ? [...selected, row] : selected.filter(item => item !== row) }) }),
         plan.payload.addition && h("div", { className: "sk-progress-addition" }, h("strong", null, t("将追加到备注末尾")),

@@ -41,7 +41,7 @@ async function mount({ target = "session", placeDraft, prepareSession, onCommand
   const env = vm.createContext({ continuationCaution, React, h: (type, props, ...children) => ({ type, props: props || {}, children }),
     AbortController, setTimeout, clearTimeout, Icon: noop, OptionPills: noop, PROMPT_POLISH_LIMIT: 3000,
     t: (text, values = []) => text.replace(/\{(\d+)\}/g, (_, i) => values[i] ?? _), cx: (...parts) => parts.filter(Boolean).join(" "), inertProp: x => x ? "" : undefined,
-    isComposingKey: () => false, sessionContextOf: () => ({ sessionId: "old" }), useBodyScrollLock: noop,
+    displayLocale: () => "zh-CN", isComposingKey: () => false, sessionContextOf: () => ({ sessionId: "old" }), useBodyScrollLock: noop,
     useDialogFocus: (_dialog, callback) => { escape = callback; }, pendingHandoff: null,
     copyToClipboard: async text => { state.clipboard.push(text); return clipboard(text); },
     command: async (op, payload, signal) => {

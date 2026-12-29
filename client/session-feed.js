@@ -26,12 +26,13 @@ async function captureFingerprint(id) {
 // several subjects. Resolve it once for the list, catch-up and review.
 function sessionOwnerLookup(tasks, standalone) {
   let owners;
-  const shared = new Map();
+  const shared = new Map(), ambiguous = new Set();
   const active = task => !task.archived && task.status !== "done";
   const add = (id, task) => {
     if (!id) return;
     const prior = owners.get(id);
     if (!prior) { owners.set(id, task); return; }
+    if (prior !== task) ambiguous.add(id);
     if (standalone || prior === task || !active(task)) return;
     if (!active(prior)) { owners.set(id, task); return; }
     if (prior.id === task.id) return;
@@ -55,6 +56,12 @@ function sessionOwnerLookup(tasks, standalone) {
   lookup.shared = row => {
     if (!owners) lookup(row);
     return shared.get(row.id);
+  };
+  // A closed card can still own this chat. Keep the single-chat picker
+  // unchanged, but never include ambiguous ownership in a group read.
+  lookup.unique = row => {
+    const owner = lookup(row);
+    return owner && !ambiguous.has(standalone ? row.key : row.id) ? owner : null;
   };
   return lookup;
 }
@@ -154,7 +161,7 @@ function useSessionFeed(host, tasks, active, expired = false, boardId) {
       const report = linkedOnly && catchupReport(values, state.tasks, host.standalone, state.owner);
       const batch = linkedOnly ? report.matches : values;
       if (linkedOnly) {
-        setCheck({ at: Date.now(), seen: batch.length, ids: report.ids, newer: report.newer,
+        setCheck({ at: Date.now(), order, seen: batch.length, ids: report.ids, newer: report.newer,
           uncertain: report.uncertain, missing: report.missing });
       }
       merge(batch.map(item => ({ ...item, order })), !linkedOnly && !state.stop ? order : 0);
@@ -162,7 +169,7 @@ function useSessionFeed(host, tasks, active, expired = false, boardId) {
       return true;
     } catch (err) { if (state.epoch === epoch) fail(err); }
   };
-  const read = async (id, signal) => {
+  const read = async (id, signal, collectOnly = false) => {
     const epoch = state.epoch, order = ++state.order;
     setNotice("");
     try {
@@ -184,7 +191,9 @@ function useSessionFeed(host, tasks, active, expired = false, boardId) {
       const previous = value.previous?.text ? replySnapshot(sessionInsight(value.previous), value.previous.updatedAt) : null;
       const prior = last && (previous || priorReply({ last }, old));
       const extractedFor = task && { ...taskChoice(task), projectId: task.projectId, workspaceId: task.workspaceId };
-      merge([{ ...row, selected: true, proposal: insight, last, prior, extractedFor }]);
+      const entry = { ...row, selected: true, proposal: insight, last, prior, extractedFor };
+      if (collectOnly) return entry;
+      merge([entry]);
       const excerpt = sessionInsightText(value.text);
       return { row, insight, excerpt, input: JSON.stringify({ title: insight.title, reply: excerpt }), shared: state.owner.shared(row),
         task, prior, priorFromHost: !!previous, requestId: newCreationIntentId() };
@@ -252,6 +261,39 @@ function useSessionFeed(host, tasks, active, expired = false, boardId) {
   // A host listener can revoke a grant before React rerenders the list.
   // Check the current generation, owner and exact extracted reply at send time.
   const epoch = state.epoch;
+  // The button describes a frozen list. Stop at the first invalidation.
+  // Never replace a missing row with a different chat or publish a partial read.
+  const readLinked = async (items, signal) => {
+    if (!check || items.length < 2 || items.length > 10 || new Set(items.map(item => item.id)).size !== items.length ||
+        items.some(item => item.task !== items[0].task || !item.catchup || !check.ids.has(item.id) || item.order !== check.order)) return;
+    const allowed = () => !signal.aborted && active && !expired && state.source === source &&
+      state.epoch === epoch && boardId && state.boardId === boardId && items.every(item => {
+        const current = state.rows.find(row => row.id === item.id);
+        const task = current && state.owner.unique(current);
+        return current && !current.hidden && !current.event && !current.seen && current.order === item.order && current.stamp === item.stamp &&
+          current.key === item.key && sameTaskChoice(item.task, task) && item.task.updatedAt === task.updatedAt &&
+          task.projectId === item.task.projectId && task.workspaceId === item.task.workspaceId;
+      });
+    const entries = [];
+    for (const item of items) {
+      if (!allowed()) break;
+      const fresh = await read(item.id, signal, true);
+      if (!fresh) return;
+      if (fresh.stamp !== item.stamp || fresh.key !== item.key || !fresh.last || fresh.title !== item.title ||
+          fresh.workspaceTitle !== item.workspaceTitle || (item.version && item.version !== fresh.version) ||
+          (fresh.status !== "idle" && fresh.status !== "completed") || (!fresh.key && !fresh.version)) break;
+      entries.push(fresh);
+    }
+    if (entries.length !== items.length || !allowed()) {
+      if (!signal.aborted && state.epoch === epoch) {
+        setCheck(null);
+        setNotice(t("会话已变化，请重新补查。"));
+      }
+      return;
+    }
+    merge(entries);
+    return entries.map(entry => ({ ...entry, task: items[0].task }));
+  };
   const canReconcile = sources => active && !expired && state.source === source && state.epoch === epoch &&
     sources.every(({ item }) => {
       const current = state.rows.find(row => row.id === item.id);
@@ -260,5 +302,5 @@ function useSessionFeed(host, tasks, active, expired = false, boardId) {
         sameTaskChoice(item.task, state.owner(current)) && item.task.updatedAt === state.owner(current).updatedAt;
     });
   return { items, tracking, check, linked, reconciliation, setReconciliation, canReconcile, count: items.filter(item => item.unread).length, listed, watching, notice,
-    pause, watch, list, read, mark, reset, denied, review, setReview };
+    pause, watch, list, read, readLinked, uniqueOwner: owner.unique, mark, reset, denied, review, setReview };
 }

@@ -9,11 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 改进
 
-- 会话收件箱可一起核对同一张卡已提取的多条会话，区分新增、已记、重复、更早和冲突内容。只把选中的进展追加到原备注，不改已读时间。
-- 项目可提前发现前置或跟进日期晚于交付、临近交付仍受阻等风险，点建议可直达需要核对的位置。
+- 检查关联会话更新后，可一次提取列出的同卡会话并对账。可单独选取或一起勾选明确新增的进展。只追加到原备注，不改已读时间。
+- 项目可提前发现前置或跟进日期晚于交付、临近交付仍受阻等风险，点建议可直达需要核对的位置。正常推进的任务使用中性图标，警告三角形只标记有风险的任务。
 - 换工具续做时可选用同项目已验收任务的一条相关经验，先看依据和出处，手写稿保持原样。
 
-**English.** Compare extracted chats on the same task and append selected updates without marking chats as read. Projects flag late prerequisites, follow-ups scheduled after delivery and blockers near a deadline. When switching tools, you can include one relevant lesson from another accepted task in the project without changing your draft.
+**English.** Check linked chats, then extract and compare the listed chats for one task in a single action. Select new updates together or individually and append them without marking chats as read. Projects flag late prerequisites, follow-ups scheduled after delivery and blockers near a deadline. Warning triangles identify tasks at risk. When switching tools, you can include one relevant lesson from another accepted task in the project without changing your draft.
 
 - 粘贴回复后可按原卡目标、验收条件和未完成项查看原句、失败与缺项。范围有出入时须先核对。可改写追问稿，复制或放进宿主输入框，自行决定是否发送。
 - 项目卡、概览和复盘会说明当前先看哪项、为什么，点开可直达回复、问题、依赖或待核对的结果。安排在以后的跟进会显示等待原因。
