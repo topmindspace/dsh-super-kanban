@@ -99,7 +99,12 @@ function fixture(t, pause, excludeWorkspaces = ["b"]) {
     ev("todo/write", 6, { todos: [{ content: "Release", status: "pending" }] }),
     ev("deliverables/presented", 7, { files: [{ path: "README.md", description: "Delivery plan" }] }),
     ev("turn/end", 8, { turn: 1, reason: { kind: "completed" } })];
-  replace(log(id), rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+  function transcript(sid, cwd) {
+    const events = structuredClone(rows);
+    Object.assign(events[0].data, { id: sid, cwd });
+    replace(log(sid), events.map(row => JSON.stringify(row)).join("\n") + "\n");
+  }
+  transcript(id, a.path);
   const discover = () => createSessionSource({ dshHome: f.home }).discover();
   const start = async (workspaceId = null) => {
     const { scanScope } = (await f.board()).data;
@@ -115,8 +120,175 @@ function fixture(t, pause, excludeWorkspaces = ["b"]) {
       await new Promise(setImmediate);
     }
   };
-  return { home: f.home, source, file, a, b, save, move, project, projection, log, discover, start, finish,
-    calls: () => [preparations, streams] };
+  return { home: f.home, source, file, a, b, save, move, project, projection, log, transcript, discover, start, finish,
+    command: f.command, calls: () => [preparations, streams] };
+}
+
+test("explicit analysis cannot follow an in-place move to an excluded log directory", { timeout: 12_000 }, async t => {
+  const f = fixture(t);
+  f.a.sessionIds = [];
+  f.save();
+  await f.start();
+  const [task] = (await f.finish()).tasks;
+  assert.equal(task.workspaceId, "a");
+  const calls = f.calls();
+  f.transcript(id, f.b.path);
+  const reply = await f.command("task.analyze", { id: task.id, expectedUpdatedAt: task.updatedAt });
+  assert.deepEqual({ status: reply.status, calls: f.calls() }, { status: 409, calls });
+});
+
+for (const projection of [false, true]) {
+  test("the transcript points to an excluded directory despite " + (projection ? "a stale projection" : "no projection"),
+    { timeout: 12_000 }, async t => {
+      const f = fixture(t);
+      f.a.sessionIds = [];
+      f.save();
+      f.transcript(id, f.b.path);
+      if (projection) f.project(id, f.a.path);
+      await f.start();
+      const board = await f.finish();
+      assert.deepEqual({ calls: f.calls(), cards: board.tasks.map(task => task.workspaceId) },
+        { calls: [0, 0], cards: [] });
+    });
+}
+
+test("only verified transcript directories participate in later scoped scans", { timeout: 12_000 }, async t => {
+  const f = fixture(t, null, []);
+  f.a.sessionIds = [];
+  f.save();
+  await f.start("b");
+  assert.equal((await f.finish()).scan.total, 0, "a scoped request cannot decode every unknown source");
+  await f.start();
+  const board = await f.finish();
+  assert.deepEqual({ calls: f.calls(), cards: board.tasks.map(task => task.workspaceId) },
+    { calls: [1, 1], cards: ["a"] });
+  for (const scope of ["a", "b"]) {
+    await f.start(scope);
+    assert.equal((await f.finish()).scan.total, scope === "a" ? 1 : 0);
+  }
+});
+
+test("a transcript with no directory or registered workspace remains globally scannable", { timeout: 12_000 }, async t => {
+  const f = fixture(t, null, []);
+  fs.unlinkSync(f.file);
+  f.transcript(id, undefined);
+  await f.start();
+  const board = await f.finish();
+  assert.deepEqual(f.calls(), [1, 1]);
+  assert.deepEqual(board.tasks.map(task => task.workspaceId), [null]);
+});
+
+test("a shared transcript-only directory cannot choose an owner", { timeout: 12_000 }, async t => {
+  const f = fixture(t);
+  f.a.sessionIds = [];
+  f.b.path = f.a.path;
+  f.save();
+  await f.start();
+  const board = await f.finish();
+  assert.deepEqual({ calls: f.calls(), cards: board.tasks.length }, { calls: [0, 0], cards: 0 });
+});
+
+test("a stale directory hint never becomes a signed transcript claim through the metadata cache", t => {
+  const f = fixture(t);
+  f.a.sessionIds = [];
+  f.save();
+  f.transcript(id, undefined);
+  f.project(id, f.a.path);
+  const original = f.source.discover(), input = original.sessions[0];
+  const cached = f.source.metaFromParsed(f.source.loadParsed(input));
+  assert.equal(cached.cwd, f.a.path);
+  assert.equal(cached.cwdFromLog, false);
+  f.project(id, f.b.path);
+  const next = f.source.discover(), row = next.sessions[0];
+  const current = f.source.createScanOwnership(next);
+  assert.equal(current.resolve(row, cached), true);
+  assert.equal(current(row), true);
+  assert.deepEqual([cached.cwd, cached.workspaceId], [f.b.path, "b"]);
+});
+
+test("transcript claims are bound to the original header, roots, and session version", t => {
+  const f = fixture(t);
+  f.a.sessionIds = [];
+  f.save();
+  const discovery = f.source.discover(), row = discovery.sessions[0];
+  const parsed = f.source.metaFromParsed(f.source.loadParsed(row));
+  assert.equal(parsed.cwdFromLog, true);
+  const current = f.source.createScanOwnership(discovery);
+  for (const patch of [{ sigKey: "stale" }, { file: f.log("other") }, { nativeIdentityRev: 3 }]) {
+    assert.equal(current.resolve(row, { ...parsed, ...patch }), false);
+  }
+  [f.a.path, f.b.path] = [f.b.path, f.a.path];
+  f.save();
+  assert.equal(current.resolve(row, parsed), true);
+  assert.equal(row.workspaceId, "a", "a later ownership change cannot expand the original scope");
+  assert.equal(current(row), false);
+  [f.a.path, f.b.path] = [f.b.path, f.a.path];
+  f.save();
+  assert.equal(current(row), true);
+  row.cwd = f.b.path;
+  assert.equal(current(row), false);
+});
+
+test("removing a projection cannot change the excluded synthetic directory ID", { timeout: 12_000 }, async t => {
+  const f = fixture(t);
+  f.a.sessionIds = [];
+  f.save();
+  const cwd = path.join(f.home, "synthetic-root");
+  f.transcript(id, cwd);
+  f.project(id, cwd);
+  const expected = f.discover().sessions[0].workspaceId;
+  assert.match(expected, /^ws_/);
+  fs.unlinkSync(f.projection(id));
+  const discovery = f.source.discover(), row = discovery.sessions[0];
+  const parsed = f.source.metaFromParsed(f.source.loadParsed(row));
+  const current = f.source.createScanOwnership(discovery);
+  assert.equal(current.resolve(row, parsed), true);
+  assert.equal(row.workspaceId, expected);
+  assert.equal(current(row), true);
+  assert.equal(discovery.workspaces.find(item => item.id === expected)?.path, cwd);
+});
+
+test("an unregistered child cannot contribute transcript evidence across the parent's directory", { timeout: 12_000 }, async t => {
+  const f = fixture(t, null, []);
+  const child = "fixture-independent-child";
+  f.transcript(child, f.b.path);
+  f.project(id, f.a.path, [child]);
+  await f.start();
+  const board = await f.finish();
+  assert.deepEqual(board.tasks.map(task => task.workspaceId), ["a"]);
+  assert.deepEqual(board.tasks[0].evidence.filter(row => row.sessionId === child), []);
+});
+
+test("a secondary directory registered through a v3 environment cannot leak transcript data", { timeout: 12_000 }, async t => {
+  const f = fixture(t);
+  f.a.sessionIds = [];
+  const alternate = path.join(f.home, "another");
+  replace(f.file, { global: { workspaceIds: ["a", "b"] }, tables: {
+    workspaces: { a: f.a, b: { ...f.b, defaultEnvironmentId: "host" } },
+    environments: { host: { resources: [{ kind: "dir", path: f.b.path }, { kind: "dir", path: alternate }] } },
+  } });
+  f.transcript(id, alternate);
+  await f.start();
+  const board = await f.finish();
+  assert.deepEqual({ calls: f.calls(), cards: board.tasks.length }, { calls: [0, 0], cards: 0 });
+});
+
+for (const pause of ["prepare", "retry", "response"]) {
+  for (const change of ["registration", "log"]) {
+    test("transcript-only ownership detects a changed " + change + " during " + pause, { timeout: 12_000 }, async t => {
+      const f = fixture(t, pause);
+      f.a.sessionIds = [];
+      f.save();
+      await f.start();
+      if (change === "registration") {
+        [f.a.path, f.b.path] = [f.b.path, f.a.path];
+        f.save();
+      } else f.transcript(id, f.b.path);
+      const board = await f.finish();
+      assert.deepEqual({ calls: f.calls(), cards: board.tasks.length, kind: board.scan.resultKind },
+        { calls: [pause === "retry" ? 2 : 1, pause === "prepare" ? 0 : 1], cards: 0, kind: "partial" });
+    });
+  }
 }
 
 test("display order cannot hide an excluded explicit owner from discovery or scanning", { timeout: 12_000 }, async t => {
@@ -372,8 +544,10 @@ test("repeated checks reuse the workspace index without rediscovering or opening
   const f = fixture(t);
   const source = createSessionSource({ dshHome: f.home });
   const before = source.discover(), current = source.createScanOwnership(before);
+  const parsed = source.metaFromParsed(source.loadParsed(before.sessions[0]));
   const read = fs.readFileSync, reads = [], walk = t.mock.method(fs, "readdirSync");
   t.mock.method(fs, "readFileSync", (name, ...opts) => { reads.push(name); return read(name, ...opts); });
+  assert.equal(current.resolve(before.sessions[0], parsed), true);
   for (let i = 0; i < 200; i++) assert.equal(current(before.sessions[0]), true);
   f.move();
   for (let i = 0; i < 200; i++) assert.equal(current(before.sessions[0]), false);

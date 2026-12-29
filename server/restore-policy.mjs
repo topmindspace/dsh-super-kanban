@@ -1,5 +1,6 @@
 // A restore replaces board content. It cannot silently enable a reader,
 // widen its scope or grant automated imports that the local owner stopped.
+import { createHash } from "node:crypto";
 import { t } from "./i18n.mjs";
 import { WORKSPACE_EXCLUSION_LIMIT } from "./store.mjs";
 import { SOURCE_IGNORE_LIMIT, importStart, importTarget, indexDirectory, normalizeExternalExclusions, sameConnection, suppressExternalRefs } from "./source-records.mjs";
@@ -99,6 +100,17 @@ function targets(state, directories) {
     groups.set(id, group);
   }
   return groups;
+}
+
+// Board revision and file bytes do not cover the live DSH registry. Bind
+// effective tool grants, including destinations and cross-scope opt-outs,
+// without invalidating a preview for unrelated registry metadata.
+export function restoreConsentHash(current, restored) {
+  const workspaceGrant = c => c.scope.startsWith("ws:");
+  if (!restored.localSources.length ||
+      (!restored.localSources.some(workspaceGrant) && !current.localSources.some(workspaceGrant))) return undefined;
+  return createHash("sha256").update(JSON.stringify(restored.localSources.map(c =>
+    [c.scope, c.directory, c.tool, !!c.paused, !!c.autoRefresh, importStart(c), c.ignored]))).digest("hex");
 }
 
 export function restoreConsentSummary(state) {

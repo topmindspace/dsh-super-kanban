@@ -130,6 +130,43 @@ test("modern boards with missing exclusions or malformed reading limits cannot f
   assert.equal(legacy.load().state.recoveryRequired, undefined, "legacy opt-outs were optional");
 });
 
+test("a missing modern connection ignore list isolates the same source across scopes", t => {
+  const dshHome = temporary(t);
+  const store = createStore({ dshHome });
+  const state = createEmptyState();
+  const link = { directory: dshHome, tool: "opencode", autoRefresh: true, autoImport: true, autoImportSince: 1 };
+  state.localSources = [
+    { ...link, scope: "ws:a", ignored: ["private-fixture"] },
+    { ...link, scope: "ws:b", ignored: [] },
+    { ...link, scope: "ws:b", tool: "claude", ignored: [] },
+  ];
+  store.saveState(state);
+  const raw = JSON.parse(fs.readFileSync(store.stateFile));
+  delete raw.localSources[0].ignored;
+  const bytes = Buffer.from(JSON.stringify(raw));
+  fs.writeFileSync(store.stateFile, bytes);
+  const loaded = store.load();
+  assert.equal(loaded.state.recoveryRequired, "sources");
+  assert.equal(loaded.state.settings.autoScan, false);
+  assert.equal(loaded.partialBackup, true);
+  assert.deepEqual(fs.readFileSync(store.stateFile), bytes);
+  assert.ok(fs.readdirSync(store.backupsDir).some(name => fs.readFileSync(join(store.backupsDir, name)).equals(bytes)));
+  assert.throws(() => store.readBackup(structuredClone(raw)));
+  const legacy = structuredClone(raw);
+  delete legacy.externalImportExclusions;
+  assert.equal(store.readBackup(legacy).recoveryRequired, undefined);
+  store.saveState(loaded.state);
+  const after = createStore({ dshHome }).load().state;
+  assert.equal(after.recoveryRequired, "sources");
+  for (const connection of after.localSources.slice(0, 2)) {
+    assert.equal(connection.paused, true);
+    assert.equal(connection.autoImport, undefined);
+    assert.equal(connection.autoImportSince, undefined);
+  }
+  assert.equal(after.localSources[2].autoImport, true);
+  assert.equal(after.localSources[2].paused, undefined);
+});
+
 test("a missing state with a prior ledger or saved cache cannot start a new board automatically", t => {
   for (const marker of ["paired-ledger.json", "sync-ledger.json", "sessions-cache.json"]) {
     const dshHome = temporary(t);

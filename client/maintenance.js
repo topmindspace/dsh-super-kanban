@@ -172,6 +172,7 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
     if (confirmation) {
       headers["X-Super-Kanban-Expected-Saved-At"] = confirmation.expectedSavedAt;
       headers["X-Super-Kanban-Backup-Hash"] = confirmation.backupHash;
+      if (confirmation.consentHash) headers["X-Super-Kanban-Consent-Hash"] = confirmation.consentHash;
     }
     try {
       // Use the original bytes twice: preview is read-only and confirmation
@@ -362,7 +363,8 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
                 const result = await uploadBackupFile(backup, preview);
                 if (preview.mode === "migrate" && result.data?.unchanged) { clearPreview(); pushToast(t("内容已存在，无需重复迁移。"), "info"); return; }
               }
-              else await command("backup.restore", { ...backup, expectedSavedAt: preview.expectedSavedAt, backupHash: preview.backupHash });
+              else await command("backup.restore", { ...backup, expectedSavedAt: preview.expectedSavedAt,
+                backupHash: preview.backupHash, ...(preview.consentHash && { consentHash: preview.consentHash }) });
             } catch (cause) {
               if (backup.restorePointId && cause.code !== "revision-conflict") {
                 clearPreview();
@@ -444,7 +446,7 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanG
           pushToast(t("已重置自动任务并开始按最近 {0} 天重扫", [resetDays]), "info");
         }) }, t("确认重置并重扫")),
         h("button", { className: "sk-btn", type: "button", disabled: busy, onClick: () => setResetPlan(null) }, t("取消"))) : null)),
-    h(ArchiveShelf, { key: data.storage?.savedAt || "shelf", busy, pushToast }),
+    h(ArchiveShelf, { key: JSON.stringify([data.storage?.savedAt, recovery]), recovering: Boolean(recovery), busy, pushToast }),
     h(RecoveryList, { input: trashSearch, data, busy, run, reload, pushToast }),
     !standalone && h(IgnoredSessionList, { maintenance, revision: data.storage?.savedAt, busy, run }));
 }
@@ -495,7 +497,7 @@ function RecoveryList({ input, data, busy, run, reload, pushToast }) {
 
 // File bytes stay outside ordinary board exports. Keep copies accessible
 // after a delete/restore, even if their original card is no longer present.
-function ArchiveShelf({ busy, pushToast }) {
+function ArchiveShelf({ busy, pushToast, recovering }) {
   const [data, setData] = React.useState(null);
   const [error, setError] = React.useState("");
   const [pending, setPending] = React.useState(false);
@@ -505,8 +507,10 @@ function ArchiveShelf({ busy, pushToast }) {
   const [limit, setLimit] = React.useState(10);
   const flight = React.useRef(null);
   React.useEffect(() => () => flight.current?.abort(), []);
+  const uncertain = file => file.ownerUnknown || (recovering && !file.owner && !file.ownerConflict);
+  const removable = file => !file.ownerConflict && !uncertain(file);
   const run = async (action, file) => {
-    if (flight.current) return;
+    if (flight.current || (action === "discard" && !removable(file))) return;
     const controller = new AbortController();
     flight.current = controller;
     setPending(true);
@@ -535,7 +539,8 @@ function ArchiveShelf({ busy, pushToast }) {
     }
   };
   const query = term.trim().toLowerCase();
-  const results = data?.files.filter(file => (!unlinked || (!file.owner && !file.ownerConflict)) &&
+  const canFilterUnlinked = !recovering && !data?.files.some(uncertain);
+  const results = data?.files.filter(file => (!canFilterUnlinked || !unlinked || (!file.owner && !file.ownerConflict)) &&
     [file.name, file.owner?.title].some(text => text?.toLowerCase().includes(query))) || [];
   const reset = () => { setConfirm(""); setLimit(10); };
   const disabled = busy || pending;
@@ -557,7 +562,7 @@ function ArchiveShelf({ busy, pushToast }) {
         h("input", { className: "sk-input", type: "search", maxLength: 255, value: term,
           placeholder: t("搜索文件或任务"), "aria-label": t("搜索文件或任务"),
           onChange: event => { reset(); setTerm(event.target.value); } }),
-        h("label", null, h("input", { type: "checkbox", checked: unlinked,
+        canFilterUnlinked && h("label", null, h("input", { type: "checkbox", checked: unlinked,
           onChange: event => { reset(); setUnlinked(event.target.checked); } }), t("仅看未关联副本"))),
       data && !results.length && h("p", null, data.files.length ? t("没有匹配的副本") : t("在交付文件里打开版本，选择文件即可归档。")),
       results.slice(0, limit).map(file => h("div", { className: "sk-management-row", key: file.archiveId },
@@ -565,16 +570,17 @@ function ArchiveShelf({ busy, pushToast }) {
           h("strong", null, file.name), " · ", deliveryBytes(file.size),
           h("small", { className: "sub" },
             file.ownerConflict ? t("同一交付版本关联了多张任务卡。请先下载副本并核对归属。") :
+              uncertain(file) ? t("看板恢复中，暂时无法确认副本归属。可先下载，核对看板后再移除。") :
               file.owner ? file.owner.title + " · v" + file.owner.version : t("未关联到当前看板"),
             " · ", boardTime(file.at)),
           h("small", { className: "sub", title: file.sha256 }, "SHA-256 · ", file.sha256.slice(0, 16), "…"),
-          confirm === file.archiveId && h("p", { role: "alert" }, t("移除后不能通过看板备份找回，原文件不受影响。"))),
+          removable(file) && confirm === file.archiveId && h("p", { role: "alert" }, t("移除后不能通过看板备份找回，原文件不受影响。"))),
         h("div", { className: "sk-inline-actions" },
-          !file.ownerConflict && confirm === file.archiveId ? h(React.Fragment, null,
+          removable(file) && confirm === file.archiveId ? h(React.Fragment, null,
             button(t("取消"), () => setConfirm("")),
             button(t("确认移除副本"), () => run("discard", file), true)) :
             h(React.Fragment, null,
               button(t("下载副本"), () => run("recover", file)),
-              !file.ownerConflict && button(t("移除副本"), () => setConfirm(file.archiveId)))))),
+              removable(file) && button(t("移除副本"), () => setConfirm(file.archiveId)))))),
       results.length > limit && button(t("显示更多副本"), () => setLimit(n => n + 10))));
 }

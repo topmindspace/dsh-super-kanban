@@ -208,6 +208,8 @@ await page.screenshot({ path: "board-light.png" });
 
 两端发现损坏时用 `.board-recovery` 保留隔离状态，将原配对配置移到 `paired-recovery.json`。原始损坏文件尚未替换时，旧程序仍可能手工迁移或新建配对。仅在新版保存抢救结果后，本机主文件才采用旧版只读的专用格式。旧程序仍可能导出缺少隔离标记的 JSON。切勿在用户目录试验降版。
 
+开发版核验恢复与扫描时，使用独立 `DSH_HOME` 和 MiniMax 用户数据目录。切换 DSH 配置档仍会共享看板。先跑 `node --test tests/first-transfer.test.mjs tests/delivery-recovery.test.mjs tests/source-restore-workspace.test.mjs tests/scan-local-source-scope.test.mjs tests/scan-workspace-ownership.test.mjs tests/session-pending-user.test.mjs tests/backup-schedule.test.mjs`。用 `node tests/browser/run.mjs --filter=RecoveryIsolation` 和 `node platform/tests/browser.mjs` 核对抢救下载、归属不明副本的保护和确认流程。独立定时备份应使用解码后的 DSH 锁字段，与运行中的定时备份一致。
+
 - **页头布局**。扫描、模型、快聊、设置和形态切换常驻，更多菜单收纳扫描详情与导出。窄栏用下拉选择视图。
 - **核对未发布的宿主适配**。同版号的源码链接和 npm 包可能有不同的 `engines.dsh`。使用同一 `DSH_HOME` 和 `DSH_PROFILE` 运行 `./install.sh --check`，再对照[索引保证](MARKET.md#索引保证)核对实际目录和清单。这个命令只检查磁盘，宿主是否接受插件还需重启验证。
 - **验证运行时版本**：以 profile 的 `node_modules` 为准，而不是仓库 `package.json`：

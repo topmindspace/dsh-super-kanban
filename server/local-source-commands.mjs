@@ -1051,7 +1051,7 @@ export function createLocalSourceController({
   function onCommandSettled(op, payload, connKey) {
     // Remember revocations even if a later edit reverses them before the
     // local-tool phase or before an outstanding read completes.
-    if ((op === "settings.update" && payload.patch?.excludeWorkspaces) ||
+    if ((op === "settings.update" && ((payload.patch ?? payload).excludeWorkspaces || payload.workspaceChanges?.length)) ||
         (op === "project.update" && (payload.patch?.archived || Object.hasOwn(payload.patch || {}, "workspaceId")))) {
       const active = scopeLookup();
       for (const c of getState().localSources) {

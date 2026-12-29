@@ -51,7 +51,7 @@ async function verifyRecoveredBoard(browser, home) {
     await writeFile(join(directory, "state.json"), JSON.stringify(state));
     const page = await browser.newPage({ locale: "zh-CN", colorScheme: "dark", extraHTTPHeaders: host.headers });
     page.setDefaultTimeout(8000);
-    try { await verifyRecoveryIsolation(page, host.url); }
+    try { await verifyRecoveryIsolation(page, host.url, { archiveDir: directory }); }
     finally { await page.close(); }
   } finally { await host.dispose(); }
 }

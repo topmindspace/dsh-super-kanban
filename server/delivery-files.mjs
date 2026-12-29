@@ -139,7 +139,7 @@ function activeBindings(tasks) {
   return owners;
 }
 
-export function deliveryFiles(store, tasks, body) {
+export function deliveryFiles(store, tasks, body, recovering = false) {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw invalid();
   const { action, key, versionId, archiveId } = body;
   const inventory = ["inventory", "recover", "discard"].includes(action);
@@ -171,6 +171,9 @@ export function deliveryFiles(store, tasks, body) {
   // Older boards may already have duplicate owners. Never present these
   // copies as orphaned or allow an old confirmation to delete shared bytes.
   const owners = remove || attach || action === "inventory" ? activeBindings(tasks) : null;
+  // Recovery can omit an unreadable delivery series. No current binding
+  // does not establish that its archived bytes were intentionally unlinked.
+  const ownerUnknown = binding => recovering && !owners.has(binding);
   if (attach && owners.get(selected) === null) throw deliveryOwnerConflict();
   const bytes = attach ? decode(body) : null;
   return store.withCurrentBoard(() => {
@@ -206,6 +209,7 @@ export function deliveryFiles(store, tasks, body) {
           result.files = [file];
         } else {
           if (owners.get(target.binding) === null) throw deliveryOwnerConflict();
+          if (ownerUnknown(target.binding)) throw conflict(t("看板恢复中，暂时无法确认副本归属。可先下载，核对看板后再移除。"));
           db.prepare("DELETE FROM snapshots WHERE archiveId=?").run(archiveId);
           result.usedBytes -= file.size;
         }
@@ -213,6 +217,7 @@ export function deliveryFiles(store, tasks, body) {
       if (!read && inventory) {
         const rows = db.prepare("SELECT " + summary + " FROM snapshots ORDER BY at DESC, archiveId").all();
         result.files = rows.map(row => ({ ...metadata(row), owner: owners.get(row.binding) || null,
+          ...(ownerUnknown(row.binding) && { ownerUnknown: true }),
           ...(owners.get(row.binding) === null && { ownerConflict: true }) }));
       } else if (!read) {
         const query = db.prepare("SELECT " + summary + " FROM snapshots WHERE binding=?");
@@ -228,7 +233,7 @@ export function deliveryFiles(store, tasks, body) {
   });
 }
 
-export function makeDeliveryFileHandler(store, currentTasks) {
+export function makeDeliveryFileHandler(store, currentTasks, recovering = () => false) {
   // Bound the number of large JSON buffers held during concurrent owner uploads.
   let pendingBytes = 0, pending = 0;
   return async req => {
@@ -247,7 +252,7 @@ export function makeDeliveryFileHandler(store, currentTasks) {
         if (error.message === "request-too-large") throw tooLarge();
         throw invalid();
       });
-      return deliveryFiles(store, currentTasks(), body);
+      return deliveryFiles(store, currentTasks(), body, recovering());
     } finally { pending--; pendingBytes -= length; }
   };
 }

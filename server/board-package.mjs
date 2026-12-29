@@ -18,7 +18,7 @@ import { ARCHIVE_LIMITS, installArchiveRows, validArchiveRow, withArchiveReader,
 import { deliveryVersionMap, validDeliverySeries } from "./delivery-versions.mjs";
 import { portableState, taskId } from "./portable-state.mjs";
 
-import { restoreConsentSummary } from "./restore-policy.mjs";
+import { restoreConsentHash, restoreConsentSummary } from "./restore-policy.mjs";
 import { incomingSync, outgoing } from "./sync-ledger.mjs";
 import { LOCK_MAGIC, decryptPackage, encryptPackage, manualKey } from "./package-lock.mjs";
 
@@ -550,7 +550,9 @@ function applyPackage({ meta, checksum, backup, fd, positions, choices, encrypte
   }
   const plan = store.withCurrentBoard(() => planFiles(store.dir, incoming, meta.files, portable, bindings));
   const expectedSavedAt = state.savedAt;
-  const backupHash = hash(JSON.stringify([checksum, expectedSavedAt, plan.revision, exchange?.revision]));
+  const consentHash = !portable && !standalone && restoreConsentHash(state, next);
+  const backupHash = hash(JSON.stringify([checksum, expectedSavedAt, plan.revision, exchange?.revision,
+    ...(consentHash ? [consentHash] : [])]));
   const { mode, source, files, skipped, detached, converted } = meta;
   const preview = {
     mode, source, encrypted, expectedSavedAt, backupHash, duplicates, skipped, detached, converted,
@@ -584,9 +586,12 @@ function applyPackage({ meta, checksum, backup, fd, positions, choices, encrypte
       if (reuse.length) store.withCurrentBoard(checkArchive);
       return { ...preview, pending: !!channel };
     }
+    // Preparing large copies can yield while the registry changes again.
+    if (consentHash && (large || largeReuse) && restoreConsentHash(latest, decode(backup)) !== consentHash) throw stale();
     return persist(install, verify);
   });
   const large = !previewOnly && added.reduce((n, row) => n + row.size, 0) >= WORKER_THRESHOLD;
+  const largeReuse = reuse.reduce((n, row) => n + row.size, 0) >= WORKER_THRESHOLD;
   if (large && !archiveStamp(dir))
     return stageFirstArchive(dir, scratch => background("prepareCopies", { ...job, scratch }), publish);
   const apply = () => large ? stageArchiveAppend({
@@ -596,7 +601,7 @@ function applyPackage({ meta, checksum, backup, fd, positions, choices, encrypte
     // idempotent, including if a worker exits after COMMIT but before reply.
     compensate: undo => background("undoArchiveRows", { ...undo, waitForReaders: true }).catch(() => undoArchiveRows(undo)),
   }) : publish();
-  if (reuse.reduce((n, row) => n + row.size, 0) >= WORKER_THRESHOLD)
+  if (largeReuse)
     return background("prepareCopies", job).then(apply);
   prepareCopies(job);
   return apply();
@@ -613,7 +618,7 @@ function applyPackage({ meta, checksum, backup, fd, positions, choices, encrypte
       store.withCurrentBoard(() => {
         checkArchive();
         exchange.publish(true);
-      });
+      }, { initialize: state });
       return { ...preview, unchanged: true };
     }
     if (!sync && portable && !plan.added.length && ["tasks", "projects", "ideas"].every(key => state[key].length === next[key].length))

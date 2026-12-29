@@ -29,7 +29,7 @@ import { decodeSessionFrame, ZSTD_MAGIC } from "./session-frame.mjs";
 
 const PLAIN_SESSION_FILE_NAME = "session.v4.jsonl";
 export const SESSION_FILE_NAME = PLAIN_SESSION_FILE_NAME + ".zstd";
-export const NATIVE_IDENTITY_REV = 3;
+export const NATIVE_IDENTITY_REV = 4;
 
 // Keep the historical end for timelines and pending owner requests. It cannot
 // certify work started later, even after a writer lock has expired.
@@ -986,6 +986,14 @@ function registeredFor(registry, id, cwd) {
   return registry.sessionWorkspace.get(id) ?? (cwd ? registry.byDirectory?.get(path.resolve(cwd)) : undefined);
 }
 
+function discoveredWorkspace(cwd) {
+  return {
+    id: `ws_${shortHash(path.resolve(cwd), 12)}`,
+    title: basenameOf(cwd), path: cwd, sessionIds: [],
+    createdAt: 0, updatedAt: 0, source: "discovered", synthetic: true,
+  };
+}
+
 function indexParents(projections) {
   const childToParent = new Map(), ambiguousParents = new Set();
   for (const [parentId, cache] of projections) {
@@ -1239,17 +1247,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     const fallbackWorkspace = (cwd) => {
       if (!cwd) return null;
       const key = path.resolve(cwd);
-      if (!synthetic.has(key)) {
-        synthetic.set(key, {
-          id: `ws_${shortHash(key, 12)}`,
-          title: basenameOf(cwd),
-          path: cwd,
-          sessionIds: [],
-          createdAt: 0,
-          updatedAt: 0,
-          source: "discovered",
-        });
-      }
+      if (!synthetic.has(key)) synthetic.set(key, discoveredWorkspace(cwd));
       return synthetic.get(key);
     };
 
@@ -1325,7 +1323,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
 
     // Merge synthetic workspaces into the public workspace list.
     const workspaces = [...registry.workspaces.map((workspace) => ({ ...workspace, synthetic: false }))];
-    for (const candidate of synthetic.values()) workspaces.push({ ...candidate, synthetic: true });
+    for (const candidate of synthetic.values()) workspaces.push(candidate);
 
     const byWorkspace = new Map(workspaces.map((workspace) => [workspace.id, new Set(workspace.sessionIds)]));
     const mainCounts = new Map();
@@ -1340,7 +1338,11 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       workspace.sessionCount = mainCounts.get(workspace.id) || 0;
     }
     workspaces.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || a.title.localeCompare(b.title, "zh"));
-    return { workspaces, sessions, diagnostics, ownership, childToParent: evidenceParents,
+    // JSONL headers are decoded lazily. Their cwd must be resolved against
+    // the roots present at discovery, including secondary environment roots.
+    const directoryOwners = new Map();
+    for (const [directory, owner] of registry.byDirectory || []) directoryOwners.set(directory, owner?.id ?? null);
+    return { workspaces, sessions, diagnostics, ownership, directoryOwners, childToParent: evidenceParents,
       complete: !inaccessible && !segmented, inaccessible, segmented,
       ...(verifyUniqueId ? { duplicateId } : {}) };
   }
@@ -1461,15 +1463,67 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
   // SQLite heads and migration markers are verified in the scan read lane.
   function createScanOwnership(discovery, rows = new Map(discovery.sessions.map(row => [row.id, row]))) {
     const missing = discovery.diagnostics.some(issue => issue.kind === "workspace-registry" && issue.missing);
-    return function currentOwner(row, { checkLog = true } = {}) {
+    const workspaces = new Map(discovery.workspaces.map(item => [item.id, item]));
+    const resolved = new Map();
+
+    // Bind a worker-verified log (or the same cached revision) to its
+    // discovery row. Never use a previous header's fallback cwd as a claim.
+    function resolve(row, meta) {
+      const initial = row && discovery.ownership?.get(row.id);
+      if (!initial || initial.ambiguous || rows.get(row.id) !== row ||
+          meta?.id !== row.id || meta.file !== row.file || meta.sigKey !== row.sigKey || meta.parseError ||
+          meta.nativeIdentityRev !== NATIVE_IDENTITY_REV || typeof meta.cwdFromLog !== "boolean") return false;
+      const previous = resolved.get(row.id);
+      const projected = previous ? previous.projected : row.cwd;
+      const cwd = meta.cwdFromLog ? meta.cwd : projected;
+      const key = cwd ? path.resolve(cwd) : null;
+      const owner = key ? discovery.directoryOwners.get(key) : undefined;
+      if ((previous && previous.cwd !== cwd) || (cwd && cwd.includes("\0")) ||
+          (owner === null && !initial.explicit) || (owner && row.workspaceId && owner !== row.workspaceId) ||
+          (!initial.explicit && projected && cwd && path.resolve(projected) !== key && !owner)) {
+        initial.ambiguous = true;
+        return false;
+      }
+      if (!row.workspaceId && cwd) {
+        const workspace = owner ? workspaces.get(owner) : discoveredWorkspace(cwd);
+        if (!workspace) return false;
+        if (!workspaces.has(workspace.id)) {
+          workspaces.set(workspace.id, workspace);
+          discovery.workspaces.push(workspace);
+        }
+        row.workspaceId = workspace.id;
+        row.workspacePath = workspace.path;
+        row.workspaceTitle = workspace.title;
+      }
+      row.cwd = cwd;
+      Object.assign(meta, { cwd, workspaceId: row.workspaceId, workspaceTitle: row.workspaceTitle, workspacePath: row.workspacePath });
+      resolved.set(row.id, { projected, cwd, owner, workspaceId: row.workspaceId, file: row.file, sigKey: row.sigKey });
+      return true;
+    }
+
+    function currentOwner(row, { checkLog = true } = {}) {
       try {
         if (!row || !discovery.ownership) return false;
         const registry = readWorkspaceRegistry();
         if (registry.diagnostics.some(issue => !missing || !issue.missing)) return false;
+        let lineageOwner = null;
         for (let depth = 0; depth <= MAX_LINEAGE_DEPTH; depth++) {
           const initial = discovery.ownership.get(row.id);
-          if (!initial || initial.ambiguous || initial.explicit !== registry.sessionWorkspace.has(row.id)) return false;
-          const owner = registeredFor(registry, row.id, row.cwd);
+          if (!initial || initial.ambiguous ||
+              initial.explicit !== registry.sessionWorkspace.has(row.id)) return false;
+          const log = resolved.get(row.id);
+          if (log && (row.cwd !== log.cwd || row.file !== log.file || row.sigKey !== log.sigKey ||
+              row.workspaceId !== log.workspaceId)) return false;
+          // A second root or changed projection can transfer a previously
+          // resolved session without touching a single transcript byte.
+          if (log?.cwd) {
+            const actual = registry.byDirectory?.get(path.resolve(log.cwd));
+            if ((actual === null ? null : actual?.id) !== log.owner ||
+                (actual && (actual.path !== row.workspacePath || actual.title !== row.workspaceTitle))) return false;
+          }
+          if (row.workspaceId && lineageOwner && lineageOwner !== row.workspaceId) return false;
+          lineageOwner ||= row.workspaceId;
+          const owner = registeredFor(registry, row.id, log ? log.projected : row.cwd);
           if (owner === null || initial.registered !== Boolean(owner) || (owner && (owner.id !== row.workspaceId ||
               owner.path !== row.workspacePath || owner.title !== row.workspaceTitle))) return false;
           const projection = fs.lstatSync(path.join(home, ...PROJCACHE_DIR, row.id + ".json"), { throwIfNoEntry: false });
@@ -1481,7 +1535,9 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
         }
       } catch { return false; }
       return false;
-    };
+    }
+    currentOwner.resolve = resolve;
+    return currentOwner;
   }
 
   /** Current signature of a session file ("" when unreadable). */
@@ -1880,7 +1936,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       for (const item of list) if (!timeBySeq.has(item.seq)) timeBySeq.set(item.seq, item.time);
     }
     const createdAt = Number(sessionInfo.createdAt) || meta.createdAt || (events[0]?.time ?? 0);
-    const cwd = typeof sessionInfo.cwd === "string" ? sessionInfo.cwd : meta.cwd;
+    const cwdFromLog = typeof sessionInfo.cwd === "string" && Boolean(sessionInfo.cwd);
+    const cwd = cwdFromLog ? sessionInfo.cwd : meta.cwd;
     // Prefer the latest usable session/title event. The discovery / projcache
     // title (meta.title) is often an early placeholder such as "会话 ab12cd"
     // and must only fill in when the log has no readable title. Do not pass the
@@ -1934,6 +1991,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
         origin: sessionInfo.origin || (delegationDepth > 0 ? "subagent" : "main"),
         agentPreset: sessionInfo.agentPreset || null,
       },
+      cwdFromLog,
       title: resolvedTitle,
       titleSource,
       goalFromLog,
@@ -1998,6 +2056,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       titleSource: parsed.titleSource,
       createdAt: parsed.session.createdAt,
       cwd: parsed.session.cwd,
+      cwdFromLog: parsed.cwdFromLog,
       parentSession: parsed.parentSession,
       delegationDepth: parsed.delegationDepth,
       origin: parsed.origin,

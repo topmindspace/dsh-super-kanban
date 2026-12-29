@@ -76,6 +76,30 @@ export function proposalKey({ sessionId, seq, title, goal, nextSteps, subtasks }
   return fingerprint([sessionId, seq, title, goal, nextSteps, subtasks]);
 }
 
+// A decision applies to the input, including alternate model descriptions of
+// it. Keep the source sequence separate from the evidence the owner accepted.
+export function handledScopeSeq(task, sessionId) {
+  return task.handledScopes?.find(entry => entry.sessionId === sessionId)?.seq || 0;
+}
+
+export function recordScopeDecision(task, proposal) {
+  task.ignoredScope = proposal.id; // exact fallback for unsequenced and older inputs
+  const { sessionId, seq } = proposal;
+  if (!Number.isSafeInteger(seq) || seq <= handledScopeSeq(task, sessionId)) return;
+  task.handledScopes = [...(task.handledScopes || []).filter(entry => entry.sessionId !== sessionId), { sessionId, seq }];
+}
+
+export function scopeInputAfter(meta, seq) {
+  // A later assistant message, turn end or index refresh is not a new request.
+  return meta.lastOwnerIntentSeq > seq || meta.lastTodoSeq > seq || meta.goalChangeSeq > seq;
+}
+
+export function protectTaskScope(task, meta) {
+  if (task.scopeProposal || currentAcceptanceReceipt(task)) return true;
+  const handled = handledScopeSeq(task, meta.id);
+  return handled > 0 && (task.needsAcceptanceReview || !scopeInputAfter(meta, handled));
+}
+
 // The host and browser use this same predicate. A manually completed task
 // has no approval receipt unless the owner actually used Accept.
 export function currentAcceptanceReceipt(task) {

@@ -604,6 +604,15 @@ export function truncateTask(task, projectIds) {
     else delete task.scopeProposal;
   } else delete task.scopeProposal;
   if (typeof task.ignoredScope !== "string" || !/^[0-9a-f]{64}$/.test(task.ignoredScope)) delete task.ignoredScope;
+  if (Array.isArray(task.handledScopes)) {
+    const through = new Map();
+    for (const entry of task.handledScopes.slice(-MAX_SESSIONS_PER_TASK)) {
+      if (!validSessionId(entry?.sessionId) || !Number.isSafeInteger(entry.seq) || entry.seq <= 0) continue;
+      through.set(entry.sessionId, Math.max(entry.seq, through.get(entry.sessionId) || 0));
+    }
+    task.handledScopes = [...through].map(([sessionId, seq]) => ({ sessionId, seq }));
+  }
+  if (!Array.isArray(task.handledScopes) || !task.handledScopes.length) delete task.handledScopes;
   task.review = normalizeTaskReview(task.review);
   if (task.maintenanceRetained === true) task.maintenanceRetained = true;
   else delete task.maintenanceRetained;
@@ -778,12 +787,13 @@ function damagedLocks(raw) {
 const sourceTarget = c => JSON.stringify([c.tool, c.directory]);
 function damagedSourceScope(raw) {
   const excluded = raw.externalImportExclusions;
+  const modern = modernBoard(raw);
   const all = excluded !== undefined && (!Array.isArray(excluded) || !excluded.every(validExternalExclusion));
   const targets = new Set();
   for (const c of Array.isArray(raw.localSources) ? raw.localSources : []) {
     if (typeof c?.tool !== "string" || typeof c.directory !== "string") continue;
     if ((c.paused !== undefined && typeof c.paused !== "boolean") ||
-        (c.ignored !== undefined && (!Array.isArray(c.ignored) || !c.ignored.every(validSourceId) ||
+        ((modern || c.ignored !== undefined) && (!Array.isArray(c.ignored) || !c.ignored.every(validSourceId) ||
           new Set(c.ignored).size > SOURCE_IGNORE_LIMIT))) targets.add(sourceTarget(c));
   }
   return all || targets.size ? { all, targets } : null;
@@ -830,7 +840,7 @@ function readableSubtask(row, complete) {
 // local state.json projection only, never a user edit or a transfer.
 const proposalFields = ["title", "goal", "nextSteps", "subtasks", "keyFacts", "status", "progress"];
 function protectPendingScope(task) {
-  if (!task.scopeProposal || !task.acceptedScope) return task;
+  if (!task.scopeProposal) return task;
   const locks = task.lockedFields;
   const extra = proposalFields.filter(key => !locks.includes(key));
   if (!extra.length) return task;
@@ -839,11 +849,11 @@ function protectPendingScope(task) {
 }
 
 function readPendingScope(task) {
-  const guard = task?.scopeProposal?.legacyGuard;
+  const proposal = task?.scopeProposal, guard = proposal?.legacyGuard;
   const locks = task?.lockedFields;
   // A down-level edit may have added locks of its own. If in doubt, keep
   // them. Only peel off the exact suffix we wrote for this revision.
-  if (!guard || !task.acceptedScope || !Array.isArray(locks) || typeof guard.at !== "string" ||
+  if (!guard || !Array.isArray(locks) || typeof guard.at !== "string" || proposal.id !== proposalKey(proposal) ||
       guard.at !== task.updatedAt || !Number.isSafeInteger(guard.base) || guard.base < 0 || guard.base >= locks.length) return;
   const original = locks.slice(0, guard.base);
   const extra = proposalFields.filter(key => !original.includes(key));
@@ -853,6 +863,7 @@ function readPendingScope(task) {
 
 function normalizeLoadedTask(task, projectIds, modern, standalone) {
   if (standalone) unpackStandaloneScope(task);
+  else readPendingScope(task);
   const project = task.projectId;
   const before = reviewedCollections.map(key => task[key]);
   // Persisted tasks have these local fields even without session evidence.
@@ -1157,6 +1168,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
       // marker under the same lease before publishing any board content.
       if (file === stateFile && !standalone && markInitialized()) firstWrite = stamps.get(stateFile) === null;
       fs.renameSync(tmp, file);
+      firstWrite = false; // a later directory flush failure must not erase the published board's marker
       if (durable && process.platform !== "win32") {
         // Persist the directory entry too before a model call or board replacement.
         const fd = fs.openSync(path.dirname(file), "r");
@@ -1229,15 +1241,28 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     });
   }
 
-  function writeChecked(file, data, restorePoint, installCopies, releaseRecovery) {
+  function boardDocument(data, pending) {
     // Local only, like the journal. Do not copy pending floors into exports,
     // sync payloads, restore points or the in-memory task model.
-    const pending = file === stateFile && budgetLedger?.pendingFor(data.usage.date);
-    const local = file !== stateFile ? data : standalone ? encodeStandaloneScopes(data)
+    const local = standalone ? encodeStandaloneScopes(data)
       : { ...data, tasks: data.tasks.map(protectPendingScope) };
-    const disk = file === stateFile && data.recoveryRequired
-      ? { ...local, version: 3, recoveryFormat } : local;
-    const json = JSON.stringify(pending?.length ? { ...disk, pendingAiBudget: pending } : disk);
+    const disk = data.recoveryRequired ? { ...local, version: 3, recoveryFormat } : local;
+    return pending?.length ? { ...disk, pendingAiBudget: pending } : disk;
+  }
+
+  // Only after checking the pinned revision under the lease. A restore
+  // point or receive cursor can outlive a failed first publication. Give
+  // it a real preimage, retaining the revision that the owner reviewed.
+  function initializeBoard(state) {
+    if (stamps.get(stateFile) !== null || quarantined || state.recoveryRequired) return;
+    const pending = budgetLedger?.pendingFor(state.usage.date);
+    writeJson(stateFile, boardDocument(state, pending), true);
+    stamps.set(stateFile, stamp(stateFile));
+  }
+
+  function writeChecked(file, data, restorePoint, installCopies, releaseRecovery) {
+    const pending = file === stateFile && budgetLedger?.pendingFor(data.usage.date);
+    const json = JSON.stringify(file === stateFile ? boardDocument(data, pending) : data);
     const before = restorePoint && JSON.stringify({
       state: standalone ? encodeStandaloneScopes(restorePoint.state) : restorePoint.state,
     });
@@ -1250,6 +1275,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         throw recoveryConflict();
       let pointId, publishId;
       if (before) {
+        initializeBoard(restorePoint.state);
         // Pin the preimage under the very same cross-host lease as the
         // destructive replacement. A stale writer must not touch history.
         try {
@@ -1355,7 +1381,6 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         if (version >= STORE_VERSION || lostVersion) {
           state = createEmptyState();
           const losesHistory = damagedHistory(raw);
-          if (!standalone && Array.isArray(raw.tasks)) raw.tasks.forEach(readPendingScope);
           const lostTaskData = copyFields(state, raw);
           const unsafeSources = !standalone && damagedSourceScope(raw);
           if (unsafeSources) for (const c of state.localSources) {
@@ -1492,7 +1517,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     };
   }
 
-  function copyFields(target, raw, projects = normalizeProjects(raw.projects)) {
+  function copyFields(target, raw, projects = normalizeProjects(raw.projects), mini = standalone) {
     // Hand-edited/partially corrupted JSON must never crash the board later:
     // keep only records with the shape the rest of the service assumes.
     target.tasks = taskList(raw.tasks);
@@ -1527,13 +1552,13 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     let lostTaskData = false;
     const modern = modernBoard(raw);
     for (const task of target.tasks) {
-      if (normalizeLoadedTask(task, projectIds, modern, standalone)) lostTaskData = true;
+      if (normalizeLoadedTask(task, projectIds, modern, mini)) lostTaskData = true;
     }
     if (Array.isArray(raw.recovery)) {
       target.recovery = retainRecovery(raw.recovery.filter(recoverableEntry));
       for (const entry of target.recovery) {
         if (Object.hasOwn(entry, "batchId") && !recoveryBatchId(entry)) delete entry.batchId;
-        if (normalizeLoadedTask(entry.task, projectIds, modern, standalone)) lostTaskData = true;
+        if (normalizeLoadedTask(entry.task, projectIds, modern, mini)) lostTaskData = true;
         // Missing or malformed provenance on older/portable recovery entries
         // never grants permission to share a source. Preserve only exact peers.
         if (entry.splitSiblings !== undefined) {
@@ -1544,7 +1569,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
                 .slice(0, RECOVERY_LIMIT).map(({ id, createdAt }) => ({ id, createdAt }))
             : [];
         }
-        if (entry.kind === "merge" && normalizeLoadedTask(entry.beforeTarget, projectIds, modern, standalone)) lostTaskData = true;
+        if (entry.kind === "merge" && normalizeLoadedTask(entry.beforeTarget, projectIds, modern, mini)) lostTaskData = true;
       }
     }
     return lostTaskData;
@@ -1670,7 +1695,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     const relationCheck = validateRelationGraph(raw.tasks);
     if (!relationCheck.ok) throw new TypeError(relationCheck.error);
     const restored = createEmptyState();
-    if (damagedLocks(raw) || copyFields(restored, raw, projects))
+    if (damagedLocks(raw) || copyFields(restored, raw, projects, !native))
       throw new TypeError(t("备份中的任务清单、关联或保护字段无效，请先核对原看板。"));
     if (Object.hasOwn(raw, "recoveryRequired") || (native && missingConsent(raw))) {
       restored.recoveryRequired = "partial";
@@ -1768,9 +1793,10 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     // A sidecar operation must see the same board revision as its caller.
     // Only synchronous callbacks can finish before the OS-backed lease closes.
     withBoardLease: writeLease,
-    withCurrentBoard: work => writeLease(() => {
+    withCurrentBoard: (work, { initialize } = {}) => writeLease(() => {
       assertBoardCurrent();
       if (stateWriteBlocked) throw Object.assign(new Error("state-file-unavailable"), { code: "storage-unavailable" });
+      if (initialize) initializeBoard(initialize);
       return work();
     }),
     saveState,

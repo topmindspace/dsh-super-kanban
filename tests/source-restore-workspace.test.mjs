@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { setImmediate as tick } from "node:timers/promises";
-import { board } from "./helpers/package-fixture.mjs";
+import { board, duringTransfer, seed } from "./helpers/package-fixture.mjs";
 
 // The source double records every read, including reads that return no rows.
 // All backups below come straight from the service and are left intact.
@@ -87,7 +87,113 @@ async function discover(f) {
   return { w, key, registry, register };
 }
 
+test("a missing ignore list after a real opt-out cannot re-import it on the next timer", async t => {
+  const f = fixture(t);
+  const { key } = await discover(f);
+  const { token } = await f.cmd("source.preview", { ...key, autoImport: true });
+  await f.cmd("source.apply", { token, nativeId: "new", action: "ignore" });
+  const healthy = await f.timer();
+  assert.equal(healthy.tasks.length, 0);
+  assert.deepEqual(f.calls, ["opencode"]);
+  const raw = JSON.parse(fs.readFileSync(f.disk));
+  assert.deepEqual(new Set(raw.localSources[0].ignored), new Set(["new", "private"]));
+  delete raw.localSources[0].ignored;
+  fs.writeFileSync(f.disk, JSON.stringify(raw));
+  for (let i = 0; i < 2; i++) {
+    const isolated = await f.timer();
+    assert.equal(isolated.storage.recoveryRequired, "partial");
+    assert.deepEqual({ calls: f.calls, count: isolated.tasks.length }, { calls: [], count: 0 });
+  }
+});
+
+test("a full package rechecks grants after asynchronously preparing large copies", async t => {
+  const f = fixture(t);
+  const { registry } = await discover(f);
+  const { upload, copy } = await seed(f, false);
+  const { name, base64, ...identity } = upload;
+  await f.file({ ...identity, action: "remove", archiveId: copy.archiveId });
+  await f.file({ ...upload, base64: Buffer.alloc(3 * 1024 ** 2, 42).toString("base64") });
+  const pack = await f.pack("full");
+  const write = initialized => fs.writeFileSync(registry, JSON.stringify({
+    global: { initialized, workspaceIds: [] }, tables: { workspaces: {} },
+  }));
+  write(false);
+  const ticket = await f.preview(pack);
+  assert.equal(ticket.consent.autoImports, 0);
+  const before = fs.readFileSync(f.disk);
+  await duringTransfer(t, () => f.restore(pack, ticket, 409), () => write(true));
+  assert.deepEqual(fs.readFileSync(f.disk), before);
+  const fresh = await f.preview(pack);
+  assert.equal(fresh.consent.autoImports, 1);
+  await f.restore(pack, fresh);
+});
+
+test("source recovery stops project discovery and polling but allows a selected tool preview", async t => {
+  const f = fixture(t);
+  const { key } = await discover(f);
+  const { scope, directory } = key;
+  const healthy = { scope, directory, tool: "claude" };
+  await f.cmd("source.preview", healthy);
+  const raw = JSON.parse(fs.readFileSync(f.disk));
+  raw.localSources.find(c => c.tool === key.tool).paused = "false";
+  fs.writeFileSync(f.disk, JSON.stringify(raw));
+  const view = await f.timer();
+  assert.equal(view.storage.recoveryRequired, "partial");
+  assert.equal(view.localSources.find(c => c.tool === key.tool).paused, true);
+  const background = [
+    ["source.matches", { targets: [{ scope, directory }] }],
+    ["source.activity", { scope, refresh: false, joinableOnly: true }],
+    ["source.suggest", { scope, directory, refresh: false }],
+  ];
+  const statuses = [];
+  for (const [op, payload] of background) statuses.push((await f.rawRequest("/command", { op, payload })).status);
+  assert.deepEqual({ statuses, calls: f.calls }, { statuses: [409, 409, 409], calls: [] });
+  await f.cmd("source.preview", healthy);
+  assert.deepEqual(f.calls, ["claude"]);
+  const { savedAt, recoveryToken } = (await f.state()).storage;
+  await f.cmd("backup.acceptRecovery", { confirmed: true, expectedSavedAt: savedAt, recoveryToken });
+  await f.cmd(...background[0]);
+  assert.ok(f.calls.length > 1);
+});
+
 for (const type of ["json", "full", "point"]) {
+  for (const widen of [true, false]) test(type + " binds consent to effective grants across preview, widening=" + widen, async t => {
+    const f = fixture(t);
+    const { registry } = await discover(f);
+    let input = { backup: await f.call("/export") };
+    if (type === "point") {
+      await f.cmd("backup.restore", { ...input, ...await f.cmd("backup.preview", input) });
+      input = { restorePointId: (await f.cmd("backup.points"))[0].id };
+    }
+    const pack = type === "full" && await f.pack("full");
+    const write = (initialized, extra = {}) => fs.writeFileSync(registry, JSON.stringify({
+      global: { initialized, workspaceIds: [], ...extra }, tables: { workspaces: {} },
+    }));
+    const preview = () => pack ? f.preview(pack) : f.cmd("backup.preview", input);
+    const confirm = async (ticket, status) => {
+      if (pack) return f.restore(pack, ticket, status);
+      const reply = await f.rawRequest("/command", { op: "backup.restore", payload: { ...input, ...ticket } });
+      assert.equal(reply.status, status, reply.data.message);
+    };
+    write(!widen);
+    const ticket = await preview();
+    assert.equal(ticket.consent.autoImports, widen ? 0 : 1);
+    assert.equal(ticket.consent.paused, widen ? 1 : 0);
+    const prior = fs.readFileSync(f.disk);
+    write(true, { displayName: "unrelated" });
+    await confirm(ticket, widen ? 409 : 200);
+    if (widen) {
+      assert.deepEqual(fs.readFileSync(f.disk), prior);
+      const fresh = await preview();
+      assert.equal(fresh.consent.autoImports, 1);
+      if (!pack) assert.equal(fresh.backupHash, ticket.backupHash);
+      await confirm(fresh, 200);
+    }
+    const after = await f.timer();
+    assert.deepEqual(f.calls, ["opencode"]);
+    assert.deepEqual(after.tasks.map(task => task.title), ["new"]);
+  });
+
   test(type + " cannot restore a former temporary workspace over an excluded registered directory", async t => {
     const f = fixture(t);
     const { register } = await discover(f);
@@ -155,6 +261,41 @@ test("restored destinations remain available for drafts but cannot grant a direc
   assert.deepEqual(after.workspaces.map(row => row.id), [w.id]);
   assert.equal((await f.rawRequest("/command", { op: "source.preview", payload: key })).status, 400);
   assert.deepEqual(f.calls, []);
+});
+
+test("partial discovery keeps a restored label display-only until its directory is rediscovered", async t => {
+  const f = fixture(t);
+  const { w, key } = await discover(f);
+  const restore = await f.backup("json");
+  const logs = path.join(f.root, "sessions", "example");
+  const file = path.join(logs, "sample-source", "session.v4.jsonl");
+  const original = fs.readFileSync(file);
+  fs.unlinkSync(file);
+  await f.manual();
+  await restore();
+  const preview = () => f.rawRequest("/command", { op: "source.preview", payload: key });
+  await f.timer();
+  assert.equal((await preview()).status, 400);
+  for (const id of ["unrelated", "ambiguous"]) {
+    const directory = path.join(logs, id);
+    fs.mkdirSync(directory);
+    const log = path.join(directory, "session.v4.jsonl");
+    fs.writeFileSync(log, JSON.stringify({ type: "session", data: { id, cwd: f.root, createdAt: Date.now() } }) + "\n");
+    if (id === "ambiguous") fs.copyFileSync(log, log + ".zstd");
+  }
+  const partial = await f.manual();
+  assert.equal(partial.scan.discoveryIncomplete, true);
+  assert.equal((await preview()).status, 400);
+  assert.equal(partial.workspaces.find(row => row.id === w.id).displayOnly, true);
+  await f.timer();
+  assert.equal((await preview()).status, 400);
+  assert.deepEqual(f.calls, []);
+  fs.writeFileSync(file, original);
+  const found = await f.manual();
+  assert.equal(found.scan.discoveryIncomplete, true);
+  assert.ok(!found.workspaces.find(row => row.id === w.id).displayOnly);
+  assert.equal((await preview()).status, 200);
+  assert.deepEqual(f.calls, ["opencode"]);
 });
 
 test("new registration blocks prior directory reads before another scan or restore", async t => {

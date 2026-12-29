@@ -81,7 +81,7 @@ import { verifyTaskDraftSource, verifyBatchFilterSelection } from "./round-twent
 import { verifyOverlayAiRecovery, verifyManualAiScanAndQuota } from "./round-twenty-five-ai-decisions.mjs";
 import { verifyColumnDraftLifetime, verifyExportResponse } from "./round-twenty-six-ux.mjs";
 import { scopeFixture, verifyScopeProposal } from "./scope-proposal.mjs";
-import { verifyRecoveryIsolation } from "./recovery-isolation.mjs";
+import { verifyRecoveryIsolation, verifySourceIsolation } from "./recovery-isolation.mjs";
 import { verifyBackupGoals } from "./board-package.mjs";
 import { verifyFloatingLandingAndSearch, verifyFloatingForegroundEvents } from "./round-twenty-seven-floating.mjs";
 import { verifyCardDecisionFlow } from "./round-twenty-seven-cards.mjs";
@@ -171,6 +171,7 @@ try {
     await run("ScopeProposal-" + action, scopeFixture, (...args) => verifyScopeProposal(...args, action));
   }
   await run("RecoveryIsolation", { extraTasks: 0, prepareState(state) { state.recoveryRequired = "partial"; } }, verifyRecoveryIsolation);
+  await run("SourceRecoveryIsolation", { extraTasks: 0, prepareState(state) { state.recoveryRequired = "sources"; } }, verifySourceIsolation);
   await run("InstallGuide", { empty: true }, verifyInstallGuide);
   await run("Board", { linkedContinuation: true }, async (page, url) => {
     await page.goto(url);

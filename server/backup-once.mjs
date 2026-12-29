@@ -29,10 +29,14 @@ async function runPinned(dir, dataDir) {
     // withCurrentBoard rechecks the on-disk stamp on both calls. Never
     // invoke the ordinary load/repair path from a background backup.
     if (!snapshot) {
-      snapshot = readSidecar(store.stateFile, 128 * 1024 ** 2);
-      if (!snapshot) throw unavailable();
-      const checked = store.readBackup(structuredClone(snapshot), { native: !config.standalone });
+      const disk = readSidecar(store.stateFile, 128 * 1024 ** 2);
+      if (!disk) throw unavailable();
+      // DSH writes extra locks solely to guard proposals on older hosts.
+      // Export the decoded board, as the live scheduler does. MiniMax must
+      // also pass its exact, unmodified on-disk shape to standaloneExport.
+      const checked = store.readBackup(config.standalone ? structuredClone(disk) : disk, { native: !config.standalone });
       if (checked.recoveryRequired) throw unavailable();
+      snapshot = config.standalone ? disk : checked;
     }
     return snapshot;
   } });

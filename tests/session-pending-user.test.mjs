@@ -8,6 +8,8 @@ import { analyzeSessionRules } from "../server/analyzer-rules.mjs";
 import { createKanbanService } from "../server/service.mjs";
 import { createSessionSource, SESSION_FILE_NAME } from "../server/sessions.mjs";
 import { createStore, createEmptyState } from "../server/store.mjs";
+import { portableState } from "../server/portable-state.mjs";
+import { changedSince, planSync } from "../server/sync-plan.mjs";
 import { request } from "./helpers/card-write-fixture.mjs";
 
 const oldUser = { seq: 1, text: "Ship the dashboard" }, newUser = { seq: 9, text: "Do not ship: add a regression test" };
@@ -38,7 +40,7 @@ test("later human input cannot inherit prior completion, errors, interruptions o
   assert.equal(verdict({ users: [oldUser] }).status, "done");
 });
 
-function home(t, withModel, { ignoreAfterFirst = false } = {}) {
+function home(t, withModel, { ignoreAfterFirst = false, modelTask } = {}) {
   const previous = process.env.DSH_HOME;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sk-pending-user-")); process.env.DSH_HOME = root;
   const id = "release-session", stamp = Date.now() - 30_000;
@@ -60,7 +62,7 @@ function home(t, withModel, { ignoreAfterFirst = false } = {}) {
   const ctx = { logger: { info() {}, warn() {} }, get(k) {
     if (k === "llm") return { listProviders: () => [{ id: "mock" }], async *stream() {
       const result = ignoreAfterFirst && calls++ > 0 ? { ignore: true, tasks: [] }
-        : { tasks: [{ title: "Dashboard", status: "done", progress: 100 }] };
+        : { tasks: [modelTask || { title: "Dashboard", status: "done", progress: 100 }] };
       yield { type: "text-delta", index: 0, text: JSON.stringify(result) };
       yield { type: "usage", usage: { totalTokens: 7 } }; yield { type: "finish", reason: { kind: "stop" } };
     } };
@@ -81,7 +83,8 @@ function home(t, withModel, { ignoreAfterFirst = false } = {}) {
     }
   }
   const cacheFile = path.join(root, "storages", "super-kanban", "sessions-cache.json");
-  return { root, id, txt, append, scan, cmd, cacheFile, restart(fn) { svc.stop(); fn?.(); svc = createKanbanService({ ctx }); } };
+  return { root, id, txt, append, scan, cmd, cacheFile, get: route => request(svc, route),
+    restart(fn) { svc.stop(); fn?.(); svc = createKanbanService({ ctx }); } };
 }
 
 for (const withModel of [false, true]) test((withModel ? "previously LLM-completed" : "rules-only") +
@@ -225,6 +228,187 @@ test("new session todos do not turn into fake checkmarks on a manually accepted 
   const imported = (await f.cmd("task.importTodos", { id: card.id })).data.data;
   assert.equal(imported.status, "in_progress");
   assert.ok(imported.subtasks.some(item => item.text === "New staging check" && !item.done));
+});
+
+async function proposed(t, newGoal = false) {
+  const f = home(t, false, { modelTask: { title: "Different wording", goal: "Rephrased by model",
+    status: "in_progress", nextSteps: ["Different step"] } });
+  const { id } = await f.scan();
+  async function op(name, args = {}) {
+    const result = await f.cmd(name, { id, ...args });
+    assert.equal(result.status, 200, name + ": " + result.data.message);
+    return result.data.data;
+  }
+  const accepted = await op("task.accept");
+  assert.equal(accepted.sessionContext.lastEventSeq, 7);
+  function turn(seq, request, todo) {
+    f.append("user/message", seq, f.txt(request));
+    f.append("turn/start", seq + 1, {});
+    f.append("todo/write", seq + 2, { todos: [{ content: todo, status: "pending" }] });
+    f.append("turn/end", seq + 3, { reason: { kind: "completed" } });
+  }
+  turn(8, newGoal ? "新目标：申请展位" : "Please also verify staging.", newGoal ? "邮寄材料" : "New staging check");
+  const card = await f.scan();
+  assert.equal(card.scopeProposal.seq, 11);
+  const task = async () => (await f.get("/state")).data.tasks.find(row => row.id === id);
+  const resolve = async action => {
+    const current = await task();
+    return op("task.resolveScope", { action, proposalId: current.scopeProposal.id,
+      expectedCreatedAt: current.createdAt, expectedUpdatedAt: current.updatedAt });
+  };
+  return { ...f, op, task, turn, resolve, accepted, card, stateFile: path.join(path.dirname(f.cacheFile), "state.json") };
+}
+
+for (const action of ["ignore", "create", "reopen"]) {
+  test("a resolved input cannot reopen accepted work or propose itself again after " + action, async t => {
+    const f = await proposed(t);
+    const { task, created } = await f.resolve(action);
+    let accepted = f.accepted;
+    if (action === "reopen") {
+      for (const item of task.subtasks.filter(row => !row.done))
+        await f.op("task.toggleSubtask", { subtaskId: item.id, done: true });
+      accepted = await f.op("task.accept");
+    } else {
+      if (action === "create") assert.equal(created.subtasks[0].text, "New staging check");
+      await f.op("task.unlock", { fields: ["status"] });
+    }
+    const backup = (await f.get("/export")).data;
+    const preview = await f.op("backup.preview", { backup });
+    await f.op("backup.restore", { backup, ...preview });
+    f.restart();
+    const check = row => {
+      assert.equal(row.status, "done");
+      assert.equal(row.acceptedAt, accepted.acceptedAt);
+      assert.deepEqual(row.subtasks, accepted.subtasks);
+      assert.equal(row.scopeProposal, undefined);
+    };
+    check((await f.op("task.analyze")).task);
+    await f.scan("full");
+    check(await f.task());
+    await f.op("settings.update", { patch: { aiEnabled: true } });
+    const reconsidered = await f.op("task.analyze");
+    assert.equal(reconsidered.aiCalls, 1);
+    check(reconsidered.task);
+    await f.op("settings.update", { patch: { aiEnabled: false } });
+    f.turn(12, "Please test the fresh installation.", "Clean install");
+    const next = (await f.op("task.analyze")).task;
+    if (action === "reopen") assert.deepEqual(next.scopeProposal.subtasks, ["Clean install"]);
+    else {
+      assert.equal(next.status, "in_progress");
+      assert.ok(next.subtasks.some(item => item.text === "Clean install" && !item.done));
+    }
+  });
+}
+
+test("review decisions are independent across primary sessions and survive switching back", async t => {
+  const f = await proposed(t);
+  await f.resolve("ignore");
+  const sessionId = "other-source";
+  const directory = path.join(f.root, "sessions", "fixture", sessionId);
+  fs.mkdirSync(directory, { recursive: true });
+  const start = Date.now() - 30_000;
+  const write = (type, seq, data) => fs.appendFileSync(path.join(directory, SESSION_FILE_NAME),
+    zstdCompressSync(Buffer.from(JSON.stringify({ type, seq, data, time: start + seq }) + "\n")));
+  write("session", 1, { id: sessionId, createdAt: start, cwd: f.root });
+  write("user/message", 2, f.txt("Prepare an independent check."));
+  write("turn/end", 3, { reason: { kind: "completed" } });
+  await f.op("task.linkSession", { sessionId, primary: true });
+  write("user/message", 4, f.txt("Check last week's report."));
+  write("turn/start", 5, {});
+  write("todo/write", 6, { todos: [{ content: "Independent check", status: "pending" }] });
+  write("turn/end", 7, { reason: { kind: "completed" } });
+  const other = (await f.op("task.analyze")).task.scopeProposal;
+  assert.equal(other.sessionId, sessionId);
+  assert.equal(other.seq, 7);
+  assert.deepEqual(other.subtasks, ["Independent check"]);
+  await f.resolve("ignore");
+  await f.op("task.linkSession", { sessionId: f.id, primary: true });
+  await f.op("settings.update", { patch: { aiEnabled: true } });
+  f.restart();
+  const { task } = await f.op("task.analyze");
+  assert.equal(task.scopeProposal, undefined);
+  assert.deepEqual(task.handledScopes, [{ sessionId: f.id, seq: 11 }, { sessionId, seq: 7 }]);
+  assert.equal(task.acceptedAt, f.accepted.acceptedAt);
+});
+
+test("a previous release's exact dismissed proposal still blocks an unlocked automatic reopen", async t => {
+  const f = await proposed(t);
+  await f.resolve("ignore");
+  f.restart(() => {
+    const state = JSON.parse(fs.readFileSync(f.stateFile));
+    delete state.tasks[0].handledScopes;
+    fs.writeFileSync(f.stateFile, JSON.stringify(state));
+  });
+  await f.op("task.unlock", { fields: ["status"] });
+  const { task } = await f.op("task.analyze");
+  assert.equal(task.acceptedAt, f.accepted.acceptedAt);
+  assert.deepEqual(task.subtasks, f.accepted.subtasks);
+  assert.equal(task.scopeProposal, undefined);
+  // The exact match identified which source input the old hash represented.
+  // An alternate model description after restart must use that same decision.
+  await f.op("settings.update", { patch: { aiEnabled: true } });
+  f.restart();
+  assert.equal((await f.op("task.analyze")).task.scopeProposal, undefined);
+});
+
+for (const change of ["criteria", "sync", "assistant", "owner edits"]) {
+  test("pending or dismissed scope stays isolated when acceptance is invalidated by " + change, async t => {
+    const f = await proposed(t, true);
+    const criteria = "Owner-edited verification";
+    if (change === "sync") {
+      f.restart(() => {
+        const state = JSON.parse(fs.readFileSync(f.stateFile));
+        const { nextBaseline: baseline } = changedSince({ state });
+        const incoming = structuredClone(state);
+        incoming.tasks[0].acceptanceCriteria = criteria;
+        const preview = planSync({ state, incoming, baseline });
+        const choices = Object.fromEntries(preview.conflicts.map(c => [c.id, "incoming"]));
+        const { merged } = planSync({ state, incoming, baseline, choices });
+        fs.writeFileSync(f.stateFile, JSON.stringify(merged));
+      });
+    } else await f.op("task.update", { patch: { acceptanceCriteria: criteria,
+      ...(change === "owner edits" && { title: "Owner title", goal: "Owner goal", nextSteps: ["Owner priority"] }) } });
+    const edited = await f.task();
+    assert.equal(edited.acceptedAt, undefined);
+    assert.equal(edited.acceptanceCriteria, criteria);
+    if (change === "assistant") f.append("assistant/message", 12, { message: f.txt("New assistant note") });
+    await f.scan(change === "assistant" ? "incremental" : "full");
+    const check = async pending => {
+      const row = await f.task();
+      for (const key of ["title", "goal", "subtasks", "nextSteps", "acceptanceCriteria", "keyFacts", "evidence"])
+        assert.deepEqual(row[key], edited[key], key);
+      assert.equal(Boolean(row.scopeProposal), pending);
+      const snapshot = portableState((await f.get("/export")).data.state);
+      assert.doesNotMatch(JSON.stringify(snapshot), /申请展位|邮寄材料|handledScopes|ignoredScope/);
+      assert.doesNotMatch((await f.op("task.continuePrompt", { purpose: "portable" })).prompt, /申请展位|邮寄材料/);
+    };
+    await check(true);
+    await f.op("task.analyze");
+    await check(true);
+    await f.resolve("ignore");
+    f.restart();
+    await f.scan("full");
+    await check(false);
+    f.append("assistant/message", 13, { message: f.txt("A late reply without a new owner request.") });
+    await f.op("task.analyze");
+    await check(false);
+    f.turn(14, "新目标：提交许可", "核对条款");
+    const fresh = (await f.op("task.analyze")).task;
+    assert.equal(fresh.scopeProposal.goal, "提交许可");
+    assert.deepEqual(fresh.scopeProposal.subtasks, ["核对条款"]);
+    assert.deepEqual(fresh.goal, edited.goal);
+  });
+}
+
+test("a pending proposal keeps legacy disk-only locks after an edit invalidates the receipt", async t => {
+  const f = await proposed(t, true);
+  const row = await f.op("task.update", { patch: { acceptanceCriteria: "Check shipment" } });
+  assert.equal(row.acceptedAt, undefined);
+  const saved = JSON.parse(fs.readFileSync(f.stateFile)).tasks[0];
+  assert.equal(saved.scopeProposal.id, row.scopeProposal.id);
+  assert.ok(saved.lockedFields.includes("goal"));
+  f.restart();
+  assert.deepEqual((await f.task()).lockedFields, row.lockedFields);
 });
 
 test("a completed earlier checklist cannot stand in for an unanswered part of a later request", async t => {

@@ -1127,7 +1127,7 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
           onClick: () => onBoard(scope) }, t("打开项目看板")) : null)));
 }
 
-function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onExample, onMemory, memoryInventory, searchFieldRef, pageHeading = false, onSources, onExternal, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onInspect, inspecting, onEdit, onNew, projectSave, today, onScan, scanBusy }) {
+function ProjectsView({ standalone, recovering, onLinked, listCache, onAddTask, onPlan, onExample, onMemory, memoryInventory, searchFieldRef, pageHeading = false, onSources, onExternal, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onInspect, inspecting, onEdit, onNew, projectSave, today, onScan, scanBusy }) {
   const [query, setQuery] = React.useState(listCache?.current?.query || "");
   const [focus, setFocus] = React.useState(listCache?.current?.focus || "all");
   const [paging, setPaging] = React.useState(listCache?.current?.paging || {});
@@ -1170,7 +1170,8 @@ function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onEx
     add(byWorkspace, task.workspaceId, task);
     add(byProject, task.projectId, task);
   }
-  const [auto, toggleDiscovery] = useProjectDiscovery();
+  const [discoverTools, toggleDiscovery] = useProjectDiscovery();
+  const auto = discoverTools && !recovering;
   const [lookup, setLookup] = React.useState(null);
   const liveLookup = React.useRef(null);
   const [cardMenu, setCardMenu] = React.useState(null);
@@ -1460,7 +1461,7 @@ function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onEx
       onExternal && h("button", { type: "button", className: "sk-btn", "aria-haspopup": "dialog", onClick: onExternal }, t("从其他工具建卡")),
       h("button", { type: "button", className: cx("sk-btn", firstAction === "new" && "primary"), disabled: !onNew, onClick: onNew }, t("新建项目"))),
     emptyBoard && onExample && !filtered && !term && h("button", { className: "sk-text sk-link-text sk-retro-sample", type: "button", "aria-haspopup": "dialog", onClick: onExample }, t("用示例项目体验复盘")),
-    onSources ? h("label", { className: "sk-projects-guide" }, h("input", { type:"checkbox", checked:auto,
+    onSources && !recovering ? h("label", { className: "sk-projects-guide" }, h("input", { type:"checkbox", checked:auto,
       onChange:(e) => toggleDiscovery(e.target.checked) }), " ", t("自动发现同目录工具")) : null,
     auto && onSources && lookupErrors.length ? h("details", { className:"sk-projects-guide" }, h("summary", null, t("部分工具未能检查")),
       lookupErrors.map((message) => h("p", { key:message }, message))) : null,

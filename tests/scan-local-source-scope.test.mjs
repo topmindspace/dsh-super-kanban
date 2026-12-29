@@ -34,10 +34,14 @@ function fixture(t, onImport) {
     global: { workspaceIds: ["b"] }, tables: { workspaces: { b: { path: directory, sessionIds: [] } } },
   }));
   const key = { scope: "ws:b", directory, tool: "opencode" };
+  const workspace = (excluded, id = "b") => f.cmd("settings.update", { patch: {}, workspaceChanges: [{ id, excluded }] });
   const change = {
     connect: () => f.cmd("source.preview", { ...key, autoImport: true }),
     exclude: () => f.cmd("settings.update", { patch: { excludeWorkspaces: ["b"] } }),
     include: () => f.cmd("settings.update", { patch: { excludeWorkspaces: [] } }),
+    excludeInUi: () => workspace(true),
+    includeInUi: () => workspace(false),
+    excludeOther: () => workspace(true, "other"),
     pause: () => f.cmd("source.pause", { ...key, paused: true }),
     resume: () => f.cmd("source.pause", { ...key, paused: false }),
     disable: () => f.cmd("source.autoImport", { ...key, enabled: false }),
@@ -89,6 +93,7 @@ for (const [before, during, allowed] of [
   [[], [], true], [["exclude"], []], [[], ["exclude"]],
   [["exclude"], ["include"]], [["pause"], ["resume"]], [["disable"], ["enable"]],
   [[], ["exclude", "include"]], [[], ["pause", "resume"]], [[], ["disable", "enable"]],
+  [[], ["excludeInUi", "includeInUi"]], [[], ["excludeInUi", "include"]], [[], ["excludeOther"], true],
   [[], ["connect"]], [["ignore"], ["unignore"]], [[], ["ignore", "unignore"]],
 ]) {
   test(`manual source scope before discovery [${before}] during [${during}]`, async t => {
@@ -96,9 +101,24 @@ for (const [before, during, allowed] of [
     if (!during.includes("connect")) await f.change.connect();
     for (const action of before) await f.change[action]();
     assert.deepEqual(await f.scan(during), allowed ? [1, 1] : [0, 0]);
-    if (during.length && during.at(-1) !== "exclude") assert.deepEqual(await f.scan(), [1, 1]);
+    if (!allowed && during.length && during.at(-1) !== "exclude") assert.deepEqual(await f.scan(), [1, 1]);
   });
 }
+
+test("a UI exclusion during a local index read still blocks writeback after re-inclusion", async t => {
+  const entered = Promise.withResolvers(), gate = Promise.withResolvers();
+  const f = fixture(t, () => { entered.resolve(); return gate.promise; });
+  await f.change.connect();
+  await f.cmd("source.preview", { ...f.key, tool: "claude", autoImport: true });
+  const scan = f.scan();
+  await Promise.race([entered.promise, scan]);
+  try {
+    await f.change.excludeInUi();
+    await f.change.includeInUi();
+  } finally { gate.resolve(); }
+  assert.deepEqual(await scan, [1, 0]);
+  assert.deepEqual(await f.scan(), [2, 2]);
+});
 
 test("a source grant changed between click and receipt invalidates the scope revision", async t => {
   const f = fixture(t);

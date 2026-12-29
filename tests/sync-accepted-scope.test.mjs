@@ -57,11 +57,12 @@ test("portable packages keep proposals and their dismissal local through a revie
     goal: "Local goal only", nextSteps: ["Local step only"], subtasks: [] };
   proposal.id = proposalKey(proposal);
   const ignored = "a".repeat(64);
-  Object.assign(saved.tasks[0], { scopeProposal: proposal, ignoredScope: ignored });
+  const handledScopes = [{ sessionId: "previous-private-source", seq: 17 }];
+  Object.assign(saved.tasks[0], { scopeProposal: proposal, ignoredScope: ignored, handledScopes });
   fs.writeFileSync(f.disk, JSON.stringify(saved));
   f.restart();
   const checkPrivate = bytes => {
-    for (const secret of ["scopeProposal", "ignoredScope", "acceptedScope", ignored, proposal.id,
+    for (const secret of ["scopeProposal", "ignoredScope", "acceptedScope", "handledScopes", handledScopes[0].sessionId, ignored, proposal.id,
       proposal.goal, proposal.nextSteps[0]]) assert.equal(bytes.includes(secret), false, secret);
   };
   checkPrivate(await f.pack("migrate"));
@@ -71,6 +72,7 @@ test("portable packages keep proposals and their dismissal local through a revie
   const imported = JSON.parse(fs.readFileSync(peer.disk)).tasks[0];
   assert.equal(imported.scopeProposal, undefined);
   assert.equal(imported.ignoredScope, undefined);
+  assert.equal(imported.handledScopes, undefined);
   assert.equal(currentAcceptanceReceipt(imported)?.at, original.acceptedAt);
   await peer.cmd("task.update", { id: imported.id, patch: { goal: "Peer requests more work" } });
   const incoming = await peer.pack("sync");
@@ -78,12 +80,19 @@ test("portable packages keep proposals and their dismissal local through a revie
   assert.deepEqual(preview.conflicts.map(c => c.field), ["目标"]);
   await f.restore(incoming, preview, 200, { choices: choices(preview, "incoming") });
   f.restart();
-  const result = JSON.parse(fs.readFileSync(f.disk)).tasks[0];
+  const persisted = JSON.parse(fs.readFileSync(f.disk)).tasks[0];
+  const { legacyGuard, ...storedProposal } = persisted.scopeProposal;
+  assert.deepEqual(storedProposal, proposal);
+  assert.equal(legacyGuard.at, persisted.updatedAt);
+  assert.ok(persisted.lockedFields.includes("goal"));
+  const result = await task(f);
+  assert.equal(legacyGuard.base, result.lockedFields.length);
   assert.equal(result.goal.text, "Peer requests more work");
   assert.equal(result.needsAcceptanceReview, true);
   assert.equal(currentAcceptanceReceipt(result), null);
   assert.deepEqual(result.scopeProposal, proposal);
   assert.equal(result.ignoredScope, ignored);
+  assert.deepEqual(result.handledScopes, handledScopes);
   checkPrivate(await f.pack("sync"));
 });
 

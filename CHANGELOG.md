@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 修复
 
+- DSH 扫描和单卡研判会核对日志中的真实工作目录。扫描中临时排除再纳入工作区，要等新扫描才能读取对应的本机工具。部分发现不会重新授权未核实的工作区。
+- DSH 在恢复确认前重新核对工具读取权限和建卡目标，结果变化时要求重新预览。现代看板缺失连接忽略名单时暂停相关来源。恢复期间项目页停止自动查找工具和轮询，两端保留归属不明副本的下载并禁止移除。
+- 新板首次接收无变化的同步包或首次恢复写入失败后可正常重启。DSH 独立定时备份保留人工锁，恢复时移除可核实的旧版临时保护锁。
+- DSH 按会话记录已处理的提案轮次。忽略、另建或重开后，同一轮输入不会反复弹出或改写原卡。验收条件或同步变更撤销验收凭据后，未采纳的提案仍与原卡分开。
+
 - MiniMax 普通看板验收后，旧版 0.2.1、0.2.2 也能导出记录和完整备份、预览新完整包。重新升级会核对原验收范围。DSH 会给待核对提案的原目标和步骤加上旧版认识的保护锁。
 - 两端把恢复隔离状态单独保存在本机，暂存原配对配置。即使旧版改写看板，重新升级也不会自动解除隔离。回退请在独立目录恢复升级前的正常备份，勿用旧版处理抢救副本或重新研判新数据。
 - DSH 把已验收会话中的新目标和步骤列为提案。可另建任务、重开原任务或忽略，原验收只覆盖原范围。双端同步变更已验收范围时需先核对。
@@ -24,7 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - DSH 扫描发送前复查范围，换绑后不再把旧研判写给新卡。排除名单损坏时先暂停自动扫描和 AI，请核对名单后再启用。修正异常中止后的重试、日志替换后的忽略判断和跨时区返回近期日期的额度显示。
 - DSH 英文界面用原文核对编辑冲突、追加进展和解决问题。修复日期编辑器的 Esc、跨午夜快捷日期和窄栏布局。官网获取发布版本后才启用包名复制，失败时可重试。示例复制按钮的读屏名称包含完整可见文字。
 
-**English.** MiniMax 0.2.1 and 0.2.2 can export healthy boards with newer approvals and preview their full backups. DSH protects pending proposals with field locks older builds recognize. Both hosts keep a separate local recovery marker and set aside the original pairing. To roll back, restore a healthy pre-upgrade backup in a separate profile. Keep rescue copies and new analyses in the newer app.
+**English.** MiniMax 0.2.1 and 0.2.2 can export healthy boards with newer approvals and preview their full backups. DSH protects pending proposals with field locks older builds recognize. Both hosts keep a separate local recovery marker and set aside the original pairing. To roll back, restore a healthy pre-upgrade backup in a separate `DSH_HOME` or MiniMax user data directory. Changing the DSH profile alone still shares board storage. Keep rescue copies and new analyses in the newer app.
+
+DSH checks the working directory in the chat log and remembers exclusions throughout a scan. Restore asks for a new preview when effective tool access or import destinations change. Missing ignore lists on modern boards pause the affected connections. During recovery, project pages stop discovery and polling, and both apps keep copies with unknown owners available for download while blocking removal. An unchanged first sync and an interrupted first restore no longer cause a false corruption warning. Standalone DSH backups preserve manual locks. A proposal remains separate if approval expires, and resolving it covers that source turn across restarts.
 
 DSH shows new work on accepted tasks as a proposal. Create a separate task, reopen the original or ignore the proposal. Sync asks for review before changing accepted work. Both hosts pause background access, scheduled backups and sync after incomplete recovery. DSH also pauses if a previously saved board file disappears. It pins scan permissions and rechecks chat ownership before sending and applying results. DSH closes directory watchers when read workers retire or an offline replay ends to prevent hangs during Windows cleanup. Restore previews show the effective DSH limits. Restoring keeps the shorter scan window, slower schedule and shared import exclusions. Both hosts protect delivery ownership across merges, sync and recovery, preserve damaged board files and validate dates. You can keep a manual percentage when syncing a different checklist or unlocking progress. DSH rechecks scan scope and task ownership, preserves recent daily budget reservations and uses original text for edits. The installation page waits for a published version before enabling package-name copying.
 

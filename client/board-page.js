@@ -2079,10 +2079,10 @@ function BoardPage(props) {
             setFilters(value => ({ ...value, activity: "history", showArchived: false, onlyArchived: false }));
             setListGroup("flat"); setListPreset("open"); setMode("list");
           } }),
-        projectHomeOpen && visibleConnections.length ? h(ProjectActivity, { key:"activity:" + discoveryScope, scope:discoveryScope, connections:visibleConnections,
+        !recovering && projectHomeOpen && visibleConnections.length ? h(ProjectActivity, { key:"activity:" + discoveryScope, scope:discoveryScope, connections:visibleConnections,
           tasks, onSource:setLocalScope, pushToast, onCreated: finishCreatedCard }) : null,
         !visibleConnections.length && scopedConnections.length ? h("p", { className: "sk-overview-paused" }, t("此项目的工具连接已暂停。")) : null,
-        surface === "page" && discoveryDirectories.length ? h(ProjectSuggestions, { key: "suggestions:" + discoveryScope, active:projectHomeOpen,
+        !recovering && surface === "page" && discoveryDirectories.length ? h(ProjectSuggestions, { key: "suggestions:" + discoveryScope, active:projectHomeOpen,
           scope:discoveryScope, directories:discoveryDirectories, connections:knownConnections, supportsAutoImport, reload:() => reload(true),
           onManage:folder => setLocalScope({ scope:discoveryScope, directory:folder, manageDirectory:folder, name:selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title, manage:true }) }) : null)) : null,
     recovering && mode !== "maintenance"
@@ -2147,7 +2147,7 @@ function BoardPage(props) {
           onNew: canCreate && !selectedProject?.archived ? () => openNewTask("backlog") : null })
       : mode === "projects"
       ? h(ProjectsView, { standalone, onExternal: openExternal, memoryInventory, onMemory: setMemoryId, onExample: () => setReviewPlan(sampleProjectReview()), searchFieldRef: searchRef, pageHeading: surface === "page", onScan: !standalone && !tasks.length ? () => startScan("incremental") : null, scanBusy:scanBlocked || scanRunning, onSources: standalone || surface === "side" ? null : setLocalScope, connections: data?.localSources, projects, workspaces, tasks: projectInventory, historicalIds, signals: projectSignals, onOpen: openProject, onWorkspace: openWorkspaceProject, onNew: canCreate ? () => setProjectEditor("new") : null,
-          listCache: projectList, inspecting: Boolean(drawerId),
+          listCache: projectList, inspecting: Boolean(drawerId), recovering,
           onLinked: async match => {
             const fresh = await reload(true);
             pushToast(fresh ? t("已关联 {0}，打开项目即可查看会话。", [match.tools.map(toolNameOf).join(" · ")]) :
