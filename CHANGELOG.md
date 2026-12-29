@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-30
+
+**候选版 · DSH 插件 0.14.0 · MiniMax Code 轻应用 0.3.0**。以上为候选准备日期，两端均未发布。公开安装仍用 DSH 插件 0.13.1 和 MiniMax Code 轻应用 0.2.2。涉及 `v0.14.0` 的比较链接待正式打标后生效。
+
+试装前请先暂停同步并导出完整备份。回退时，在独立数据目录恢复升级前的正常备份。仅切换 DSH 配置仍会共用看板数据，详见[回滚指南](docs/INSTALL.md#4-回滚到旧版本)。
+
+**Release candidates · DSH 0.14.0 · MiniMax Code 0.3.0.** The date marks candidate preparation. Both builds are unpublished. Public installs remain on DSH 0.13.1 and MiniMax Code 0.2.2. Comparisons with `v0.14.0` will work once the tag exists. Pause sync and export a full backup before testing. For rollback, restore a healthy pre-upgrade backup in a separate data directory. DSH profiles share board storage.
+
 ### 改进
 
 - 「承诺对账」把已选回复与本机交接等待逐条核对。可按原话确认结束、改期或保留等待。只完成一部分或说法矛盾时保留原记录。
@@ -18,9 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 在项目概览和复盘查看近七天的阶段成果。按原卡核对验收、交付、已解决问题和待补项，预览后可复制阶段汇报。
 - 从选定的回复、进展对账或原卡更新中识别可能未兑现的承诺。核对人、事项和日期后可保存为本机交接等待，原卡进度和手写稿保留。
 - 验收前可在原卡逐项对照要求、验证记录、交付版本和问题。按需核对原文件或版本副本，复制只含编号与状态的核对摘要。
-- 未发布源码增加 DSH `0.4.0-rc.2` 和 `0.4.1-alpha.1` 两个精确版本。可识别 PTC 中已确认成功的本机嵌套写入，按调用标识核对待批详情。市场包保持原范围。
+- DSH 插件候选版增加对宿主 `0.4.0-rc.2` 和 `0.4.1-alpha.1` 两个精确版本的支持。可识别 PTC 中已确认成功的本机嵌套写入，按调用标识核对待批详情。市场包保持原范围。
 
-**English.** Review the last seven days of project results, trace each item to its task and copy a progress report. Turn a specific promise in a selected reply into a local follow-up after checking the person, action and date. Compare acceptance requirements with reported tests, versions and issues. Check an original or a saved copy on demand and copy a checklist of item numbers and statuses. Unreleased source adds exact DSH pins for `0.4.0-rc.2` and `0.4.1-alpha.1`, recognizes confirmed local writes inside PTC programs and matches pending approval details by call ID. The published range stays unchanged.
+**English.** Review the last seven days of project results, trace each item to its task and copy a progress report. Turn a specific promise in a selected reply into a local follow-up after checking the person, action and date. Compare acceptance requirements with reported tests, versions and issues. Check an original or a saved copy on demand and copy a checklist of item numbers and statuses. The DSH candidate adds exact host pins for `0.4.0-rc.2` and `0.4.1-alpha.1`, recognizes confirmed local writes inside PTC programs and matches pending approval details by call ID. The published range stays unchanged.
 
 - 检查关联会话更新后，可一次提取列出的同卡会话并对账。可单独选取或一起勾选明确新增的进展。只追加到原备注，不改已读时间。
 - 项目可提前发现前置或跟进日期晚于交付、临近交付仍受阻等风险，点建议可直达需要核对的位置。正常推进的任务使用中性图标，警告三角形只标记有风险的任务。
@@ -896,7 +904,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.11...v0.13.0
 [0.12.11]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.10...v0.12.11

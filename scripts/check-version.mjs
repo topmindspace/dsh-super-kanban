@@ -16,7 +16,7 @@
  *   - the market lists this release or the exact base of a declared preview;
  *   - `SECURITY.md` lists the current `MAJOR.MINOR.x` line as supported;
  *   - the DSH / Node compatibility ranges claimed in the user docs match
- *     `package.json` `engines`, and exact install examples use this version.
+ *     the published and preview manifests, and npm examples use the public version.
  *
  * Usage:
  *   node scripts/check-version.mjs [--root=<repo>]
@@ -24,10 +24,12 @@
  * Exit code 0 when everything is consistent, 1 on problems.
  */
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { dshReleaseRangeProblem, marketPreview, unreleasedDsh } from "./validate.mjs";
+import { checkHistory } from "./ci-scope.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -110,8 +112,11 @@ function checkRangeClaim(file, absolute, range, label, development) {
   if (spans.some(part => part.startsWith(firstBranch) && part !== expected)) {
     return `${file}: conflicting DSH ranges for the same release`;
   }
-  if (development) {
-    const heading = file === "README.en.md" ? "**Unreleased source only**" : "**仅限未发布源码**";
+  if (development?.additional) {
+    const en = file === "README.en.md";
+    const heading = development.candidate
+      ? (en ? "**Candidate " + development.candidate + " adds**" : "**候选版 " + development.candidate + " 新增**")
+      : (en ? "**Unreleased source only**" : "**仅限未发布源码**");
     const declaration = heading + " DSH `" + development.additional + "`";
     if (!lines.some(line => compact(line).startsWith(compact(declaration)))) {
       return `${file}: distinguish the published DSH range from ${declaration}`;
@@ -229,6 +234,21 @@ function checkChangelog(root, pkg, failures) {
 /* Market index                                                        */
 /* ------------------------------------------------------------------ */
 
+// The release workflow validates a two-file market patch in the candidate
+// checkout. Its untouched guides still describe the previous public build.
+// Once committed, the new market record and installation docs must agree.
+function pendingPromotion(root, index, pkg) {
+  if (!fs.existsSync(path.join(root, ".git"))) return false;
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    const marker = JSON.parse(git("show", "HEAD:.github/market-preview.json"));
+    if (marker.candidate !== pkg.version || marker.latest !== index.plugins[0].versions[1]?.version) return false;
+    git("diff", "--quiet", "HEAD", "--", ...INSTALL_DOCS);
+    checkHistory(JSON.parse(git("show", "HEAD:docs/index.json")), index, marker);
+    return true;
+  } catch { return false; }
+}
+
 function checkMarketIndexVersion(root, pkg, failures) {
   const file = path.join(root, "docs", "index.json");
   if (!fs.existsSync(file)) {
@@ -252,9 +272,19 @@ function checkMarketIndexVersion(root, pkg, failures) {
   try {
     const development = unreleasedDsh(root, pkg, entry.versions);
     if (development) return development;
-    if (marketPreview(root, pkg, entry.versions)) {
-      if (compareSemver(pkg.version, latest) <= 0) failures.push("market preview must follow the latest published version");
-      return;
+    const preview = marketPreview(root, pkg, entry.versions);
+    if (preview || (latest === pkg.version && latestRecord.engines?.dsh === pkg.engines?.dsh && pendingPromotion(root, index, pkg))) {
+      const release = entry.versions[preview ? 0 : 1];
+      if (compareSemver(pkg.version, release.version) <= 0) failures.push("market preview must follow the latest published version");
+      // A candidate may add host pins, but the public package still has
+      // the range in the first market record until npm promotion.
+      const published = release.engines?.dsh;
+      const range = pkg.engines?.dsh;
+      if (!published || (range !== published && !range?.startsWith(published + " || "))) {
+        failures.push("market preview: cannot separate the published DSH range from the candidate");
+        return;
+      }
+      return { published, latest: release.version, candidate: pkg.version, additional: range.slice(published.length + 4) };
     }
   } catch (error) { failures.push(error.message); return; }
   if (latest === pkg.version && latestRecord.engines?.dsh !== pkg.engines?.dsh) {
@@ -317,7 +347,7 @@ export function runCheckVersion({ root = ROOT } = {}) {
   if (failures.length === 0) checks.push(`CHANGELOG.md matches package.json ${pkg.version}`);
   const development = checkMarketIndexVersion(root, pkg, failures);
   checkSecurityPolicy(root, pkg, failures);
-  checkInstallExamples(root, pkg, failures);
+  checkInstallExamples(root, { name: pkg.name, version: development?.latest ?? pkg.version }, failures);
   for (const [label, range] of [
     ["DSH", development?.published ?? pkg.engines?.dsh],
     ["Node.js", pkg.engines?.node],

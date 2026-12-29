@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { ROOT, miniMaxPublicVersion } from "../../scripts/check-docs.mjs";
 
 export async function verifyInstallGuide(page, url) {
   const docs = new URL("../../docs/", import.meta.url);
@@ -53,7 +54,7 @@ export async function verifyInstallGuide(page, url) {
   assert.match(await page.locator("#install").textContent(), /轻应用 →「创建」旁的下拉箭头 → 从 Git 仓库导入/);
   assert.equal(await link("查看成品目录").getAttribute("href"), source);
   assert.equal(await link("下载 ZIP").getAttribute("href"),
-    repository + "/releases/download/minimax-v" + mini.version + "/" + mini.name + ".zip");
+    repository + "/releases/download/minimax-v" + miniMaxPublicVersion(ROOT, mini.version) + "/" + mini.name + ".zip");
   await copy("复制导入链接", source);
   await page.locator("#agent-install summary").click();
   const request = await page.locator("#agent-install code").textContent();

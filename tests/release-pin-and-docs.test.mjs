@@ -70,6 +70,43 @@ test("both READMEs and installation guide keep unreleased hosts separate from th
   }
 });
 
+test("a candidate keeps public npm pins and host support on the indexed release", t => {
+  const root = temporary(t);
+  for (const name of [".github", "docs"]) fs.mkdirSync(path.join(root, name));
+  const name = "dsh-super-kanban", version = "1.3.0", latest = "1.2.10";
+  const published = ">=0.2.1-rc.5 <0.3.0-0", pin = "0.4.0-rc.1";
+  const save = (file, obj) => fs.writeFileSync(path.join(root, file), JSON.stringify(obj));
+  save("package.json", { name, version, engines: { dsh: published + " || " + pin, node: ">=22.19.0" } });
+  save(".github/market-preview.json", { candidate: version, latest });
+  save("docs/index.json", { plugins: [{ name, versions: [{ version: latest, engines: { dsh: published } }] }] });
+  const errors = text => {
+    fs.writeFileSync(path.join(root, "README.md"), text);
+    return runCheckVersion({ root }).failures.filter(msg => msg.startsWith("README.md:"));
+  };
+  const text = "dsh-super-kanban@1.2.10 `>=22.19.0`\nDSH `" + published + "`\n**候选版 1.3.0 新增** DSH `" + pin + "`";
+  assert.deepEqual(errors(text), []);
+  for (const bad of [text + "\ndsh-super-kanban@1.3.0", text.replace(latest, "1.2.9"),
+    text.replace("候选版", "正式版"), text.replace(pin, "0.4.0-rc.2"), text.replace(published, published + " || " + pin)]) {
+    assert.ok(errors(bad).length > 0);
+  }
+
+  // The release job verifies its two-file patch in the tagged checkout.
+  // Only that uncommitted promotion still has the candidate's install docs.
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", ...args], { cwd: root });
+  const previous = JSON.parse(fs.readFileSync(path.join(root, "docs/index.json")));
+  assert.deepEqual(errors(text), []);
+  git("init", "-q");
+  git("add", ".");
+  git("commit", "-qm", "candidate");
+  fs.unlinkSync(path.join(root, ".github/market-preview.json"));
+  const promoted = structuredClone(previous);
+  promoted.plugins[0].versions.unshift({ version, source: { type: "npm" }, engines: { dsh: published + " || " + pin } });
+  save("docs/index.json", promoted);
+  assert.deepEqual(errors(text), []);
+  git("commit", "-qam", "published");
+  assert.ok(errors(text).some(msg => msg.includes("stale npm install example")));
+});
+
 test("market page takes the package version and supported DSH builds from the same release", async () => {
   const html = fs.readFileSync(new URL("../docs/index.html", import.meta.url), "utf8");
   const latest = { version: "3.2.1", engines: { dsh: ">=1.1.0 <2.0.0-0 || 2.0.0-rc.2" } };
@@ -155,6 +192,16 @@ test("Pages allows only the current Mini App ZIP without freezing the DSH versio
   assert.equal(check("0.2.0", "ZIP"), false);
   assert.equal(check("0.1.9", "ZIP"), true);
   assert.equal(check("0.2.0", "DSH v0.2.0"), true);
+  fs.mkdirSync(path.join(root, ".github"));
+  const preview = (candidate, latest) => fs.writeFileSync(path.join(root, ".github/minimax-preview.json"),
+    JSON.stringify({ candidate, latest }));
+  preview("0.2.0", "0.1.9");
+  assert.equal(check("0.1.9", "ZIP"), false);
+  assert.equal(check("0.2.0", "ZIP"), true);
+  for (const entry of [["0.2.1", "0.1.9"], ["0.2.0", "0.2.0"], ["0.2.0", "0.10.0"], ["0.2.0", "bad"]]) {
+    preview(...entry);
+    assert.ok(runCheckDocs({ root }).failures.some(f => f.includes("minimax-preview.json")));
+  }
 });
 
 test("new public guides are checked without adding their file names to a registry", t => {

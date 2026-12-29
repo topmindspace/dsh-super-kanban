@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, parse } from "node:path";
 import { pathToFileURL } from "node:url";
 import { unzipSync } from "fflate";
+import { miniMaxPublicVersion } from "../../scripts/check-docs.mjs";
 import { buildMiniMax, checkMiniMaxFolder } from "../scripts/build-minimax.mjs";
 import { startGuarded } from "./packaged-host.mjs";
 
@@ -110,14 +111,22 @@ test("MiniMax Git marketplace points at the verified sibling without changing th
   assert.equal(market, join(outDir, ".agents/plugins/marketplace.json"));
   assert.equal(catalog.name, "topmindspace-super-kanban");
   const repo = "https://github.com/topmindspace/dsh-super-kanban";
+  const published = miniMaxPublicVersion(join(import.meta.dirname, "../.."), plugin.version);
   for (const file of ["README.md", "README.zh-CN.md"]) {
     const guide = await readFile(join(folder, file), "utf8");
     assert.ok(guide.includes(repo + "/tree/minimax-dist/" + plugin.name), file + " needs the Git import URL");
-    if (!plugin.version.includes("-")) {
-      const zip = repo + "/releases/download/minimax-v" + plugin.version + "/" + plugin.name + ".zip";
-      assert.ok(guide.includes("](" + repo + "/tree/minimax-v" + plugin.version + ")"), file + " needs the source tag");
-      assert.ok(guide.includes("](" + zip + ")"), file + " needs this version's ZIP");
-      assert.ok(guide.includes("](" + zip + ".sha256)"), file + " needs the matching checksum");
+    assert.ok(guide.includes("`" + plugin.version + "`"), file + " needs the packaged version");
+    if (published !== plugin.version) {
+      const candidate = file === "README.md" ? "Mini App candidate" : "轻应用候选版";
+      const release = file === "README.md" ? "public release" : "正式版";
+      assert.ok(guide.includes(candidate + " `" + plugin.version + "`"), file + " needs the candidate label");
+      assert.ok(guide.includes(release + " `" + published + "`"), file + " needs the public version");
+    }
+    if (!published.includes("-")) {
+      const zip = repo + "/releases/download/minimax-v" + published + "/" + plugin.name + ".zip";
+      const links = [...guide.matchAll(/\]\(([^)\s]+\/minimax-v[^)\s]+)\)/g)].map(match => match[1]);
+      assert.deepEqual(links.sort(), [repo + "/tree/minimax-v" + published, zip, zip + ".sha256"].sort(),
+        file + " needs only the published source tag, ZIP and matching checksum");
     }
     assert.ok(guide.includes(catalog.name), file + " needs the marketplace name");
   }
@@ -269,6 +278,7 @@ test("MiniMax ZIP installs independently and serves only the standalone owner bo
   assert.deepEqual(plugin.mcpServers, []);
   assert.ok((await read(plugin.icon)).subarray(1, 4).equals(Buffer.from("PNG")));
   const client = String(await read("miniapp/client/board.js"));
+  assert.ok(client.includes('const CLIENT_BUILD = "' + plugin.version + ' · '), "Interface build needs the packaged version");
   assert.doesNotMatch(client, /__ModuleLoader__|require\("react"\)/);
   assert.match(client, /app\.session\.get\(\)/);
   assert.match(client, /const composer = app\?\.host\?\.composer;\s*const append = composer\?\.append;/);

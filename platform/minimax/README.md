@@ -4,7 +4,9 @@
 
 Turn unfinished work from a chat into a task you can pick up tomorrow. You can manage tasks without chat access or a model.
 
-Mini App `0.2.2` for MiniMax Code desktop `>=3.1.20`. DSH is optional.
+Mini App candidate `0.3.0` for MiniMax Code desktop `>=3.1.20`. DSH is optional.
+
+The installation links below point to the public release `0.2.2`. To try the unreleased candidate, [build from source](#build-from-source) and use a separate test profile with sample data. You can compare replies with outstanding promises, review a project brief and draft a request for missing evidence on the original task.
 
 ## Install
 
@@ -44,7 +46,7 @@ Before upgrading, pause sync and choose **Maintenance & backup → Back up to a 
 <details>
 <summary>ZIP download, manual installation, rollback or removal</summary>
 
-[Download ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [Checksum](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip.sha256) · [Install with an agent](https://code.minimax.cn/docs/miniapp/authors/quickstart#finished)
+[Download 0.2.2 ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [0.2.2 checksum](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip.sha256) · [Install with an agent](https://code.minimax.cn/docs/miniapp/authors/quickstart#finished)
 
 1. Keep both files together. On macOS, run `shasum -a 256 -c super-kanban.zip.sha256` in their folder and look for `OK`. On Windows, compare the result of `Get-FileHash -Algorithm SHA256 .\super-kanban.zip` in PowerShell with the checksum. Stop if they differ.
 2. Quit the client. If upgrading, move the old `super-kanban/` folder outside `plugins/` and keep it. Stop if you cannot find the old build.
@@ -85,7 +87,7 @@ Tracking never calls AI, changes cards or accepts work automatically. Select **C
 
 The switch is stored in `context.dataDir/super-kanban/paired-exchange.json`. When enabled, the Mini App can create, read, update and remove encrypted exchange files outside its data directory in `~/.super-kanban-exchange/`. Switching it off stops access and keeps the pairing. To disconnect permanently, unlink in both apps before switching it off.
 
-**Temporary files in 0.2.2.** Manual package exports, uploads and decrypted working copies use temporary space under `context.dataDir/super-kanban/`. Leave enough room for both the original and decrypted copies. Manual transfer does not require pairing.
+**Temporary files.** Manual package exports, uploads and decrypted working copies use temporary space under `context.dataDir/super-kanban/`. Leave enough room for both the original and decrypted copies. Manual transfer does not require pairing.
 
 ## Backups and transfers
 
@@ -101,7 +103,7 @@ Chat links, settings and deletions stay local. Backups exclude schedules and bri
 
 ## Build from source
 
-From the root of [this release’s source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.2), use Node.js `>=22.19.0`.
+For the candidate, check out the commit under review. To reproduce the public release, use the [0.2.2 source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.2). Run these commands from the repository root with Node.js `>=22.19.0`.
 
 ```sh
 npm ci --prefix platform --ignore-scripts
@@ -109,9 +111,11 @@ npm run build:minimax --prefix platform
 node platform/scripts/check-minimax.mjs
 ```
 
-Use `dist/minimax/super-kanban/` or the ZIP with its checksum beside it. React and ReactDOM MIT notices are in `miniapp/client/`.
+Use `dist/minimax/super-kanban/` or the ZIP with its checksum from the same build. Check **Maintenance & backup → Interface build** against `CLIENT_BUILD` in `miniapp/client/board.js`. React and ReactDOM MIT notices are in `miniapp/client/`.
 
 ## Tested environment
+
+Desktop installation, upgrade, permission revocation and rollback still need testing on the candidate. The results below cover earlier builds.
 
 **0.2.0 on MiniMax Code 3.1.30, macOS arm64.** Upgraded the manual installation from beta.13. Verified the version and permission prompts, existing task count, a draft in Today, refresh, stop and restart. Both permissions stayed on Ask next time. This account had no third-party marketplace menu. Windows desktop and live model testing are pending.
 

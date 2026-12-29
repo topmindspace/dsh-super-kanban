@@ -10,7 +10,7 @@ DSH 在「插件 → 发现」中读取[市场索引](https://topmindspace.githu
 
 - 开发期间若仅源码新增宿主支持，在 `.github/unreleased-dsh.json` 填写当前已发布的 `version` 和新增的精确版本数组 `additional`。根清单范围必须等于索引首项范围按顺序追加这些版本。中英文 README 与安装说明把新增范围标为仅限源码。生成索引仍使用已发布范围，发布检查会拒绝此标记。
 - 准备新候选版时，移除源码标记，按新版本更新清单、兼容说明和发布记录，再添加候选标记。两种标记不能并存。
-- 预览期间，`.github/market-preview.json` 的 `candidate` 必须与根包版本相同，`latest` 必须与已发布索引首项相同，候选版本必须更新且尚未收录。普通构建和发版前检查均保留已发布记录。
+- 预览期间，`.github/market-preview.json` 的 `candidate` 必须与根包版本相同，`latest` 必须与已发布索引首项相同，候选版本必须更新且尚未收录。普通构建和发版前检查均保留已发布记录。公开安装示例使用 `latest`，新增宿主单列在候选版下。
 - `node scripts/build-market-index.mjs --check` 只读比对市场文案、版本记录和图标。修改展示信息时运行 `npm run market:index`，核对历史版本没有变化。候选期不能通过指定来源、提交或时间把候选版提前写入市场。
 - 不可读、损坏、格式未知或混有其他插件的索引会阻止生成。先保留故障文件，核对可信发布提交与后续有效记录，仅修复损坏项。不要删掉索引重建、修改历史固定提交或移动发布标签。
 
@@ -69,7 +69,7 @@ node scripts/build-market-index.mjs --check
 npm run check:version
 ```
 
-5. 将核对过的两处变更一起提交草稿 PR，确认两个 Linux Node 检查、索引历史与审阅通过，获准后合入 `main`。分支部署以 `main` 的 `/docs` 为源，工作流使用 `GITHUB_TOKEN` 直接推送[不会触发 Pages 构建](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site#troubleshooting-publishing-from-a-branch)。必须核验 Pages 线上索引、落地页与精确版本安装。所有[授权目标](RELEASE.md#发布顺序和回退)通过即交付，重复 CI 只查一次并附链接、状态和未验项，默认不等、不另建跟踪，真实失败须报告。应用的授权与数据边界见[安全说明](../SECURITY.md)。
+5. 生成补丁时仍按候选提交核对未改动的安装指南。提交前将公开安装示例、兼容范围和候选说明同步到已核实的 npm 版本，再跑 `npm run check:version` 和 `npm run check:docs`。保留尚未发布的轻应用说明。将核对过的市场和文档变更一起提交草稿 PR，确认两个 Linux Node 检查、索引历史与审阅通过，获准后合入 `main`。分支部署以 `main` 的 `/docs` 为源，工作流使用 `GITHUB_TOKEN` 直接推送[不会触发 Pages 构建](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site#troubleshooting-publishing-from-a-branch)。必须核验 Pages 线上索引、落地页与精确版本安装。所有[授权目标](RELEASE.md#发布顺序和回退)通过即交付，重复 CI 只查一次并附链接、状态和未验项，默认不等、不另建跟踪，真实失败须报告。应用的授权与数据边界见[安全说明](../SECURITY.md)。
 
 ### 验包重试耗尽时
 

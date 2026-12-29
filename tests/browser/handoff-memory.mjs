@@ -44,7 +44,9 @@ export async function handoffMemory(page, url, language = "zh", mini = false) {
   try {
     await page.locator(".sk-drawer").getByRole("button", { name: t("继续此任务"), exact: true }).click();
     // Return to an already loaded draft while the other template is pending.
-    await modal.locator("textarea:not([readonly])").waitFor();
+    const waitForLoading = loading => modal.locator(`.sk-continue-draft-field[aria-busy="${loading}"]`).waitFor();
+    await waitForLoading(false);
+    assert.ok(await original.isEditable());
     const initial = await original.inputValue();
     await page.evaluate(() => {
       const originalFetch = window.fetch;
@@ -61,8 +63,13 @@ export async function handoffMemory(page, url, language = "zh", mini = false) {
     });
     await button("排查阻塞").press("Enter");
     await page.waitForFunction(() => !!window.finishTemplate);
+    await waitForLoading(true);
     assert.ok(!await original.isEditable());
+    assert.ok(await button("复制草稿").isDisabled());
     await button("继续执行").press("Enter");
+    // React commits the loading change separately. The old request must not
+    // have to finish for the displayed template to become usable again.
+    await waitForLoading(false);
     await page.evaluate(() => window.finishTemplate());
     assert.equal(await original.inputValue(), initial);
     assert.ok(await original.isEditable(), "Returning to the previous template must unlock editing");
