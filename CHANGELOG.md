@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 修复
 
+- DSH 恢复旧 JSON、完整包或恢复点时保留较窄的扫描范围和较长的间隔。预览显示生效设置。同工具、同目录的跨项目忽略继续生效，恢复不能替用户选择有冲突的自动建卡目标。
 - 两端合并任务后，同步会保留接收端已有的交付版本归属并提示核对。回收站恢复不能制造重复归属。已有冲突的文件副本仍可下载，不会列为未关联或被误清理。核对后可合并包含完全相同版本的两张卡，无法撤销为重复归属。
 - 双端同步时可分别选择清单和进度。保留手动百分比（含 0%），自动进度跟随最终清单。解除进度锁后，卡面、详情和续办提示仍显示已保存的手动值，后续勾选可重新计算进度。
 - 向本机已归档项目新增归属需确认。同分类同文的项目记忆不再重复添加，已有重复记录也能修改有效期。
@@ -18,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - DSH 扫描发送前复查范围，换绑后不再把旧研判写给新卡。排除名单损坏时先暂停自动扫描和 AI，请核对名单后再启用。修正异常中止后的重试、日志替换后的忽略判断和跨时区返回近期日期的额度显示。
 - DSH 英文界面用原文核对编辑冲突、追加进展和解决问题。修复日期编辑器的 Esc、跨午夜快捷日期和窄栏布局。官网获取发布版本后才启用包名复制，失败时可重试。示例复制按钮的读屏名称包含完整可见文字。
 
-**English.** Both hosts protect delivery ownership across merges, sync and recovery, preserve damaged board files and validate dates. You can keep a manual percentage when syncing a different checklist or unlocking progress. DSH rechecks scan scope and task ownership, preserves recent daily budget reservations and uses original text for edits. The installation page waits for a published version before enabling package-name copying.
+**English.** Restore previews show the effective DSH limits. Restoring keeps the shorter scan window, slower schedule and shared import exclusions. Both hosts protect delivery ownership across merges, sync and recovery, preserve damaged board files and validate dates. You can keep a manual percentage when syncing a different checklist or unlocking progress. DSH rechecks scan scope and task ownership, preserves recent daily budget reservations and uses original text for edits. The installation page waits for a published version before enabling package-name copying.
 
 
 ## [0.13.1] - 2026-12-27

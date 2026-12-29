@@ -346,6 +346,31 @@ for (const revoke of ["ignore", "exclude"]) {
   });
 }
 
+test("restoring a real JSON export keeps a fifteen-day-old session outside the three-day AI window", async t => {
+  const clock = Date.now;
+  t.mock.method(Date, "now", () => clock() + 15 * 86_400_000);
+  const { service, host } = await setup(t, { sessionIds: ["older"], host: makeHost({ scripts: [okScript()] }),
+    state: { settings: { autoScan: true, initialDays: 30, scanIntervalSeconds: 60 } } });
+  const apply = async (op, payload) => {
+    const r = await command(service, op, payload);
+    assert.equal(r.status, 200);
+    return r.json.data;
+  };
+  await apply("settings.update", { patch: { autoScan: true } });
+  const backup = (await call(service, { route: "/export" })).json;
+  await apply("settings.update", { patch: { initialDays: 3, scanIntervalSeconds: 300 } });
+  await runScan(service, "incremental");
+  assert.equal(host.streams.length, 0);
+  const preview = await apply("backup.preview", { backup });
+  await apply("backup.restore", { backup, ...preview });
+  const after = await runScan(service, "incremental");
+  assert.deepEqual([host.streams.length, after.settings.initialDays, after.settings.scanIntervalSeconds], [0, 3, 300]);
+  assert.equal(after.settings.aiEnabled, true);
+  assert.equal(preview.consent.initialDays, 3);
+  assert.equal(preview.consent.scanIntervalSeconds, 300);
+  assert.equal((await runScan(service, "full")).scan.aiCalls, 1);
+});
+
 test("shortening the active window during incremental scan stops retries but full history remains explicit", async t => {
   // Advance the cutoff while keeping polling deadlines on a running clock.
   const now = Date.now;

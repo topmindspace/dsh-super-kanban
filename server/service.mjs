@@ -98,7 +98,7 @@ import { analysisText } from "./analysis-text.mjs";
 import { validSessionId, badRequest, classifyError, isStorageFull, clipText, conflict, decodeId, isStringArray, json, notFound, readBody } from "./http.mjs";
 import { titleMergeScore } from "./titles.mjs";
 import { detachedLinksForEdit, editRelation, issueKey, recoverTaskRelations, retirePendingBatchPeer } from "./task-relations.mjs";
-import { preserveRestoreConsent } from "./restore-policy.mjs";
+import { preserveRestoreConsent, restoreConsentSummary } from "./restore-policy.mjs";
 import { changeProjectMemories, dateOnly, notesText, NOTES_LIMIT, PROJECT_NAME_LIMIT } from "./projects.mjs";
 import { createQuickChat } from "./quick-chat.mjs";
 import { readNativeSchedules } from "./native-schedules.mjs";
@@ -4363,6 +4363,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     "backup.preview"(payload) {
       const { restored, hash, legacyPoint } = decodeBackup(payload);
       return {
+        ...(!standalone && { consent: restoreConsentSummary(restored) }),
         ...(legacyPoint && { legacyPoint: true }),
         ...(!payload.restorePointId && typeof payload.backup?.generatedAt === "string" && Number.isFinite(Date.parse(payload.backup.generatedAt)) &&
           { generatedAt: Date.parse(payload.backup.generatedAt) }),

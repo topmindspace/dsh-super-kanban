@@ -347,3 +347,23 @@ test("a full ignore list refuses a new exclusion instead of reactivating the old
   assert.equal(final.length, 500);
   assert.ok(final.includes("old-1") && final.includes("next"));
 });
+
+for (const competing of [false, true]) {
+  test("restore keeps cross-project ignores and never resolves a contested intake by dropping a grant: " + competing, async t => {
+    const a = src("opencode", grant()), other = src("claude", grant());
+    const b = src("opencode", { scope: scope2, ignored: ["private"], ...(competing && grant()) });
+    const f = board(t, [a, b, other], key => ({ rows: ["private", "normal"].map(id => row(key, id, now)) }));
+    const backup = (await f.get("/export")).data;
+    backup.state.localSources = [a, other];
+    const preview = await f.command("backup.preview", { backup });
+    await f.command("backup.restore", { backup, ...preview });
+    f.restart();
+    const cards = (await f.manual()).tasks;
+    const titles = tool => cards.filter(c => c.externalRefs[0].tool === tool).map(c => c.title).sort();
+    assert.deepEqual(titles("opencode"), competing ? [] : ["normal"]);
+    assert.deepEqual(titles("claude"), ["normal", "private"]);
+    assert.deepEqual(f.disk().localSources[0].ignored, ["private"]);
+    assert.equal(preview.consent.sourceIgnores, 1);
+    assert.equal(preview.consent.autoImports, competing ? 1 : 2);
+  });
+}

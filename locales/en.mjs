@@ -1,5 +1,11 @@
 // Source-keyed English catalog. Chinese source text is the lossless fallback.
 export default Object.freeze({
+  "恢复后按最近 {0} 天扫描，每次间隔至少 {1} 秒。每个会话最多 {2} 项任务。": "After restore, incremental scans cover {0} days. Scheduled scans are at least {1} seconds apart. Each session can yield up to {2} tasks.",
+  "自动扫描开启。": "Automatic scanning is on.",
+  "自动扫描关闭。": "Automatic scanning is off.",
+  "AI 已开启，每日上限 {0} 次。": "AI analysis is on, limited to {0} calls a day.",
+  "AI 分析关闭。": "AI analysis is off.",
+  "排除 {0} 个工作区，忽略 {1} 个原生会话。外部连接有 {2} 条忽略记录，{3} 个授权自动建卡，{4} 个暂停。": "Excluded workspaces: {0}. Ignored native chats: {1}. External connections have {2} ignore entries, {3} automatic import grants and {4} paused connections.",
   "备份中的会话忽略或工作区排除记录无效，请先核对原看板。": "The backup contains invalid session or workspace exclusions. Check the original board first.",
   "同一交付版本关联了多张任务卡。请先下载副本并核对归属。": "A delivery version belongs to multiple tasks. Download the copy and check ownership first.",
   "该交付版本已关联本机其他任务，保留原归属": "Another task on this board already owns this delivery version. Its owner is unchanged.",

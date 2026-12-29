@@ -17,6 +17,7 @@ import { ARCHIVE_LIMITS, installArchiveRows, validArchiveRow, withArchiveReader,
 import { deliveryVersionMap, validDeliverySeries } from "./delivery-versions.mjs";
 import { portableState, taskId } from "./portable-state.mjs";
 
+import { restoreConsentSummary } from "./restore-policy.mjs";
 import { incomingSync, outgoing } from "./sync-ledger.mjs";
 import { LOCK_MAGIC, decryptPackage, encryptPackage, manualKey } from "./package-lock.mjs";
 
@@ -539,6 +540,7 @@ function applyPackage({ meta, checksum, backup, fd, positions, choices, encrypte
   const { mode, source, files, skipped, detached, converted } = meta;
   const preview = {
     mode, source, encrypted, expectedSavedAt, backupHash, duplicates, skipped, detached, converted,
+    ...(!portable && !standalone && { consent: restoreConsentSummary(next) }),
     ...(typeof backup.generatedAt === "string" && Number.isFinite(Date.parse(backup.generatedAt)) &&
       { generatedAt: Date.parse(backup.generatedAt) }),
     ...(exchange && { sequence: meta.sync.sequence, delta: !!meta.sync.parent, summary: exchange.summary,

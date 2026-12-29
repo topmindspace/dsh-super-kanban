@@ -319,6 +319,14 @@ function MaintenanceView({ standalone, data, reload, pushToast, startScan, scanB
             Number.isInteger(preview.incomingRecovery) && (preview.currentRecovery || preview.incomingRecovery) ? " · " + t("回收站与合并记录") + " " +
               preview.currentRecovery + " → " + preview.incomingRecovery : null),
           preview.current > preview.incoming && h("strong", null, t("恢复后任务将减少 {0} 项。", [preview.current - preview.incoming])),
+          preview.consent && h("p", { className: "sub" },
+            t("恢复后按最近 {0} 天扫描，每次间隔至少 {1} 秒。每个会话最多 {2} 项任务。", [
+              preview.consent.initialDays, preview.consent.scanIntervalSeconds, preview.consent.maxTasksPerSession]), " ",
+            preview.consent.autoScan ? t("自动扫描开启。") : t("自动扫描关闭。"), " ",
+            preview.consent.aiEnabled ? t("AI 已开启，每日上限 {0} 次。", [preview.consent.dailyAiCallLimit]) : t("AI 分析关闭。"), " ",
+            t("排除 {0} 个工作区，忽略 {1} 个原生会话。外部连接有 {2} 条忽略记录，{3} 个授权自动建卡，{4} 个暂停。", [
+              preview.consent.excludedWorkspaces, preview.consent.ignoredSessions, preview.consent.sourceIgnores,
+              preview.consent.autoImports, preview.consent.paused])),
           preview.mode && h(PackageDetails, { preview, choices, setChoices, busy, onOpen }),
           h("p", { className: "sub" }, restoreBlocked || (preview.mode === "sync" ? t("同步只合并变更，保留本机设置。回退后新增副本仍保留。") : preview.mode === "migrate" ?
             t("确认后追加到当前看板，保留现有数据与设置。操作前自动创建恢复点。") :

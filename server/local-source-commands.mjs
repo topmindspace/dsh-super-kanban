@@ -8,7 +8,7 @@ import {
   LOCAL_TOOLS, SUGGESTED_TOOLS, FILE_INDEX_TOOLS,
   validDirectory,
   validSourceId,
-  normalizeRefs, importStart, importGrant, suppressExternalRefs,
+  normalizeRefs, importStart, importTarget, importGrant, suppressExternalRefs,
   sourceKey,
   REF_LIMIT,
   FILE_LIMIT,
@@ -270,7 +270,6 @@ export function createLocalSourceController({
 
   // Different connections may name the same index directory. Intake is
   // board-wide by native identity; never resolve two destinations by array order.
-  const importTarget = key => JSON.stringify([key.tool, key.directory]);
   function conflictingTargets(active = scopeLookup()) {
     const seen = new Set(), conflicts = new Set();
     for (const c of getState().localSources) if (importStart(c) && !c.paused && active(c, true)) {

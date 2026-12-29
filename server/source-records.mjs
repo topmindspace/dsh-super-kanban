@@ -1,5 +1,8 @@
 import path from "node:path";
 
+// Intake ignores are shared by all scopes for exactly this tool and directory.
+export const importTarget = key => JSON.stringify([key.tool, key.directory]);
+
 export function sameConnection(a, b) {
   return a.scope === b.scope && a.directory === b.directory && a.tool === b.tool;
 }
