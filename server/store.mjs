@@ -841,13 +841,18 @@ function recoverableEntry(entry) {
 
 // Missing legacy fields have safe defaults. A malformed archive flag can
 // reactivate a source, and a malformed date would sync as an intentional clear.
+function damagedDate(value) {
+  return value != null && value !== "" && !dateOnly(value);
+}
+
 function damagedProject(project) {
-  return (Object.hasOwn(project, "archived") && typeof project.archived !== "boolean") ||
+  return damagedDate(project.dueDate) ||
+    (Object.hasOwn(project, "archived") && typeof project.archived !== "boolean") ||
     (Object.hasOwn(project, "memories") && !validProjectMemories(project.memories));
 }
 
 function damagedPlanning(task) {
-  return [task.dueDate, task.followUpDate].some(value => value != null && value !== "" && !dateOnly(value));
+  return damagedDate(task.dueDate) || damagedDate(task.followUpDate);
 }
 
 function lostCollectionRows(raw, state) {

@@ -417,8 +417,11 @@ const run = async f => pair(f, "run", { revision: (await pair(f)).revision });
 async function paired(t, planning) {
   const home = temporary(t), mini = board(t, "minimax", home), dsh = board(t, "dsh", home);
   const task = await mini.cmd("task.create", { title: "Print", notes: "Two copies", acceptanceCriteria: "Owner review" });
-  if (planning) await mini.cmd("task.update", { id: task.id, expectedCreatedAt: task.createdAt,
-    expectedUpdatedAt: task.updatedAt, patch: planning });
+  if (planning) {
+    const project = await mini.cmd("project.create", { name: "Exhibition", dueDate: planning.projectDate });
+    await mini.cmd("task.update", { id: task.id, expectedCreatedAt: task.createdAt, expectedUpdatedAt: task.updatedAt,
+      patch: { projectId: project.id, dueDate: planning.dueDate, followUpDate: planning.followUpDate } });
+  }
   await mini.cmd("task.addSubtask", { id: task.id, text: "Check proof" });
   await pair(mini, "setExchange", { enabled: true });
   const { code } = await pair(mini, "invite", { consent: true });
@@ -431,22 +434,23 @@ async function paired(t, planning) {
   return { mini, dsh };
 }
 
-const dates = { dueDate: "2030-03-10", followUpDate: "2030-03-01" };
+const dates = { dueDate: "2030-03-10", followUpDate: "2030-03-01", projectDate: "2030-03-20" };
 for (const side of ["mini", "dsh"]) for (const field of Object.keys(dates)) {
   test(side + " quarantines an impossible " + field + " before paired sync", async t => {
     t.mock.timers.enable({ apis: ["setInterval"] });
     const peers = await paired(t, dates);
     const local = peers[side], peer = local === peers.mini ? peers.dsh : peers.mini;
     const getDates = async f => {
-      const [{ dueDate, followUpDate }] = (await f.call("/state")).tasks;
-      return { dueDate, followUpDate };
+      const { tasks: [{ dueDate, followUpDate }], projects: [project] } = await f.call("/state");
+      return { dueDate, followUpDate, projectDate: project.dueDate };
     };
     assert.deepEqual(await getDates(local), dates);
     assert.deepEqual(await getDates(peer), dates);
     const ledgers = () => [local, peer].map(f => fs.readFileSync(join(dirname(f.disk), "paired-ledger.json"), "utf8"));
     const before = ledgers();
     const raw = JSON.parse(fs.readFileSync(local.disk));
-    raw.tasks[0][field] = "2030-02-30";
+    if (field === "projectDate") raw.projects[0].dueDate = "2030-02-30";
+    else raw.tasks[0][field] = "2030-02-30";
     const bytes = Buffer.from(JSON.stringify(raw));
     fs.writeFileSync(local.disk, bytes);
     local.restart();
@@ -476,7 +480,9 @@ test("valid planning dates can still be explicitly cleared, and missing legacy f
   assert.equal(updated.dueDate, null);
   assert.equal(updated.followUpDate ?? null, null);
   const raw = JSON.parse(fs.readFileSync(dsh.disk));
-  for (const key of Object.keys(dates)) delete raw.tasks[0][key];
+  delete raw.tasks[0].dueDate;
+  delete raw.tasks[0].followUpDate;
+  delete raw.projects[0].dueDate;
   fs.writeFileSync(dsh.disk, JSON.stringify(raw));
   dsh.restart();
   assert.ok(!(await dsh.call("/state")).storage.recoveryRequired);
