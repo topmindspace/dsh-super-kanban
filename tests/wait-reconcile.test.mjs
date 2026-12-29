@@ -73,6 +73,33 @@ test("partial and contradictory reports keep both the wait and the original evid
   assert.equal(reply("小林已发送样稿。\n小林已发送样稿。").evidence.length, 1);
 });
 
+test("same-reply corrections block completion in pastes and linked chats without borrowing another subject", () => {
+  const card = { ...task, title: "发布展览海报" };
+  for (const [fields, sent, corrections, unrelated] of [
+    [{ who: "小林", what: "发送印刷样稿" }, "小林已发送印刷样稿。",
+      ["小林更正：还没发。", "小林只发了一半。", "小林已撤回印刷样稿。", "印刷样稿未发送。"],
+      ["小周更正：还没发。", "小林只发了一半报价。", "小林已撤回报价。", "印刷样稿未打印。"]],
+    [english, "Ava sent the proof.",
+      ["Ava hasn't sent it yet.", "Ava hasn’t sent it yet.", "Ava only sent half of it.", "The proof was not sent.", "Ava withdrew the proof."],
+      ["Eva hasn't sent it yet.", "Ava only sent half of the quote.", "The proof was not printed.", "The quote was not sent.",
+        "‘Ava hasn’t sent it yet.’", "Ava sent the quote. Ava hasn't sent it yet."]],
+  ]) {
+    const wait = { ...record, ...fields };
+    const target = api.waitTarget({ ...board, handoffWaits: [wait] }, card);
+    for (const line of [...corrections, ...unrelated]) {
+      const text = sent + "\n" + line;
+      const pasted = api.pastedWaitEvidence(wait, card, "标题：" + card.title + "\n进展：" + text);
+      const native = api.nativeWaitEvidence(target, { id: "desk", status: "idle", stamp: late, version: "v1" },
+        { text, spokenAt: late });
+      for (const evidence of [pasted, native?.evidence]) {
+        const result = api.waitConclusion(evidence);
+        assert.equal(result?.kind, corrections.includes(line) ? "conflict" : "done", line);
+        if (result.kind === "conflict") assert.equal(result.evidence[1].quote, line);
+      }
+    }
+  }
+});
+
 test("pasted conversations use only the final reply and reject conflicting goals or dangling prompts", () => {
   const last = text => api.waitConclusion(api.pastedWaitEvidence(record, task, text));
   assert.equal(last("用户：进度？\n助手：小林已发送样稿。")?.kind, "done");

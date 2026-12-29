@@ -119,6 +119,19 @@ export async function waitReconcile(page, url, language = "zh", mini = false, fi
     await conflict.getByText(cancelled, { exact: true }).waitFor();
     assert.equal(await button(conflict, "结束等待").count(), 0);
     assert.equal(await button(conflict, "核对改期").count(), 0);
+    // An abbreviated correction in the same pasted reply must stay beside
+    // the initial claim, with no shortcut to end the wait.
+    const correction = zh ? "小林更正：还没发。" : "Ava hasn't sent it yet.";
+    await button(progress, "粘贴 AI 回复").press("Enter");
+    await progress.getByLabel(t("最终回复"), { exact: true }).fill(sent + "\n" + correction);
+    await button(progress, "本地提取").press("Enter");
+    await progress.locator(".sk-wait-review").waitFor();
+    assert.equal(await button(progress, "结束等待").count(), 0);
+    await conflict.getByText(sent, { exact: true }).waitFor();
+    await conflict.getByText(correction, { exact: true }).waitFor();
+    await fits(conflict);
+    await page.keyboard.press("Escape");
+    await button(progress, "放弃编辑").press("Enter");
     await note.fill(moved);
     await match(progress, "moved").getByRole("button", { name: new RegExp(t("核对改期")) }).press("Enter");
     assert.equal(await date.inputValue(), tomorrow);
@@ -158,7 +171,7 @@ export async function waitReconcile(page, url, language = "zh", mini = false, fi
     const after = await state();
     assert.deepEqual(after.tasks, before.tasks);
     assert.deepEqual(after.handoffWaits, [replacement]);
-    assert.deepEqual(writes.map(row => row.op), ["handoff.wait", "handoff.wait", "transcript.preview"]);
+    assert.deepEqual(writes.map(row => row.op), ["handoff.wait", "transcript.preview", "handoff.wait", "transcript.preview"]);
     assert.doesNotMatch(JSON.stringify(writes), /Private edit|Private draft|gallery-print/);
     if (mini) assert.deepEqual(await page.evaluate(() => window.progressCalls),
       { reads: rows.slice(0, 2).map(row => row.sessionId), runs: 0 });

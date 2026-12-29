@@ -193,6 +193,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const [discard, setDiscard] = React.useState(false);
   const [placing, setPlacing] = React.useState(false);
   const placement = React.useRef(null);
+  const copiedQuestion = React.useRef(null);
   const pending = React.useRef(false), body = React.useRef(null);
   const owner = target || preview?.owner || draft?.append;
   const latest = owner && tasks.find(task => sameTaskChoice(owner, task));
@@ -344,6 +345,22 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const insight = draft?.insight;
   const link = connecting && draft?.append;
   const unchanged = draft && owner && !change.changed && !link;
+  const finishBlocked = saving || placing || expired || !!invalid || !!scopeBlocked || (!owner && !draft?.title.trim());
+  const finish = () => {
+    if (finishBlocked || pending.current || placement.current?.pending) return;
+    // The follow-up is private, even when progress is saved. Ask before
+    // either exit unless this exact edit has already left the editor.
+    const value = draft.question, placed = placement.current;
+    if (discard !== "question" && !saved && value?.trim() && value !== copiedQuestion.current &&
+        !(placed?.value === value && !placed.unknown) && value !== replyQuestion(draft.comparison.rows)) {
+      setDiscard("question");
+      return;
+    }
+    setDiscard(false);
+    if (unchanged && !saved) {
+      if (latest) onOpen(latest);
+    } else return save();
+  };
   const choose = task => {
     setError("");
     setSearch("");
@@ -544,6 +561,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
       h("input", { type: "checkbox", checked: !!draft.conflictsReviewed, disabled,
         onChange: e => update({ conflictsReviewed: e.target.checked }) }), t("已核对冲突，仍要保存本次修改")),
     target ? h(ReplyEvidence, { draft, update, disabled: disabled || !!conflict,
+      onCopied: value => { copiedQuestion.current = value; },
       placement: host && ((value, _disabled, field) => h(ReplyPlacement, { host, choice, value, field,
         blocked: !!(saved || saving || expired || conflict || scopeBlocked), busy: placing, setBusy: setPlacing, receipt: placement })),
       onReturn: () => setDiscard("card") }) : note(insight.reason),
@@ -585,6 +603,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
         target ? t("仅在本机整理回复，保存时只更新「{0}」。不读取或关联会话，不发送给模型。", [target.title]) :
           detached ? t("可新建任务或追加进展，不读取或关联任何会话。") : [TOOL_NAMES[choice.tool], choice.title, boardTime(choice.at)].filter(Boolean).join(" · ")),
       !preview && error && choice.tool === "grok" && !manual && note(t("部分 Grok Build 版本无法确认回复是否结束，可改用粘贴。")),
+      discard === "question" ? (unchanged ? t("放弃手写的追问稿并打开任务？") : t("放弃手写的追问稿并保存进展？")) :
       discard ? t("放弃尚未保存的编辑？") : draft ? edit() : !preview ? (!error && note(t("读取中…"))) :
         h(React.Fragment, null, note(t("请粘贴最近一次最终回复。原文只在当前页面处理。")),
           note(t("也可粘贴多轮。每条消息另起一行，以“用户：”或“助手：”开头。")),
@@ -601,16 +620,16 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
             onChange: e => paste(e.target.value) }))),
     !discard && (error || invalid) && h("div", { role: "alert", className: "sk-inbox-note" }, error || invalid),
     h("div", { className: "sk-modal-foot" },
-      discard ? h(React.Fragment, null, button(t("继续编辑"), close), button(t("放弃编辑"),
-        discard === "card" && !conflict && !expired ? () => onOpen(latest) : back)) :
+      discard ? h(React.Fragment, null, button(t("继续编辑"), close),
+        discard === "question" ? button(t("放弃追问稿"), finish, false, finishBlocked) :
+          button(t("放弃编辑"), discard === "card" && !conflict && !expired ? () => onOpen(latest) : back)) :
       h(React.Fragment, null, button(t("返回"), close, false, saving || placing),
         !preview && error && history && !manual && button(t("只看最近一轮"), toggleHistory, false, disabled),
         !preview && error && !manual && button(t("粘贴回复提取"), () => { setHistory(false); setManual(true); }, false, disabled),
         !draft && manual && preview && button(t("本地提取"), extractPaste,
           true, disabled || !pasted.trim() || pasted.length > 65536),
         draft && button(saved || unchanged ? t("打开任务") : saving ? t("保存中…") : link ? t("关联并保存进展") : owner ? t("保存进展") : duplicate ? t("仍要新建") : t("创建任务"),
-          unchanged && !saved ? () => { if (!invalid && latest) onOpen(latest); } : save, !duplicate || !!owner,
-          saving || placing || expired || !!invalid || !!scopeBlocked || (!owner && !draft.title.trim())))));
+          finish, !duplicate || !!owner, finishBlocked))));
 }
 
 function matchingLogTask(tasks, projectId, draft) {

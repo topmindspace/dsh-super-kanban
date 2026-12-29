@@ -379,7 +379,7 @@ try {
     report("Passed scoped drawer keyboard navigation and unsaved settings exit.");
     await run("ColumnPagerFocus", {}, (page, _url, fixture) => verifyColumnPagerFocus(page, fixture));
     await run("ProjectCreateRetry", {}, (page, _url, fixture) => verifyProjectCreateRetry(page, fixture));
-    await run("MergeReviewVersions", { extraTasks: 0 }, (page, _url, fixture) => verifyMergeReviewVersions(page, fixture));
+    await run("MergeReviewVersions", scopeFixture, (page, _url, fixture) => verifyMergeReviewVersions(page, fixture));
     await run("IgnoredSessionPages", { extraTasks: 0 }, (page, _url, fixture) => verifyIgnoredSessionPages(page, fixture));
     report("Passed column pager focus, project retry, merge review and paginated ignored sessions.");
     await run("ChangedAcceptance", {}, (page, _url, fixture) => verifyChangedAcceptance(page, fixture));

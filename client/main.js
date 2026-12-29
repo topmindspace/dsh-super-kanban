@@ -1124,7 +1124,7 @@ window.__ModuleLoader__.load({
       const duplicateOwner = mergeReady && task.deliverySeries?.some(group =>
         mergeSource.deliverySeries?.some(row => row.key === group.key &&
           row.versions.some(version => group.versions.some(item => item.id === version.id))));
-      const invalidSelection = (keepNextSteps && (!keepNextSteps.length || keepNextSteps.length > 5)) ||
+      const invalidSelection = mergeSource?.scopeProposal || (keepNextSteps && (!keepNextSteps.length || keepNextSteps.length > 5)) ||
         (duplicateOwner && !repairOwners);
       React.useLayoutEffect(() => {
         mergeGate.current.live = liveMerge;
@@ -1315,7 +1315,8 @@ window.__ModuleLoader__.load({
           mergeQuery.trim() && mergeOptions.empty ? h("p", { className: "sk-note-tiny" }, t("没有匹配的任务")) : null,
           mergeId ? h("div", null,
             mergeSource ? h(React.Fragment, null,
-              h("p", null, t("将「{0}」及其来源会话归入当前任务", [mergeSource.title])),
+              mergeSource.scopeProposal ? h("p", { role: "status" }, t("来源任务有待核对的新范围，请先在原卡处理提案再合并。")) :
+                h("p", null, t("将「{0}」及其来源会话归入当前任务", [mergeSource.title])),
               archive ? h("p", { role: "status" }, t("合并后，当前任务将归入已归档项目「{0}」。", [archive.name])) : null,
               mergePreviewRow(task, t("保留的任务")), mergePreviewRow(mergeSource, t("来源任务"))) : null,
             duplicateOwner && h("label", { className: "sk-merge-repair" },

@@ -145,7 +145,7 @@ function replyQuestion(rows) {
     t("只说明情况，不要代我验收或执行新的操作。")].join("\n");
 }
 
-function ReplyEvidence({ draft, update, disabled, onReturn, placement }) {
+function ReplyEvidence({ draft, update, disabled, onReturn, onCopied, placement }) {
   const { rows, differences, mismatch, omitted, clipped } = draft.comparison;
   const field = React.useRef(null), copying = React.useRef(null), active = React.useRef(false);
   const [notice, setNotice] = React.useState("");
@@ -164,6 +164,7 @@ function ReplyEvidence({ draft, update, disabled, onReturn, placement }) {
     try {
       const ok = await copyToClipboard(value, valid);
       if (!valid()) return;
+      if (ok) onCopied(value);
       if (!ok) { node.focus(); node.select(); }
       setNotice(ok ? t("追问稿已复制，未发送。") : t("浏览器拦截了剪贴板，请手动复制"));
     } finally { copying.current = null; }

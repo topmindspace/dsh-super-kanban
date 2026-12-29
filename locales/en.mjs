@@ -1,5 +1,9 @@
 // Source-keyed English catalog. Chinese source text is the lossless fallback.
 export default Object.freeze({
+  "放弃手写的追问稿并打开任务？": "Discard your edited follow-up and open the task?",
+  "放弃手写的追问稿并保存进展？": "Discard your edited follow-up and save progress?",
+  "放弃追问稿": "Discard follow-up",
+  "来源任务有待核对的新范围，请先在原卡处理提案再合并。": "Review the proposed scope on the source card before merging.",
   "本地对照（默认不带入请求）": "Local reference (excluded by default)",
   "带入此要求": "Add this requirement",
   "已在草稿中": "Already in draft",

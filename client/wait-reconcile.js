@@ -35,22 +35,30 @@ function waitWork(text, form = "base") {
   return { action, object: (action ? text.slice(verb.length).trim() : text).replace(/^the /, "") };
 }
 
-function waitReport(record, quote) {
+function waitReport(record, quote, follows = false) {
   const norm = text => text.normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ").replace(/[。.!;]$/, "");
   const who = norm(record.who), what = norm(record.what);
   const expected = waitWork(what.replace(/^把(.+?)(发送|发来|发出|发)$/, "$2$1"));
   const { object } = expected;
   if (!who || !object || !/\p{L}/u.test(object) ||
       /^(?:它|这个|那个|一下|清单项|it|that|this|something)$/.test(object)) return;
-  const matches = (value, form = "past") => {
+  const matches = (value, form = "past", abbreviated = false) => {
     const work = waitWork(value.trim().replace(/了$/, ""), form);
     const same = expected.action ? work.action === expected.action :
       /^(?:发送|提交|回传|交付|提供|send|submit|deliver|share|provide)$/.test(work.action);
-    return same && work.object === object;
+    // A short reference can dispute the preceding statement in this reply.
+    // It can never establish completion, cancellation or a new date.
+    return same && (work.object === object || (abbreviated && follows && /^(?:它|it|them)?$/.test(work.object)));
   };
   const author = who === "回复者" || who === EN_MESSAGES["回复者"].toLowerCase();
   const text = norm(quote).replace(/^(?:进展|结果|摘要|progress|summary|result):\s*/, "");
   const actor = author ? /^(?:我们?|i\b|we\b)/.exec(text)?.[0] : who;
+  if (follows) {
+    const denied = /^(.+?)(?:还没(?:有)?|尚未|没有|未|没)(.+)$/.exec(text);
+    if (denied && denied[1] === object && matches(denied[2] + object)) return { kind: "negative" };
+    const passive = /^(?:the )?(.+?) (?:was not|wasn['’]t|has not been|hasn['’]t been) ([a-z]+)(?: by (.+))?$/.exec(text);
+    if (passive && (!passive[3] || passive[3] === actor) && matches(passive[2] + " " + passive[1])) return { kind: "negative" };
+  }
   if (!actor) return;
   const received = /^(?:已经|已)?收到(.+?)发来的(.+)$/.exec(text);
   if (received && received[1] === actor && matches("发送" + received[2])) return { kind: "done" };
@@ -73,13 +81,19 @@ function waitReport(record, quote) {
   }
   const canceled = /^(?:(?:已(?:经)?)?取消了?|不再|(?:表示|说)?(?:不用|无需)再?|(?:has |have )?cancel(?:l)?ed )(.+)$/.exec(body);
   if (canceled && matches(canceled[1], "ing")) return { kind: "cancelled" };
-  const negative = /^(?:还没(?:有)?|尚未|没有|未|没|(?:has|have) not |hasn't |haven't |did not |didn't )(.+)$/.exec(body);
-  if (negative && matches(negative[1], /^did/.test(body) ? "base" : "past")) return { kind: "negative" };
+  const correction = body.replace(/^(?:更正|实际(?:上)?|其实|correction\b|actually\b)[:,]?\s*/, "");
+  const negative = /^(?:还没(?:有)?|尚未|没有|未|没|(?:has|have|did)(?: not|n['’]t) (?:yet )?)(.+)$/.exec(correction);
+  if (negative && matches(negative[1].replace(/ yet$/, ""), /^did/.test(correction) ? "base" : "past", true))
+    return { kind: "negative" };
+  const recalled = /^(?:(?:已(?:经)?)?撤回了?|(?:(?:has|have) )?(?:retracted|recalled|withdrew|withdrawn) (?:the )?)(.+)$/.exec(correction);
+  if (recalled && recalled[1] === object && (!expected.action || /^(?:发送|提交|交付|send|submit|deliver|share)$/.test(expected.action)))
+    return { kind: "negative" };
   const subject = /^(.+?)(?:已经|已)(.+)$/.exec(body);
   if (subject && subject[1] === object && matches(subject[2] + object)) return { kind: "done" };
   const report = body.replace(/^(?:已(?:经)?|刚刚|刚|(?:has |have )?(?:already )?)/, "").trim();
-  const part = report.replace(/^(?:只|仅|only )/, "").replace(/(?:一?部分|一半|(?:part|half) of )/, "");
-  if (part !== report && matches(part)) return { kind: "partial" };
+  const partial = correction === body ? report : correction;
+  const part = partial.replace(/^(?:只|仅|only )/, "").replace(/(?:一?部分|一半|(?:part|half) of )/, "");
+  if (part !== partial && matches(part, "past", true)) return { kind: "partial" };
   if (/^\p{Script=Han}/u.test(report) && report === body && !body.includes("了")) return;
   if (matches(report.replace(/^把(.+?)(发送|发来|发出|发)了?$/, "$2$1"))) return { kind: "done" };
 }
@@ -92,17 +106,23 @@ function waitEvidence(record, task, text, spokenAt) {
   const lines = new Set(source.lines), allowed = handoffLineGuard(task), evidence = [];
   // Do not reinterpret part of a redacted line, a quoted example, an
   // instruction or a hypothetical as something the speaker reported.
-  let plan = false;
+  let plan = false, follows = false;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     const heading = line.replace(/^[#*\s_-]+/, "");
     if (/^(?:验收条件|验收标准|计划|下一步|示例|引用|原文|记录上写着|假设|如果|假如|若|上次|上周|此前|昨天|acceptance criteria|plan|next steps?|example|quote|earlier|previous|if\b)/i.test(heading)) plan = true;
     if (/^(?:进展|结果|摘要|progress|summary|result)[:：]/i.test(heading)) plan = false;
+    // A contraction is not a quotation. Preserve its original glyph in the evidence.
+    const prose = line.replace(/n’t\b/gi, "n't");
     if (plan || !line || !lines.has(line.replace(/\s+/g, " ")) || !safeMemoryText(line) || !allowed(line) ||
-        /[?？“”"「」‘’…]|如果|假如|一旦|除非|是否|可能|预计|此前|原本|之前|昨日|昨天|上次|\b(?:if|unless|when|maybe|previously|earlier|yesterday|example)\b/i.test(line)) continue;
+        /[?？“”"「」‘’…]|如果|假如|一旦|除非|是否|可能|预计|此前|原本|之前|昨日|昨天|上次|\b(?:if|unless|when|maybe|previously|earlier|yesterday|example)\b/i.test(prose)) {
+      if (line) follows = false;
+      continue;
+    }
     for (const part of line.split(/(?<=[。！？；;])|(?<=[.!?])\s+/)) {
       const quote = part.trim();
-      const fact = waitReport(record, quote);
+      const fact = waitReport(record, quote, follows);
+      follows = !!fact;
       if (fact) evidence.push({ ...fact, quote, spokenAt, date: fact.when ? commitmentDate(fact.when, spokenAt) : "" });
       // A short correction without a repeated name or subject cannot
       // establish an outcome. It can still invalidate a preceding claim.

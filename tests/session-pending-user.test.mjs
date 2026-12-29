@@ -300,6 +300,51 @@ for (const action of ["ignore", "create", "reopen"]) {
   });
 }
 
+test("merging a pending source cannot discard its decision, and a pending target survives merge and undo", async t => {
+  const f = await proposed(t, true);
+  const target = await f.op("task.create", { title: "另一个展览任务" });
+  const before = fs.readFileSync(f.stateFile);
+  const attempt = await f.cmd("task.merge", { id: target.id, sourceId: f.card.id });
+  assert.equal(attempt.status, 409);
+  assert.match(attempt.data.message, /新范围|scope/i);
+  assert.deepEqual(fs.readFileSync(f.stateFile), before);
+  const merged = await f.op("task.merge", { sourceId: target.id });
+  assert.deepEqual(merged.scopeProposal, f.card.scopeProposal);
+  await f.op("task.restore", { id: target.id });
+  f.restart();
+  assert.deepEqual((await f.task()).scopeProposal, f.card.scopeProposal);
+  assert.equal((await f.task()).acceptedAt, f.accepted.acceptedAt);
+});
+
+for (const action of ["ignore", "create"]) {
+  test("merging a resolved source cannot replay an earlier scope after " + action, async t => {
+    const f = await proposed(t, true);
+    const { task } = await f.resolve(action);
+    const target = await f.op("task.create", { title: "另一个展览任务", goal: "核对海报" });
+    const merge = () => f.op("task.merge", { id: target.id, sourceId: task.id });
+    const first = await merge();
+    assert.deepEqual(first.handledScopes, task.handledScopes);
+    f.restart();
+    await f.op("task.restore");
+    assert.deepEqual((await f.task()).handledScopes, task.handledScopes);
+    const other = (await f.get("/state")).data.tasks.find(item => item.id === target.id);
+    assert.equal(other.handledScopes, undefined);
+    assert.equal(other.primarySessionId, null);
+
+    const merged = await merge();
+    f.restart();
+    const review = async () => (await f.op("task.analyze", { id: target.id })).task;
+    const after = await review();
+    assert.deepEqual(after.goal, merged.goal);
+    assert.deepEqual(after.subtasks, merged.subtasks);
+    assert.equal(after.scopeProposal, undefined);
+    assert.deepEqual(after.handledScopes, task.handledScopes);
+    f.turn(12, "新目标：复查灯光", "拍照");
+    assert.ok((await review()).subtasks.some(row => row.text === "拍照"));
+    assert.equal((await f.cmd("task.restore", { id: task.id })).status, 409);
+  });
+}
+
 test("review decisions are independent across primary sessions and survive switching back", async t => {
   const f = await proposed(t);
   await f.resolve("ignore");

@@ -57,14 +57,29 @@ export async function replyPlacement(page, url, language = "zh", mini = false) {
   await page.locator('.sk-card[data-task-id="' + card.id + '"] .sk-card-open').click();
   await page.locator(".sk-add-progress").click();
   await notes.fill("Private progress draft");
-  await button("粘贴 AI 回复").click();
-  await field("最终回复").fill("Progress: Prepared samples");
-  await button("本地提取").click();
-  await dialog.locator(".sk-match>summary").press("Enter");
-  await dialog.locator(".sk-match details summary").press("Enter");
+  async function extract() {
+    await button("粘贴 AI 回复").click();
+    await field("最终回复").fill("Progress: Prepared samples");
+    await button("本地提取").click();
+    await dialog.locator(".sk-match>summary").press("Enter");
+    await dialog.locator(".sk-match details summary").press("Enter");
+    await field("下一步（每行一条）").fill("");
+  }
+  await extract();
   await question.fill(prompt);
   assert.deepEqual(await page.evaluate(() => window.calls), []);
   await page.setViewportSize({ width: 320, height: 720 });
+  const summary = field("追加进展");
+  await summary.fill("");
+  for (const action of ["打开任务", "保存进展"]) {
+    if (action === "保存进展") await summary.fill("Prepared samples");
+    await button(action).click();
+    assert.equal(await button("继续编辑").count(), 1, action);
+    await button("继续编辑").press("Enter");
+    assert.equal(await question.inputValue(), prompt);
+    assert.ok(await question.evaluate(node => document.activeElement === node));
+    assert.deepEqual((await state()).tasks, before.tasks);
+  }
   const select = dialog.getByLabel(t("目标会话"), { exact: true });
   if (!mini) {
     await select.selectOption("fixture-alternate");
@@ -117,4 +132,40 @@ export async function replyPlacement(page, url, language = "zh", mini = false) {
   await button("放弃编辑").click();
   assert.equal(await notes.inputValue(), "Private progress draft");
   assert.deepEqual((await state()).tasks, before.tasks);
+
+  // The template and the exact text already copied or placed need no extra click.
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true,
+    value: { writeText: async value => { window.copiedQuestion = value; } } }));
+  for (const mode of ["template", "copy", "place", "edit"]) {
+    await extract();
+    if (mode !== "template") await question.fill(prompt);
+    if (mode === "copy" || mode === "edit") {
+      await button("复制追问稿").click();
+      await dialog.getByText(t("追问稿已复制，未发送。")).waitFor();
+      assert.equal(await page.evaluate(() => window.copiedQuestion), prompt);
+    }
+    if (mode === "place") {
+      await page.evaluate(() => { window.inbox = []; window.release = null; });
+      if (!mini) await select.selectOption("fixture-alternate");
+      await place.click();
+      if (mini) {
+        await page.waitForFunction(() => !!window.release);
+        await page.evaluate(() => window.release());
+      }
+      await success.waitFor();
+    }
+    if (mode === "edit") {
+      await question.fill(prompt + " Private addition");
+      await summary.fill("Prepared samples");
+      await button("保存进展").click();
+      await button("放弃追问稿").click();
+    } else {
+      await summary.fill("");
+      await button("打开任务").click();
+    }
+    assert.equal(await notes.inputValue(), "Private progress draft");
+  }
+  const after = await state();
+  assert.match(after.tasks.find(row => row.id === card.id).notes, /Prepared samples/);
+  assert.doesNotMatch(JSON.stringify(after), /Private progress draft|confirm the paper size|Private addition/);
 }

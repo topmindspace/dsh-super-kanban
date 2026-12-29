@@ -84,7 +84,10 @@ export function handledScopeSeq(task, sessionId) {
 
 export function recordScopeDecision(task, proposal) {
   task.ignoredScope = proposal.id; // exact fallback for unsequenced and older inputs
-  const { sessionId, seq } = proposal;
+  rememberHandledScope(task, proposal);
+}
+
+export function rememberHandledScope(task, { sessionId, seq }) {
   if (!Number.isSafeInteger(seq) || seq <= handledScopeSeq(task, sessionId)) return;
   task.handledScopes = [...(task.handledScopes || []).filter(entry => entry.sessionId !== sessionId), { sessionId, seq }];
 }

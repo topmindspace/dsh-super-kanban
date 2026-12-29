@@ -34,6 +34,9 @@ export async function verifyMergeReviewVersions(page, fixture) {
   const track = req => { if (isMerge(req)) sent.push(req.postDataJSON().payload); };
   page.on("request", track);
   try {
+    await picker.selectOption("t_delivery");
+    assert.ok(await confirm.isDisabled(), "cannot merge away a pending scope decision");
+    assert.match(await merge.innerText(), /请先在原卡处理提案/);
     await picker.selectOption(source.id);
     await confirm.focus();
     await settle();
