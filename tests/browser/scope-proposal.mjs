@@ -24,7 +24,27 @@ export async function verifyScopeProposal(page, url, fixture, action) {
   await card.or(collapsed).first().waitFor();
   if (await collapsed.isVisible()) await collapsed.click();
   await card.getByText(/新范围待核对/).first().waitFor();
-  await card.locator(".sk-card-open").click();
+  if (action === "ignore") {
+    await page.locator("[data-sk-view=today]").click();
+    const row = page.locator('.sk-today-row[data-task-id="t_delivery"]').first();
+    await row.waitFor();
+    assert.match(await row.innerText(), /原范围已验收/);
+    assert.match(await row.innerText(), /新范围待核对/);
+    await row.click();
+  } else {
+    if (action === "create") {
+      await page.locator("[data-sk-view=projects]").click();
+      await page.getByRole("button", { name: "查看项目看板 测试项目", exact: true }).click();
+      await page.getByRole("button", { name: "项目复盘", exact: true }).click();
+      const review = page.locator(".sk-retro");
+      await review.getByText(/新范围待核对/).first().waitFor();
+      assert.match(await review.innerText(), /原范围已验收/);
+      await page.keyboard.press("Escape");
+      await review.waitFor({ state: "hidden" });
+      if (await collapsed.isVisible()) await collapsed.click();
+    }
+    await card.locator(".sk-card-open").click();
+  }
   const panel = page.locator(".sk-scope-proposal");
   const button = name => panel.getByRole("button", { name, exact: true });
   await panel.getByText("邮寄资料").waitFor();

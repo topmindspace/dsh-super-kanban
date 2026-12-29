@@ -1226,6 +1226,10 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       const projections = new Map();
       for (const [id, row] of projcache) projections.set(id, row && { signature: row.signature, children: row.children });
       catalog = { childToParent, ambiguousParents, projections, projectionVersion, dirty: true };
+      if (projectionVersion) {
+        try { catalog.newClaims = newParentClaims(true); }
+        catch { catalog.orphans = null; } // Retry during validation before any use.
+      }
       watchProjections(catalog);
     }
     const evidenceParents = new Map(childToParent);
@@ -1362,13 +1366,28 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
   // A new filename can belong to a parent whose log was also created
   // after discovery. An orphan projection alone cannot establish that
   // relationship. Consult discovery only for the children it names.
-  function newParentClaims() {
+  function newParentClaims(directoryChanged) {
+    // A projection can predate its log. Cache orphan edges, including
+    // in-place changes, without ever treating the projection alone as a log.
+    const dir = path.join(home, ...PROJCACHE_DIR);
+    if (directoryChanged || !catalog.orphans) {
+      const orphans = new Map();
+      for (const name of fs.readdirSync(dir)) {
+        if (!name.endsWith(".json")) continue;
+        const id = name.slice(0, -5);
+        if (!catalog.projections.has(id) && validSessionId(id)) orphans.set(id, catalog.orphans?.get(id));
+      }
+      catalog.orphans = orphans;
+    }
     const claims = new Set();
-    for (const name of fs.readdirSync(path.join(home, ...PROJCACHE_DIR))) {
-      if (!name.endsWith(".json")) continue;
-      const id = name.slice(0, -5);
-      if (catalog.projections.has(id) || !validSessionId(id)) continue;
-      for (const child of readProjcache(id)?.children || []) {
+    for (const [id, previous] of catalog.orphans) {
+      const signature = sessionFileSignature(fs.lstatSync(path.join(dir, id + ".json")));
+      if (previous?.signature !== signature) {
+        const row = readProjcache(id);
+        if (row?.signature !== signature) throw new Error("projection-changed");
+        catalog.orphans.set(id, { signature, children: row.children });
+      }
+      for (const child of catalog.orphans.get(id).children || []) {
         if (catalog.projections.has(child)) claims.add(child);
       }
     }
@@ -1385,14 +1404,13 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     const version = projectionDirectoryVersion();
     if (!catalog || version === null) return false;
     const directoryChanged = version !== catalog.projectionVersion;
-    if (directoryChanged) catalog.newClaims = version ? newParentClaims() : null;
+    const verify = directoryChanged || (version && (!phase || phase !== catalog.phase || catalog.dirty || !catalog.watcher));
+    if (verify) catalog.newClaims = version ? newParentClaims(directoryChanged) : null;
     if (catalog.newClaims && lineage.some(([id]) => catalog.newClaims.has(id))) {
-      const claims = catalog.newClaims;
       discover({ trackParents: true });
       if (!catalog || version !== catalog.projectionVersion) return false;
-      catalog.newClaims = claims;
     }
-    if (directoryChanged || (version && (!phase || phase !== catalog.phase || catalog.dirty || !catalog.watcher))) {
+    if (verify) {
       catalog.dirty = true;
       const changes = new Map();
       for (const [id, previous] of catalog.projections) {
@@ -1425,7 +1443,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
   // SQLite heads and migration markers are verified in the scan read lane.
   function createScanOwnership(discovery, rows = new Map(discovery.sessions.map(row => [row.id, row]))) {
     const missing = discovery.diagnostics.some(issue => issue.kind === "workspace-registry" && issue.missing);
-    return function currentOwner(row) {
+    return function currentOwner(row, { checkLog = true } = {}) {
       try {
         if (!row || !discovery.ownership) return false;
         const registry = readWorkspaceRegistry();
@@ -1438,7 +1456,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
               owner.path !== row.workspacePath || owner.title !== row.workspaceTitle))) return false;
           const projection = fs.lstatSync(path.join(home, ...PROJCACHE_DIR, row.id + ".json"), { throwIfNoEntry: false });
           if ((projection ? sessionFileSignature(projection) : null) !== initial.projection) return false;
-          if (row.file !== database && fileSigKey(row.file) !== row.sigKey) return false;
+          if (checkLog && row.file !== database && fileSigKey(row.file) !== row.sigKey) return false;
           if (!row.parentSession) return !row.delegationDepth;
           row = rows.get(row.parentSession);
           if (!row) return false;

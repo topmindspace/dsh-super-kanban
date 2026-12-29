@@ -581,6 +581,8 @@ export function truncateTask(task, projectIds) {
   if (!isRecord(task.sessionContext) || (task.primarySessionId && task.sessionContext.sessionId &&
       task.primarySessionId !== task.sessionContext.sessionId)) task.sessionContext = null;
   reconcileAcceptance(task, accepted);
+  if (!task.acceptedScope || task.lockedFields.includes("status") || task.acceptedStatusReleased !== true)
+    delete task.acceptedStatusReleased;
   const proposal = task.scopeProposal;
   if (proposal && validSessionId(proposal.sessionId) && ["llm", "rules"].includes(proposal.engine) &&
       typeof proposal.title === "string" && typeof proposal.goal === "string" &&
@@ -1087,6 +1089,14 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     }
   }
 
+  // Called under the board lease. A second reader may have upgraded the
+  // same board while we waited, so check again before publishing a marker.
+  function markInitialized() {
+    if (stamp(initializedFile) !== null) return false;
+    writeJson(initializedFile, null, true, "");
+    return true;
+  }
+
   let writeSeq = 0;
   /** Atomic write: JSON.stringify → tmp file → rename over the target. */
   function writeJson(file, data, durable = false, json = JSON.stringify(data), flush = durable) {
@@ -1099,10 +1109,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
       // DSH grants scan permission by default only on first installation.
       // A lease or a cache lookup alone does not count. Persist an empty
       // marker under the same lease before publishing any board content.
-      if (file === stateFile && !standalone && stamp(initializedFile) === null) {
-        writeJson(initializedFile, null, true, "");
-        firstWrite = stamps.get(stateFile) === null;
-      }
+      if (file === stateFile && !standalone && markInitialized()) firstWrite = stamps.get(stateFile) === null;
       fs.renameSync(tmp, file);
       if (durable && process.platform !== "win32") {
         // Persist the directory entry too before a model call or board replacement.
@@ -1282,6 +1289,20 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         state.scan.cancelling = false;
         state.scan.finishedAt = new Date().toISOString();
         state.scan.message = t("上次扫描未完成（进程重启）");
+      }
+    }
+    // Older DSH installations have no marker. Opening a valid board may be
+    // the only action before the file disappears. Pin that fact without
+    // checkpointing the board or changing its revision and savedAt.
+    if (stateRead.data && !standalone && !recovery && !stateWriteBlocked) {
+      try {
+        if (stamp(initializedFile) === null) writeLease(() => {
+          assertCurrent(stateFile);
+          markInitialized();
+        });
+      } catch {
+        stateWriteBlocked = true;
+        diagnostics.push({ kind: "state", message: t("无法安全读取或备份文件，已暂停写入。") });
       }
     }
     if (stateWriteBlocked) recovery = "unavailable";

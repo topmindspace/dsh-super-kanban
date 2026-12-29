@@ -140,7 +140,10 @@ test("a missing state with a prior ledger or saved cache cannot start a new boar
   }
 });
 
-test("losing a saved DSH state does not restore first-install scan permission", async t => {
+test("losing a saved DSH state does not restore first-install scan permission", t => loseDshState(t, false));
+test("a read-only upgrade protects an old DSH board without rewriting state.json", t => loseDshState(t, true));
+
+async function loseDshState(t, upgrade) {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const dshHome = temporary(t);
   const open = () => createStore({ dshHome });
@@ -155,11 +158,26 @@ test("losing a saved DSH state does not restore first-install scan permission", 
   state.settings.autoScan = false;
   state.settings.excludeWorkspaces = ["ws"];
   state.ignoredSessions = [id];
-  store.saveState(state);
-  fs.unlinkSync(store.stateFile);
   const old = process.env.DSH_HOME;
   process.env.DSH_HOME = dshHome;
   t.after(() => { if (old === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = old; });
+  if (upgrade) {
+    // Pre-marker v2 installations persisted just the JSON and a write lock.
+    const bytes = Buffer.from(JSON.stringify(state, null, 2) + "\n");
+    fs.writeFileSync(store.stateFile, bytes);
+    const original = fs.statSync(store.stateFile, { bigint: true });
+    const service = createKanbanService({ ctx: {} });
+    try {
+      const view = (await request(service, "/state")).data;
+      assert.equal(view.settings.autoScan, false);
+      assert.equal(view.storage.recoveryRequired, undefined);
+    } finally { service.stop(); }
+    const after = fs.statSync(store.stateFile, { bigint: true });
+    assert.equal(after.ino, original.ino);
+    assert.equal(after.mtimeNs, original.mtimeNs);
+    assert.deepEqual(fs.readFileSync(store.stateFile), bytes);
+  } else store.saveState(state);
+  fs.unlinkSync(store.stateFile);
   for (let cycle = 0; cycle < 2; cycle++) {
     const service = createKanbanService({ ctx: {} });
     try {
@@ -175,6 +193,49 @@ test("losing a saved DSH state does not restore first-install scan permission", 
       assert.equal(view.settings.autoScan, false);
     } finally { service.stop(); }
   }
+}
+
+test("old DSH board marker creation respects the write lease and fails closed if unavailable", t => {
+  const dshHome = temporary(t);
+  const store = createStore({ dshHome });
+  store.ensureDirs();
+  const before = Buffer.from(JSON.stringify(createEmptyState()));
+  fs.writeFileSync(store.stateFile, before);
+  const marker = join(store.dir, ".board-initialized");
+  createStore({ dshHome }).withCurrentBoard(() => {
+    const loaded = createStore({ dshHome }).load();
+    assert.equal(loaded.state.recoveryRequired, "unavailable");
+    assert.equal(loaded.state.settings.autoScan, false);
+    assert.equal(fs.existsSync(marker), false);
+  });
+  const loaded = createStore({ dshHome }).load();
+  assert.equal(loaded.state.recoveryRequired, undefined);
+  assert.equal(loaded.state.settings.autoScan, true);
+  assert.equal(fs.statSync(marker).size, 0);
+  assert.deepEqual(fs.readFileSync(store.stateFile), before);
+});
+
+test("old DSH board marker creation rechecks the read revision under the lease", t => {
+  const store = createStore({ dshHome: temporary(t) });
+  store.ensureDirs();
+  const old = createEmptyState(), replacement = structuredClone(old);
+  replacement.settings.autoScan = false;
+  fs.writeFileSync(store.stateFile, JSON.stringify(old));
+  const open = fs.openSync;
+  let replaced = false;
+  t.mock.method(fs, "openSync", (file, flags, ...args) => {
+    if (!replaced && file === join(store.dir, "write-lock.sqlite") && flags === "wx") {
+      replaced = true;
+      fs.writeFileSync(store.stateFile + ".new", JSON.stringify(replacement));
+      fs.renameSync(store.stateFile + ".new", store.stateFile);
+    }
+    return open(file, flags, ...args);
+  });
+  const loaded = store.load();
+  assert.equal(loaded.sharedStateChanged, true);
+  assert.equal(loaded.state.settings.autoScan, false);
+  assert.equal(fs.existsSync(join(store.dir, ".board-initialized")), false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(store.stateFile)), replacement);
 });
 
 test("legacy milestones and sparse v2 rows can still be opened without quarantine", t => {

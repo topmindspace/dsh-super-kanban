@@ -220,6 +220,7 @@ test("new session todos do not turn into fake checkmarks on a manually accepted 
     assert.equal(saved.acceptedAt, accepted.acceptedAt);
     assert.deepEqual(saved.subtasks, accepted.subtasks);
     assert.equal(saved.sessionContext.todoDone, 0);
+    assert.deepEqual(saved.scopeProposal.subtasks, ["New staging check"]);
   }
   const imported = (await f.cmd("task.importTodos", { id: card.id })).data.data;
   assert.equal(imported.status, "in_progress");
@@ -305,6 +306,8 @@ test("releasing an accepted status lets a new plan reopen work while the model i
   assert.equal(accepted.completionBasis, "user");
   const restored = (await f.cmd("task.unlock", { id: original.id, fields: ["status"] })).data.data;
   assert.equal(restored.status, "done");
+  assert.equal(restored.acceptedAt, accepted.acceptedAt);
+  f.restart();
   f.append("user/message", 8, f.txt("Please also verify staging."));
   f.append("turn/start", 9, {});
   f.append("todo/write", 10, { todos: [{ content: "Verify staging", status: "pending" }] });
@@ -314,4 +317,31 @@ test("releasing an accepted status lets a new plan reopen work while the model i
   assert.equal(next.completionBasis, null);
   assert.equal(next.subtasks[0].done, false);
   assert.equal(next.progress, 0);
+});
+
+for (const unlocked of [false, true]) test("an old receipt without a lock is not permission to adopt a new goal (explicit unlock " + unlocked + ")", async t => {
+  const f = home(t, false);
+  const original = await f.scan();
+  const accepted = (await f.cmd("task.accept", { id: original.id })).data.data;
+  if (unlocked) await f.cmd("task.unlock", { id: original.id, fields: ["status"] });
+  f.restart(() => {
+    if (unlocked) return;
+    const file = path.join(path.dirname(f.cacheFile), "state.json");
+    const state = JSON.parse(fs.readFileSync(file, "utf8"));
+    const [task] = state.tasks;
+    task.lockedFields = [];
+    delete task.acceptedScope;
+    task.history = [];
+    fs.writeFileSync(file, JSON.stringify(state));
+  });
+  f.append("user/message", 8, f.txt("新目标：申请展位"));
+  f.append("turn/start", 9, {});
+  f.append("todo/write", 10, { todos: [{ content: "邮寄材料", status: "pending" }] });
+  f.append("turn/end", 11, { reason: { kind: "completed" } });
+  const next = await f.scan();
+  assert.equal(next.acceptedAt, accepted.acceptedAt);
+  assert.deepEqual(next.goal, accepted.goal);
+  assert.deepEqual(next.subtasks, accepted.subtasks);
+  assert.equal(next.scopeProposal.goal, "申请展位");
+  assert.deepEqual(next.scopeProposal.subtasks, ["邮寄材料"]);
 });

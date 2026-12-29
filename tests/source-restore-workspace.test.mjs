@@ -144,6 +144,19 @@ for (const change of ["new-registration", "unreadable", "no-longer-discovered"])
   });
 }
 
+test("restored destinations remain available for drafts but cannot grant a directory read", async t => {
+  const f = fixture(t);
+  const { w, key } = await discover(f);
+  const restore = await f.backup("json");
+  fs.unlinkSync(path.join(f.root, "sessions", "example", "sample-source", "session.v4.jsonl"));
+  await f.manual();
+  await restore();
+  const after = await f.timer();
+  assert.deepEqual(after.workspaces.map(row => row.id), [w.id]);
+  assert.equal((await f.rawRequest("/command", { op: "source.preview", payload: key })).status, 400);
+  assert.deepEqual(f.calls, []);
+});
+
 test("new registration blocks prior directory reads before another scan or restore", async t => {
   const f = fixture(t);
   const { key, register } = await discover(f);

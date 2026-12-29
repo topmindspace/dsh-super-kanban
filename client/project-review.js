@@ -106,7 +106,9 @@ function projectReviewSnapshot({ scope, tasks, signals, now, dueDate }) {
     const line = "\n- " + label + " · " + facts.join(" · ");
     if (input.length + line.length > CHAT_INPUT_LIMIT) break;
     input += line;
-    priorities.push({ id: task.id, title: task.title, number, label, reason: facts[0], checklist });
+    const reason = task.scopeProposal?.id && currentAcceptanceReceipt(task)
+      ? t("新范围待核对") + " · " + t("原范围已验收") : facts[0];
+    priorities.push({ id: task.id, title: task.title, number, label, reason, checklist });
   }
   // A restored card can keep the same timestamps. Invalidate a changed
   // local title key even though titles never appear in the outgoing input.

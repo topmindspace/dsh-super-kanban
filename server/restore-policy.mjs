@@ -23,10 +23,14 @@ export function preserveRestoreConsent(current, restored, workspaces) {
   const excluded = new Set([...saved.excludeWorkspaces, ...local.excludeWorkspaces]);
   if (excluded.size > WORKSPACE_EXCLUSION_LIMIT) throw new TypeError(t("最多可排除 100 个工作区"));
   saved.excludeWorkspaces = [...excluded];
-  // Workspace rows are a local discovery cache. Backup-only IDs must never
-  // reappear as evidence of ownership, even on a later restart.
+  // A restored draft may need a destination label. Only locally verified
+  // rows can authorize reads, including after another restore or restart.
   const directories = workspaces && new Map(workspaces.map(w => ["ws:" + w.id, indexDirectory(w.path)]));
-  restored.workspaces = (workspaces ?? current.workspaces).map(w => ({ ...w, included: !excluded.has(w.id) }));
+  const verified = (workspaces ?? current.workspaces).filter(w => !w.displayOnly);
+  const known = new Set(verified.map(w => w.id));
+  const labels = restored.workspaces.filter(w => w.source === "discovered" && !known.has(w.id))
+    .map(w => ({ ...w, displayOnly: true }));
+  restored.workspaces = [...verified, ...labels].map(w => ({ ...w, included: !excluded.has(w.id) }));
   restored.ignoredSessions = [...new Set([...restored.ignoredSessions, ...current.ignoredSessions])];
   // A board predating a deleted automatic card cannot authorize recreating
   // that card on the next scan. A backup that actually brings its linked card

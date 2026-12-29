@@ -227,6 +227,23 @@ for (const fresh of [false, true]) {
   });
 }
 
+for (const existingClaim of [false, true]) {
+  test("an orphan parent projection becomes authoritative once its log arrives (" + existingClaim + ")",
+    { timeout: 12_000 }, async t => {
+      const f = fixture(t, "prepare");
+      const parent = "previously-orphaned";
+      f.b.sessionIds = [parent];
+      f.save();
+      f.project(parent, f.b.path, existingClaim ? [id] : []);
+      await f.start();
+      if (!existingClaim) f.project(parent, f.b.path, [id], true);
+      replace(f.log(parent), fs.readFileSync(f.log(id), "utf8").replaceAll(id, parent));
+      assert.equal(f.discover().ownership.get(id).ambiguous, true);
+      const board = await f.finish();
+      assert.deepEqual([f.calls(), board.tasks.length, board.scan.resultKind], [[1, 0], 0, "partial"]);
+    });
+}
+
 for (const withLog of [false, true]) {
   test("a projection arriving during preparation needs its own session to claim a child (" + withLog + ")",
     { timeout: 12_000 }, async t => {

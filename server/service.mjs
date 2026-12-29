@@ -804,17 +804,18 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   function boardWorkspaces({ forSources = false } = {}) {
     if (standalone) return [];
     if (readersBlocked()) return forSources ? null : state.workspaces;
+    const rows = forSources ? state.workspaces.filter(w => !w.displayOnly) : state.workspaces;
     const registry = source.readWorkspaceRegistry();
     if (registry.diagnostics.length) {
       if (!forSources) return state.workspaces;
       // Cached labels can still be shown, but cannot authorize local reads.
       // A profile using only cwd-derived workspaces may never have had a
       // registry. Treat other failures as unknown, not an empty registry.
-      const discovered = new Set(state.workspaces.filter(w => w.source === "discovered").map(w => w.id));
-      if (!registry.diagnostics.every(d => d.missing) || discovered.size !== state.workspaces.length ||
+      const discovered = new Set(rows.filter(w => w.source === "discovered").map(w => w.id));
+      if (!registry.diagnostics.every(d => d.missing) || discovered.size !== rows.length ||
           state.settings.excludeWorkspaces.some(id => !discovered.has(id))) return null;
     }
-    const cached = new Map(state.workspaces.map((workspace) => [workspace.id, workspace]));
+    const cached = new Map(rows.map((workspace) => [workspace.id, workspace]));
     const excluded = new Set(state.settings.excludeWorkspaces);
     const current = registry.workspaces.map((workspace) => ({
       id: workspace.id, title: workspace.title, path: workspace.path, source: workspace.source,
@@ -825,7 +826,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     const registered = new Set(current.map((workspace) => workspace.id));
     // A cwd-derived ID stops owning its directory as soon as the host claims
     // it, including via a secondary root, even before the next DSH scan.
-    return [...current, ...state.workspaces.filter(workspace => workspace.source === "discovered" &&
+    return [...current, ...rows.filter(workspace => workspace.source === "discovered" &&
       !registered.has(workspace.id) && !registry.byDirectory?.has(indexDirectory(workspace.path)))];
   }
 
@@ -2126,11 +2127,18 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     try {
       const lineage = [];
       for (let depth = row.delegationDepth || 0; depth >= 0; depth--) {
-        if (signal.aborted || !await transcriptCurrent(row, signal, lane)) return false;
+        if (!row || signal.aborted) return false;
         lineage.push([row.id, row.parentSession || null]);
-        if (!row.parentSession) return await lane.read({ kind: "parentClaims", lineage, phase }, signal);
+        if (!row.parentSession) {
+          if (!await lane.read({ kind: "parentClaims", lineage, phase }, signal)) return false;
+          // Check transcript heads last, after potentially expensive changes
+          // in the projection index. Manual commands keep log I/O off-host.
+          for (const [id] of lineage) {
+            if (signal.aborted || !await transcriptCurrent(rows.get(id), signal, lane)) return false;
+          }
+          return true;
+        }
         row = rows.get(row.parentSession);
-        if (!row) return false;
       }
     } catch { return false; }
     return false;
@@ -2164,7 +2172,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       // registration is different: falling back to cwd can change ownership,
       // bypass exclusions, or turn "scan this workspace" into a false empty success.
       const synthetic = new Set([...state.workspaces, ...discovery.workspaces]
-        .filter(ws => ws.source === "discovered").map(ws => ws.id));
+        .filter(ws => ws.source === "discovered" && !ws.displayOnly).map(ws => ws.id));
       if (!registryIssue.missing || state.workspaces.some(ws => ws.source !== "discovered") ||
           (workspaceId && !synthetic.has(workspaceId)) || [...scanAccess.excluded].some(id => !synthetic.has(id))) {
         state.scan.discoveryIncomplete = true;
@@ -3067,6 +3075,42 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       .filter(text => text && !existing.has(text)).slice(0, max);
     const checklist = new Set(task.subtasks.map(item => item.text));
     const native = (context.subtasks || []).filter(item => item.seq > prior);
+    // Unlocking status expressly lets a fresh, unfinished native plan
+    // reopen the same work. An absent lock on a legacy card grants nothing.
+    if (task.acceptedStatusReleased && !model && !revised && !changedGoal && !task.scopeProposal &&
+        !task.lockedFields.some(key => key === "subtasks" || key === "status") && native.some(item => !item.done)) {
+      const plan = mergeSubtasks(native, retainedChecklist(task, meta.id, context.todoSnapshotSeq));
+      if (plan.some(item => !item.done)) {
+        task.subtasks = plan;
+        task.sessionContext = context.sessionContext;
+        task.status = "in_progress";
+        task.completionBasis = null;
+        task.attention = null;
+        syncGoalStatus(task);
+        syncProgressFromSubtasks(task);
+        pushHistory(task, { kind: "status", from: "done", to: task.status, by: "ai", engine,
+          note: t("子任务未完成，任务回到进行中") });
+        touchTask(task);
+        truncateTask(task);
+        return true;
+      }
+    }
+    // Source counters describe the live plan, independently of the signed
+    // checklist. Keep the accepted event boundary for proposal and evidence checks.
+    let countersChanged = false;
+    if (task.sessionContext?.sessionId === meta.id && context.sessionContext) {
+      for (const key of ["todoDone", "todoTotal", "todoCoverage"]) {
+        if (task.sessionContext[key] !== context.sessionContext[key]) {
+          task.sessionContext[key] = context.sessionContext[key];
+          countersChanged = true;
+        }
+      }
+    }
+    const finish = () => {
+      task.lastActivityAt = Math.max(task.lastActivityAt || 0, meta.lastActivityAt || 0);
+      touchTask(task);
+      return true;
+    };
     // A later native snapshot can request another pass over an item that
     // the owner already checked. Its earlier check stays intact until adoption.
     const steps = [...(model ? analysis.subtasks || [] : []), ...native];
@@ -3079,9 +3123,9 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       const title = changedGoal ? clipText((analysis.title || goal).trim(), TITLE_TEXT_LIMIT) : task.title;
       const proposal = { sessionId: meta.id, seq, engine, title, goal: goal || task.goal?.text || "", nextSteps, subtasks };
       const id = proposalKey(proposal);
-      if (task.ignoredScope === id || task.scopeProposal?.id === id) return false;
+      if (task.ignoredScope === id || task.scopeProposal?.id === id) return countersChanged && finish();
       // A repeat rules-only pass must not replace a richer proposal from the same turn.
-      if (!model && task.scopeProposal?.engine === "llm" && task.scopeProposal.seq === seq) return false;
+      if (!model && task.scopeProposal?.engine === "llm" && task.scopeProposal.seq === seq) return countersChanged && finish();
       task.scopeProposal = { id, ...proposal };
     } else {
       // Same-goal corroboration can use spare evidence slots only. New
@@ -3095,13 +3139,11 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       const old = task.evidence;
       const merged = mergeTaskEvidence(old, additions, Infinity);
       const fresh = merged.filter(row => !old.includes(row)).slice(0, EVIDENCE_LIMIT - old.length);
-      if (!fresh.length && !renamed) return false;
+      if (!fresh.length && !renamed) return countersChanged && finish();
       task.evidence = [...old, ...fresh];
       refreshSessionEvidenceCounts(task);
     }
-    task.lastActivityAt = Math.max(task.lastActivityAt || 0, meta.lastActivityAt || 0);
-    touchTask(task);
-    return true;
+    return finish();
   }
 
   function updateTaskFromAnalysis(task, analysis, meta, options) {
@@ -3459,7 +3501,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       const task = current();
       const live = metaForSessionId(id);
       if (stale || !live || live.file !== indexed.file || live.workspaceId !== indexed.workspaceId ||
-          (analyzing && (live.sigKey !== original.sigKey || !currentOwner(original))) ||
+          (analyzing && (live.sigKey !== original.sigKey || !currentOwner(original, { checkLog: false }))) ||
           live.workspacePath !== indexed.workspacePath || live.workspaceTitle !== indexed.workspaceTitle ||
           live.goalText !== indexed.goalText || live.goalStatus !== indexed.goalStatus) sessionChanged();
       return task;
@@ -4681,6 +4723,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       const fields = payload.fields && [...new Set(payload.fields)];
       const remaining = fields ? task.lockedFields.filter((field) => !fields.includes(field)) : [];
       if (remaining.length === task.lockedFields.length) return task;
+      if (!standalone && task.lockedFields.includes("status") && !remaining.includes("status") &&
+          currentAcceptanceReceipt(task)) task.acceptedStatusReleased = true;
       task.lockedFields = remaining;
       touchTask(task);
       pushHistory(task, { kind: "edit", by: "user", note: fields ? t("解锁字段：{0}", [fields.join("、")]) : t("解锁全部字段") });
