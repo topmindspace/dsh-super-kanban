@@ -60,9 +60,9 @@ DSH 新看板默认用本机规则扫描会话，可在「看板设置」关闭�
 <details>
 <summary>正式版示例与兼容范围 · 对应 2026-12-30 变更记录</summary>
 
-DSH 插件 `dsh-super-kanban@0.13.2`，MiniMax Code 轻应用 `0.2.3`（[ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip) · [校验文件](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip.sha256)）。
+DSH 插件 `dsh-super-kanban@0.13.3`，MiniMax Code 轻应用 `0.2.4`（[ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip) · [校验文件](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip.sha256)）。
 
-插件 `0.13.2` 支持的 DSH 版本为 `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1 || 0.4.0-rc.2 || 0.4.1-alpha.1`。
+插件 `0.13.3` 支持的 DSH 版本为 `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1 || 0.4.0-rc.2 || 0.4.1-alpha.1`。
 
 DSH `0.4.0-rc.2` 和 `0.4.1-alpha.1` 的官方 CLI 均要求 Node.js `^24.22.3 || >=26.13.1`。
 

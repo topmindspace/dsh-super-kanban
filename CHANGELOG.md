@@ -5,9 +5,9 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-**候选准备记录（2026-12-30）**　准备 DSH 插件 `0.13.3` 和 MiniMax Code 轻应用 `0.2.4` 时，公开版本分别为 `0.13.2` 和 `0.2.3`。
+**正式版本**　DSH 插件 `0.13.3`，MiniMax Code 轻应用 `0.2.4`。
 
-**Candidate preparation (2026-12-30).** When preparing DSH plugin `0.13.3` and MiniMax Code Mini App `0.2.4`, the public versions were `0.13.2` and `0.2.3`, respectively.
+**Public releases.** DSH plugin `0.13.3` and MiniMax Code Mini App `0.2.4`.
 
 ## [Unreleased]
 
