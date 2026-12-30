@@ -1,6 +1,6 @@
 # DSH 市场与发布
 
-DSH 在「插件 → 发现」中读取[市场索引](https://topmindspace.github.io/dsh-super-kanban/index.json)。若未显示「发现」，先检查实验性插件市场开关。也可在「添加插件」输入带版本号的完整包名 `dsh-super-kanban@0.13.1`。只填包名可能装到旧版。先核对[安装页](https://topmindspace.github.io/dsh-super-kanban/#install)与 [npm](https://www.npmjs.com/package/dsh-super-kanban) 的 `latest`，版本不一致时暂停安装。
+DSH 在「插件 → 发现」中读取[市场索引](https://topmindspace.github.io/dsh-super-kanban/index.json)。若未显示「发现」，先检查实验性插件市场开关。也可在「添加插件」输入带版本号的完整包名 `dsh-super-kanban@0.13.2`。只填包名可能装到旧版。先核对[安装页](https://topmindspace.github.io/dsh-super-kanban/#install)与 [npm](https://www.npmjs.com/package/dsh-super-kanban) 的 `latest`，版本不一致时暂停安装。
 
 第三方插件不会自动替换。升级前先暂停同步并导出完整备份，再按[安装与升级](INSTALL.md#3-更新插件升级)选择版本、启用并刷新。[回滚](INSTALL.md#4-回滚到旧版本)时用独立目录恢复升级前的正常备份。市场还支持固定 Git 提交。开发时可直接选择本地目录。MiniMax Code 轻应用使用[独立的成品目录或 ZIP](../platform/minimax/README.zh-CN.md)，不从 DSH 索引安装。
 
@@ -69,7 +69,7 @@ node scripts/build-market-index.mjs --check
 npm run check:version
 ```
 
-5. 生成补丁时仍按候选提交核对未改动的安装指南。提交前将公开安装示例、兼容范围和候选说明同步到已核实的 npm 版本，再跑 `npm run check:version` 和 `npm run check:docs`。保留尚未发布的轻应用说明。将核对过的市场和文档变更一起提交草稿 PR，确认两个 Linux Node 检查、索引历史与审阅通过，获准后合入 `main`。分支部署以 `main` 的 `/docs` 为源，工作流使用 `GITHUB_TOKEN` 直接推送[不会触发 Pages 构建](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site#troubleshooting-publishing-from-a-branch)。必须核验 Pages 线上索引、落地页与精确版本安装。所有[授权目标](RELEASE.md#发布顺序和回退)通过即交付，重复 CI 只查一次并附链接、状态和未验项，默认不等、不另建跟踪，真实失败须报告。应用的授权与数据边界见[安全说明](../SECURITY.md)。
+5. 生成补丁时仍按候选提交核对未改动的安装指南。提交前将公开安装示例、兼容范围和候选说明同步到已核实的 npm 版本，再跑 `npm run check:version` 和 `npm run check:docs`。保留尚未发布的轻应用说明。将核对过的市场和文档变更一起提交草稿 PR，确认两个 Linux Node 检查通过，核对索引历史、审阅结果及[实际变更所需的检查](RELEASE.md#产品合并前的全量核验)。修改 `docs/index.html` 会触发全量检查。获准后合入 `main`。分支部署以 `main` 的 `/docs` 为源，工作流使用 `GITHUB_TOKEN` 直接推送[不会触发 Pages 构建](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site#troubleshooting-publishing-from-a-branch)。必须核验 Pages 线上索引、落地页与精确版本安装。所有[授权目标](RELEASE.md#发布顺序和回退)通过即交付，重复 CI 只查一次并附链接、状态和未验项，默认不等、不另建跟踪，真实失败须报告。应用的授权与数据边界见[安全说明](../SECURITY.md)。
 
 ### 验包重试耗尽时
 

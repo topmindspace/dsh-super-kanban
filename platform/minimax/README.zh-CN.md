@@ -8,7 +8,7 @@
 
 已装更高版本的内部试装包时，先保存草稿、暂停同步、导出完整备份并完全退出两端。保留原安装和数据，另用独立用户环境试装。
 
-试装候选版请[从源码构建](#从源码构建)，在独立测试数据目录中用虚构数据核对回复中的承诺、查看项目简报，并从原卡起草补验请求。
+可以核对回复中的承诺、查看项目简报，并从原卡起草补验请求。试用[本地构建](#从源码构建)请在独立测试数据目录中使用虚构数据。
 
 ## 安装
 
@@ -119,16 +119,16 @@ node platform/scripts/check-minimax.mjs
 
 使用 `dist/minimax/super-kanban/` 或同次构建的 ZIP 和校验文件。核对「维护与备份 → 界面版本」与 `miniapp/client/board.js` 中的 `CLIENT_BUILD`。React 和 ReactDOM 的 MIT 许可在 `miniapp/client/`。
 
-## 测试环境
-
 <details>
-<summary>2026-12-30 核验基线（非升级建议）</summary>
+<summary>正式版文件 · 对应 2026-12-30 变更记录</summary>
 
-当日正式版 `0.2.2` 的[源码](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.2) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [校验文件](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip.sha256)
+轻应用 `0.2.3` · [源码](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.3) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip) · [校验文件](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip.sha256)
 
-当日轻应用候选版 `0.2.3` 的桌面新装、升级、撤权和回退尚待实测。
+`.minimax-plugin/plugin.json` 的版本须与发布标签一致。`miniapp/miniapp.json` 声明的桌面端最低版本为 `>=3.1.20`。
 
 </details>
+
+## 测试环境
 
 **0.2.0 实测 · MiniMax Code 3.1.30，macOS arm64。** 从手动安装的 beta.13 升级，核对版本、旧任务数量、今日草稿、刷新、停止与重启。两项权限保持「下次询问」。测试账号未显示第三方市场入口。Windows 桌面端和真实模型待验。
 

@@ -54,13 +54,13 @@ New DSH boards scan sessions with local rules by default. Turn this off in board
 [Other local tools](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md) · [Migration and sync](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#continue-in-another-app) · [Troubleshooting](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/TROUBLESHOOTING.md) · [Security and privacy](https://github.com/topmindspace/dsh-super-kanban/blob/main/SECURITY.md)
 
 <details>
-<summary>2026-12-30 verification baseline and compatibility (historical reference only)</summary>
+<summary>Release examples and compatibility · changelog dated 2026-12-30</summary>
 
-On that date the public releases were DSH plugin `dsh-super-kanban@0.13.1` and MiniMax Code Mini App `0.2.2` ([archived ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip)). The candidates were `0.13.2` and `0.2.3`, respectively.
+DSH plugin `dsh-super-kanban@0.13.2` and MiniMax Code Mini App `0.2.3` ([ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip.sha256)).
 
-Plugin `0.13.1` supports DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1`.
+Plugin `0.13.2` supports DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1 || 0.4.0-rc.2 || 0.4.1-alpha.1`.
 
-**Candidate 0.13.2 adds** DSH `0.4.0-rc.2 || 0.4.1-alpha.1`. The published 0.13.1 package excludes these hosts. Both official CLIs require Node.js `^24.22.3 || >=26.13.1`.
+The official DSH CLI packages for `0.4.0-rc.2` and `0.4.1-alpha.1` require Node.js `^24.22.3 || >=26.13.1`.
 
 </details>
 
