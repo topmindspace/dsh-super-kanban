@@ -489,6 +489,15 @@ test("only two reads can be active and a pause during either read discards both 
   assert.equal(b.disk().tasks.length, 1);
 });
 
+test("a verified turn with no usable text is distinct from an incomplete turn", async t => {
+  const b = fixture(t);
+  b.addTurn(b.nativeId, { request: "Check the package", reply: "交付物：" });
+  const result = await b.command("transcript.preview", { ...await b.source(), manual: false });
+  assert.equal(result.status, 400);
+  assert.match(result.data.message, /过滤后|after filtering/i);
+  assert.equal(b.disk().tasks.length, 0);
+});
+
 test("read failures are bounded, sanitized and leave the selection retryable", async t => {
   let fault;
   const b = fixture(t, { transcriptRead(input, options) {

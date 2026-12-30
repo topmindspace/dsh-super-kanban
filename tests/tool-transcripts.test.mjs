@@ -218,6 +218,34 @@ test("Codex requires matched tool results before a final answer and never return
   }
 });
 
+for (const tool of ["codex", "claude"]) test(tool + " recovers a complete latest turn across a long tool result", async t => {
+  const f = sample(t, tool);
+  const latest = { request: "Verify the fix", reply: "Ready for review." };
+  resumeTool(tool, f, [latest]);
+  // Exercise both overlapping windows and a gap between them.
+  const output = "x".repeat((tool === "codex" ? 9 : 5) * 1024 * 1024);
+  if (tool === "codex") {
+    f.rows.splice(-2, 0,
+      { type: "response_item", payload: { type: "function_call", call_id: "check" } },
+      { type: "response_item", payload: { type: "function_call_output", call_id: "check", output } });
+  } else {
+    f.rows.at(-2).parentUuid = "checked";
+    f.rows.splice(-2, 0,
+      f.line("assistant", [{ type: "tool_use", id: "check" }], "resumed-0", "checking", "tool_use"),
+      f.line("user", [{ type: "tool_result", tool_use_id: "check", content: output }], "checking", "checked"));
+  }
+  f.replace(f.rows);
+  assert.deepEqual(f.read(await f.row()), latest);
+  // A missing reply or broken tool chain must not revive the earlier pair.
+  f.replace(f.rows.slice(0, -2));
+  const unfinished = await f.row();
+  assert.throws(() => f.read(unfinished), /incomplete/);
+  f.rows.splice(-4, 1);
+  f.replace(f.rows);
+  const broken = await f.row();
+  assert.throws(() => f.read(broken), /incomplete/);
+});
+
 test("long chats use finite windows, reject truncated or oversized turns and notice replacement", async t => {
   const f = sample(t, "codex"), ref = await f.row();
   const large = { type: "response_item", payload: { type: "function_call_output", output: "X".repeat(5 * 1024 * 1024) } };

@@ -3,7 +3,7 @@
 // There is no account discovery, directory search, agent launch or API call.
 import fs from "node:fs";
 import path from "node:path";
-import { indexDirectory } from "./source-records.mjs";
+import { sourceAccessFailure, indexDirectory } from "./source-records.mjs";
 import { sqliteAdapters } from "./sqlite-adapters.mjs";
 
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -244,12 +244,12 @@ function read(row, { home }, history) {
       } finally { fs.closeSync(fd); }
     } finally { db.close(); }
   } catch (error) {
+    const access = sourceAccessFailure(error);
+    if (access) fail(access);
     if (["unsupported", "incomplete", "changed", "oversize"].includes(error.message)) throw error;
     // An indexed title with no matching local format can still be used for
     // pasted text. Disappearance during the actual read is a stale choice.
     if (error.code === "ENOENT") fail(located ? "changed" : "unsupported");
-    if (["EACCES", "EPERM"].includes(error.code)) fail("permission");
-    if ([5, 6].includes(error.errcode & 255)) fail("locked");
     fail("unsupported");
   }
 }

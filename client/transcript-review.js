@@ -186,6 +186,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const [readingLog, setReadingLog] = React.useState(false);
   const logInput = React.useRef(null), returnToLog = React.useRef(false);
   const [preview, setPreview] = React.useState(null);
+  const [offerTitle, setOfferTitle] = React.useState(false);
   const [draft, setDraft] = React.useState(null);
   const [error, setError] = React.useState("");
   const [saving, setSaving] = React.useState(false);
@@ -249,6 +250,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     const controller = new AbortController(), { signal } = controller;
     setPreview(null);
     setError("");
+    setOfferTitle(false);
     inboxRequest(child => command("transcript.preview", { ...choice.key, manual, ...(!manual && history && { history: true }) }, child), signal, 20000)
       .then(({ data }) => {
         if (signal.aborted) return;
@@ -258,7 +260,13 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
         }
         setPreview(data);
         if (!manual) propose(data.insight, data.owner);
-      }).catch(e => { if (!signal.aborted) setError(e.message || t("读取超时，请稍后重试。")); });
+      }).catch(e => {
+        if (signal.aborted) return;
+        // Only a failed body read can fall back to a new title. Never redirect
+        // a stale selection or an update to an existing card into creation.
+        setOfferTitle(e.status === 400 && !manual && !detached && !choice.owner && !target);
+        setError(e.message || t("读取超时，请稍后重试。"));
+      });
     return () => controller.abort();
   }, [choice, manual, history]);
   React.useLayoutEffect(() => {
@@ -602,6 +610,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
       h("div", { tabIndex: -1, "data-sk-initial-focus": true, className: "sub" },
         target ? t("仅在本机整理回复，保存时只更新「{0}」。不读取或关联会话，不发送给模型。", [target.title]) :
           detached ? t("可新建任务或追加进展，不读取或关联任何会话。") : [TOOL_NAMES[choice.tool], choice.title, boardTime(choice.at)].filter(Boolean).join(" · ")),
+      offerTitle && connecting && note(t("返回会话列表可直接按标题建为待办。")),
       !preview && error && choice.tool === "grok" && !manual && note(t("部分 Grok Build 版本无法确认回复是否结束，可改用粘贴。")),
       discard === "question" ? (unchanged ? t("放弃手写的追问稿并打开任务？") : t("放弃手写的追问稿并保存进展？")) :
       discard ? t("放弃尚未保存的编辑？") : draft ? edit() : !preview ? (!error && note(t("读取中…"))) :
@@ -626,6 +635,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
       h(React.Fragment, null, button(t("返回"), close, false, saving || placing),
         !preview && error && history && !manual && button(t("只看最近一轮"), toggleHistory, false, disabled),
         !preview && error && !manual && button(t("粘贴回复提取"), () => { setHistory(false); setManual(true); }, false, disabled),
+        offerTitle && choice.useTitle && button(t("只用标题"), () => { back(); choice.useTitle(); }, true, disabled),
         !draft && manual && preview && button(t("本地提取"), extractPaste,
           true, disabled || !pasted.trim() || pasted.length > 65536),
         draft && button(saved || unchanged ? t("打开任务") : saving ? t("保存中…") : link ? t("关联并保存进展") : owner ? t("保存进展") : duplicate ? t("仍要新建") : t("创建任务"),

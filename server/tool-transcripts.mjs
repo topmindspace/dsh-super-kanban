@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { sqliteAdapters } from "./sqlite-adapters.mjs";
 import { claudeChild } from "./claude-index.mjs";
-import { indexDirectory, validSourceId } from "./source-records.mjs";
+import { sourceAccessFailure, indexDirectory, validSourceId } from "./source-records.mjs";
 
 const UUID = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const WINDOW = 4 * 1024 * 1024;
@@ -90,14 +90,25 @@ function log(file, row, origin, parse, history) {
     if (stamp(stat) !== stamp(fs.fstatSync(fd))) fail("changed");
     const head = readChunk(fd, 0, history ? stat.size : Math.min(WINDOW, stat.size));
     origin(records(head), row);
-    let tail = head;
-    if (stat.size > head.length) {
-      const chunk = readChunk(fd, stat.size - WINDOW - 1, stat.size);
+    let output;
+    if (stat.size === head.length) {
+      output = parse(records(head), row, history);
+    } else {
+      const start = stat.size - WINDOW - 1;
+      const chunk = readChunk(fd, start, stat.size);
       const newline = chunk.indexOf(10);
       if (newline < 0) fail("oversize");
-      tail = chunk.subarray(newline + 1);
+      try {
+        output = parse(records(chunk.subarray(newline + 1)), row);
+      } catch (error) {
+        // A large tool result can push the current request outside the tail.
+        // Fill only the gap, then recheck the latest turn through EOF.
+        if (error.message !== "incomplete" || stat.size > MAX_HISTORY_BYTES) throw error;
+        const parts = [head.subarray(0, start)];
+        if (start > head.length) parts.push(readChunk(fd, head.length, start));
+        output = parse(records(Buffer.concat([...parts, chunk])), row);
+      }
     }
-    const output = parse(records(tail), row, history);
     if (stamp(stat) !== stamp(fs.fstatSync(fd)) || stamp(stat) !== stamp(fs.lstatSync(file))) fail("changed");
     return output;
   } finally { fs.closeSync(fd); }
@@ -464,10 +475,10 @@ function readTool(row, { home, env = {} }, history) {
     if (row.tool === "opencode") return openCode(row, { home, env }, history);
     fail("unsupported");
   } catch (error) {
+    const access = sourceAccessFailure(error);
+    if (access) fail(access);
     if (["unsupported", "changed", "incomplete", "oversize"].includes(error.message)) throw error;
     if (error.code === "ENOENT") fail("missing");
-    if (["EACCES", "EPERM"].includes(error.code) || [3, 8, 14, 23].includes(error.errcode & 255)) fail("permission");
-    if ([5, 6].includes(error.errcode & 255)) fail("locked");
     fail("unsupported");
   }
 }

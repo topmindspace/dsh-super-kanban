@@ -3,7 +3,7 @@
 // contain injected context even inside what looks like the user's own prompt.
 import fs from "node:fs";
 import { minimaxAdapter } from "./minimax-source.mjs";
-import { indexDirectory, validSourceId } from "./source-records.mjs";
+import { sourceAccessFailure, indexDirectory, validSourceId } from "./source-records.mjs";
 
 const MAX_MESSAGE_BYTES = 512 * 1024;
 const MAX_TEXT_BYTES = 128 * 1024;
@@ -206,6 +206,8 @@ function readSnapshot(row, { home, env }, history) {
       return pairs;
     } finally { db.close(); }
   } catch (error) {
+    const access = sourceAccessFailure(error);
+    if (access) fail(access);
     if (error.code === "ENOENT") fail("missing");
     if (["changed", "incomplete", "oversize"].includes(error.message)) throw error;
     fail("unsupported");

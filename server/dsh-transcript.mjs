@@ -3,6 +3,7 @@
 // the caller. In particular, a failed final turn cannot expose a prior answer.
 import fs from "node:fs";
 import path from "node:path";
+import { sourceAccessFailure } from "./source-records.mjs";
 import { withDshTranscriptSource } from "./dsh-local-index.mjs";
 import { compressedPayload } from "./session-sqlite.mjs";
 import { alternateSessionLog, decompressSessionBuffer, sessionFileSignature } from "./sessions.mjs";
@@ -220,6 +221,8 @@ function read(row, { home }, history) {
     return withDshTranscriptSource(row, home, (log, projection, db) =>
       exchanges(db ? segmentEvents(log, db) : lines(readLog(log)), projection, row, history));
   } catch (error) {
+    const access = sourceAccessFailure(error);
+    if (access) fail(access);
     if (error.code === "ENOENT" || error.message === "missing") fail("missing");
     if (error.code === "ERR_BUFFER_TOO_LARGE" || ["oversize", "session-log-too-large"].includes(error.message)) fail("oversize");
     if (["locked", "changed"].includes(error.message)) fail("changed");
