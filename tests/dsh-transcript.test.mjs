@@ -64,6 +64,14 @@ function fixture(t, { plain = false, ungrouped = false } = {}) {
   return { home, id, cwd, directory, dir, header, file, cache, projection, registration, commit, save, read, history, row, eventRows, input };
 }
 
+test("an unreadable transcript reports access failure without disclosing its path", async t => {
+  const f = fixture(t);
+  const denied = () => { throw Object.assign(new Error("private file path"), { code: "EACCES" }); };
+  const mock = t.mock.method(fs, "lstatSync", denied);
+  try { assert.throws(() => f.read(), { message: "permission" }); }
+  finally { mock.mock.restore(); }
+});
+
 for (const plain of [true, false]) test("DSH " + (plain ? "plain" : "zstd") + " explicit latest turn excludes all internal channels", t => {
   const f = fixture(t, { plain, ungrouped: !plain });
   const splice = (inserted, removedCount) => ["agent/inbox/spliced", { target: "next-turn", start: 0, inserted, removedCount }];

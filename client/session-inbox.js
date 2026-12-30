@@ -597,6 +597,9 @@ function ExternalSessionPicker({ projects, tasks, defaultProjectId, canCreate, e
   const available = projects.filter(project => !project.archived);
   const projectNames = React.useMemo(() => reviewNameMap(projects), [projects]);
   const missing = draft?.projectId && !available.some(p => p.id === draft.projectId);
+  const titleKey = draft && stepKey(draft.title);
+  const duplicateTitle = titleKey && tasks.some(task =>
+    turnInScope(task, draft.projectId || "") && stepKey(task.title) === titleKey);
   const action = (name, onClick, primary = false, blocked = disabled) => h("button", {
     type: "button", className: cx("sk-btn", primary ? "primary" : "ghost"), disabled: blocked, onClick,
   }, name);
@@ -713,6 +716,7 @@ function ExternalSessionPicker({ projects, tasks, defaultProjectId, canCreate, e
   const extract = item => h("button", { type: "button", className: "sk-btn", disabled: disabled || !canCreate || !!missing,
     onClick: event => turnPicker.start(event, { key: { token: item.token }, tool: item.tool || tool, at: item.at, title: item.title, pasteOnly: item.pasteOnly,
       owner: item.taskId && { id: item.taskId, createdAt: item.taskCreatedAt },
+      useTitle: !item.taskId && (() => { if (!draft) pick(item); }),
       editedTitle: draft?.dirty && draft.title, projectId: draft?.projectId ?? defaultProjectId }) },
     item.pasteOnly || !supportsTurnRead(item.tool || tool) ? t("粘贴回复提取") : item.taskId ? t("提取进展") : t("从正文提取"));
   const rows = (items, choose) => h("div", { className: "sk-inbox-list" }, items.map(item =>
@@ -744,7 +748,7 @@ function ExternalSessionPicker({ projects, tasks, defaultProjectId, canCreate, e
     h(SourceReadNotice, { tools: combined ? extraTools : [tool] }),
     combined ? note(t("点击查找后，只在本机查找近 7 天的项目和会话标题。相同文件夹会合并显示。")) :
       !["pi", "grok"].includes(tool) && note(t("只查所选工具的目录和标题。点击“从正文提取”才读取最近一轮。")),
-    note(combined ? t("选中会话后再提取正文。建卡不会开启持续同步。") :
+    note(combined ? t("点会话标题即可建待办。需要进展时再提取正文，不会自动同步。") :
       t("建卡后不绑定原会话，也不会自动同步原会话。")),
     h("button", { type: "button", className: "sk-text", disabled: disabled || !canCreate,
       onClick: event => turnPicker.start(event, { key: { detached: true }, projectId: defaultProjectId }) }, t("粘贴回复建卡")));
@@ -787,6 +791,8 @@ function ExternalSessionPicker({ projects, tasks, defaultProjectId, canCreate, e
         missing && h("option", { value: draft.projectId, disabled: true }, t("原项目（不可用）")),
         available.map(project => h("option", { value: project.id, key: project.id }, projectNames.get(project.id))))),
     missing && note(t("原项目已不可用。请选择其他项目，或选择“未归属”。")),
+    !draft.saved && !draft.uncertain && duplicateTitle &&
+      note(t("这个位置已有同名任务。请核对标题，继续创建会保留两张卡。")),
     !draft.saved && !draft.uncertain && extract(draft.item),
     note(t("保存标题和工具标签，用本机标识避免重复建卡。")));
   if (turnPicker.choice) return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "" },
@@ -815,5 +821,5 @@ function ExternalSessionPicker({ projects, tasks, defaultProjectId, canCreate, e
           !catalog && action(combined ? t("查找所选工具") : t("查找本机目录"), () => find(false), true),
           draft && (draft.saved ? action(t("打开任务"), () => run("read", signal => open(draft.saved, signal)), true) :
             draft.uncertain ? action(t("重新查找"), refresh, true) :
-            action(t("创建任务"), create, true, disabled || !canCreate || !draft.title.trim() || !!missing))))));
+            action(duplicateTitle ? t("仍要新建") : t("创建任务"), create, !duplicateTitle, disabled || !canCreate || !draft.title.trim() || !!missing))))));
 }

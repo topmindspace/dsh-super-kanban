@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- 从其他工具提取时，区分读取权限、问答不完整和过滤后无可用文字。Codex 和 Claude Code 的长工具输出挤掉本轮开头时，在大小限制内补读核对。MiniMax Code 可从提取失败页转到标题草稿，保留已编辑的标题和目标项目，同名任务会提醒。
+
+**English.** External session imports distinguish access problems, incomplete exchanges and filtered replies. Codex and Claude Code can recover the start of a turn after long tool output within the read limit. The Mini App offers a title-only draft after a failed extraction, keeps edits and warns about matching task titles.
+
 ## [0.13.2] - 2026-12-30
 
 DSH 插件与 MiniMax Code 轻应用独立发布。升级前请暂停同步并导出完整备份。回退时，在独立数据目录恢复升级前的正常备份。仅切换 DSH 配置仍会共用看板数据，详见[回滚指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#4-回滚到旧版本)。

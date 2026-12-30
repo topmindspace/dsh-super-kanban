@@ -38,6 +38,14 @@ async function fixture(t, { withMessages = true, session = {} } = {}) {
   return { ...store, id, row, turn, read, history, alter, options };
 }
 
+test("an unreadable transcript reports access failure without disclosing its path", async t => {
+  const f = await fixture(t);
+  const denied = () => { throw Object.assign(new Error("private file path"), { code: "EACCES" }); };
+  const mock = t.mock.method(fs, "lstatSync", denied);
+  try { assert.throws(() => f.read(), { message: "permission" }); }
+  finally { mock.mock.restore(); }
+});
+
 test("MiniMax uses only the current visible display pair, never internal history, tools, paths or other sessions", async t => {
   const { db, alter, row, add, addTurn, read, options, file } = await fixture(t, { session: {
     record_json: "hidden", history_relative_dir: "../../../foreign",

@@ -4,7 +4,7 @@ import { sqliteAdapters, localWorkspaceUri } from "./sqlite-adapters.mjs";
 import { Worker, isMainThread, workerData, parentPort } from "node:worker_threads";
 
 import { claudeRows } from "./claude-index.mjs";
-import { LOCAL_TOOLS, FILE_INDEX_TOOLS, SOURCE_LIMIT, folderBatchSize, normalizeRefs, validDirectory, validSourceId, indexDirectory, matchesIndexFolder, matchesIndexTitle } from "./source-records.mjs";
+import { sourceAccessFailure, LOCAL_TOOLS, FILE_INDEX_TOOLS, SOURCE_LIMIT, folderBatchSize, normalizeRefs, validDirectory, validSourceId, indexDirectory, matchesIndexFolder, matchesIndexTitle } from "./source-records.mjs";
 export { LOCAL_TOOLS, SOURCE_LIMIT, REF_LIMIT, FILE_LIMIT, normalizeRefs, normalizeConnections, validDirectory, sourceKey, localFileRecord } from "./source-records.mjs";
 
 const DAY = 86400000;
@@ -260,10 +260,8 @@ if (!isMainThread && parentPort && workerData?.localSource === true) {
       } else parentPort.postMessage(await readLocalIndex(input, options));
     }
     catch (error) {
-      let reason = ["missing", "accounts", "locked", "unsupported", "changed", "oversize", "incomplete"].includes(error.message) ? error.message : "incompatible";
-      const sqliteCode = error.errcode & 255;
-      if (["EACCES", "EPERM"].includes(error.code) || [3, 8, 14, 23].includes(sqliteCode)) reason = "permission";
-      if ([5, 6].includes(sqliteCode)) reason = "locked";
+      const known = ["missing", "accounts", "locked", "unsupported", "changed", "oversize", "incomplete", "filtered"];
+      const reason = sourceAccessFailure(error) || (known.includes(error.message) ? error.message : "incompatible");
       parentPort.postMessage({ error: reason });
     }
   });

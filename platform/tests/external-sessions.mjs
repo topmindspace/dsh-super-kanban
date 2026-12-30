@@ -194,6 +194,17 @@ async function check(browser, { url, headers }, language) {
     assert.match(await row("Twin session").first().innerText(), /Codex/);
     assert.ok(!commands.some(c => c.op.startsWith("transcript.") || c.op === "external.create"));
     await fit("all-tools");
+    const extract = btn("从正文提取", "Extract from conversation");
+    const titleOnly = btn("只用标题", "Use title only");
+    // The synthetic Codex index contains titles but no verified transcript.
+    await extract.first().click();
+    await picker.getByRole("alert").waitFor();
+    await titleOnly.waitFor();
+    await fit("title-fallback");
+    await titleOnly.click();
+    assert.equal(await picker.getByLabel(text("任务标题", "Task title"), { exact: true }).inputValue(), "Twin session");
+    assert.ok(!commands.some(c => c.op === "external.create" || c.op === "transcript.apply"));
+    await btn("返回", "Back").click();
     await btn("返回", "Back").click();
     await btn("返回", "Back").click();
     await picker.getByRole("combobox").selectOption("codex");
@@ -252,6 +263,10 @@ async function check(browser, { url, headers }, language) {
     await title.fill(savedTitle);
     await picker.getByRole("combobox").selectOption(target.id);
     await fit("draft");
+    await extract.click();
+    await titleOnly.click();
+    assert.equal(await title.inputValue(), savedTitle);
+    assert.equal(await picker.getByRole("combobox").inputValue(), target.id);
     await page.keyboard.press("Escape");
     await btn("继续编辑", "Keep editing").click();
     assert.equal(await title.inputValue(), savedTitle);
@@ -275,6 +290,16 @@ async function check(browser, { url, headers }, language) {
     await start();
     const existing = row(text("打开已有任务", "Open existing task"));
     assert.equal(await existing.count(), 1);
+    await row("Twin session").first().click();
+    await title.fill(savedTitle);
+    await picker.getByRole("combobox").selectOption(target.id);
+    await btn("仍要新建", "Create separately").waitFor();
+    await btn("返回", "Back").click();
+    await btn("放弃编辑", "Discard edits").click();
+    await btn("提取进展", "Extract progress").click();
+    await picker.getByRole("alert").waitFor();
+    assert.equal(await titleOnly.count(), 0);
+    await btn("返回", "Back").click();
     assert.doesNotMatch(await picker.innerText(), confidential);
     await existing.click();
     assert.equal(await drawer.innerText(), savedTitle);
@@ -312,6 +337,8 @@ async function check(browser, { url, headers }, language) {
     await page.locator(".sk-recovery-list").getByText(savedTitle, { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.nativeReads), 0);
     assert.equal(commands.filter(c => c.op === "external.create").length, 1);
+    const beforeDsh = commands.length;
+    assert.equal(commands.filter(c => c.op === "transcript.preview").length, 3);
     const dsh = dshExamples[language];
     await selectView(page, "projects");
     await entry(page.locator(".sk-projects-head"));
@@ -384,7 +411,7 @@ async function check(browser, { url, headers }, language) {
     await row(dsh.second).click();
     await picker.getByRole("combobox").selectOption(target.id);
     assert.equal(await title.inputValue(), dsh.second);
-    assert.ok(!commands.some(c => c.op === "transcript.preview"));
+    assert.ok(!commands.slice(beforeDsh).some(c => c.op === "transcript.preview"));
     assert.ok(!(await picker.innerText()).includes(dsh.request));
     const [preview] = await Promise.all([
       page.waitForResponse(res => res.url().endsWith("/api/command") && res.request().postDataJSON().op === "transcript.preview"),
@@ -475,7 +502,7 @@ async function check(browser, { url, headers }, language) {
     await fit("dsh-turn-linked");
     await row(dsh.second).click();
     assert.equal(await drawer.innerText(), edited);
-    assert.deepEqual(commands.filter(c => c.op === "transcript.preview").map(c => c.payload.history === true), [false, true, false]);
+    assert.deepEqual(commands.slice(beforeDsh).filter(c => c.op === "transcript.preview").map(c => c.payload.history === true), [false, true, false]);
     assert.equal(commands.filter(c => c.op === "transcript.apply").length, 1);
 
     // Creating this card moved it out of Backlog and protected its status.

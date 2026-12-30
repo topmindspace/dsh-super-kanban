@@ -12,6 +12,15 @@ export function sameConnection(a, b) {
 export const SUGGESTED_TOOLS = Object.freeze(["codex", "opencode", "claude", "workbuddy", "antigravity"]);
 export const LOCAL_TOOLS = Object.freeze([...SUGGESTED_TOOLS, "minimax", "pi", "grok"]);
 export const FILE_INDEX_TOOLS = Object.freeze(["claude", "pi", "grok"]);
+
+// Keep worker and adapter errors consistent without exposing filesystem paths.
+export function sourceAccessFailure(error) {
+  const sqliteCode = error.errcode & 255;
+  if (error.message === "permission" || ["EACCES", "EPERM"].includes(error.code) ||
+      [3, 8, 14, 23].includes(sqliteCode)) return "permission";
+  if ([5, 6].includes(sqliteCode)) return "locked";
+}
+
 export const SOURCE_LIMIT = 50;
 // A cross-tool directory catalog needs complete membership before ranking
 // folders. Batch metadata in the worker without expanding any title page.

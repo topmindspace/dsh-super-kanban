@@ -69,6 +69,6 @@ export async function readExternalTurn({ row, input, dshHome, language, metadata
     const rules = createSessionInsights(t);
     return history ? rules.historyInsight(turns, title) : rules.turnInsight({ ...turns[0], title });
   });
-  if (!insight) throw new Error("incomplete");
+  if (!insight) throw new Error("filtered");
   return { revision: hash.digest("hex"), insight };
 }
