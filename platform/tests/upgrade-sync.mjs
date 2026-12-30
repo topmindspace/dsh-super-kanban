@@ -16,6 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { unpackTestApp } from "./unpack-test-app.mjs";
 import { startGuarded } from "./packaged-host.mjs";
+import { compareSemver } from "../../scripts/check-version.mjs";
 import { assertReleaseVersion, assertUpgrade, isolateMiniHome } from "../../scripts/dsh-test-host.mjs";
 
 const sameVersion = process.argv[2] === "--same-version";
@@ -422,7 +423,7 @@ async function paired(previous, current) {
 
 // This is a deliberately destructive probe in a disposable data grant.
 // Never use a recovered board for an actual downgrade.
-async function isolatedRollback(previous, current) {
+async function isolatedRollback(previous, current, previousVersion) {
   const data = join(root, "damaged"), dir = join(data, "super-kanban");
   const file = join(dir, "state.json"), ledger = join(dir, "paired-ledger.json");
   let app = await current(data), peer;
@@ -454,17 +455,32 @@ async function isolatedRollback(previous, current) {
     };
     await fenced(409);
     await app.close();
+    let local;
     if (!reopen) {
       app = await previous(data);
-      assert.equal((await app.call("state")).storage.writable, false);
-      await fenced(503);
-      await app.call("command", { op: "task.create", payload: { title: "Old writer" } }, { status: 503 });
-      assert.equal((await app.pair()).state, "off");
+      const { storage } = await app.call("state");
+      // 0.2.3 introduced editable local rescue copies. Older builds must
+      // refuse all writes. Neither kind of rollback may export the damage.
+      if (compareSemver(previousVersion, "0.2.3") < 0) {
+        assert.equal(storage.writable, false);
+        await fenced(503);
+        await app.call("command", { op: "task.create", payload: { title: "Old writer" } }, { status: 503 });
+        assert.equal((await app.pair()).state, "off");
+      } else {
+        assert.equal(storage.recoveryRequired, "partial");
+        assert.equal(storage.writable, true);
+        local = await app.cmd("task.create", { title: "Local rollback note" });
+        await fenced(409);
+        await app.step("run", {}, 409);
+        assert.deepEqual(fs.readFileSync(ledger), prior);
+        await checkPeer();
+      }
       await app.close();
     }
     app = await current(data);
     assert.equal((await app.call("state")).storage.recoveryRequired, "partial");
     assert.equal((await app.card(note.id)).title, note.title);
+    if (local) assert.equal((await app.card(local.id)).title, local.title);
     await fenced(409);
     await app.step("run", {}, 409);
     assert.deepEqual(fs.readFileSync(ledger), prior);
@@ -501,7 +517,7 @@ try {
   const previous = await release(before), current = await release(after);
   await exchangePermission(current);
   await upgrade(previous, current);
-  await isolatedRollback(previous, current);
+  await isolatedRollback(previous, current, before.manifest.version);
   await rollback(previous, current);
   await paired(previous, current);
 } finally {

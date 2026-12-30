@@ -243,6 +243,9 @@ test("only recommend likely new work, keep questions, cancellations and reports 
     "如何测试本地插件", "支持哪些工具？附原文", "更新过了吗", "Do not deploy this change",
     "How to implement rate limiting", "Should we update the cache", "Done: fix mobile layout", "test suite passed",
     "Super Kanban 创建并查询任务", "在看板新建配色待办", "Create a task in Super Kanban",
+    "帮我在 Super Kanban 建个待办，标题是整理试用反馈。", "Create a Super Kanban task called Review trial feedback.",
+    "帮我在 Super Kanban 里建一张待办卡，标题是整理上线清单。", "Open Super Kanban to review my tasks.",
+    "帮我查一下 Super Kanban 里有哪些未完成的任务。", "Show me unfinished tasks in Super Kanban.",
     "查询未完成任务并新建只读验证待办", "列出未完成的任务", "修复" + "登录".repeat(50)];
   const rows = [...suggest, ...review].map((title, i) => row("seed-" + i, title));
   const { run } = await board(t, true, fake(rows));

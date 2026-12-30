@@ -47,7 +47,11 @@ If an internal test build has a higher version, save drafts, pause sync, export 
 - **Try a sample project.** Create “Riverside Night Market” in **Projects**, choose **Plan tasks**, paste the [three sample tasks](https://topmindspace.github.io/dsh-super-kanban/#examples) and select **One task per line**. Confirming adds real cards to your board.
 - **Preview without saving.** On an empty board, **Projects → Try a sample project review** uses three fictional tasks and leaves no cards behind. Requesting an AI review may use credits.
 
+**From DSH plugin `0.13.3` and MiniMax Mini App `0.2.4`**, open **Today → Find recent tasks** to review seven days of chat titles across tools. Select suggestions, check the project and confirm. You have five minutes to undo the latest batch for untouched cards without references. To search or create tasks from a host chat, enable one project in **More board actions → AI chat controls**. [See the steps](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#create-tasks-across-tools)
+
 ## What can the apps read?
+
+Recent suggestions use local titles and require no model. AI chat controls start off. Once enabled, all host chats with access to the board tools can receive task titles, IDs and statuses in the selected scope. Creation access lets them add tasks directly. Revoke access from the board header at any time. Restarting the service clears it.
 
 New DSH boards scan sessions with local rules by default. Turn this off in board settings. AI analysis of scans is a separate option. MiniMax tracking is off by default. Its read permission covers **all chats**. You can manage tasks without granting access. Review the content and destination before sending data to a model.
 

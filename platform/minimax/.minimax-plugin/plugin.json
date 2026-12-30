@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "super-kanban",
   "displayName": "Super Kanban · 个人工作台",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "从本机会话推荐任务，批量建卡。授权后可在对话中查询看板和新建待办。",
   "author": "topmindspace",
   "category": "Productivity",

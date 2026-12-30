@@ -24,6 +24,25 @@ For the full form, choose **Add your first task** on the empty board or press N.
 
 Today, Tasks and Projects remain available at every width. The selector beside Tasks opens the list, timeline or deliverables. When decisions are pending, choose the numbered **Needs attention** shortcut.
 
+## Create tasks across tools
+
+Batch creation and host chat controls are available from DSH plugin `0.13.3` and MiniMax Mini App `0.2.4`.
+
+1. In **Today** or **Projects**, choose **Find recent tasks**. The board suggests tasks locally from seven days of chat titles across tools. It uses no model and starts with nothing selected. For missing sources, expand **Local tools**, adjust the list and choose **Find selected tools**. You can also **Browse by folder**.
+2. Choose **Select suggestions**, check each title and project, or use **Assign selected to…**. Review possible duplicates yourself. Filters limit the batch to visible selections.
+3. Check the count and confirm. The board skips previously imported chats and identical titles in the same project, including matches in the trash. It never merges tasks automatically.
+4. Choose **Undo batch** if needed. You can reopen the picker on the same page for five minutes to undo the latest batch. Do this before reloading. Only untouched new cards without references move to the trash.
+
+**Can you see a title but no reply?** Check read access, the chat format and whether the exchange is complete. For a simple reminder, choose **Create from title and link** for a connected DSH source or **Use title only** to review a MiniMax draft. The board never infers progress from a title. To record progress, paste a reply and check the details before saving.
+
+## Search and create tasks in chat
+
+1. Open **More board actions → AI chat controls**. Choose **Search tasks** or **Search and create tasks**, pick one project or **Unassigned**, then **Save**.
+2. In DSH or MiniMax Code, ask “What’s still open in Super Kanban?” Search covers unarchived cards in the selected scope. To add a task, ask “Create a Super Kanban task called Review trial feedback.” A matching title reuses the existing card. Check the board if a match is archived or in the trash.
+3. Revoke access in the board header when done. Access starts off and expires when the service restarts. **All host chats with these tools** can receive task IDs, titles and statuses in scope. Creation access adds tasks without another prompt on the board. The tools cannot read notes, edit or delete existing tasks.
+
+MiniMax pauses both tools across chats during in-app AI analysis. If they remain paused after analysis ends, restart the Mini App and enable access again. DSH automatic scans skip turns that only use the board tools.
+
 ## Let the board follow conversations
 
 Choose a finished conversation in **Today → Session inbox** and select **Review source excerpt**. Decide whether to create a card or update one. Inbox suggestions require confirmation. A DSH workspace scan can write tasks directly.
