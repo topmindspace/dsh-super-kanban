@@ -39,7 +39,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 请按 https://github.com/topmindspace/dsh-super-kanban 的说明，帮我安装或升级 Super Kanban。先确认我用的是 DSH 还是 MiniMax Code，核对正式版和权限。已有安装时，只有确认目标版本更高并备份后才能升级。
 ```
 
-试装请用独立数据目录。仅切换 DSH 配置仍可能共用看板数据。需要[回退](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#4-回滚到旧版本)时，在独立目录恢复升级前的正常备份。
+已装更高版本的内部试装包时，先保存草稿、暂停同步、导出完整备份并完全退出两端。请用独立用户环境和全新数据目录试装，勿覆盖现有安装。仅切换 DSH 配置仍可能共用看板数据。需要[回退](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#4-回滚到旧版本)时，在独立目录恢复升级前的正常备份。
 
 ## 第一次使用
 
@@ -56,11 +56,11 @@ DSH 新看板默认用本机规则扫描会话，可在「看板设置」关闭�
 <details>
 <summary>2026-12-30 核验基线与兼容性（非升级建议）</summary>
 
-当日正式版为 DSH 插件 `dsh-super-kanban@0.13.1` 和 MiniMax Code 轻应用 `0.2.2`（[历史 ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip)）。当日候选版分别为 `0.14.1` 和 `0.3.1`。
+当日正式版为 DSH 插件 `dsh-super-kanban@0.13.1` 和 MiniMax Code 轻应用 `0.2.2`（[历史 ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip)）。当日候选版分别为 `0.13.2` 和 `0.2.3`。
 
 插件 `0.13.1` 支持的 DSH 版本为 `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1`。
 
-**候选版 0.14.1 新增** DSH `0.4.0-rc.2 || 0.4.1-alpha.1`。正式版 0.13.1 不支持这两个宿主版本。两版官方 CLI 均要求 Node.js `^24.22.3 || >=26.13.1`。
+**候选版 0.13.2 新增** DSH `0.4.0-rc.2 || 0.4.1-alpha.1`。正式版 0.13.1 不支持这两个宿主版本。两版官方 CLI 均要求 Node.js `^24.22.3 || >=26.13.1`。
 
 </details>
 

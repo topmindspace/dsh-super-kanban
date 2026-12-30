@@ -39,7 +39,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 Help me install or update Super Kanban using https://github.com/topmindspace/dsh-super-kanban. Confirm whether I use DSH or MiniMax Code. Check the official release and permissions. If already installed, upgrade only after verifying a newer version and backing up my data.
 ```
 
-Use separate data directories for testing. DSH profiles can share board storage. To [roll back](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#export-restore-points-and-recovery), restore a healthy pre-upgrade backup in a separate data directory.
+If an internal test build has a higher version, save drafts, pause sync, export a full backup and quit both apps. Test in a separate user environment with a fresh data directory. Keep the existing installation intact. DSH profiles can share board storage. To [roll back](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#export-restore-points-and-recovery), restore a healthy pre-upgrade backup in a separate data directory.
 
 ## First steps
 
@@ -56,11 +56,11 @@ New DSH boards scan sessions with local rules by default. Turn this off in board
 <details>
 <summary>2026-12-30 verification baseline and compatibility (historical reference only)</summary>
 
-On that date the public releases were DSH plugin `dsh-super-kanban@0.13.1` and MiniMax Code Mini App `0.2.2` ([archived ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip)). The candidates were `0.14.1` and `0.3.1`, respectively.
+On that date the public releases were DSH plugin `dsh-super-kanban@0.13.1` and MiniMax Code Mini App `0.2.2` ([archived ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip)). The candidates were `0.13.2` and `0.2.3`, respectively.
 
 Plugin `0.13.1` supports DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1`.
 
-**Candidate 0.14.1 adds** DSH `0.4.0-rc.2 || 0.4.1-alpha.1`. The published 0.13.1 package excludes these hosts. Both official CLIs require Node.js `^24.22.3 || >=26.13.1`.
+**Candidate 0.13.2 adds** DSH `0.4.0-rc.2 || 0.4.1-alpha.1`. The published 0.13.1 package excludes these hosts. Both official CLIs require Node.js `^24.22.3 || >=26.13.1`.
 
 </details>
 

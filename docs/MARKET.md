@@ -1,6 +1,6 @@
 # DSH 市场与发布
 
-DSH 在「插件 → 发现」中读取[市场索引](https://topmindspace.github.io/dsh-super-kanban/index.json)。若未显示「发现」，先检查实验性插件市场开关。也可在「添加插件」输入 npm 包名 `dsh-super-kanban`。本页以 `dsh-super-kanban@0.13.1` 为精确版本示例，可用版本以[发行记录](https://github.com/topmindspace/dsh-super-kanban/releases)和实际安装源为准。
+DSH 在「插件 → 发现」中读取[市场索引](https://topmindspace.github.io/dsh-super-kanban/index.json)。若未显示「发现」，先检查实验性插件市场开关。也可在「添加插件」输入带版本号的完整包名 `dsh-super-kanban@0.13.1`。只填包名可能装到旧版。先核对[安装页](https://topmindspace.github.io/dsh-super-kanban/#install)与 [npm](https://www.npmjs.com/package/dsh-super-kanban) 的 `latest`，版本不一致时暂停安装。
 
 第三方插件不会自动替换。升级前先暂停同步并导出完整备份，再按[安装与升级](INSTALL.md#3-更新插件升级)选择版本、启用并刷新。[回滚](INSTALL.md#4-回滚到旧版本)时用独立目录恢复升级前的正常备份。市场还支持固定 Git 提交。开发时可直接选择本地目录。MiniMax Code 轻应用使用[独立的成品目录或 ZIP](../platform/minimax/README.zh-CN.md)，不从 DSH 索引安装。
 

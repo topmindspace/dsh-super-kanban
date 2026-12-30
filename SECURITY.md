@@ -4,7 +4,6 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.14.x | ✅ (unpublished candidate, security reports welcome) |
 | 0.13.x | ✅ (current release line) |
 | 0.12.x | 🟡 (previous line, best-effort fixes) |
 | < 0.12 | ❌ (end of support) |

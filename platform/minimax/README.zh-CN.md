@@ -6,6 +6,8 @@
 
 适用于 MiniMax Code 桌面端 `>=3.1.20`。无需安装 DSH。已经安装？请先看[升级步骤](#升级和卸载)。
 
+已装更高版本的内部试装包时，先保存草稿、暂停同步、导出完整备份并完全退出两端。保留原安装和数据，另用独立用户环境试装。
+
 试装候选版请[从源码构建](#从源码构建)，在独立测试数据目录中用虚构数据核对回复中的承诺、查看项目简报，并从原卡起草补验请求。
 
 ## 安装
@@ -124,7 +126,7 @@ node platform/scripts/check-minimax.mjs
 
 当日正式版 `0.2.2` 的[源码](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.2) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [校验文件](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip.sha256)
 
-当日轻应用候选版 `0.3.1` 的桌面新装、升级、撤权和回退尚待实测。
+当日轻应用候选版 `0.2.3` 的桌面新装、升级、撤权和回退尚待实测。
 
 </details>
 

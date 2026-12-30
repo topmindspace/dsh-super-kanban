@@ -6,6 +6,8 @@ Turn unfinished work from a chat into a task you can pick up tomorrow. You can m
 
 Requires MiniMax Code desktop `>=3.1.20`. DSH is optional. Already installed? Follow the [upgrade steps](#upgrade-or-remove).
 
+If an internal test build has a higher version, save drafts, pause sync, export a full backup and quit both apps. Keep the installation and its data intact. Test in a separate user environment.
+
 To test a candidate, [build from source](#build-from-source) and use sample data in a separate test data directory. You can compare replies with outstanding promises, review a project brief and draft a request for missing evidence on the original task.
 
 ## Install
@@ -124,7 +126,7 @@ Use `dist/minimax/super-kanban/` or the ZIP with its checksum from the same buil
 
 The public release `0.2.2` on that date · [source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.2) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [checksum](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip.sha256)
 
-Desktop installation, upgrade, permission revocation and rollback tests for Mini App candidate `0.3.1` were pending on that date.
+Desktop installation, upgrade, permission revocation and rollback tests for Mini App candidate `0.2.3` were pending on that date.
 
 </details>
 
