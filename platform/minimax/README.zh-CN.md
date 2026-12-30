@@ -133,9 +133,9 @@ node platform/scripts/check-minimax.mjs
 使用 `dist/minimax/super-kanban/` 或同次构建的 ZIP 和校验文件。核对「维护与备份 → 界面版本」与 `miniapp/client/board.js` 中的 `CLIENT_BUILD`。React 和 ReactDOM 的 MIT 许可在 `miniapp/client/`。
 
 <details>
-<summary>核对版本和下载文件</summary>
+<summary>升级验证所用的旧版，仅供复现</summary>
 
-本包为轻应用 `0.2.4`，上一正式版为 `0.2.3`。在 [GitHub Releases](https://github.com/topmindspace/dsh-super-kanban/releases) 中选择已发布的 `minimax-v` 标签，从同一版本下载 `super-kanban.zip` 和 `super-kanban.zip.sha256`。
+轻应用候选版 `0.2.4` 的升级验证使用下列上一正式版 `0.2.3` · [源码](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.3) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip) · [校验文件](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip.sha256)
 
 `.minimax-plugin/plugin.json` 的版本须与发布标签一致。`miniapp/miniapp.json` 声明的桌面端最低版本为 `>=3.1.20`。
 
