@@ -7,25 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### 修复
+## [0.14.1] - 2026-12-30
 
-- 在 DSH 和 MiniMax Code 中拆分同名项目时，输入和预览弹窗沿用看板上的项目编号。窄屏截短长名称时仍能看到编号。
-- DSH 扫描按会话分别显示已处理、读取失败和结果未应用的数量。会话内容或扫描范围变化时，提示核对后重扫，保留已用 AI 次数和 tokens，仅将其他待研判会话列为下次继续。
-- DSH 识别出多个主题但限建一张卡时，重启后仍按主题更新。其他主题的待办、目标和交付物不会写入原卡。
-- DSH 恢复项目时，若已连接的项目丢失归档或工作区信息，暂停相关来源读取。其他窗口撤销权限后，旧窗口停止返回工具匹配和连接建议。
-- 新版 DSH 恢复会话后，PTC 审批和交付物按当前工作区根目录核对。写入回执与文件路径不一致时，跳过该文件。
-- DSH 全局看板切到关联会话后，若输入框已有草稿或未确认放入，回原卡点「继续此任务」可取回本窗口保留的续做稿。关闭「使用 AI 分析会话」也会禁用续做草稿润色。放弃正在润色的草稿时，看板单独请求停止本次调用。
-- 在 DSH 起草补缺追问或补验请求时，只有当前台会话与所选目标一致才会放入草稿。其他情况下保留编辑内容并提示复制，避免切换会话丢稿。
+**候选版 · DSH 插件 0.14.1 · MiniMax Code 轻应用 0.3.1**。以上为候选准备日期，两端均未发布。公开安装仍用 DSH 插件 0.13.1 和 MiniMax Code 轻应用 0.2.2。涉及 `v0.14.1` 的比较链接待正式打标后生效。
 
-**English.** DSH keeps split subjects separate after restart even when the creation limit allows just one card. Missing project access information pauses affected sources, and stale windows stop returning tool suggestions after access is revoked. PTC previews and writes use the resumed workspace root and reject conflicting file paths. Follow-up and verification drafts go directly into the current linked session only. Otherwise the editor stays open for copying. Reopen the original task in the same window to recover an unplaced continuation draft. Disabling chat analysis disables continuation polishing. Discarding a draft requests cancellation of that specific model call. In DSH and MiniMax Code, the Plan tasks dialog keeps the board’s number for projects with the same name. It stays visible during entry and preview, even when a narrow screen shortens the name.
+试装前请先暂停同步并导出完整备份。回退时，在独立数据目录恢复升级前的正常备份。仅切换 DSH 配置仍会共用看板数据，详见[回滚指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#4-回滚到旧版本)。
 
-## [0.14.0] - 2026-12-30
-
-**候选版 · DSH 插件 0.14.0 · MiniMax Code 轻应用 0.3.0**。以上为候选准备日期，两端均未发布。公开安装仍用 DSH 插件 0.13.1 和 MiniMax Code 轻应用 0.2.2。涉及 `v0.14.0` 的比较链接待正式打标后生效。
-
-试装前请先暂停同步并导出完整备份。回退时，在独立数据目录恢复升级前的正常备份。仅切换 DSH 配置仍会共用看板数据，详见[回滚指南](docs/INSTALL.md#4-回滚到旧版本)。
-
-**Release candidates · DSH 0.14.0 · MiniMax Code 0.3.0.** The date marks candidate preparation. Both builds are unpublished. Public installs remain on DSH 0.13.1 and MiniMax Code 0.2.2. Comparisons with `v0.14.0` will work once the tag exists. Pause sync and export a full backup before testing. For rollback, restore a healthy pre-upgrade backup in a separate data directory. DSH profiles share board storage.
+**Release candidates · DSH 0.14.1 · MiniMax Code 0.3.1.** The date marks candidate preparation. Both builds are unpublished. Public installs remain on DSH 0.13.1 and MiniMax Code 0.2.2. Comparisons with `v0.14.1` will work once the tag exists. Pause sync and export a full backup before testing. For rollback, restore a healthy pre-upgrade backup in a [separate data directory](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#export-restore-points-and-recovery). DSH profiles share board storage.
 
 ### 改进
 
@@ -79,6 +67,22 @@ Filter projects by risk, deadline, attention or high priority. Search by the num
 **English.** In DSH, search or filter pending proposals, compare them with accepted work and choose when to open a separate task or review the next proposal. Both apps can focus the next unresolved conflict and keep local values for the remaining choices. Review results use confirmed data. Manual exports show the available package number and type and offer a full sync for the next export. Recovery links lead to rescue export, backup preview and local restore points. Pairing history and disconnect remain available.
 
 ### 修复
+
+- 在 DSH 和 MiniMax Code 中拆分同名项目时，输入和预览弹窗沿用看板上的项目编号。窄屏截短长名称时仍能看到编号。
+- DSH 扫描按会话分别显示已处理、读取失败和结果未应用的数量。会话内容或扫描范围变化时，提示核对后重扫，保留已用 AI 次数和 tokens，仅将其他待研判会话列为下次继续。
+
+**English.** In DSH and MiniMax Code, the Plan tasks dialog shows the same project number as the board when names match. The number stays visible on narrow screens while you enter and review tasks. DSH scan results distinguish processed chats, read failures and results that could not be applied. If a chat or the scan scope may have changed, check both before scanning again. The summary keeps the AI call and token counts and lists only the other pending chats for the next scan.
+
+- DSH 识别出多个主题但限建一张卡时，重启后仍按主题更新。其他主题的待办、目标和交付物不会写入原卡。
+- DSH 恢复项目时，若已连接的项目丢失归档或工作区信息，暂停相关来源读取。其他窗口撤销权限后，旧窗口停止返回工具匹配和连接建议。
+- 新版 DSH 恢复会话后，PTC 审批和交付物按当前工作区根目录核对。写入回执与文件路径不一致时，跳过该文件。
+
+**English.** DSH keeps topics separate after a restart even when the creation limit allows only one task. Checklists, goals and deliverables for other topics stay off that task. When a restored DSH project lacks archive or workspace information, DSH pauses the affected sources. If another window revokes access, the original window stops suggesting tools and connections. After DSH resumes a chat, PTC approvals and deliveries use the current workspace root. DSH skips files when the write receipt and file path disagree.
+
+- DSH 全局看板切到关联会话后，若输入框已有草稿或未确认放入，回原卡点「继续此任务」可取回本窗口保留的续做稿。关闭「使用 AI 分析会话」也会禁用续做草稿润色。放弃正在润色的草稿时，看板单独请求停止本次调用。
+- 在 DSH 起草补缺追问或补验请求时，只有当前台会话与所选目标一致才会放入草稿。其他情况下保留编辑内容并提示复制，避免切换会话丢稿。
+
+**English.** If the composer already contains a draft or placement is unconfirmed, reopen Continue this task on the original card in the same window to recover the draft. Turning off AI chat analysis also disables polishing. Discarding a draft during polishing requests cancellation of that call. DSH places follow-up and verification drafts only in the selected chat when it is active. Otherwise you can copy the draft and keep editing.
 
 - 合并前须先在来源卡处理待核对的范围提案，合并后已忽略或另建的旧输入不会改写目标卡。
 - 同一回复先称已完成，随后否定、更正、撤回或说明只完成一部分时，等待对账会并列显示两句原文，保留等待。紧接上句的「后来撤回了」「这条消息有误」也会核对。
@@ -916,8 +920,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.14.0...HEAD
-[0.14.0]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.1...v0.14.0
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.1...v0.14.1
 [0.13.1]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.11...v0.13.0
 [0.12.11]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.10...v0.12.11

@@ -4,9 +4,9 @@
 
 Turn unfinished work from a chat into a task you can pick up tomorrow. You can manage tasks without chat access or a model.
 
-Mini App candidate `0.3.0` for MiniMax Code desktop `>=3.1.20`. DSH is optional.
+Mini App candidate `0.3.1` for MiniMax Code desktop `>=3.1.20`. DSH is optional.
 
-The installation links below point to the public release `0.2.2`. To try the unreleased candidate, [build from source](#build-from-source) and use a separate test profile with sample data. You can compare replies with outstanding promises, review a project brief and draft a request for missing evidence on the original task.
+The installation links below point to the public release `0.2.2`. To try the unreleased candidate, [build from source](#build-from-source) and use sample data in a separate test data directory. You can compare replies with outstanding promises, review a project brief and draft a request for missing evidence on the original task.
 
 ## Install
 

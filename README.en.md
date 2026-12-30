@@ -10,7 +10,7 @@ Riverside Night Market is a fictional example. Installation leaves your board em
 
 ## Install and upgrade
 
-The instructions below install the public releases. DSH plugin `0.14.0` and MiniMax Code Mini App `0.3.0` are [unpublished candidates](https://github.com/topmindspace/dsh-super-kanban/blob/main/CHANGELOG.md) for testing in isolated profiles.
+The instructions below install the public releases. DSH plugin `0.14.1` and MiniMax Code Mini App `0.3.1` are [unpublished candidates](https://github.com/topmindspace/dsh-super-kanban/blob/main/CHANGELOG.md) for testing with separate data directories. DSH profiles can share board storage.
 
 ### DeepSeek Harness (DSH)
 
@@ -58,7 +58,7 @@ Entering only `dsh-super-kanban` can install an older version. Copy the full pac
 
 Plugin `0.13.1` supports DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1`.
 
-**Candidate 0.14.0 adds** DSH `0.4.0-rc.2 || 0.4.1-alpha.1`. The published 0.13.1 package excludes these hosts. Both official CLIs require Node.js `^24.22.3 || >=26.13.1`.
+**Candidate 0.14.1 adds** DSH `0.4.0-rc.2 || 0.4.1-alpha.1`. The published 0.13.1 package excludes these hosts. Both official CLIs require Node.js `^24.22.3 || >=26.13.1`.
 
 DSH checks compatibility before loading a plugin and includes prereleases in range matching. We add individual prereleases after testing. From a checkout, run `node scripts/check-dsh-host.mjs <path-to-official-npm-cli>` to compare admission for the source and the indexed release.
 
