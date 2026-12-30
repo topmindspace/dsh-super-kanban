@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { t } from "./i18n.mjs";
 import { badRequest, clipText, conflict, notFound } from "./http.mjs";
 import { TEXT_LIMITS } from "./store.mjs";
+import { identity, importReceipts } from "./external-import.mjs";
 import {
   SOURCE_LIMIT, SOURCE_IGNORE_LIMIT, sameConnection, directoryCatalog, indexDirectory,
   LOCAL_TOOLS, SUGGESTED_TOOLS, FILE_INDEX_TOOLS,
@@ -396,7 +397,8 @@ export function createLocalSourceController({
       // the post-I/O board; no await separates these checks and the transaction.
       const granted = hasGrant();
       const excluded = granted && candidates.length ? excludedForIntake(key) : null;
-      candidates = excluded ? candidates.filter(r => !excluded.has(r.nativeId)) : [];
+      const receipts = excluded && importReceipts(getState());
+      candidates = excluded ? candidates.filter(r => !excluded.has(r.nativeId) && !receipts.has(identity(r))) : [];
       // Hitting exactly ten is fine. Report a deferral only if the cap hid
       // known candidates, or prevented this still-authorized read altogether.
       const limited = granted && (remaining === 0 || candidates.length > remaining ||
@@ -644,6 +646,8 @@ export function createLocalSourceController({
       // The ordinary activity API keeps its original linked + unlinked feed.
       if (joinableOnly === true) {
         for (const task of getState().tasks) for (const ref of task.externalRefs || []) rows.delete(sourceKey(ref));
+        const receipts = importReceipts(getState());
+        for (const [key, { row }] of rows) if (receipts.has(identity(row))) rows.delete(key);
       }
       const ordered = [...rows.values()].sort((a, b) => b.row.at - a.row.at || sourceKey(a.row).localeCompare(sourceKey(b.row)));
       const visible = ordered.slice(0, 6);
@@ -872,6 +876,10 @@ export function createLocalSourceController({
             JSON.stringify(owned) !== JSON.stringify(ownedIds())) {
           throw conflict(t("会话列表已变化，请重新查看此页"));
         }
+        if (filter === "new") {
+          const receipts = importReceipts(getState());
+          result.rows = result.rows.filter(row => !receipts.has(identity(row)));
+        }
         return { ...result, offset, filter, token: filter === "ignored" ? null : storeSourcePreview(key, result.rows) };
       } finally { finishManualRead(job); }
     },
@@ -954,6 +962,16 @@ export function createLocalSourceController({
         if (linked.archived) throw conflict(t("该会话已关联归档任务「{0}」，请先恢复或解除关联", [linked.title]));
         if ((payload.action === "create" || payload.id === linked.id) && withinScope(linked, preview.scope)) return linked;
         throw conflict(t("该会话已关联其他任务"));
+      }
+      // A one-off title import owns this session without being a live link.
+      // Only an explicit link to that same card may upgrade its permissions.
+      const digest = identity(ref);
+      const imported = state.tasks.find(task => task.createIntent === digest);
+      if (imported) {
+        if (payload.action === "create" && !reviewedTitle && !imported.archived && withinScope(imported, preview.scope)) return imported;
+        if (payload.action !== "link" || payload.id !== imported.id) throw conflict(t("该会话已关联其他任务"));
+      } else if (state.recovery?.some(entry => entry.task?.createIntent === digest)) {
+        throw conflict(t("任务或关联已变化。请关闭并重新核对。"));
       }
       let task;
       if (payload.action === "link") {

@@ -295,7 +295,7 @@ function TodayGroup({ group, signals, today, scopeContext, onOpen, onToggle, sta
 function TodayView({ otherMatches, olderCount, onShowOlder, pageKey, projectChoices, focusCache, taskIndex, boardId, savedAt, taskActions, capture, welcome,
   scheduleDraft, scheduleCache, panelActive, sessionScope, collection, briefTasks, pushToast, onMemory, onVersions, impact,
   onVersion, onPortfolio, onProjectReview, canReviewAI, onRank, onContinue, signals, scopeContext, emptyText,
-  emptyHelp, emptyAction, onOpen, onNew, onBoard, onPlan, onProject, onInbox, inboxCount = 0, tracking, standalone }) {
+  emptyHelp, emptyAction, onOpen, onNew, onBoard, onPlan, onProject, onIntake, onInbox, inboxCount = 0, tracking, standalone }) {
   const { rows, groups, counts, today, now, deferred, versions = [] } = collection;
   const listedVersions = versions.filter(({ version }) => versionMatchesTools(version, scopeContext?.tools));
   const hiddenVersions = versions.length - listedVersions.length;
@@ -459,6 +459,7 @@ function TodayView({ otherMatches, olderCount, onShowOlder, pageKey, projectChoi
         "aria-description": [tracking, inboxCount > 0 && String(inboxCount)].filter(Boolean).join(" · ") || undefined },
         h(Icon, { name: "chat", size: 15 }), t("会话收件箱"),
         inboxCount > 0 ? h("span", { className: "sk-today-badge" }, inboxCount) : null) : null,
+      onIntake && h(IntakeButton, { onClick: onIntake }),
       !welcome && (onNew || canPlan || review) ? h("div", { className: "sk-today-actions" },
         review && h("button", { type: "button", className: "sk-suggest-review", "aria-haspopup": "dialog",
           title: canReviewAI ? t("先看本地复盘，确认后再用 AI 分析") : t("查看项目进展和风险"),

@@ -511,7 +511,7 @@ window.__ModuleLoader__.load({
           body: JSON.stringify({ op, payload: payload || {} }),
           signal,
         });
-        if (!["backup.preview", "backup.points", "board.resetPreview", "scan.history", "scan.details", "source.activity", "source.list", "source.matches", "source.suggest", "source.directories", "external.folders", "external.sessions", "transcript.preview", "task.continuePrompt", "task.nativeArchivePreview"].includes(op)) invalidateBoardState();
+        if (!["backup.preview", "backup.points", "board.resetPreview", "scan.history", "scan.details", "source.activity", "source.list", "source.matches", "source.suggest", "source.directories", "external.folders", "external.sessions", "intake.discover", "transcript.preview", "task.continuePrompt", "task.nativeArchivePreview"].includes(op)) invalidateBoardState();
         return result;
       } catch (error) {
         if (error.code === "revision-conflict") invalidateBoardState();
@@ -1468,6 +1468,7 @@ window.__ModuleLoader__.load({
     /* include:new-task.js */
 
     /* include:settings-modal.js */
+    /* include:agent-access.js */
 
     /* ================================ page ================================ */
 
@@ -2259,6 +2260,7 @@ window.__ModuleLoader__.load({
     /* include:reply-placement.js */
     /* include:transcript-review.js */
     /* include:session-inbox.js */
+    /* include:recent-intake.js */
     /* include:board-page.js */
 
     /* include:board-boundary.js */

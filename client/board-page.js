@@ -437,6 +437,7 @@ function BoardPage(props) {
   // underlying board filter, and an existing inbox draft owns its own target.
   const [inboxOpen, setInboxOpen] = React.useState(null);
   const [externalOpen, setExternalOpen] = React.useState(false);
+  const [intake, setIntake] = React.useState(null);
   const openExternal = standalone && !connectionExpired ? () => setExternalOpen(true) : null;
   const recovering = Boolean(data?.storage?.recoveryRequired);
   const feed = useSessionFeed(host, data?.tasks || [], surfaceActive && !connectionExpired && !recovering,
@@ -449,6 +450,8 @@ function BoardPage(props) {
   const openInbox = openInboxFor && (() => openInboxFor(selectedProject));
   const writeBlock = boardWriteBlock(data, connectionExpired, error);
   const canCreate = !writeBlock;
+  const openIntake = surface === "page" && canCreate && !recovering
+    ? () => setIntake({ boardId: data.storage?.boardId }) : null;
   const onRetryWrite = connectionExpired ? null : () => reload(true);
   const retryTrigger = React.useRef(null);
   React.useLayoutEffect(() => {
@@ -584,6 +587,7 @@ function BoardPage(props) {
     }
   };
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [agentOpen, setAgentOpen] = React.useState(false);
   const sourceSettingsReturn = React.useRef(null), settingsTrigger = React.useRef(null);
   const openSettings = (destination, event) => {
     settingsTrigger.current = event?.currentTarget || moreAnchor?.trigger || rootRef.current?.ownerDocument?.activeElement;
@@ -1534,6 +1538,7 @@ function BoardPage(props) {
     ...headerTools.slice(toolCount),
     toolCount < headerTools.length && "divider",
     openInbox && { label: t("会话收件箱"), icon: "chat", run: openInbox },
+    { label: t("AI 对话操作"), icon: "spark", run: () => setAgentOpen(true) },
     mode !== "maintenance" && { label: t("维护与备份"), icon: "refresh", run: () => setMode("maintenance") },
     { label: t("只导出记录 · 明文，不含文件"), icon: "file", run: exportJson },
   ];
@@ -2183,12 +2188,12 @@ function BoardPage(props) {
           onContinue: surfaceActive && !connectionExpired && !error ? beginContinuation : null,
           onRank: surfaceActive && !connectionExpired && !error && (standalone ? !!host.reviewProject : aiRoute?.ok && chatRouteSnapshot(aiRoute))
             ? setRankPlan : null,
-          onInbox: openInbox, inboxCount: feed.count, tracking: feed.tracking,
+          onIntake: openIntake, onInbox: openInbox, inboxCount: feed.count, tracking: feed.tracking,
           onPlan: (snapshot = collection) => setPlan(dailyPlanDraft(snapshot, signals)),
           onProject: canCreate && !tasks.length && !projects.length && !scopeValue ? () => setMode("projects") : null,
           onNew: canCreate && !selectedProject?.archived ? () => openNewTask("backlog") : null })
       : mode === "projects"
-      ? h(ProjectsView, { projectChoices, standalone, onExternal: openExternal, memoryInventory, onMemory: setMemoryId, onExample: () => setReviewPlan(sampleProjectReview()), searchFieldRef: searchRef, pageHeading: surface === "page", onScan: !standalone && !tasks.length ? () => startScan("incremental") : null, scanBusy:scanBlocked || scanRunning, onSources: standalone || surface === "side" ? null : setLocalScope, connections: data?.localSources, projects, workspaces, tasks: projectInventory, historicalIds, signals: projectSignals, onOpen: openProject, onWorkspace: openWorkspaceProject, onNew: canCreate ? () => setProjectEditor("new") : null,
+      ? h(ProjectsView, { projectChoices, standalone, onIntake: openIntake, onExternal: openExternal, memoryInventory, onMemory: setMemoryId, onExample: () => setReviewPlan(sampleProjectReview()), searchFieldRef: searchRef, pageHeading: surface === "page", onScan: !standalone && !tasks.length ? () => startScan("incremental") : null, scanBusy:scanBlocked || scanRunning, onSources: standalone || surface === "side" ? null : setLocalScope, connections: data?.localSources, projects, workspaces, tasks: projectInventory, historicalIds, signals: projectSignals, onOpen: openProject, onWorkspace: openWorkspaceProject, onNew: canCreate ? () => setProjectEditor("new") : null,
           listCache: projectList, inspecting: Boolean(drawerId), recovering, onInbox: canCreate ? openInboxFor : null,
           onLinked: async match => {
             const fresh = await reload(true);
@@ -2380,6 +2385,14 @@ function BoardPage(props) {
             await reload(true);
           } })
       : null,
+    intake && !recovering && intake.boardId === data.storage?.boardId ? h(RecentIntake, {
+      standalone, projects, writeBlock, expired: connectionExpired, onRefresh: () => reload(true),
+      onBrowse: () => {
+        setIntake(null);
+        if (standalone) setExternalOpen(true);
+        else setLocalScope({ scope: "new" });
+      },
+      onClose: () => setIntake(null) }) : null,
     inboxOpen && host.conversations && surfaceActive && !recovering ? h(SessionInbox, { feed, host, projects, handoffBoard: data, boardId: data.storage?.boardId, visibleTasks: visible, tasks: data.tasks, canCreate, pushToast,
       onExternal: openExternal || (surface === "page" && !connectionExpired && !standalone ? () => {
         setInboxOpen(null);
@@ -2452,6 +2465,8 @@ function BoardPage(props) {
     chatOpen ? h(QuickChat, { board: data, projectOptions: projects, key: chatToken, route: aiRoute, modelOpen, onModel: openModel, onRefreshRoute: () => reload(true), host, sessionId, seed: chatSeed, pushToast,
       workspaceId: quickCapturePayload("", tasks, sessionId).workspaceId, expired: connectionExpired, readError: error,
       onClose: () => { setChatOpen(false); setChatSeed(null); } }) : null,
+    agentOpen && h(AgentAccessDialog, { projects, preferred: selectedProject && !selectedProject.archived ? selectedProject.id : "",
+      pushToast, onClose: () => setAgentOpen(false) }),
     settingsOpen
       ? h(SettingsModal, {
           standalone, settings, writeBlock, onRetryWrite,

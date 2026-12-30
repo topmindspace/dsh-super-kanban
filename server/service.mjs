@@ -89,6 +89,8 @@ import { implicitNativePrimary as splitPrimary, nativeOwnershipConflict, ownsNat
 import { createTranscriptReview } from "./transcript-review.mjs";
 import { previewLocalIndex } from "./local-sources.mjs";
 import { createExternalImport } from "./external-import.mjs";
+import { createRecentIntake } from "./recent-intake.mjs";
+import { createBoardTools } from "./board-tools.mjs";
 import { createScanTaskIndex, matchSplitSubjects } from "./scan-task-index.mjs";
 import { createSessionExclusionIndex, pageSessionExclusions } from "./session-exclusions.mjs";
 import { createSessionReadIndex, createSessionReadLane, knownSessionRowsUsable, MAX_SESSION_READS, selectSessionPage } from "./session-reads.mjs";
@@ -258,6 +260,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       lastManualScan = null;
       localSources?.onCommandSettled("backup.restore", {});
       externalImport?.clear();
+      recentIntake.clear();
+      boardTools.clear();
       transcriptReview.clear();
     },
   };
@@ -3072,7 +3076,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       // The first analysis still belongs to slot 0, not whichever is first.
       const useBound = index === 0 && bound && (explicit || !slot.task || splitPrimary(slot.task) !== meta.id);
       const { id, task: target } = destinations?.[index] || (useBound ? { id: bound.id, task: bound } : slot);
-      if (!target && deletedSlots.has(id)) return;
+      if (!target && (deletedSlots.has(id) || boardTools.wasCreated(meta.id, analysis.title))) return;
       if (target) {
         // A multi-card session may have archived slots alongside an active
         // sibling. Reserve each archived ID; do not retarget its verdict.
@@ -3782,6 +3786,22 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     getState: () => state,
     create: (payload, digest) => commitState(() => ops["task.create"](payload, { id: "t_" + randomUUID(), digest })),
   }) : null;
+  const actionsBlocked = () => !!(stopped || state.recoveryRequired || loaded.stateWriteBlocked || storageFailed);
+  const recentIntake = createRecentIntake({
+    standalone, preview: localPreview,
+    resolveDshHome: () => resolveBoardHome(process.env.DSH_HOME),
+    getState: () => state,
+    workspaces: () => standalone ? [] : boardWorkspaces({ forSources: true }),
+    commit: commitState, blocked: actionsBlocked,
+    create: (payload, receipt) => ops["task.create"](payload, receipt, null, standalone ? null : "manual"),
+    remove: payload => ops["task.batch"](payload),
+  });
+  const boardTools = createBoardTools({
+    getState: () => state,
+    blocked: actionsBlocked,
+    assertCurrent: () => store.assertStateCurrent(),
+    create: (payload, signal) => createFromDraft("task.create", payload, signal),
+  });
   const localSources = standalone ? null : createLocalSourceController({
     getState: () => state,
     isStopped: () => stopped,
@@ -3926,6 +3946,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     }),
     ...localSources?.commands,
     ...externalImport?.commands,
+    ...recentIntake.commands,
+    "agent.access": boardTools.access,
     ...transcriptReview.commands,
     "handoff.wait"(payload) {
       if (state.recoveryRequired) throw recoveryConflict();
@@ -5622,7 +5644,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   }
 
   function dispatchCommand(op, payload, res) {
-    if (state.recoveryRequired && (op === "task.analyze" || op === "task.polishPrompt" || op === "board.reset" ||
+    if (state.recoveryRequired && (op === "task.analyze" || op === "task.polishPrompt" || op === "board.reset" || op.startsWith("intake.") ||
         (op.startsWith("source.") && (readersBlocked() || payload.enabled || payload.autoRefresh || payload.autoImport ||
           op === "source.matches" || op === "source.suggest" || op === "source.activity")))) {
       throw recoveryConflict();
@@ -5844,13 +5866,18 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
           if (modelSettings && ["aiEnabled", "aiProvider", "aiModel"]
             .some((key) => modelSettings[key] !== state.settings[key])) explicitAiAbort?.abort();
           const replaced = op === "backup.restore" || op === "backup.acceptRecovery";
+          if (op === "project.update" && data?.archived) boardTools.access(); // Revoke before a possible unarchive.
           localSources?.onCommandSettled(replaced ? "backup.restore" : op, payload, connKey);
           if (replaced) {
             recoveryEpoch = randomUUID();
             externalImport?.clear();
             transcriptReview.clear();
           }
-          if (replaced || op === "board.reset") lastManualScan = null;
+          if (replaced || op === "board.reset") {
+            recentIntake.clear();
+            boardTools.clear();
+            lastManualScan = null;
+          }
           if (op === "board.reset") {
             transcriptReview.clear();
             cache = createEmptyCache();
@@ -6124,6 +6151,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     source?.close();
     localSources?.clearCaches();
     externalImport?.clear();
+    recentIntake.clear();
+    boardTools.clear();
     transcriptReview.clear();
     scanCancel = true;
     scanAbort?.abort();
@@ -6179,7 +6208,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   // start hook then binds teardown to its host lifetime.
   start();
 
-  return { handle, start, stop };
+  return { handle, start, stop, boardTool: (...args) => runWithLanguage(resolveBoardLanguage(), () => boardTools.invoke(...args)) };
 }
 
 export { DEFAULT_SETTINGS, EVIDENCE_LIMIT };

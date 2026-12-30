@@ -4,6 +4,10 @@ In **Today**, save a task, choose up to three priorities or break a goal into st
 
 After enabling the plugin, open **Task board** from the sidebar. Use the full-page board to plan across workspaces, or switch to the side or floating board while you work in a session, inspecting full commands or plans before deciding.
 
+In **Today** or **Projects**, choose **Find recent tasks** to see local chat titles from the last seven days. Choose **Select suggestions**, edit titles or assign a project, then confirm. Review similar titles yourself. The board skips previously imported sessions and matching titles in the same project. Keep the window open to **Undo batch** within five minutes. Only untouched new cards without references go to the trash.
+
+In **More board actions → AI chat controls**, choose one project or Unassigned, then allow search or search and creation. Try “Create a Super Kanban task called Review trial feedback” in your host chat. All chats with these tools can get titles and statuses in that scope and add tasks directly if enabled. The tools cannot read notes, change cards or delete tasks. Access is off by default, can be revoked anytime and expires on service restart.
+
 Hover over the icon by a task title to see which sessions are running, waiting for you or finished. A finished turn leaves task acceptance to you.
 
 Add tags when you create or edit a task. Hide tags across projects and choose **Show hidden only** to check those tasks later. The floating board follows the full board’s hidden tags and still shows approvals and questions.

@@ -11,9 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- DSH 和 MiniMax Code 新增「发现近期任务」。跨工具推荐最近会话标题，可批量分配项目、去重建卡和撤销。
+- 在「更多看板操作」里为一个项目开启 AI 对话操作，可查询任务或直接新建待办。默认关闭，服务重启后失效。
+
 - 从其他工具提取时，区分读取权限、问答不完整和过滤后无可用文字。Codex 和 Claude Code 的长工具输出挤掉本轮开头时，在大小限制内补读核对。MiniMax Code 可从提取失败页转到标题草稿，保留已编辑的标题和目标项目，同名任务会提醒。
 
-**English.** External session imports distinguish access problems, incomplete exchanges and filtered replies. Codex and Claude Code can recover the start of a turn after long tool output within the read limit. The Mini App offers a title-only draft after a failed extraction, keeps edits and warns about matching task titles.
+**English.** Both hosts can suggest recent chat titles across tools, assign a project in bulk, skip duplicates and undo a batch. Optional chat tools search or create tasks in one selected project until the service restarts. External session imports distinguish access problems, incomplete exchanges and filtered replies. Codex and Claude Code can recover the start of a turn after long tool output within the read limit. The Mini App offers a title-only draft after a failed extraction, keeps edits and warns about matching task titles.
 
 ## [0.13.2] - 2026-12-30
 

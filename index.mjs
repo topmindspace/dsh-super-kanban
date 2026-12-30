@@ -6,6 +6,8 @@
  * which owns session scanning, AI analysis, storage and the board state.
  */
 import { createKanbanService } from "./server/service.mjs";
+import { BOARD_TOOLS } from "./server/board-tools.mjs";
+import { validSessionId } from "./server/http.mjs";
 import { ownerAdmission, unauthorizedMessage } from "./server/auth.mjs";
 import { runWithLanguage } from "./server/i18n.mjs";
 import { localeFromRequest, localeFromSnapshot } from "./server/locale.mjs";
@@ -44,6 +46,24 @@ export function apply(ctx) {
       service.stop();
     };
   }, "super-kanban: service lifetime");
+
+  // Optional host capability. Cordis owns the registration lifetime. Use
+  // plain JSON schemas so the plugin needs no second copy of the host SDK.
+  ctx.inject(["tools"], toolCtx => {
+    if (typeof toolCtx.tools?.register !== "function") return;
+    for (const { name, description, inputSchema } of BOARD_TOOLS) {
+      toolCtx.tools.register({
+        name, description, parameters: structuredClone(inputSchema),
+        output: { schema: { type: "string" }, render: (_args, text) => [{ type: "text", text }] },
+        isConcurrencySafe: () => name === "kanban_search",
+        async execute(args, exec) {
+          const sessionId = exec?.agent?.id;
+          if (!validSessionId(sessionId)) return JSON.stringify({ ok: false, error: "session-required" });
+          return JSON.stringify(await service.boardTool(name, args, { signal: exec.signal, sessionId }));
+        },
+      });
+    }
+  });
 
   ctx.inject(["connection", "webServer"], (webCtx) => {
     webCtx.effect(

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "mcpServers": {
+    "super-kanban": {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:9/mcp/super-kanban",
+      "headers": {},
+      "description": "Search Super Kanban tasks and add a to-do within the scope enabled by the user."
+    }
+  }
+}

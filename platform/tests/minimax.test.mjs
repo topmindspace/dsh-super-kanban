@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 import { unzipSync } from "fflate";
 import { miniMaxPublicVersion } from "../../scripts/check-docs.mjs";
 import { buildMiniMax, checkMiniMaxFolder } from "../scripts/build-minimax.mjs";
-import { startGuarded } from "./packaged-host.mjs";
+import { packagedHost, startGuarded } from "./packaged-host.mjs";
 
 async function hostPort() {
   const probe = createServer();
@@ -54,6 +54,93 @@ test("MiniMax refuses to open an unguarded API and releases the assigned port", 
   const probe = createServer().listen(listen.port, listen.host);
   await once(probe, "listening");
   await new Promise(resolve => probe.close(resolve));
+});
+
+test("MiniMax managed MCP uses the guarded board, current grant and only the two advertised tools", async t => {
+  const home = await mkdtemp(join(tmpdir(), "kanban-mcp-"));
+  let host;
+  t.after(async () => {
+    await host?.dispose();
+    await rm(home, { recursive: true, force: true });
+  });
+  host = await packagedHost(home);
+  const endpoint = host.url + "/mcp/super-kanban";
+  const api = host.url + "/super-kanban/api";
+  const headers = { ...host.headers, "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
+  const post = (message, extra) => fetch(endpoint, {
+    method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(message),
+  });
+  const rpc = async (method, params) => {
+    // The same correlation id in separate exchanges must not deduplicate unrelated writes.
+    const response = await post({ jsonrpc: "2.0", id: 0, method, params });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.id, 0);
+    return body;
+  };
+  const call = async (name, args) => {
+    const { result, error } = await rpc("tools/call", { name, arguments: args });
+    assert.equal(error, undefined);
+    const data = JSON.parse(result.content[0].text);
+    assert.equal(result.isError, !data.ok);
+    return data;
+  };
+  const command = async (op, payload) => {
+    const response = await fetch(api + "/command", {
+      method: "POST", headers: { ...headers, Origin: host.url },
+      body: JSON.stringify({ op, payload }),
+    });
+    const result = await response.json();
+    assert.equal(result.ok, true);
+    return result.data;
+  };
+  const grant = (mode, projectId) => command("agent.access", { mode, projectId });
+  assert.equal((await fetch(endpoint, { method: "POST" })).status, 401);
+  assert.equal((await fetch(endpoint, { headers })).status, 405);
+  for (const Origin of [host.url, "https://example.invalid", "null"]) assert.equal((await post({}, { Origin })).status, 403);
+  assert.equal((await fetch(api + "/command", { method: "POST", headers })).status, 403);
+  assert.equal((await post({}, { "Content-Type": "text/plain" })).status, 415);
+  assert.equal((await post({}, { "MCP-Protocol-Version": "unsupported" })).status, 400);
+  assert.equal((await post({ extra: "x".repeat(17000) })).status, 413);
+
+  const { result } = await rpc("initialize", { protocolVersion: "2025-06-18", clientInfo: { name: "fixture", version: "1" }, capabilities: {} });
+  assert.equal(result.protocolVersion, "2025-06-18");
+  assert.equal(result.serverInfo.name, "super-kanban");
+  assert.deepEqual(result.capabilities, { tools: {} });
+  headers["MCP-Protocol-Version"] = result.protocolVersion;
+  const ack = await post({ jsonrpc: "2.0", method: "notifications/initialized" });
+  assert.equal(ack.status, 202);
+  assert.equal(await ack.text(), "");
+  const { tools } = (await rpc("tools/list")).result;
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ["kanban_create", "kanban_search"]);
+  assert.equal((await rpc("command", { op: "agent.access" })).error.code, -32601);
+  for (const name of ["agent.access", "task.delete"]) {
+    assert.equal((await rpc("tools/call", { name, arguments: {} })).error.code, -32602);
+  }
+  assert.deepEqual(await readdir(join(home, "local")), []);
+  const create = title => call("kanban_create", { title });
+  assert.equal((await call("kanban_search")).ok, false);
+  assert.equal((await create("Disabled")).ok, false);
+  const project = await command("project.create", { name: "Other" });
+  await grant("write", "");
+  assert.equal((await call("kanban_create", { title: "Invalid", sessionId: "forged" })).error, "invalid-input");
+  assert.equal((await call("kanban_search", { query: {} })).error, "invalid-input");
+  assert.equal((await call("kanban_create", { title: "Wrong scope", project: "Other" })).ok, false);
+  assert.equal((await post({ jsonrpc: "2.0", method: "tools/call",
+    params: { name: "kanban_create", arguments: { title: "Missing id" } } })).status, 400);
+  const task = await create("Review trial");
+  assert.equal(task.created, true);
+  assert.equal((await create("Review trial")).created, false);
+  assert.equal((await create("Update notes")).created, true);
+  await grant("read", project.id);
+  assert.equal((await create("Read-only")).ok, false);
+  assert.deepEqual((await call("kanban_search")).tasks, []);
+  await grant("read", "");
+  assert.deepEqual((await call("kanban_search", { query: "trial" })).tasks, [task.task]);
+  await grant("off");
+  assert.equal((await call("kanban_search")).ok, false);
+  const board = await (await fetch(api + "/state", { headers })).json();
+  assert.deepEqual(board.tasks.map(item => item.title).sort(), ["Review trial", "Update notes"]);
 });
 
 test("MiniMax build is deterministic and leaves unrelated directories alone", async t => {
@@ -275,7 +362,13 @@ test("MiniMax ZIP installs independently and serves only the standalone owner bo
   const plugin = JSON.parse(await read(".minimax-plugin/plugin.json"));
   assert.equal(plugin.name, "super-kanban");
   assert.equal(plugin.schemaVersion, 1);
-  assert.deepEqual(plugin.mcpServers, []);
+  assert.deepEqual(plugin.mcpServers, ["servers.mcp.json"]);
+  const mcp = JSON.parse(await read(plugin.mcpServers[0]));
+  assert.equal(mcp.schemaVersion, 1);
+  assert.deepEqual(Object.keys(mcp.mcpServers), [plugin.name]);
+  const managed = mcp.mcpServers[plugin.name];
+  assert.equal(managed.type, "streamable-http");
+  assert.deepEqual(managed.headers, {});
   assert.ok((await read(plugin.icon)).subarray(1, 4).equals(Buffer.from("PNG")));
   const client = String(await read("miniapp/client/board.js"));
   assert.ok(client.includes('const CLIENT_BUILD = "' + plugin.version + ' · '), "Interface build needs the packaged version");
@@ -291,7 +384,9 @@ test("MiniMax ZIP installs independently and serves only the standalone owner bo
   assert.equal(manifest.engines.mcode, ">=3.1.20");
   assert.deepEqual(manifest.permissions, { session: ["read"], agent: ["run"] });
   assert.equal(manifest.agentConcurrency, 1);
-  assert.deepEqual(manifest.mcpEndpoints, []);
+  assert.deepEqual(manifest.mcpEndpoints, [{ server: plugin.name, path: "/mcp/super-kanban" }]);
+  // MiniMax replaces the inert placeholder with the per-launch guarded URL.
+  assert.equal(managed.url, "http://127.0.0.1:9" + manifest.mcpEndpoints[0].path);
   for (const file of ["LICENSE", "README.md", "README.zh-CN.md", "miniapp/client/react.LICENSE.txt", "miniapp/client/react-dom.LICENSE.txt"]) {
     assert.ok((await read(file)).length > 0);
   }

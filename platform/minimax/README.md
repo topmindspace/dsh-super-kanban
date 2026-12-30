@@ -83,6 +83,10 @@ Consider this fictional reply. “Fixed the sign-in button. The English interfac
 
 Tracking never calls AI, changes cards or accepts work automatically. Select **Clear and stop** in the list to clear unsaved suggestions and chat titles.
 
+In **Today** or **Projects**, choose **Find recent tasks** to see local chat titles from the last seven days. Choose **Select suggestions**, edit titles or assign a project, then confirm. Review similar titles yourself. The board skips previously imported sessions and matching titles in the same project. Keep the window open to **Undo batch** within five minutes. Only untouched new cards without references go to the trash.
+
+In **More board actions → AI chat controls**, choose one project or Unassigned, then allow search or search and creation. Try “Create a Super Kanban task called Review trial feedback” in your host chat. All chats with these tools can get titles and statuses in that scope and add tasks directly if enabled. The tools cannot read notes, change cards or delete tasks. Access is off by default, can be revoked anytime and expires on service restart.
+
 ## Data & access
 
 - **Chats.** `session:read` covers every user chat, even when you pick one. Check access under **Mini Apps → Installed → App actions → View details**. Some versions use permission switches. After revocation the app may learn of a denial on its next read. Saved cards remain.

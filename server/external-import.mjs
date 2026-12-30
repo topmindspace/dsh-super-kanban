@@ -11,6 +11,7 @@ const TOOLS = new Map(Object.entries({
   dsh: "DSH", codex: "Codex", opencode: "OpenCode", claude: "Claude Code", workbuddy: "WorkBuddy", antigravity: "Antigravity",
   pi: "pi", grok: "Grok Build",
 }));
+export const sourceLabel = tool => tool === "minimax" ? "MiniMax Code" : TOOLS.get(tool);
 const TTL = 5 * 60_000;
 const invalid = () => badRequest(t("请从其他工具中重新选择会话。"));
 const stale = () => conflict(t("目录或会话已变化，请重新查找。"));
@@ -25,12 +26,13 @@ function pageParams({ offset = 0, query = "", allTime = false }) {
       typeof query !== "string" || query.length > 100) throw invalid();
   return { filter: "all", offset, query: query.trim(), allTime, titlesOnly: true };
 }
-function readError(error) {
+function readError(error, standalone) {
   switch (error.message) {
     case "missing": return notFound(t("未找到此工具的本机会话索引"));
     case "accounts": return badRequest(t("此索引含多个账号，无法确认当前账号的会话范围"));
     case "locked": return conflict(t("工具正在写入索引，请稍后刷新"));
-    case "permission": return badRequest(t("无法读取索引，请检查 MiniMax Code 的文件读取权限。"));
+    case "permission": return badRequest(standalone ? t("无法读取索引，请检查 MiniMax Code 的文件读取权限。")
+      : t("无法读取索引，请检查 DSH 对工具数据目录的读取权限"));
     case "timeout": return conflict(t("读取超时，请稍后重试。"));
     default: return badRequest(t("无法读取此版本的本地索引，请检查版本或访问权限"));
   }
@@ -41,6 +43,14 @@ function readError(error) {
 function identity(row) {
   return createHash("sha256").update(JSON.stringify(["external-import/v1", row.tool, row.nativeId,
     row.tool === "dsh" ? row.incarnation : null])).digest("hex");
+}
+// DSH one-off imports deliberately do not grant a directory or retain its
+// native IDs. Compare incoming rows to their receipts, including the trash.
+export function importReceipts(state) {
+  const receipts = new Set();
+  for (const task of state.tasks) if (task.createIntent) receipts.add(task.createIntent);
+  for (const { task } of state.recovery || []) if (task?.createIntent) receipts.add(task.createIntent);
+  return receipts;
 }
 function titleOf(row) {
   const title = clean(row.title).slice(0, 160);
@@ -54,9 +64,10 @@ function folderRow(item) {
   if (leaf) return { directory, leaf, at: item.at };
 }
 
-export function createExternalImport({ preview, getState, resolveDshHome, create }) {
-  // Separate pools prevent page turns from expiring the chosen folder.
-  const folders = new Map(), sessions = new Map();
+// The title inbox and the manual picker share index validation, worker
+// limits and short-lived receipts. Neither accepts a path from its client.
+export { identity, clean, only, folderRow, invalid, stale };
+export function createTitleReader({ preview, resolveDshHome, standalone = true }) {
   let lifetime = new AbortController(), active = 0;
   function remember(pool, entry) {
     const token = randomUUID(), now = Date.now();
@@ -84,7 +95,7 @@ export function createExternalImport({ preview, getState, resolveDshHome, create
       return result;
     } catch (error) {
       if (abort.aborted) throw stale();
-      throw readError(error);
+      throw readError(error, standalone);
     } finally { active--; }
   }
   async function page(input, signal) {
@@ -132,6 +143,15 @@ export function createExternalImport({ preview, getState, resolveDshHome, create
     }
     return { one, each, status };
   }
+  return { remember, lookup, read, page, discovery, get signal() { return lifetime.signal; },
+    clear() { lifetime.abort(); lifetime = new AbortController(); } };
+}
+
+export function createExternalImport({ preview, getState, resolveDshHome, create }) {
+  // Separate pools prevent page turns from expiring the chosen folder.
+  const folders = new Map(), sessions = new Map();
+  const reader = createTitleReader({ preview, resolveDshHome });
+  const { read, page, discovery, remember, lookup } = reader;
   async function catalog(tools, options, signal) {
     const batch = discovery(tools, signal), merged = directoryCatalog(tools, options, folderRow);
     await batch.each(tool => merged.collect(tool, page =>
@@ -176,7 +196,7 @@ export function createExternalImport({ preview, getState, resolveDshHome, create
       } else if (!TOOLS.has(tool) || (includeUngrouped !== undefined &&
         (tool !== "dsh" || typeof includeUngrouped !== "boolean"))) throw invalid();
       const source = { tool, ...(includeUngrouped && { includeUngrouped }) };
-      const owner = lifetime.signal;
+      const owner = reader.signal;
       const result = tools ? await catalog(tools, options, signal) : await read({ ...source, discover: true, page: options }, signal);
       if (owner.aborted || signal.aborted) throw stale();
       const rows = tools ? result.rows : result.directories.slice(0, SOURCE_LIMIT).map(folderRow).filter(Boolean);
@@ -245,8 +265,7 @@ export function createExternalImport({ preview, getState, resolveDshHome, create
     return { row: saved.row, input: saved.input, owner, digest: saved.digest, tag: TOOLS.get(saved.input.tool) };
   }
   return { commands, transcriptSelection, clear() {
-    lifetime.abort();
-    lifetime = new AbortController();
+    reader.clear();
     sessions.clear();
     folders.clear();
   } };

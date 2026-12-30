@@ -13,7 +13,7 @@
     "path": "/",
     "window": { "width": 1280, "height": 840, "minWidth": 360, "minHeight": 480 }
   },
-  "mcpEndpoints": [],
+  "mcpEndpoints": [{ "server": "super-kanban", "path": "/mcp/super-kanban" }],
   "agentConcurrency": 1,
   "permissions": {
     "agent": ["run"],
