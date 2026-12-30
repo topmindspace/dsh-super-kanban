@@ -133,7 +133,7 @@ node platform/scripts/check-minimax.mjs
 Use `dist/minimax/super-kanban/` or the ZIP with its checksum from the same build. Check **Maintenance & backup → Interface build** against `CLIENT_BUILD` in `miniapp/client/board.js`. React and ReactDOM MIT notices are in `miniapp/client/`.
 
 <details>
-<summary>Previous version used for upgrade checks only</summary>
+<summary>2026-12-30 upgrade checks · previous version for reference only</summary>
 
 Upgrade checks for Mini App candidate `0.2.4` used the previous public release `0.2.3` · [source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.3) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip.sha256)
 
