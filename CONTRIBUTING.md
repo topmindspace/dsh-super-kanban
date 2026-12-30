@@ -195,10 +195,10 @@ Permissions, privacy, data, sync, CI or release mechanisms, dependencies, public
 
 ### `main` branch protection
 
-`main` blocks force pushes and branch deletion. External pull requests require
-**one approving review** and the CI status checks (`Node 22.19` and `Node 24`).
-New pushes dismiss stale approvals. The owner can merge their own verified
-pull requests. Only the owner's push of a new version tag on a commit already
+`main` blocks force pushes and branch deletion. Use a PR and verify both
+required checks (`Node 22.19` and `Node 24`). Check the live review requirements
+on the latest commit. As a project policy, external contributions also need
+maintainer approval of that revision. Only the owner's push of a new version tag on a commit already
 on `main` starts automatic publication after CI. The tag must match the
 `package.json` version. See [docs/MARKET.md](./docs/MARKET.md).
 

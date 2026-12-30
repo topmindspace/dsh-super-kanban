@@ -21,6 +21,6 @@
 <!-- State any remaining decisions or handoff. Only one writer at a time, cloud or local.
      For this project, standing consent covers normal low-risk merges after review,
      affected tests, Node 22.19 and Node 24 pass and the head and base are reconfirmed.
-     Reduced CI alone cannot establish low risk. Permissions, data, sync, CI, releases,
+     Reduced CI alone cannot establish low risk. Permissions, privacy, data, sync, CI, releases,
      dependencies, public entry points and unclear risks need separate authorization.
      Never bypass protection, force push, enable auto-merge or publish independently. -->

@@ -88,7 +88,9 @@ node platform/tests/http-transfer.mjs "$DSH_CLI" "$DSH_NEW" dist/minimax/super-k
 
 ```sh
 git fetch origin
-# 复用同一提交已校验的构建。缺少产物时先构建并核对摘要。
+# 全新检出即使复用同一提交的成品，也需要平台依赖才能校验 ZIP。
+npm ci --prefix platform --ignore-scripts
+# 缺少产物时先运行 npm run build:minimax --prefix platform 并核对摘要。
 node scripts/prepare-minimax-import.mjs --prepare
 ```
 
