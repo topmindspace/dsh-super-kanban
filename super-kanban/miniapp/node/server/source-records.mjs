@@ -1,4 +1,5 @@
 import path from "node:path";
+import { createHash } from "node:crypto";
 
 // Intake ignores are shared by all scopes for exactly this tool and directory.
 export const importTarget = key => JSON.stringify([key.tool, key.directory]);
@@ -12,6 +13,15 @@ export function sameConnection(a, b) {
 export const SUGGESTED_TOOLS = Object.freeze(["codex", "opencode", "claude", "workbuddy", "antigravity"]);
 export const LOCAL_TOOLS = Object.freeze([...SUGGESTED_TOOLS, "minimax", "pi", "grok"]);
 export const FILE_INDEX_TOOLS = Object.freeze(["claude", "pi", "grok"]);
+
+// Keep worker and adapter errors consistent without exposing filesystem paths.
+export function sourceAccessFailure(error) {
+  const sqliteCode = error.errcode & 255;
+  if (error.message === "permission" || ["EACCES", "EPERM"].includes(error.code) ||
+      [3, 8, 14, 23].includes(sqliteCode)) return "permission";
+  if ([5, 6].includes(sqliteCode)) return "locked";
+}
+
 export const SOURCE_LIMIT = 50;
 // A cross-tool directory catalog needs complete membership before ranking
 // folders. Batch metadata in the worker without expanding any title page.
@@ -99,6 +109,12 @@ const storedDirectory = (v) => validDirectory(v) || (typeof v === "string" && v.
   !v.includes("\0") && (path.win32.isAbsolute(v) || path.posix.isAbsolute(v)));
 export const validSourceId = (id) => typeof id === "string" && /^[\w.-]{1,160}$/.test(id);
 export const sourceKey = (ref) => ref.tool + ":" + ref.nativeId;
+// Local import receipts work across restarts and same-host restores without
+// retaining the external ID. They are not a reusable file permission.
+export function importIdentity(row) {
+  return createHash("sha256").update(JSON.stringify(["external-import/v1", row.tool, row.nativeId,
+    row.tool === "dsh" ? row.incarnation : null])).digest("hex");
+}
 // A saved refresh grant is deliberately not an intake grant. Require the
 // timestamp as well as the positive flag; damaged/older grants fail closed.
 export const importStart = c => c?.autoImport === true && Number.isSafeInteger(c.autoImportSince) &&

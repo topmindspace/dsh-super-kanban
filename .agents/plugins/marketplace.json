@@ -3,9 +3,9 @@
   "plugins": [
     {
       "name": "super-kanban",
-      "version": "0.2.3",
+      "version": "0.2.4",
       "displayName": "Super Kanban · 个人工作台",
-      "description": "从最近会话或 DSH 等本机工具的回复提取任务，核对进度与交付后继续工作。",
+      "description": "从本机会话推荐任务，批量建卡。授权后可在对话中查询看板和新建待办。",
       "category": "Productivity",
       "author": "topmindspace",
       "source": {

@@ -18,7 +18,8 @@ function readError(error, history) {
   switch (error?.message) {
     case "changed": case "missing": return stale();
     case "locked": return conflict(t("工具正在写入索引，请稍后刷新"));
-    case "incomplete": return badRequest(t("最近一轮没有可确认的完整回复。可等待结束，或粘贴回复。"));
+    case "incomplete": return badRequest(t("未能核实最近一轮的完整问答。会话可能还在进行，或记录不完整。"));
+    case "filtered": return badRequest(t("已读到问答，但过滤后没有可提取的文字。可粘贴需要的片段。"));
     case "oversize": return badRequest(t("会话过长，请粘贴需要的回复。"));
     case "timeout": return badRequest(t("读取超时，请稍后重试。"));
     case "permission": return badRequest(t("没有读取此会话的权限。可粘贴回复。"));

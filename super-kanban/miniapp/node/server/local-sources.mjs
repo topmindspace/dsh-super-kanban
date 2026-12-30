@@ -4,7 +4,7 @@ import { sqliteAdapters, localWorkspaceUri } from "./sqlite-adapters.mjs";
 import { Worker, isMainThread, workerData, parentPort } from "node:worker_threads";
 
 import { claudeRows } from "./claude-index.mjs";
-import { LOCAL_TOOLS, FILE_INDEX_TOOLS, SOURCE_LIMIT, folderBatchSize, normalizeRefs, validDirectory, validSourceId, indexDirectory, matchesIndexFolder, matchesIndexTitle } from "./source-records.mjs";
+import { sourceAccessFailure, LOCAL_TOOLS, FILE_INDEX_TOOLS, SOURCE_LIMIT, folderBatchSize, normalizeRefs, validDirectory, validSourceId, indexDirectory, matchesIndexFolder, matchesIndexTitle, importIdentity } from "./source-records.mjs";
 export { LOCAL_TOOLS, SOURCE_LIMIT, REF_LIMIT, FILE_LIMIT, normalizeRefs, normalizeConnections, validDirectory, sourceKey, localFileRecord } from "./source-records.mjs";
 
 const DAY = 86400000;
@@ -28,9 +28,18 @@ export async function readLocalIndex({ tool, directory, discover = false, ids, m
   const includeId = id => {
     if (!page) return true;
     const status = ignored.has(id) ? "ignored" : owned.has(id) ? "linked" : "new";
+    if (page.filter === "new" && status === "new" && page.receipts?.size &&
+        page.receipts.has(importIdentity({ tool, nativeId: id }))) return false;
     return page.filter === "all" ? status !== "ignored" : status === page.filter;
   };
-  const matchesText = (id, title, fallback) => matchesIndexTitle(page, query, id, title, fallback);
+  let skipped = 0;
+  const matchesText = (id, title, fallback) => {
+    if (page?.titlesOnly && page.receipts?.size && page.receipts.has(importIdentity({ tool, nativeId: id }))) {
+      skipped++;
+      return false;
+    }
+    return matchesIndexTitle(page, query, id, title, fallback);
+  };
   const limit = discover ? folderBatchSize(page) : SOURCE_LIMIT;
   let rows, partial;
   if (tool === "pi" || tool === "grok") {
@@ -150,7 +159,7 @@ export async function readLocalIndex({ tool, directory, discover = false, ids, m
   // refs and identity checks. A newer Grok index may replace the ACP log.
   const pageRows = linkedIds ? rows : rows.slice(0, SOURCE_LIMIT);
   const pasteOnly = tool === "grok" ? pageRows.filter(row => !row.log).map(row => row.id) : [];
-  return { more, ...warning, ...(pasteOnly.length && { pasteOnly }), rows: normalizeRefs(pageRows.map((row) => ({
+  return { more, ...warning, ...(skipped && { skipped }), ...(pasteOnly.length && { pasteOnly }), rows: normalizeRefs(pageRows.map((row) => ({
     tool, directory, nativeId: row.id, title: row.title || row.id, at: row.at,
     titleFallback: row.titleFallback === true || !row.title?.trim(),
   }))) };
@@ -260,10 +269,8 @@ if (!isMainThread && parentPort && workerData?.localSource === true) {
       } else parentPort.postMessage(await readLocalIndex(input, options));
     }
     catch (error) {
-      let reason = ["missing", "accounts", "locked", "unsupported", "changed", "oversize", "incomplete"].includes(error.message) ? error.message : "incompatible";
-      const sqliteCode = error.errcode & 255;
-      if (["EACCES", "EPERM"].includes(error.code) || [3, 8, 14, 23].includes(sqliteCode)) reason = "permission";
-      if ([5, 6].includes(sqliteCode)) reason = "locked";
+      const known = ["missing", "accounts", "locked", "unsupported", "changed", "oversize", "incomplete", "filtered"];
+      const reason = sourceAccessFailure(error) || (known.includes(error.message) ? error.message : "incompatible");
       parentPort.postMessage({ error: reason });
     }
   });

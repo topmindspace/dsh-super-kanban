@@ -7,8 +7,9 @@ import { createKanbanService } from "./server/service.mjs";
 import { hasPairedSync } from "./server/paired-sync.mjs";
 import { hasBackupSchedule } from "./server/backup-schedule.mjs";
 import { hasBriefSchedule } from "./server/brief-schedule.mjs";
-import { json } from "./server/http.mjs";
+import { json, readBody } from "./server/http.mjs";
 import { standaloneDataDir, standaloneRoute } from "./server/board-runtime.mjs";
+import { handleBoardMcp } from "./board-mcp.mjs";
 
 const PAGE_FILES = new Map([
   ["/", "index.html"],
@@ -52,13 +53,22 @@ export async function start(context) {
     [route, await readFile(join(pluginRoot, "miniapp/client", file), { signal })])));
   signal.throwIfAborted();
   let service, closing, ready = false;
+  // MiniMax does not distinguish a page-initiated analysis from a user chat
+  // at its MCP endpoint. Hold both tools across all tabs until runs settle.
+  const analyses = new Set();
+  const getService = () => service ??= createKanbanService({ runtime });
   async function respond(req, res) {
     const { method, headers } = req;
     const reject = (status, error) => json(res, status, { ok: false, error });
     if (!ready || closing || signal.aborted) return reject(503, "unavailable");
-    if (headers.host !== authority || ((method === "POST" || headers.origin !== undefined) && headers.origin !== origin)) {
-      return reject(403, "forbidden");
+    if (headers.host !== authority) return reject(403, "forbidden");
+    // The host's authenticated MCP client is not a browser. Only this
+    // exact path accepts a POST without the board page's Origin.
+    if (req.url === "/mcp/super-kanban") {
+      if (headers.origin !== undefined || headers["sec-fetch-site"] !== undefined) return reject(403, "forbidden");
+      return handleBoardMcp(req, res, getService, signal, analyses);
     }
+    if ((method === "POST" || headers.origin !== undefined) && headers.origin !== origin) return reject(403, "forbidden");
     if (!req.url?.startsWith("/") || req.url.startsWith("//") || req.url.includes("\\")) return reject(400, "invalid-url");
     const url = new URL(req.url, origin);
     const { pathname } = url;
@@ -74,11 +84,21 @@ export async function start(context) {
       return res.end(pages.get(pathname));
     }
     const route = pathname.startsWith(API + "/") ? pathname.slice(API.length) : "";
+    if (route === "/analysis" && method === "POST") {
+      if (!/^application\/json(?:\s*;|\s*$)/i.test(headers["content-type"] || "")) return reject(415, "invalid-input");
+      const body = await readBody(req, { limit: 256, timeoutMs: 3000, keepSocketOnLimit: true }).catch(() => null);
+      if (typeof body?.requestId !== "string" || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(body.requestId) ||
+          typeof body.running !== "boolean" || Object.keys(body).length !== 2) return reject(400, "invalid-input");
+      if (body.running) {
+        if (analyses.size >= 16) return reject(409, "busy");
+        analyses.add(body.requestId);
+      } else analyses.delete(body.requestId);
+      return json(res, 200, { ok: true });
+    }
     if (!standaloneRoute(method, route)) return reject(404, "not-found");
     // Defer private state loading until the first permitted API call.
     // Never forward the host context or its Agent and Session services.
-    service ??= createKanbanService({ runtime });
-    return service.handle(req, res, { route, url, method });
+    return getService().handle(req, res, { route, url, method });
   }
   // Limit incomplete requests without imposing an idle timeout on SSE.
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 120_000 }, (req, res) => {
@@ -110,7 +130,7 @@ export async function start(context) {
     await checkLoopbackGuard(listen, signal);
     signal.throwIfAborted();
     if (hasBriefSchedule(dataDir) || hasBackupSchedule(dataDir) || hasPairedSync(dataDir)) {
-      service ??= createKanbanService({ runtime });
+      getService();
     }
     signal.addEventListener("abort", dispose, { once: true });
     ready = true;

@@ -8,7 +8,7 @@
 
 已装更高版本的内部试装包时，先保存草稿、暂停同步、导出完整备份并完全退出两端。保留原安装和数据，另用独立用户环境试装。
 
-试装候选版请[从源码构建](#从源码构建)，在独立测试数据目录中用虚构数据核对回复中的承诺、查看项目简报，并从原卡起草补验请求。
+可以核对回复中的承诺、查看项目简报，并从原卡起草补验请求。试用[本地构建](#从源码构建)请在独立测试数据目录中使用虚构数据。
 
 ## 安装
 
@@ -83,8 +83,21 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 
 跟踪不会自动调用 AI、改卡或验收。要清除会话列表和未保存的提案，返回列表点「清空并停止」。
 
+## 跨工具建卡和对话操作
+
+在「今日」或「项目」点 **发现近期任务**。看板在本机按多个工具近 7 天的会话标题推荐，无需模型。点「勾选推荐」，核对标题和项目，再确认建卡。筛选后只处理可见的勾选项。已建卡的会话和同一项目的同名任务会跳过，相似标题由你判断。5 分钟内在同一页面重开窗口，仍可点「撤销本次」，只把最近一批未改动、未被引用的新卡移入回收站。
+
+从其他工具提取时，若能看到会话标题却读不到回复，可选「只用标题」继续编辑草稿。需要记录进展时，可粘贴回复并核对后再保存。
+
+在 **更多看板操作 → AI 对话操作** 选「只查任务」或「查任务和新建待办」，选一个项目或「未归属」并保存。回到宿主对话问“Super Kanban 里有哪些未完成的任务？”允许新建后也可说“帮我在 Super Kanban 建个待办，标题是整理试用反馈”。
+
+权限默认关闭。开启后，能调用这些工具的所有宿主对话都可获取所选范围的任务编号、标题和状态。允许新建时可直接建卡，工具不能读备注、修改或删除旧卡。在看板顶部可随时关闭，服务重启后权限失效。
+
+看板调用宿主 AI 做分析时，所有对话都会暂停查询和建卡，防止分析材料触发看板操作。正常结束后自动恢复。如果宿主失联，无法确认分析已结束，请重启轻应用后再开启权限。
+
 ## 数据与访问权限
 
+- **对话操作。** 宿主管理的 MCP 工具使用看板里的独立授权。返回的任务信息可能进入对话记录或发送给模型。
 - **对话。** `session:read` 覆盖全部用户对话，即使你只点了一条。在「轻应用 → 已安装 → 应用操作 → 查看详情」检查「读取你的对话」。部分版本直接使用权限开关。撤权后可能要到下一次读取才收到拒绝，已保存的卡片仍保留。
 - **智能体。** 提炼、排序、拆分和复盘按次确认后通过 `agent:run` 请求宿主，可能使用远程模型和额度。智能体可能有文件、命令和工具权限。看板要求只返回文字、拒绝工具授权并尝试取消工具调用。预授权操作仍可能执行，停止或超时也可能已计费。
 - **本机。** 宿主启动 Node 服务，仅在 `127.0.0.1` 提供页面和接口。看板和已存文件写入 `context.dataDir/super-kanban/`。导入会读取所选文件、日志或本机工具历史。轻应用不直接启动外部程序、调用已安装的工具或连接器，不用麦克风或摄像头，不发系统通知，不注册文件扩展名，不跟踪你当前查看的宿主页面。
@@ -119,18 +132,20 @@ node platform/scripts/check-minimax.mjs
 
 使用 `dist/minimax/super-kanban/` 或同次构建的 ZIP 和校验文件。核对「维护与备份 → 界面版本」与 `miniapp/client/board.js` 中的 `CLIENT_BUILD`。React 和 ReactDOM 的 MIT 许可在 `miniapp/client/`。
 
-## 测试环境
-
 <details>
-<summary>2026-12-30 核验基线（非升级建议）</summary>
+<summary>2026-12-30 升级验证所用的旧版，仅供复现</summary>
 
-当日正式版 `0.2.2` 的[源码](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.2) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [校验文件](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip.sha256)
+轻应用候选版 `0.2.4` 的升级验证使用下列上一正式版 `0.2.3` · [源码](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.3) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip) · [校验文件](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip.sha256)
 
-当日轻应用候选版 `0.2.3` 的桌面新装、升级、撤权和回退尚待实测。
+`.minimax-plugin/plugin.json` 的版本须与发布标签一致。`miniapp/miniapp.json` 声明的桌面端最低版本为 `>=3.1.20`。
 
 </details>
 
-**0.2.0 实测 · MiniMax Code 3.1.30，macOS arm64。** 从手动安装的 beta.13 升级，核对版本、旧任务数量、今日草稿、刷新、停止与重启。两项权限保持「下次询问」。测试账号未显示第三方市场入口。Windows 桌面端和真实模型待验。
+## 测试环境
+
+**本次开发版 · MiniMax Code 3.1.30，macOS arm64。** 在隔离轻应用中用真实模型验证了查任务和建卡。跨工具推荐、批量建卡、去重和撤销使用模拟会话验证。Windows 桌面端待验。
+
+**0.2.0 实测 · MiniMax Code 3.1.30，macOS arm64。** 从手动安装的 beta.13 升级，核对版本、旧任务数量、今日草稿、刷新、停止与重启。两项权限保持「下次询问」。测试账号未显示第三方市场入口。
 
 早期版本的实测记录
 
