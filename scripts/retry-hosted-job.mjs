@@ -61,12 +61,14 @@ export function retryTarget([gate, target, key, sha, jobId, ...extra], get = git
   const names = new Set(required[key]);
   let selected;
   if (!Array.isArray(page.jobs) || page.jobs.length !== page.total_count) throw new Error("Incomplete job list");
-  // A run can report failure for capacity alone. Check every non-success,
-  // even those listed after the selected job, before authorizing a retry.
+  // Check every scheduled job, including those listed after the selected one.
   for (const job of page.jobs) {
     if (job.run_id !== run.id || job.head_sha !== sha || job.head_branch !== run.head_branch ||
         job.status !== "completed") throw new Error("Unverified job");
     if (job.conclusion === "success") continue;
+    // PRs do not expand the desktop and browser matrices. These are never retry targets.
+    if (merge && key === "ci" && job.conclusion === "skipped" &&
+        !names.has(job.name) && job.name !== "Classify changes") continue;
     if (!names.has(job.name)) throw new Error("Unexpected job or non-leaf check");
     requireCapacity(job, get);
     if (job.id === Number(jobId)) selected = job;

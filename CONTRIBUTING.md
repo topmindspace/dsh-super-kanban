@@ -115,15 +115,16 @@ root tests, client, validation, privacy, docs and version checks.
 Reuse valid results for the same commit and environment. Avoid running the
 aggregate and its individual checks in sequence.
 
-[CI scope](scripts/ci-scope.mjs) keeps the required Linux checks (`Node 22.19`
-and `Node 24`) for trusted same-repository PRs and ordinary main pushes.
-Product changes, including shared code, tests and accompanying changelog
-entries, run the root Node suite and repository checks. Guide and market
-updates keep privacy, Pages, version and market history checks. Linux also
-checks affected packages, including guides shipped in the Mini App. Only
-superseded PR runs are cancelled. New or changed candidate markers on main,
-external PRs, workflow or classifier changes and uncertain comparisons run in full.
-Manual and reusable runs always run in full. Full CI runs Node 22.19 and 24 on
+Every PR runs [one comparison](scripts/ci-scope.mjs) and two Linux checks.
+Node 22.19 runs the root tests (market and release tests only for guide and
+index changes) and checks the Mini App when affected. Node 24 checks privacy,
+docs, versions, the market and applicable client, repository and package files.
+External or uncertain diffs get the complete Linux checks for both packages.
+A new push cancels the previous run for that PR.
+
+Regular merges do not repeat CI. Changes to either preview marker on main
+trigger both workflows. Adding or updating a marker, manual runs and release
+calls run the full suite for the corresponding workflow. Full CI runs Node 22.19 and 24 on
 Linux and Windows, plus Node 22.19 on macOS. Browser jobs cover Chromium
 on Linux, WebKit on macOS and a Chromium first-use check on Windows.
 The source-install protection test invokes Bash with relative paths
@@ -133,8 +134,7 @@ cross into Bash. On Windows it uses the Bash bundled with Git for Windows
 that may appear first on `PATH`. The fixture is removed after the test. These
 offline checks do not establish DSH desktop UI compatibility.
 
-The full and core Linux jobs check JavaScript syntax once per Node version
-through `npm run validate`. Coverage is off by default. To generate a
+Coverage is off by default. To generate a
 **non-blocking** report, select a branch under **Actions → CI → Run workflow**
 and enable `coverage`. The Linux Node 22.19 job in that manual run adds the
 report to the run summary. To generate a report locally, run
@@ -184,14 +184,16 @@ change is not obvious.
 
 ## Pull requests
 
-1. Use one branch per batch, forking from `main` if needed. The project team normally implements changes in the cloud. Local work can start or take over directly when it suits the task or available permissions, including real desktop checks. No cloud handoff or renewed consent is needed to change environments within scope. Only one side writes at a time. Hand off the branch, base and head SHAs, unpublished work, evidence, gaps, authorization and next writer. Check for concurrent changes before resuming.
-2. Push as needed during development. Open one PR when the batch is stable or needs review. A draft is optional. Keep trial fixes on the same branch and PR. Keep the summary to the latest scope, evidence, untested areas and open decisions. At handoff report the remote SHA and any PR, CI links, failures and pending checks once. Let CI continue in the background.
-3. Record user-visible changes under `Unreleased`. Identify trial builds by source SHA and package SHA-256. Choose each channel's version once at release preparation, based on its last public release. Keep public links and market pins on verified packages.
-4. For [ordinary merges](docs/RELEASE.md#按影响审核与合并), verify the current head, base, reviews, both required checks and evidence for affected risks. Reserve the full matrix and both real desktops for [formal release](docs/RELEASE.md#正式发布前). For this project only, the maintainer has given standing approval for normal merges of verified low-risk changes such as documentation, minor test fixes and reversible local fixes without sensitive side effects. No further approval request is needed once the checks above pass. A reduced CI run does not establish low risk.
-5. By contributing you agree that your contribution is licensed under the
-   repository's [MIT License](./LICENSE).
+Use one branch for a change and its trial fixes. Work locally or in the cloud,
+with one writer at a time. Push when useful and open one PR when stable or
+ready for feedback. Summarize the change, relevant tests and gaps. Record
+user-visible changes under `Unreleased` and keep published links on verified versions.
 
-Permissions, privacy, data, sync, CI or release mechanisms, dependencies, publication, public entry points and uncertain risks require separate explicit authorization. One advance decision may specify the allowed actions, channels and fixes within that scope. Never bypass protection, force push, enable auto-merge or publish on your own.
+For maintainer-authorized work, [merge normally](docs/RELEASE.md#按影响审核与合并)
+once the current diff, affected tests and required checks pass. Switching
+environments or fixing the same change needs no fresh approval. The maintainer
+decides when to publish. By contributing you agree that your contribution
+is licensed under the repository's [MIT License](./LICENSE).
 
 ### `main` branch protection
 
