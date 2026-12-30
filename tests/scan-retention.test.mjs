@@ -12,7 +12,7 @@ import { request } from "./helpers/card-write-fixture.mjs";
 const quote = "A unique phrase available only in the middle of the session.";
 const next = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms));
 
-function seed(t, { count = 1, onAsk, answer, settings = {}, filler = 0, workspaces = null,
+function seed(t, { count = 1, onAsk, answer, settings = {}, filler = 0, workspaces = null, truncateFirst = false,
   title, todo = "Inspect the fixture", prompt = "Prepare detailed migration deliverables and validation tests" } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "board-scan-queue-"));
   const oldHome = process.env.DSH_HOME;
@@ -52,6 +52,10 @@ function seed(t, { count = 1, onAsk, answer, settings = {}, filler = 0, workspac
     async *stream() {
       calls++;
       if (onAsk) await onAsk(calls, { ids, write });
+      if (truncateFirst && calls === 1) {
+        yield { type: "finish", reason: { kind: "max-tokens" } };
+        return;
+      }
       const tasks = ["Migration", "Verification"].map(title => ({
         title, goal: title + " for the sample project", status: "in_progress", priority: "P1", progress: 30,
         keyFacts: [], issues: [], milestones: [], subtasks: [], nextSteps: [], tags: [], reason: title, confidence: 0.8,
@@ -224,8 +228,8 @@ test("background review matches existing split subjects independent of order, an
 });
 
 async function firstModelPass(t, { limit = 2, todo = true, files = false, wait = "guide",
-  titles = ["Check diagrams", "Prepare guide"] } = {}) {
-  const f = seed(t, { settings: { aiEnabled: false, maxTasksPerSession: limit },
+  truncateFirst = false, dependency = false, titles = ["Check diagrams", "Prepare guide"] } = {}) {
+  const f = seed(t, { truncateFirst, settings: { aiEnabled: false, maxTasksPerSession: limit },
     title: "Prepare guide", todo: todo ? "Guide preface" : null, prompt: "Prepare the guide and check all the diagrams.",
     answer(_n, tasks) {
       return { tasks: titles.map((title, index) => ({ ...tasks[index], title, goal: title + " for review" })) };
@@ -238,6 +242,10 @@ async function firstModelPass(t, { limit = 2, todo = true, files = false, wait =
     [1, 0, "Prepare guide", "auto", "rules"]);
   assert.deepEqual(card.subtasks.map(item => [item.text, item.source]), todo ? [["Guide preface", "todo"]] : []);
   assert.equal(card.artifacts.length > 0, files);
+  if (dependency) {
+    const dependent = (await f.command("task.create", { title: "Publish guide" })).data.data;
+    assert.equal((await f.command("task.relate", { id: dependent.id, taskId: card.id, type: "depends_on" })).status, 200);
+  }
   if (wait) {
     const owner = wait === "other" ? (await f.command("task.create", { title: "Another draft" })).data.data : card;
     const saved = await f.command("handoff.wait", { boardId: initial.storage.boardId, id: owner.id,
@@ -251,11 +259,58 @@ async function firstModelPass(t, { limit = 2, todo = true, files = false, wait =
   assert.equal(before.handoffWaits.length, wait ? 1 : 0);
   if (wait === "unreadable") fs.writeFileSync(path.join(f.home, "storages", "super-kanban", "handoff-waits.json"), "{");
   const result = await f.scan();
-  assert.equal(f.calls(), 1);
+  assert.equal(f.calls(), truncateFirst ? 2 : 1);
+  if (truncateFirst) assertCompactUsage(result);
   if (wait === "unreadable") assert.equal(result.handoffWaitUnavailable, true);
   else assert.deepEqual(result.handoffWaits, before.handoffWaits);
-  return { f, card, result };
+  return { f, card, before, result };
 }
+
+function assertCompactUsage({ scan, usage }) {
+  assert.deepEqual([scan.aiCalls, scan.tokens, usage.budgetUsed, usage.attempts, usage.tokens], [1, 100, 1, 2, 100]);
+}
+
+for (const limit of [1, 3]) {
+  test("compact retry matches the original subject before keeping one result at limit " + limit, async t => {
+    const { card, result } = await firstModelPass(t, { truncateFirst: true, limit });
+    assert.equal(result.scan.resultKind, "complete");
+    assert.deepEqual(result.tasks.map(row => [row.id, row.title, row.goal.text, row.ai.engine, row.subtasks]),
+      [[card.id, "Prepare guide", "Prepare guide for review", "llm", card.subtasks]]);
+    assert.equal(result.tasks[0].sessions[0].splitSubject, true);
+    assert.equal(result.handoffWaits[0].id, card.id);
+  });
+}
+
+for (const [reason, titles] of [
+  ["no matching subject", ["Check diagrams", "Publish release"]],
+  ["two matching subjects", ["Prepare guide", " Prepare   GUIDE. "]],
+]) {
+  test("compact retry with " + reason + " preserves the protected card without a second charge", async t => {
+    const { f, card, result } = await firstModelPass(t, { truncateFirst: true, titles });
+    assert.equal(result.scan.resultKind, "partial");
+    assert.deepEqual(result.tasks, [card]);
+    const details = await f.command("scan.details", { startedAt: result.scan.startedAt });
+    assert.equal(details.data.data.failures[0].reason, "split-subject-unmatched");
+    assert.equal((await f.scan("incremental")).scan.resultKind, "partial");
+    assert.equal(f.calls(), 2);
+  });
+}
+
+test("compact retry without a bound card still creates at most one task", async t => {
+  const f = seed(t, { truncateFirst: true, settings: { maxTasksPerSession: 3 } });
+  const result = await f.scan();
+  assertCompactUsage(result);
+  assert.deepEqual(result.tasks.map(row => [row.title, row.ai.engine]), [["Migration", "llm"]]);
+});
+
+test("first AI split preserves a rules card referenced only by an incoming dependency", async t => {
+  const { before, card, result } = await firstModelPass(t, { todo: false, wait: null, dependency: true,
+    titles: ["Check diagrams", "Publish release"] });
+  assert.deepEqual(card.relations || [], []);
+  assert.deepEqual(before.tasks.find(row => row.id !== card.id).relations, [{ type: "depends_on", taskId: card.id }]);
+  assert.equal(result.scan.resultKind, "partial");
+  assert.deepEqual(result.tasks, before.tasks);
+});
 
 for (const limit of [1, 2]) {
   test("first AI split matches the rules card before applying the cap of " + limit, async t => {
@@ -309,12 +364,15 @@ test("first AI split can refine an unprotected rules title without changing anot
   assert.equal(result.tasks.find(row => row.id === result.handoffWaits[0].id).title, "Another draft");
 });
 
-test("a single AI subject can still refine a rules title with a checklist and private wait", async t => {
-  const { card, result } = await firstModelPass(t, { titles: ["Prepare illustrated guide"] });
-  assert.equal(result.scan.resultKind, "complete");
-  assert.deepEqual(result.tasks.map(row => [row.id, row.title, row.subtasks]),
-    [[card.id, "Prepare illustrated guide", card.subtasks]]);
-});
+for (const truncateFirst of [false, true]) {
+  test((truncateFirst ? "compact retry" : "first response") +
+      " with a single AI subject can refine a rules title with a checklist and private wait", async t => {
+    const { card, result } = await firstModelPass(t, { truncateFirst, titles: ["Prepare illustrated guide"] });
+    assert.equal(result.scan.resultKind, "complete");
+    assert.deepEqual(result.tasks.map(row => [row.id, row.title, row.subtasks]),
+      [[card.id, "Prepare illustrated guide", card.subtasks]]);
+  });
+}
 
 test("the one-card creation limit does not select an unrelated first result on later scans", async t => {
   const f = seed(t, { settings: { maxTasksPerSession: 1 }, answer(n, tasks) {

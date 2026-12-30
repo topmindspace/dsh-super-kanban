@@ -2276,6 +2276,34 @@ test("creation provenance survives history rollover and export without attribute
   assert.equal(old.creationSource,undefined);assert.ok(old.history.every(h=>!h.engine));
 });
 
+test("explicit compact reanalysis selects the bound subject and leaves an unmatched retry unchanged", async t => {
+  const title = "Prepare guide";
+  const truncated = [{ type: "usage", usage: { totalTokens: 40 } }, { type: "finish", reason: { kind: "max-tokens" } }];
+  const other = { title: "Check diagrams", goal: "Unrelated review", status: "in_progress" };
+  const guide = { title, goal: "Revise preface", status: "in_progress" };
+  const host = makeHost({ scripts: [
+    okScript(TASK_PAYLOAD(title)), truncated, okScript({ tasks: [other, { ...other, title: "Print proofs" }] }),
+    truncated, okScript({ tasks: [other, guide] }),
+  ] });
+  const { service } = await setup(t, { sessionIds: ["compact-review"], host });
+  const [card] = (await runScan(service)).tasks;
+  const analyze = async () => {
+    const response = await command(service, "task.analyze", { id: card.id });
+    assert.equal(response.status, 200);
+    const { data } = response.json;
+    assert.deepEqual([data.aiCalls, data.tokens], [1, 1540]);
+    return data;
+  };
+  const skipped = await analyze();
+  assert.equal(skipped.unchanged, true);
+  assert.deepEqual(skipped.task, card);
+  const matched = await analyze();
+  assert.equal(matched.task.title, title);
+  assert.equal(matched.task.goal.text, guide.goal);
+  assert.deepEqual(matched.task.subtasks, card.subtasks);
+  assert.equal(host.streams.length, 5);
+});
+
 test("compact retry after a length limit does not erase unrequested fields; explicit empty arrays can clear model-owned data",async t=>{
   const id="sparse-review";
   const first=TASK_PAYLOAD("Review migration"); Object.assign(first.tasks[0],{

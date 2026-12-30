@@ -2630,7 +2630,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
                           model: result.model || "" }, phaseSignal);
                         if (checked.changed) job.needsFreshRead = true;
                         else if (!phaseSignal.aborted) job.llm = { model: result.model, provider: result.provider,
-                          ignore: result.ignore, tasks: checked.analyses || [] };
+                          ignore: result.ignore, compactSplit: result.compactSplit, tasks: checked.analyses || [] };
                       } catch (error) {
                         if (!phaseSignal.aborted) { recordScanFailure(job.meta, "read", error?.message); job.needsFreshRead = true; }
                       }
@@ -2785,9 +2785,12 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
           const llmModel = job.llm.model || "";
           const llmProvider = job.llm.provider || null;
           const normalized = job.llm.tasks.slice(0, 10).filter(Boolean);
-          if (normalized.length > 0) {
+          if (job.llm.compactSplit && !normalized.length) {
+            changes = { updated: [], created: [], unmatched: true };
+          } else if (normalized.length > 0) {
             changes = applyAnalysisList(normalized, meta, {
               engine: "llm",
+              compactSplit: job.llm.compactSplit,
               model: llmModel,
               provider: llmProvider,
               rules,
@@ -2980,12 +2983,17 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     // new owner for a checklist, deliverable or private wait from response order.
     if (task.ai?.engine !== "rules" || task.subtasks?.length || task.artifacts?.length ||
         task.deliverySeries?.length || hasProtectedContent(task)) return false;
+    // Directed dependencies live only on the referencing card. A deleted
+    // card can restore that same reference when it leaves the recycle bin.
+    const references = other => other?.relations?.some(link => link.taskId === task.id);
+    if (state.tasks.some(references) || state.recovery.some(entry =>
+      entry.beforeTarget?.id === task.id || references(entry.task))) return false;
     const local = waits.snapshot([task]);
     return !local.handoffWaitUnavailable && !local.handoffWaits.length;
   }
 
   function applyAnalysisList(analyses, meta, options, taskIndex) {
-    const multipleSubjects = analyses.length > 1;
+    const multipleSubjects = analyses.length > 1 || options.compactSplit === true;
     const updated = [];
     const created = [];
     const limit = Math.max(1, Math.min(10, scanAccess.maxTasks || 3));
@@ -4941,6 +4949,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         let acceptedDigestBytes = null;
         let modelFailureCode = null;
         let ambiguousSubjects = false;
+        let compactSplit = false;
         let analyses = rules.tasks;
         let jobEngine = "rules";
         let jobModel = "";
@@ -4990,6 +4999,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
             // says "no card needed" (ignore) — the tokens were still spent.
             aiCalls += 1;
             ignored = result.ignore;
+            compactSplit = result.compactSplit === true;
             if (ignored) {
               engine = "llm"; model = result.model || route.model; provider = result.provider || route.provider;
             }
@@ -5022,7 +5032,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         const selected = target.check();
         const currentPeers = splitReviewPeers(selected, meta.id);
         const focusedReview = Boolean(splitPeers || currentPeers);
-        const needsMatch = focusedReview || analyses.length > 1 || ambiguousSubjects;
+        const needsMatch = focusedReview || analyses.length > 1 || ambiguousSubjects || compactSplit;
         const plan = needsMatch && jobEngine === "llm" && !ambiguousSubjects
           ? matchSplitSubjects(analyses, [selected, ...(currentPeers || [])], true) : null;
         const matched = plan?.indexOf(selected) ?? -1;
