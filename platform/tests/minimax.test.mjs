@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, parse } from "node:path";
 import { pathToFileURL } from "node:url";
 import { unzipSync } from "fflate";
-import { miniMaxPublicVersion } from "../../scripts/check-docs.mjs";
+import { installGuideErrors, miniMaxPublicVersion } from "../../scripts/check-docs.mjs";
 import { buildMiniMax, checkMiniMaxFolder } from "../scripts/build-minimax.mjs";
 import { packagedHost, startGuarded } from "./packaged-host.mjs";
 
@@ -227,18 +227,7 @@ test("MiniMax Git marketplace points at the verified sibling without changing th
     const guide = await readFile(join(folder, file), "utf8");
     assert.ok(guide.includes(repo + "/tree/minimax-dist/" + plugin.name), file + " needs the Git import URL");
     assert.ok(guide.includes("`" + plugin.version + "`"), file + " needs the packaged version");
-    if (published !== plugin.version) {
-      const candidate = file === "README.md" ? "Mini App candidate" : "轻应用候选版";
-      const release = file === "README.md" ? "public release" : "正式版";
-      assert.ok(guide.includes(candidate + " `" + plugin.version + "`"), file + " needs the candidate label");
-      assert.ok(guide.includes(release + " `" + published + "`"), file + " needs the public version");
-    }
-    if (!published.includes("-")) {
-      const zip = repo + "/releases/download/minimax-v" + published + "/" + plugin.name + ".zip";
-      const links = [...guide.matchAll(/\]\(([^)\s]+\/minimax-v[^)\s]+)\)/g)].map(match => match[1]);
-      assert.deepEqual(links.sort(), [repo + "/tree/minimax-v" + published, zip, zip + ".sha256"].sort(),
-        file + " needs only the published source tag, ZIP and matching checksum");
-    }
+    assert.deepEqual(installGuideErrors("platform/minimax/" + file, guide, plugin, published), []);
     assert.ok(guide.includes(catalog.name), file + " needs the marketplace name");
   }
   assert.equal(catalog.plugins.length, 1);

@@ -122,11 +122,18 @@ docs, versions, the market and applicable client, repository and package files.
 External or uncertain diffs get the complete Linux checks for both packages.
 A new push cancels the previous run for that PR.
 
-Regular merges do not repeat CI. Changes to either preview marker on main
-trigger both workflows. Adding or updating a marker, manual runs and release
-calls run the full suite for the corresponding workflow. Full CI runs Node 22.19 and 24 on
-Linux and Windows, plus Node 22.19 on macOS. Browser jobs cover Chromium
-on Linux, WebKit on macOS and a Chromium first-use check on Windows.
+Regular merges do not repeat CI. Updating a candidate marker or the
+release check list in `scripts/verify-main-ci.mjs` runs the two Linux Node
+jobs, two Chromium shards and the Mini App package job on main. Removing
+the markers after publication runs the smaller checks. Use `npm run check:docs`
+locally before changing installation links or promoting a release.
+
+Test platform-specific changes on the affected system locally or in the cloud.
+Reuse matching results. If you need another machine, **Actions → Desktop checks**
+runs just one selected suite on macOS or Windows. Choose Browser for macOS
+WebKit or Windows Chromium first use, or a Node version for package checks.
+Report any gaps and resolve relevant failures before release.
+
 The source-install protection test invokes Bash with relative paths
 and an isolated fixture inside the checkout so native Windows paths do not
 cross into Bash. On Windows it uses the Bash bundled with Git for Windows

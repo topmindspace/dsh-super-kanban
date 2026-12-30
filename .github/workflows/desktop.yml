@@ -1,0 +1,48 @@
+name: Desktop checks
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Operating system
+        type: choice
+        options: [macOS, Windows]
+        required: true
+      suite:
+        description: Browser (WebKit on macOS, Chromium first use on Windows) or Node package checks
+        type: choice
+        options: [Browser, Node 22.19, Node 24]
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ inputs.platform }} / ${{ inputs.suite }}
+    runs-on: ${{ inputs.platform == 'macOS' && 'macos-latest' || 'windows-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.suite == 'Node 24' && '24' || '22.19' }}
+      - name: Validate both packages
+        if: inputs.suite != 'Browser'
+        shell: bash
+        run: |
+          npm ci --prefix platform --ignore-scripts
+          npm run check:preview
+      - name: Check the selected browser
+        if: inputs.suite == 'Browser'
+        shell: bash
+        working-directory: tests/browser
+        env:
+          KANBAN_BROWSER_ENGINE: ${{ runner.os == 'macOS' && 'webkit' || 'chromium' }}
+          CASES: ${{ runner.os == 'macOS' && '--collect' || '--filter=FirstUse' }}
+        run: |
+          npm ci --ignore-scripts
+          npx --no-install playwright install "$KANBAN_BROWSER_ENGINE"
+          npm test -- "$CASES"

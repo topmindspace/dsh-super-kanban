@@ -6,7 +6,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { checkPinnedPackage } from "../scripts/release.mjs";
-import { runCheckDocs } from "../scripts/check-docs.mjs";
+import { installGuideErrors, miniMaxPublicVersion, runCheckDocs } from "../scripts/check-docs.mjs";
 import { runCheckVersion } from "../scripts/check-version.mjs";
 
 function temporary(t) {
@@ -20,16 +20,37 @@ function temporary(t) {
 for (const file of ["README.md", "README.en.md", "platform/minimax/README.md", "platform/minimax/README.zh-CN.md"]) {
   test(file + " keeps fixed examples out of installation and upgrade instructions", () => {
     const guide = fs.readFileSync(new URL("../" + file, import.meta.url), "utf8");
-    const instructions = guide.replace(/<details>\s*<summary>[^<]*\d{4}-\d{2}-\d{2}[^<]*<\/summary>[\s\S]*?<\/details>/gu, "");
-    assert.doesNotMatch(instructions, /dsh-super-kanban@\d|\/(?:tree|releases\/download)\/minimax-v\d|\/releases\/latest\b/iu);
-    assert.doesNotMatch(instructions, /尚?未发布|un(?:published|released) candidate/iu);
-    assert.ok(instructions.includes("https://github.com/topmindspace/dsh-super-kanban/releases)"));
-    assert.ok(instructions.includes("minimax-v") && instructions.includes("super-kanban.zip.sha256"));
-    if (!file.startsWith("platform/")) {
-      assert.ok(instructions.includes("https://topmindspace.github.io/dsh-super-kanban/#install)"));
-    }
+    const root = path.join(import.meta.dirname, "..");
+    const plugin = JSON.parse(fs.readFileSync(path.join(root, "platform/minimax/.minimax-plugin/plugin.json"), "utf8"));
+    assert.deepEqual(installGuideErrors(file, guide, plugin, miniMaxPublicVersion(root, plugin.version)), []);
   });
 }
+
+test("check:docs catches missing Mini App release labels and undated historical links before packaging", t => {
+  const root = temporary(t);
+  const file = "platform/minimax/README.md";
+  fs.writeFileSync(path.join(root, "package.json"), '{"name":"synthetic"}');
+  for (const dir of [".github", "platform/minimax/.minimax-plugin"]) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  fs.writeFileSync(path.join(root, "platform/minimax/.minimax-plugin/plugin.json"), '{"name":"super-kanban","version":"0.2.4"}');
+  fs.writeFileSync(path.join(root, ".github/minimax-preview.json"), '{"candidate":"0.2.4","latest":"0.2.3"}');
+  const repo = "https://github.com/topmindspace/dsh-super-kanban";
+  const zip = repo + "/releases/download/minimax-v0.2.3/super-kanban.zip";
+  const guide = [
+    "[Releases](" + repo + "/releases) minimax-v super-kanban.zip.sha256",
+    "<details><summary>2026-12-30 upgrade checks</summary>",
+    "Mini App candidate `0.2.4` and public release `0.2.3`",
+    "[source](" + repo + "/tree/minimax-v0.2.3) [ZIP](" + zip + ") [checksum](" + zip + ".sha256)",
+    "</details>",
+  ].join("\n");
+  const check = text => {
+    fs.writeFileSync(path.join(root, file), text);
+    return runCheckDocs({ root }).failures.filter(message => message.startsWith(file + ":"));
+  };
+  assert.deepEqual(check(guide), []);
+  assert.match(check(guide.replace("Mini App candidate", "This package")).join(), /candidate/);
+  assert.match(check(guide.replace("2026-12-30", "")).join(), /YYYY-MM-DD/);
+  assert.match(check(guide.replace("[ZIP](" + zip + ")", "")).join(), /ZIP/);
+});
 
 test("release checks catch stale npm commands after rollback instructions and impossible calendar dates", t => {
   const root = temporary(t);

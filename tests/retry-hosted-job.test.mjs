@@ -11,8 +11,8 @@ function fixture(merge = true) {
     head_sha: sha, head_branch: merge ? "topic" : "main", event: merge ? "pull_request" : "push",
     pull_requests: [{ number: 3, base: { sha: "c".repeat(40) } }],
     status: "completed", conclusion: "cancelled", path: ".github/workflows/" + key + ".yml" };
-  const job = { id: 20, run_id: run.id, name: merge ? "webkit on macos-latest --collect" : "package",
-    labels: [merge ? "macos-latest" : "ubuntu-latest"], head_sha: sha, head_branch: run.head_branch,
+  const job = { id: 20, run_id: run.id, name: merge ? "Node 22.19" : "package",
+    labels: ["ubuntu-latest"], head_sha: sha, head_branch: run.head_branch,
     status: "completed", conclusion: "cancelled", started_at: null, runner_name: null, runner_id: 0, steps: [],
     check_run_url: "https://api.github.com" + prefix + "/check-runs/20" };
   const passed = { ...job, id: 10, name: "Classify changes", conclusion: "success" };
@@ -40,18 +40,14 @@ function fixture(merge = true) {
   return { check, run, runs, jobs, job, passed, pr, main, annotations, otherAnnotations, args };
 }
 
-// Redacted Actions shape: an unassigned macOS job can be stamped as
+// Redacted Actions shape: an unassigned hosted job can be stamped as
 // started at creation, while its enclosing run reports failure.
 const created = "2026-01-10T12:34:56Z";
-const notice = { annotation_level: "notice",
-  message: "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times." };
-
 function capacityRun() {
   const f = fixture();
   f.run.conclusion = "failure";
   Object.assign(f.job, { created_at: created, started_at: created, runner_name: "" });
   f.annotations[0].message = "The job was not acquired by Runner of type hosted even after multiple attempts";
-  f.annotations.push({ ...notice });
   return f;
 }
 
@@ -59,8 +55,7 @@ const expected = "/repos/topmindspace/dsh-super-kanban/actions/jobs/20/rerun";
 
 test("unexpanded PR matrices do not block a targeted retry of a required Node job", () => {
   const f = fixture();
-  f.job.name = "Node 22.19";
-  const skipped = { ...f.job, id: 21, name: "desktop", conclusion: "skipped" };
+  const skipped = { ...f.job, id: 21, name: "browser", conclusion: "skipped" };
   f.jobs.push(skipped);
   assert.equal(f.check(), expected);
   skipped.name = "Node 24";
@@ -79,18 +74,18 @@ test("an unassigned job can have the exact creation timestamp as its start", () 
   assert.equal(f.check(), expected);
 });
 
-test("the macOS capacity notice can accompany the failure in either order", () => {
-  const f = fixture();
-  f.annotations.push({ ...notice });
-  assert.equal(f.check(), expected);
-  f.annotations.reverse();
-  assert.equal(f.check(), expected);
+test("manual platform checks are never capacity retry targets", () => {
+  for (const labels of [["macos-latest"], ["windows-latest"]]) {
+    const f = fixture();
+    f.job.labels = labels;
+    assert.throws(f.check, /cancelled, unstarted/);
+  }
 });
 
 test("the observed hosted capacity shape selects only the requested job and checks all siblings", () => {
   const f = capacityRun();
   assert.equal(f.check(), expected);
-  const sibling = { ...f.job, id: 21, name: "macos-latest Node 22.19",
+  const sibling = { ...f.job, id: 21, name: "Node 24",
     check_run_url: f.job.check_run_url.replace(/20$/, "21") };
   f.jobs.push(sibling);
   assert.equal(f.check(), expected);
@@ -116,16 +111,14 @@ test("equal timestamps require a valid GitHub timestamp and no runner or steps",
   }
 });
 
-test("only a single hosted allocation failure and its optional capacity notice are allowed", () => {
+test("only a single hosted allocation failure is allowed", () => {
   for (const change of [
     f => f.annotations.shift(),
-    f => f.annotations.push({ ...notice }),
     f => { f.annotations[1] = { ...f.annotations[0] }; },
     f => { f.annotations[1] = { annotation_level: "failure", message: "Tests failed" }; },
-    f => { f.annotations[1].annotation_level = "warning"; },
-    f => { f.annotations[1].message = "Unrelated notice"; },
+    f => { f.annotations[0].annotation_level = "warning"; },
+    f => { f.annotations.push({ annotation_level: "notice", message: "Unrelated notice" }); },
     f => { f.annotations[0].message += " and a test failed"; },
-    f => { f.job.labels = ["ubuntu-latest"]; },
   ]) {
     const f = capacityRun();
     change(f);

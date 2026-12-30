@@ -3,7 +3,7 @@ name: MiniMax Code preview
 on:
   push:
     branches: [main]
-    paths: [.github/market-preview.json, .github/minimax-preview.json]
+    paths: [.github/market-preview.json, .github/minimax-preview.json, scripts/verify-main-ci.mjs]
   workflow_dispatch:
   workflow_call:
 
