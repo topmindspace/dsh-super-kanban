@@ -15,6 +15,22 @@ function temporary(t) {
   return dir;
 }
 
+// npm, the Mini App ZIP and the import tree retain these guides after promotion.
+// Only the dated reference may pin a public example from the build date.
+for (const file of ["README.md", "README.en.md", "platform/minimax/README.md", "platform/minimax/README.zh-CN.md"]) {
+  test(file + " keeps fixed examples out of installation and upgrade instructions", () => {
+    const guide = fs.readFileSync(new URL("../" + file, import.meta.url), "utf8");
+    const instructions = guide.replace(/<details>\s*<summary>[^<]*\d{4}-\d{2}-\d{2}[^<]*<\/summary>[\s\S]*?<\/details>/gu, "");
+    assert.doesNotMatch(instructions, /dsh-super-kanban@\d|\/(?:tree|releases\/download)\/minimax-v\d|\/releases\/latest\b/iu);
+    assert.doesNotMatch(instructions, /尚?未发布|un(?:published|released) candidate/iu);
+    assert.ok(instructions.includes("https://github.com/topmindspace/dsh-super-kanban/releases)"));
+    assert.ok(instructions.includes("minimax-v") && instructions.includes("super-kanban.zip.sha256"));
+    if (!file.startsWith("platform/")) {
+      assert.ok(instructions.includes("https://topmindspace.github.io/dsh-super-kanban/#install)"));
+    }
+  });
+}
+
 test("release checks catch stale npm commands after rollback instructions and impossible calendar dates", t => {
   const root = temporary(t);
   fs.mkdirSync(path.join(root, "docs"));

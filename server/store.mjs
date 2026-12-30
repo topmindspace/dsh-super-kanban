@@ -20,6 +20,7 @@ import crypto from "node:crypto";
 import { deliveryVersionMap, validDeliverySeries } from "./delivery-versions.mjs";
 import { currentAcceptanceReceipt, encodeStandaloneScopes, mapStoredTasks, proposalKey, reconcileAcceptance, unpackStandaloneScope } from "./acceptance.mjs";
 import { readSidecar } from "./private-sidecar.mjs";
+import { lostPairedDeadline } from "./sync-baseline.mjs";
 import { budgetStorageError, createAiBudgetLedger } from "./ai-budget-ledger.mjs";
 import { nativeOwnershipConflict } from "./native-session-ownership.mjs";
 import { normalizeRelations, validateRelationGraph } from "./task-relations.mjs";
@@ -1436,6 +1437,8 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         if (version >= STORE_VERSION || lostVersion) {
           state = createEmptyState();
           const losesHistory = damagedHistory(raw);
+          // copyFields normalizes an omitted deadline to null in place.
+          const lostDeadline = lostPairedDeadline(dir, raw);
           const lostTaskData = copyFields(state, raw);
           const unsafeSources = !standalone && damagedSourceScope(raw);
           if (unsafeSources) restrictSourceScope(state, unsafeSources);
@@ -1444,7 +1447,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
             state.syncEpoch = stateRead.data.syncEpoch;
           if (typeof stateRead.data.pairEpoch === "string" && /^[a-f0-9-]{36}$/.test(stateRead.data.pairEpoch))
             state.pairEpoch = stateRead.data.pairEpoch;
-          const lost = lostVersion || unsafeScope || losesHistory || lostTaskData || lostCollectionRows(raw, state);
+          const lost = lostVersion || unsafeScope || losesHistory || lostDeadline || lostTaskData || lostCollectionRows(raw, state);
           if (version > STORE_VERSION) stateWriteBlocked = true;
           else if (lost || unsafeSources) {
             // The tolerant loader can salvage valid rows, but those rows are
@@ -1678,6 +1681,9 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     if (!isRecord(raw) || raw.version !== STORE_VERSION || !Array.isArray(raw.tasks) || !isRecord(raw.settings)) {
       throw new TypeError(t("请选择当前看板导出的备份文件"));
     }
+    // A cold scheduled snapshot reads our own disk. A user-selected backup
+    // has no relationship to this installation's pairing ledger.
+    if (scheduled && lostPairedDeadline(dir, raw)) throw recoveryConflict();
     // Normal startup tolerates damaged legacy rows. A reviewed replacement
     // must reject them before truncateTask can discard a whole version group.
     function checkDeliveries(task) {

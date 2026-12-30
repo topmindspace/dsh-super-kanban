@@ -768,13 +768,17 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     return { count: state.tasks.length };
   }
 
-  function rebuildableTasks(local = waits.snapshot(state.tasks)) {
-    if (local.handoffWaitUnavailable) return [];
-    const protectedIds = new Set(state.tasks.filter((task) => task.origin !== "auto" || task.pinned || task.archived || task.review ||
+  function hasProtectedContent(task) {
+    return task.origin !== "auto" || task.pinned || task.archived || task.review ||
       task.completionBasis === "user" || task.lockedFields?.length || task.externalRefs?.length || task.localFiles?.length ||
       task.notes || task.acceptanceCriteria || task.dueDate || task.followUpDate || task.subtasks?.some(isUserSubtask) ||
       task.issues?.some((item) => item.source === "manual") || task.history?.some((entry) => entry.by === "user") ||
-      task.sessions?.some((entry) => entry.linkedByUser) || task.relations?.length).map((task) => task.id));
+      task.sessions?.some((entry) => entry.linkedByUser) || task.relations?.length;
+  }
+
+  function rebuildableTasks(local = waits.snapshot(state.tasks)) {
+    if (local.handoffWaitUnavailable) return [];
+    const protectedIds = new Set(state.tasks.filter(hasProtectedContent).map((task) => task.id));
     for (const row of local.handoffWaits) protectedIds.add(row.id);
     for (const id of unsafeRecoveryIds()) protectedIds.add(id);
     const relatedIds = new Set(state.tasks.flatMap((task) => (task.relations || []).map((relation) => relation.taskId)));
@@ -2971,6 +2975,15 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     };
   }
 
+  function canRefineRuleTitleOnSplit(task) {
+    // A first model pass may improve a generic rule title. Never infer a
+    // new owner for a checklist, deliverable or private wait from response order.
+    if (task.ai?.engine !== "rules" || task.subtasks?.length || task.artifacts?.length ||
+        task.deliverySeries?.length || hasProtectedContent(task)) return false;
+    const local = waits.snapshot([task]);
+    return !local.handoffWaitUnavailable && !local.handoffWaits.length;
+  }
+
   function applyAnalysisList(analyses, meta, options, taskIndex) {
     const multipleSubjects = analyses.length > 1;
     const updated = [];
@@ -3006,13 +3019,13 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     }
     if (bound && !explicit && options.engine === "llm") {
       const peers = splitReviewPeers(bound, meta.id, taskIndex);
-      if (peers || (analyses.length > 1 && (bound.ai?.engine === "llm" || bound.origin === "auto+edited"))) {
-        const known = [bound, ...(peers || [])];
-        // A capped first card can gain a sibling if the limit is raised
-        // and the new response still identifies every known subject.
-        const matches = matchSplitSubjects(analyses, known, !peers || peers.length > 0 || bound.id === stableTaskId(meta.id));
-        const unmatched = { updated, created, unmatched: true };
-        if (!matches) return unmatched;
+      const known = [bound, ...(peers || [])];
+      // Match even the first split before capping new subjects. A capped
+      // first card can gain a sibling once the limit is raised.
+      const matches = peers || multipleSubjects
+        ? matchSplitSubjects(analyses, known, !peers || peers.length > 0 || bound.id === stableTaskId(meta.id)) : null;
+      const unmatched = { updated, created, unmatched: true };
+      if (matches) {
         const occupied = new Set(known.map(task => task.id));
         let next = 0;
         destinations = [];
@@ -3036,6 +3049,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
           occupied.add(free.id);
           destinations.push(free);
         }
+      } else if (peers || (multipleSubjects && !canRefineRuleTitleOnSplit(bound))) {
+        return unmatched;
       }
     }
     if (multipleSubjects || destinations) options = subjectOptions(options);

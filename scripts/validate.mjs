@@ -171,6 +171,7 @@ export const REQUIRED_SERVER_FILES = [
   "server/private-sidecar.mjs",
   "server/handoff-wait.mjs",
   "server/package-lock.mjs",
+  "server/sync-baseline.mjs",
   "server/sync-plan.mjs",
   "server/sync-ledger.mjs",
   "server/brief-schedule.mjs",

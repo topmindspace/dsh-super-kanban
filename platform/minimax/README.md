@@ -4,9 +4,9 @@
 
 Turn unfinished work from a chat into a task you can pick up tomorrow. You can manage tasks without chat access or a model.
 
-Mini App candidate `0.3.1` for MiniMax Code desktop `>=3.1.20`. DSH is optional.
+Requires MiniMax Code desktop `>=3.1.20`. DSH is optional. Already installed? Follow the [upgrade steps](#upgrade-or-remove).
 
-The installation links below point to the public release `0.2.2`. To try the unreleased candidate, [build from source](#build-from-source) and use sample data in a separate test data directory. You can compare replies with outstanding promises, review a project brief and draft a request for missing evidence on the original task.
+To test a candidate, [build from source](#build-from-source) and use sample data in a separate test data directory. You can compare replies with outstanding promises, review a project brief and draft a request for missing evidence on the original task.
 
 ## Install
 
@@ -21,7 +21,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 🤖 **Prefer to ask your agent?** Send this in a local MiniMax Code chat.
 
 ```text
-Find the latest stable minimax-v release at https://github.com/topmindspace/dsh-super-kanban/releases and download the Super Kanban Mini App ZIP and checksum. Verify the ZIP, show me the version and permissions, then wait for my approval before installing. Stop if already installed.
+Find the latest stable minimax-v release at https://github.com/topmindspace/dsh-super-kanban/releases and download super-kanban.zip and super-kanban.zip.sha256 from the same tag. Verify the checksum and the version in plugin.json, show me the version and permissions, then wait for my approval before installing. Stop if already installed.
 ```
 
 <details>
@@ -37,21 +37,25 @@ The author maintains this third-party marketplace. Auto-sync may update unmodifi
 
 ## Upgrade or remove
 
+**Compare the installed version with the target stable release.** If either version is unknown or the target is the same or older, don't uninstall or overwrite anything. Once you confirm a newer release, pause sync and choose **Maintenance & backup → Back up to a file → Back up records and saved files**.
+
 🔄 **Author’s marketplace**　Choose **Manage → Marketplaces → Check for updates** and follow the update prompt.
 
-**Git or manual install**　[Direct Git import](https://code.minimax.cn/docs/miniapp/authors/share) pins one commit. Back up, then replace the old build with the new ZIP. Re-importing may cause a name conflict.
+**Git or manual install**　[Direct Git import](https://code.minimax.cn/docs/miniapp/authors/share) pins one commit. Re-importing may cause a name conflict. Follow the steps below to verify and install the new ZIP.
 
-Before upgrading, pause sync and choose **Maintenance & backup → Back up to a file → Back up records and saved files**. Reopen the board and verify an existing card and its files before resuming sync.
+Reopen the board and verify an existing card and its files before resuming sync.
 
 <details>
 <summary>ZIP download, manual installation, rollback or removal</summary>
 
-[Download 0.2.2 ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [0.2.2 checksum](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip.sha256) · [Install with an agent](https://code.minimax.cn/docs/miniapp/authors/quickstart#finished)
+Choose the latest stable `minimax-v` release on [Releases](https://github.com/topmindspace/dsh-super-kanban/releases). Download `super-kanban.zip` and `super-kanban.zip.sha256` from the same tag. [Install with an agent](https://code.minimax.cn/docs/miniapp/authors/quickstart#finished)
 
 1. Keep both files together. On macOS, run `shasum -a 256 -c super-kanban.zip.sha256` in their folder and look for `OK`. On Windows, compare the result of `Get-FileHash -Algorithm SHA256 .\super-kanban.zip` in PowerShell with the checksum. Stop if they differ.
-2. Quit the client. If upgrading, move the old `super-kanban/` folder outside `plugins/` and keep it. Stop if you cannot find the old build.
-3. Place the entire extracted `super-kanban/` folder in `plugins/` under your client data directory, including hidden files. The default manifest is `~/.minimax/plugins/super-kanban/.minimax-plugin/plugin.json`. Restart, sign in and enable it.
-4. To remove a manual install, quit the client and move the plugin folder out. To roll back, pause sync on both sides, keep separate full backups from before and after the upgrade, and quit both apps. Install the older build in a separate user environment and restore a healthy pre-upgrade backup there. Never downgrade a recovered board in place. Older JSON exports can lose the recovery marker. Use the newer build for the post-upgrade backup and check both boards before pairing again.
+2. Extract the ZIP to a temporary folder. Check that `version` in `super-kanban/.minimax-plugin/plugin.json` matches the version in the tag. For upgrades, also confirm it is newer than the installed version. Stop if you cannot verify this.
+3. Quit the client. If upgrading, move the old `super-kanban/` folder outside `plugins/` and keep it. Stop if you cannot find the old build.
+4. Place the entire extracted `super-kanban/` folder in `plugins/` under your client data directory, including hidden files. The default manifest is `~/.minimax/plugins/super-kanban/.minimax-plugin/plugin.json`. Restart, sign in and enable it.
+
+To remove a manual install, quit the client and move the plugin folder out. To roll back, pause sync on both sides, keep separate full backups from before and after the upgrade, and quit both apps. Install the older build in a separate user environment and restore a healthy pre-upgrade backup there. Never downgrade a recovered board in place. Older JSON exports can lose the recovery marker. Use the newer build for the post-upgrade backup and check both boards before pairing again.
 
 </details>
 
@@ -103,7 +107,7 @@ Chat links, settings and deletions stay local. Backups exclude schedules and bri
 
 ## Build from source
 
-For the candidate, check out the commit under review. To reproduce the public release, use the [0.2.2 source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.2). Run these commands from the repository root with Node.js `>=22.19.0`.
+To reproduce a public release, check out the source from the same `minimax-v` tag as the ZIP. To build a candidate, check out the commit under review. Run these commands from the repository root with Node.js `>=22.19.0`.
 
 ```sh
 npm ci --prefix platform --ignore-scripts
@@ -115,7 +119,14 @@ Use `dist/minimax/super-kanban/` or the ZIP with its checksum from the same buil
 
 ## Tested environment
 
-Desktop installation, upgrade, permission revocation and rollback still need testing on the candidate. The results below cover earlier builds.
+<details>
+<summary>2026-12-30 verification baseline (historical reference only)</summary>
+
+The public release `0.2.2` on that date · [source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.2) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [checksum](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip.sha256)
+
+Desktop installation, upgrade, permission revocation and rollback tests for Mini App candidate `0.3.1` were pending on that date.
+
+</details>
 
 **0.2.0 on MiniMax Code 3.1.30, macOS arm64.** Upgraded the manual installation from beta.13. Verified the version and permission prompts, existing task count, a draft in Today, refresh, stop and restart. Both permissions stayed on Ask next time. This account had no third-party marketplace menu. Windows desktop and live model testing are pending.
 

@@ -1,6 +1,6 @@
 // File exchange is peer-to-peer. The ledger maintains separate send and
 // receive cursors. Only a confirmed import advances the receive cursor.
-import { createHash } from "node:crypto";
+import { digest, keyOf } from "./sync-baseline.mjs";
 import { currentAcceptanceReceipt } from "./acceptance.mjs";
 import { deliveryBinding } from "./delivery-files.mjs";
 import { validDeliverySeries } from "./delivery-versions.mjs";
@@ -24,10 +24,6 @@ const fields = {
 const defaults = { pinned: false, archived: false, notes: "", acceptanceCriteria: "", tags: [],
   goal: { text: "", source: "task", status: "none" }, nextSteps: [], reportedFiles: [], deliverySeries: [] };
 const value = (row, key) => row[key] ?? defaults[key] ?? null;
-const keyOf = (kind, row, project = "") => [kind, project, row.id].join("/");
-const digest = value => createHash("sha256").update(JSON.stringify(value, (_, item) =>
-  item && typeof item === "object" && !Array.isArray(item)
-    ? Object.fromEntries(Object.keys(item).sort().map(k => [k, item[k]])) : item)).digest("base64url");
 const invalid = () => badRequest(t("同步基线无效，请重新建立同步。"));
 
 // Dates of local saves, history, and host-only fields never trigger a

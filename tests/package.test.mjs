@@ -259,6 +259,7 @@ test("the host, client and bundle files exist", () => {
     "server/ptc-dispatch.mjs",
     "server/private-sidecar.mjs",
     "server/package-lock.mjs",
+    "server/sync-baseline.mjs",
     "server/sync-plan.mjs",
     "server/sync-ledger.mjs",
     "server/brief-schedule.mjs",

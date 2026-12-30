@@ -70,6 +70,12 @@ Filter projects by risk, deadline, attention or high priority. Search by the num
 
 ### 修复
 
+- DSH 和 MiniMax Code 的配对看板如有任务或项目丢失截止日期字段，且同步记录能确认原来有日期，会保留原件并暂停同步，避免误清另一端的日期。手动清空仍可同步。
+- DSH 首次把规则生成的卡拆成多个主题时，先匹配原卡，再应用建卡上限。无法确定清单或私密交接等待属于哪个主题时，保留原卡并提示核对。
+- 两端随包指南说明如何核对正式版和已装版本。轻应用的 ZIP、校验文件和源码按同一发布标签核对。
+
+**English.** If a task or project loses its deadline field and the pairing history confirms a previous date, both apps preserve the original file and pause sync to protect the other board. Deliberate clears still sync. When DSH first splits a rule-generated task into topics, it matches the original task before applying the creation limit. If ownership of a checklist or private follow-up is unclear, DSH keeps the task and flags it for review. Both installation guides explain how to compare installed and published versions. Use the same Mini App release tag for the ZIP, checksum and source.
+
 - 在 DSH 和 MiniMax Code 中拆分同名项目时，输入和预览弹窗沿用看板上的项目编号。窄屏截短长名称时仍能看到编号。
 - DSH 扫描按会话分别显示已处理、读取失败和结果未应用的数量。会话内容或扫描范围变化时，提示核对后重扫，保留已用 AI 次数和 tokens，仅将其他待研判会话列为下次继续。
 

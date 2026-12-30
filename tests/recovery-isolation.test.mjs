@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -414,7 +414,7 @@ test("invalid UTF-8 in a title never authorizes a boot scan, including after a s
 
 const pair = async (f, op = "read", input = {}) => (await f.call("/paired-sync", { op, ...input })).data;
 const run = async f => pair(f, "run", { revision: (await pair(f)).revision });
-async function paired(t, planning) {
+async function paired(t, planning, rounds = 4) {
   const home = temporary(t), mini = board(t, "minimax", home), dsh = board(t, "dsh", home);
   const task = await mini.cmd("task.create", { title: "Print", notes: "Two copies", acceptanceCriteria: "Owner review" });
   if (planning) {
@@ -426,7 +426,7 @@ async function paired(t, planning) {
   await pair(mini, "setExchange", { enabled: true });
   const { code } = await pair(mini, "invite", { consent: true });
   await pair(dsh, "join", { code, consent: true });
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < rounds; i++) {
     await run(mini);
     await run(dsh);
   }
@@ -495,6 +495,101 @@ test("valid dates and project notes can still be explicitly cleared, and sparse 
   fs.writeFileSync(dsh.disk, JSON.stringify(raw));
   dsh.restart();
   assert.ok(!(await dsh.call("/state")).storage.recoveryRequired);
+});
+
+for (const side of ["mini", "dsh"]) {
+  for (const collection of ["tasks", "projects"]) {
+    test(side + " preserves a paired deadline after losing dueDate in " + collection, async t => {
+      t.mock.timers.enable({ apis: ["setInterval"] });
+      const peers = await paired(t, dates);
+      const local = peers[side], peer = local === peers.mini ? peers.dsh : peers.mini;
+      const expected = collection === "tasks" ? dates.dueDate : dates.projectDate;
+      const ledger = f => fs.readFileSync(join(dirname(f.disk), "paired-ledger.json"), "utf8");
+      const before = [ledger(local), ledger(peer)];
+      const raw = JSON.parse(fs.readFileSync(local.disk));
+      assert.equal(raw[collection][0].dueDate, expected);
+      assert.equal((await peer.call("/state"))[collection][0].dueDate, expected);
+      delete raw[collection][0].dueDate;
+      const damaged = Buffer.from(JSON.stringify(raw));
+      fs.writeFileSync(local.disk, damaged);
+      const store = createStore({ dataDir: dirname(dirname(local.disk)) });
+      // The scheduled reader alone is looking at this installation's live file.
+      assert.ok(store.readBackup(structuredClone(raw), { native: side === "dsh" }));
+      assert.throws(() => store.readBackup(structuredClone(raw), { native: side === "dsh", scheduled: true }));
+      for (let cycle = 0; cycle < 2; cycle++) {
+        local.restart();
+        t.mock.timers.tick(20_000);
+        assert.equal((await peer.call("/state"))[collection][0].dueDate, expected);
+        assert.equal(JSON.parse(fs.readFileSync(peer.disk))[collection][0].dueDate, expected);
+        assert.deepEqual([ledger(local), ledger(peer)], before);
+        assert.equal((await local.call("/state")).storage.recoveryRequired, "partial");
+        await local.pack("sync", 409);
+      }
+      const dir = join(dirname(local.disk), "backups");
+      assert.ok(fs.readdirSync(dir).some(name => fs.readFileSync(join(dir, name)).equals(damaged)));
+    });
+  }
+
+  test(side + " omits a legacy reminder without clearing it, but sends explicit deadline clears", async t => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const peers = await paired(t, dates);
+    const local = peers[side], peer = local === peers.mini ? peers.dsh : peers.mini;
+    const raw = JSON.parse(fs.readFileSync(local.disk));
+    delete raw.tasks[0].followUpDate;
+    fs.writeFileSync(local.disk, JSON.stringify(raw));
+    local.restart();
+    t.mock.timers.tick(20_000);
+    const { tasks: [task], projects: [project], storage } = await local.call("/state");
+    assert.equal(storage.recoveryRequired, undefined);
+    assert.equal((await peer.call("/state")).tasks[0].followUpDate, dates.followUpDate);
+    await local.cmd("project.update", { id: project.id, expectedUpdatedAt: project.updatedAt, patch: { dueDate: null } });
+    await local.cmd("task.update", { id: task.id, expectedCreatedAt: task.createdAt, expectedUpdatedAt: task.updatedAt,
+      patch: { dueDate: null } });
+    local.restart();
+    await run(local);
+    await run(peer);
+    const synced = await peer.call("/state");
+    assert.equal(synced.tasks[0].dueDate, null);
+    assert.equal(synced.projects[0].dueDate, null);
+    assert.equal(synced.tasks[0].followUpDate, dates.followUpDate);
+    const cleared = JSON.parse(fs.readFileSync(local.disk));
+    delete cleared.tasks[0].dueDate;
+    delete cleared.projects[0].dueDate;
+    fs.writeFileSync(local.disk, JSON.stringify(cleared));
+    local.restart();
+    assert.equal((await local.call("/state")).storage.recoveryRequired, undefined);
+  });
+}
+
+test("the first received deadline is protected before this peer has ever sent a packet", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { mini, dsh } = await paired(t, dates, 1);
+  const raw = JSON.parse(fs.readFileSync(dsh.disk));
+  assert.equal(raw.tasks[0].dueDate, dates.dueDate);
+  assert.equal(JSON.parse(fs.readFileSync(join(dirname(dsh.disk), "paired-ledger.json"))).out, undefined);
+  delete raw.tasks[0].dueDate;
+  fs.writeFileSync(dsh.disk, JSON.stringify(raw));
+  dsh.restart();
+  t.mock.timers.tick(40_000);
+  assert.equal((await mini.call("/state")).tasks[0].dueDate, dates.dueDate);
+  assert.equal((await dsh.call("/state")).storage.recoveryRequired, "partial");
+});
+
+test("a prior pairing or a different task incarnation cannot establish a lost deadline", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { dsh } = await paired(t, dates);
+  const saved = JSON.parse(fs.readFileSync(dsh.disk));
+  const store = createStore({ dshHome: dirname(dirname(dirname(dsh.disk))) });
+  for (const change of [
+    row => { row.pairEpoch = randomUUID(); },
+    row => { row.tasks[0].createdAt = "2020-01-01T00:00:00.000Z"; },
+  ]) {
+    const raw = structuredClone(saved);
+    delete raw.tasks[0].dueDate;
+    change(raw);
+    fs.writeFileSync(dsh.disk, JSON.stringify(raw));
+    assert.equal(store.load().state.recoveryRequired, undefined);
+  }
 });
 
 const checklist = async f => (await f.call("/state")).tasks[0].subtasks.map(row => row.text);

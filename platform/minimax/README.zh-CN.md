@@ -4,9 +4,9 @@
 
 把对话里的待办变成任务卡，明天回来接着做。手动记任务无需读取对话或使用模型。
 
-轻应用候选版 `0.3.1`，适用于 MiniMax Code 桌面端 `>=3.1.20`。无需安装 DSH。
+适用于 MiniMax Code 桌面端 `>=3.1.20`。无需安装 DSH。已经安装？请先看[升级步骤](#升级和卸载)。
 
-下方安装入口指向正式版 `0.2.2`。候选版尚未发布。试用时请[从源码构建](#从源码构建)，在独立测试数据目录中用虚构数据核对回复中的承诺、查看项目简报，并从原卡起草补验请求。
+试装候选版请[从源码构建](#从源码构建)，在独立测试数据目录中用虚构数据核对回复中的承诺、查看项目简报，并从原卡起草补验请求。
 
 ## 安装
 
@@ -21,7 +21,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 🤖 **也可以交给智能体**　在 MiniMax Code 的本地对话里发这句话。
 
 ```text
-请从 https://github.com/topmindspace/dsh-super-kanban/releases 找到最新的 minimax-v 正式版，下载 Super Kanban 轻应用 ZIP 和校验文件。校验通过后告诉我版本和权限，等我确认再安装。已有旧版先停下，不要覆盖。
+请从 https://github.com/topmindspace/dsh-super-kanban/releases 找到最新的 minimax-v 正式版，从同一标签下载 super-kanban.zip 和 super-kanban.zip.sha256。核对校验值和 plugin.json 版本后告诉我版本和权限，等我确认再安装。已有安装就停下，不要覆盖。
 ```
 
 <details>
@@ -37,21 +37,25 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 
 ## 升级和卸载
 
+**先比较已装版本和目标正式版。** 版本不明、相同或目标更旧时，不要卸载或覆盖。确认目标版本更高后，暂停同步，在「维护与备份 → 备份到文件」选「备份记录和已存文件」。
+
 🔄 **从作者市场安装**　管理 → 市场 → 检查更新，按提示点「更新」。
 
-**从 Git 导入或手动安装**　[直接导入](https://code.minimax.cn/docs/miniapp/authors/share)不会自动升级。先备份，再用新版 ZIP 替换旧版。重复导入可能重名。
+**从 Git 导入或手动安装**　[直接导入](https://code.minimax.cn/docs/miniapp/authors/share)不会自动升级，重复导入可能重名。请按下方步骤校验并安装新版 ZIP。
 
-升级前暂停同步，在「维护与备份 → 备份到文件」选「备份记录和已存文件」。重开后核对旧卡和交付文件，再恢复同步。
+重开后核对旧卡和交付文件，再恢复同步。
 
 <details>
 <summary>下载 ZIP、手动安装、回退或卸载</summary>
 
-[下载 0.2.2 ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [0.2.2 校验文件](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip.sha256) · [交给智能体安装](https://code.minimax.cn/docs/miniapp/authors/quickstart#finished)
+在 [Releases](https://github.com/topmindspace/dsh-super-kanban/releases) 选择最新的 `minimax-v` 正式版，从同一标签下载 `super-kanban.zip` 和 `super-kanban.zip.sha256`。[交给智能体安装](https://code.minimax.cn/docs/miniapp/authors/quickstart#finished)
 
 1. 两个文件放在同一目录。macOS 运行 `shasum -a 256 -c super-kanban.zip.sha256`，应显示 `OK`。Windows 用 PowerShell 运行 `Get-FileHash -Algorithm SHA256 .\super-kanban.zip`，与校验文件逐位核对。不一致就停止。
-2. 完全退出客户端。升级时先把旧的 `super-kanban/` 移到 `plugins/` 之外保留。找不到旧版时先停下。
-3. 把解压得到的整个 `super-kanban/` 放入客户端数据目录的 `plugins/`，保留隐藏文件。默认清单为 `~/.minimax/plugins/super-kanban/.minimax-plugin/plugin.json`。重开客户端，登录并启用。
-4. 卸载手动版时退出客户端并移走插件目录。要回退，先暂停两端同步，分开保存升级前后的完整备份并退出两端。用独立用户环境和数据目录安装旧包，恢复升级前的正常备份。不要给抢救中的看板原地降版，旧版导出的 JSON 可能丢失隔离标记。回到新版时用新版恢复升级后的备份，核对两端后再配对。
+2. 解压到临时目录，核对 `super-kanban/.minimax-plugin/plugin.json` 的 `version` 与标签中的版本号一致。升级时还要确认它高于已装版本。无法确认就停止。
+3. 完全退出客户端。升级时先把旧的 `super-kanban/` 移到 `plugins/` 之外保留。找不到旧版时先停下。
+4. 把解压得到的整个 `super-kanban/` 放入客户端数据目录的 `plugins/`，保留隐藏文件。默认清单为 `~/.minimax/plugins/super-kanban/.minimax-plugin/plugin.json`。重开客户端，登录并启用。
+
+卸载手动版时退出客户端并移走插件目录。要回退，先暂停两端同步，分开保存升级前后的完整备份并退出两端。用独立用户环境和数据目录安装旧包，恢复升级前的正常备份。不要给抢救中的看板原地降版，旧版导出的 JSON 可能丢失隔离标记。回到新版时用新版恢复升级后的备份，核对两端后再配对。
 
 </details>
 
@@ -103,7 +107,7 @@ DSH 和 MiniMax Code 默认各自保存。在「更多看板操作 → 维护与
 
 ## 从源码构建
 
-构建候选版时，检出本次待验收的提交。复现正式版时，使用 [0.2.2 源码](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.2)。在仓库根目录使用 Node.js `>=22.19.0` 运行。
+复现正式版时，检出与 ZIP 同一 `minimax-v` 标签的源码。构建候选版时，检出待验收的提交。在仓库根目录使用 Node.js `>=22.19.0` 运行。
 
 ```sh
 npm ci --prefix platform --ignore-scripts
@@ -115,7 +119,14 @@ node platform/scripts/check-minimax.mjs
 
 ## 测试环境
 
-候选版的桌面新装、升级、撤权和回退仍待实测。以下记录均来自早期版本。
+<details>
+<summary>2026-12-30 核验基线（非升级建议）</summary>
+
+当日正式版 `0.2.2` 的[源码](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.2) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [校验文件](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip.sha256)
+
+当日轻应用候选版 `0.3.1` 的桌面新装、升级、撤权和回退尚待实测。
+
+</details>
 
 **0.2.0 实测 · MiniMax Code 3.1.30，macOS arm64。** 从手动安装的 beta.13 升级，核对版本、旧任务数量、今日草稿、刷新、停止与重启。两项权限保持「下次询问」。测试账号未显示第三方市场入口。Windows 桌面端和真实模型待验。
 
