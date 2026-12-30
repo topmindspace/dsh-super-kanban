@@ -17,8 +17,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scope:
@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       mode: ${{ steps.diff.outputs.mode }}
+      mini: ${{ steps.diff.outputs.mini }}
+      pack: ${{ steps.diff.outputs.pack }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,6 +48,9 @@ jobs:
           fi
       - name: Docs and market only
         if: steps.diff.outputs.mode == 'limited'
+        run: echo "Full checks required for release"
+      - name: Core checks only
+        if: steps.diff.outputs.mode == 'core'
         run: echo "Full checks required for release"
 
   test:
@@ -120,8 +125,17 @@ jobs:
           node scripts/build-market-index.mjs --check
 
       - name: Package contents (npm pack --dry-run)
-        if: needs.scope.outputs.mode != 'limited'
+        if: needs.scope.outputs.mode != 'limited' || (needs.scope.outputs.pack == 'true' && matrix.node == '22.19')
         run: npm pack --dry-run --ignore-scripts --json | node scripts/check-package.mjs
+
+      # Full runs already cover these inputs in the MiniMax package job.
+      - name: Check affected Mini App sources and bundled guides
+        if: needs.scope.outputs.mini == 'true' && matrix.node == '22.19'
+        run: |
+          npm ci --prefix platform --ignore-scripts
+          npm test --prefix platform
+          npm run build:minimax --prefix platform
+          node scripts/prepare-minimax-import.mjs --check
 
   browser:
     needs: scope

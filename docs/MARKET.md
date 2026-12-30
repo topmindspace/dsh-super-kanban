@@ -22,8 +22,8 @@ DSH 在「插件 → 发现」中读取[市场索引](https://topmindspace.githu
 
 ## 发布前
 
-1. 更新根清单、变更记录、兼容范围、安装示例和预览标记。图标变化时同步 `docs/icon.svg`。提交候选代码，保持工作区干净。按[双端发版清单](RELEASE.md#正式发布前)在同一候选提交并行做云端全量检查、本机演练和双端真机验证。
-2. 安装[演练依赖与 Chromium](RELEASE.md)，运行 `npm run release -- --dry-run`。它会检查双端包、市场、浏览器、跨端和同版重启。`npm run release` 还会打印标签命令。两种方式都不会提交、打标签、推送、申请发布凭据或发布。
+1. 试装用完整源码 SHA 和包 SHA-256 区分，返修沿用原分支。定版时从上一正式版一次定号，更新根清单、变更记录、兼容说明和预览标记，安装示例保留已发布版本。图标变化时同步 `docs/icon.svg`。本项目的低风险合并长期授权不含发布机制、正式发布和公开入口更新，这些操作另需明确授权，可按批次一次列明动作、渠道和同范围返修，不授予自动合并权。按[合并清单](RELEASE.md#按影响审核与合并)核对候选，保持工作区干净。
+2. 安装[演练依赖与 Chromium](RELEASE.md)，按[正式发布清单](RELEASE.md#正式发布前)核对实际主线 SHA，云端核验全量 CI，本机并行隔离演练和双端真机验收。运行 `npm run release -- --dry-run` 即可覆盖下列演练项，无需串跑子命令。它会检查双端包、市场、浏览器、跨端和同版重启。`npm run release` 还会打印标签命令。两种方式都不会提交、打标签、推送、申请发布凭据或发布。
 3. 检查待发提交里的 `.github/workflows/release.yml`、发布脚本、依赖和版本差异。确认发布提交已合入 `main`，并且正式仓库的写权限仍符合单人维护前提。普通分支推送、PR 和本地构建不会发布 npm 包。
 
 ### 核对 npm 绑定
@@ -42,12 +42,12 @@ npm trust list dsh-super-kanban --registry=https://registry.npmjs.org --json
 
 ## 发布时怎样复用主线检查
 
-产品合并与发布分别核对双端全量检查和真机结果，分别取得授权。标签前核对 `main` 实际提交的 **CI** 和 **MiniMax Code preview**。发布流程按[完整提交号查询 GitHub](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow)，只认正式仓库由 `push` 触发的两份主线工作流。PR、手动触发、其他提交和同名检查均不能替代。
+日常产品合入按影响及必需检查验收。正式发布集中核对全量检查和双端真机结果。主线新增或更改任一端候选标记时两份工作流均跑全量。标签前核对 `main` 实际提交的 **CI** 和 **MiniMax Code preview**。发布流程按[完整提交号查询 GitHub](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow)，只认正式仓库由 `push` 触发的两份主线工作流。PR、手动触发、其他提交和同名检查均不能替代。
 
 | 主线结果 | 发布流程 |
 | --- | --- |
 | 完整通过 | 逐项复用同一 SHA 的成功套件，保留标签、版本、市场和 npm 验包检查 |
-| 合法精简 | `Classify changes` 中的 `Docs and market only` 步骤成功，CI 还须两个 Linux Node 检查成功。自动在标签上调用对应全量工作流，通过后才放行 |
+| 合法精简 | 对应工作流的 `Classify changes` 明确记录 `Docs and market only` 或 `Core checks only` 步骤成功，CI 还须两个 Linux Node 检查成功。自动在标签上调用对应全量工作流，通过后才放行 |
 | 仍在排队或执行 | 每 30 秒查询，约 30 分钟后仍未完成就停止发布。保留未验项并排查阻塞，禁止循环重试 |
 | 某套已取消，或等 30 秒后仍查不到运行记录 | 只在标签上补跑缺少的那套，成功后才能发布 |
 | 失败、无精简凭证却跳过必测任务、身份不符或查询异常 | 停止发布。仅当主线失败完全由未分配 runner 的容量取消造成时，按[定向重试](RELEASE.md#容量阻塞时的定向重试)核实处理。仍须全量通过，禁止重打标签 |
@@ -66,10 +66,11 @@ git apply --check market-index.patch
 git apply market-index.patch
 git diff -- .github/market-preview.json docs/index.json
 node scripts/build-market-index.mjs --check
-npm run check:version
 ```
 
-5. 生成补丁时仍按候选提交核对未改动的安装指南。提交前将公开安装示例、兼容范围和候选说明同步到已核实的 npm 版本，再跑 `npm run check:version` 和 `npm run check:docs`。保留尚未发布的轻应用说明。将核对过的市场和文档变更一起提交草稿 PR，确认两个 Linux Node 检查通过，核对索引历史、审阅结果及[实际变更所需的检查](RELEASE.md#产品合并前的全量核验)。修改 `docs/index.html` 会触发全量检查。获准后合入 `main`。分支部署以 `main` 的 `/docs` 为源，工作流使用 `GITHUB_TOKEN` 直接推送[不会触发 Pages 构建](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site#troubleshooting-publishing-from-a-branch)。必须核验 Pages 线上索引、落地页与精确版本安装。所有[授权目标](RELEASE.md#发布顺序和回退)通过即交付，重复 CI 只查一次并附链接、状态和未验项，默认不等、不另建跟踪，真实失败须报告。应用的授权与数据边界见[安全说明](../SECURITY.md)。
+5. 生成补丁时仍按候选提交核对未改动的指南。提交前把安装示例、兼容范围和候选说明同步到已验包版本。轻应用也已验包时可一并移除其标记并更新随包双语指南，尚未发布则保留原入口和标记。核对 `npm run check:version`、`npm run check:docs` 和隐私检查。稳定或需要审阅时把本批市场与文档变更放在一个 PR。此类更新即使包含 `docs/index.html`、`platform/minimax/README.md` 和 `README.zh-CN.md`，同仓 PR 与主线也可免桌面和浏览器矩阵。两个 Linux 必需检查仍覆盖页面、索引历史及受影响包，按[实际影响](RELEASE.md#按影响审核与合并)审阅，核实合并与公开更新授权后合入。
+
+分支部署以 `main` 的 `/docs` 为源，工作流使用 `GITHUB_TOKEN` 直接推送[不会触发 Pages 构建](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site#troubleshooting-publishing-from-a-branch)。必须核验 Pages 线上索引、落地页与精确版本安装。所有[授权目标](RELEASE.md#发布顺序和回退)通过即交付，重复 CI 只查一次并附链接、状态和未验项，默认不等、不另建跟踪，真实失败须报告。应用的授权与数据边界见[安全说明](../SECURITY.md)。
 
 ### 验包重试耗尽时
 

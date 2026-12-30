@@ -44,9 +44,16 @@ function checkJobs(key, run, get) {
   if (!Array.isArray(jobs) || jobs.length !== total_count) throw new Error("Incomplete job list for " + key);
   // Skipped matrices need not have expanded job names. Only an explicit
   // successful step on the official run can select the full tag fallback.
-  const limited = jobs.some(job => job.name === "Classify changes" && job.conclusion === "success" &&
-    job.steps?.some(step => step.name === "Docs and market only" &&
-      step.status === "completed" && step.conclusion === "success"));
+  const classifiers = jobs.filter(job => job.name === "Classify changes");
+  if (classifiers.length !== 1 || classifiers[0].conclusion !== "success") {
+    throw new Error("Missing or ambiguous classification for " + key);
+  }
+  const markers = classifiers[0].steps?.filter(step =>
+    ["Docs and market only", "Core checks only"].includes(step.name)) ?? [];
+  if (markers.some(step => step.status !== "completed" || !["success", "skipped"].includes(step.conclusion))) {
+    throw new Error("Unverified classification step in run " + run.id);
+  }
+  const limited = markers.some(step => step.conclusion === "success");
   const missing = new Set(limited ? (key === "ci" ? linux : []) : required[key]);
   for (const job of jobs) {
     if (job.run_id !== run.id || job.head_sha !== run.head_sha || job.head_branch !== "main" ||
