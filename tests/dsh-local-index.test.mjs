@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync, constants } from "node:sqlite";
 import test from "node:test";
 import { readDshLocalIndex } from "../server/dsh-local-index.mjs";
+import { importIdentity } from "../server/source-records.mjs";
 import { previewLocalIndex } from "../server/local-sources.mjs";
 import { segmentRoute } from "../server/session-sqlite.mjs";
 
@@ -59,6 +60,17 @@ for (const version of [2, 3]) test("DSH workspace v" + version + " only opens re
     title: "核对主目录", at: now, incarnation: now - 200 }], more: false });
   assert.deepEqual(f.list(undefined, second), { rows: [], more: false });
   assert.deepEqual(files, new Set([f.file, cache]));
+});
+
+test("title inbox skips only imported DSH incarnations before filling its page", t => {
+  const f = fixture(t);
+  f.add("first");
+  f.add("second");
+  f.commit();
+  const [first, second] = f.list().rows;
+  const receipts = new Set([importIdentity(first), importIdentity({ ...second, incarnation: second.incarnation - 1 })]);
+  assert.deepEqual(f.list({ titlesOnly: true, receipts }), { rows: [second], more: false, skipped: 1 });
+  assert.equal(f.list().rows.length, 2);
 });
 
 test("DSH ungrouped is opt-in and requires a verified projection in one active primary directory", t => {

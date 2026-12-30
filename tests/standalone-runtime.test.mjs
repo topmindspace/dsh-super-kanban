@@ -42,6 +42,39 @@ function fixture(t) {
   return { root, dshHome, open };
 }
 
+test("chat searches page through one project, and restart fences both grants and undo receipts", async t => {
+  const { open } = fixture(t);
+  const board = open();
+  const project = await board.run("project.create", { name: "Survey" });
+  const other = await board.run("project.create", { name: "Survey" });
+  for (let i = 0; i < 23; i++) {
+    await board.run("task.create", { title: "Review item " + i, projectId: i === 0 ? other.id : project.id,
+      status: i === 1 ? "done" : "backlog", notes: "Not for the model" });
+  }
+  const initial = await board.state();
+  assert.equal(initial.agentAccess.mode, "off");
+  const patch = { mode: "write", projectId: project.id, revision: initial.agentAccess.revision };
+  await board.run("agent.access", patch);
+  const call = board.service.boardTool;
+  assert.equal((await call("kanban_create", { project: "Survey", title: "Ambiguous" })).error, "project-mismatch");
+  const args = { status: "open", query: "REVIEW   item" };
+  const page = await call("kanban_search", args);
+  assert.equal(page.total, 21);
+  assert.equal(page.nextOffset, 20);
+  const last = await call("kanban_search", { ...args, offset: page.nextOffset });
+  assert.equal(last.tasks.length, 1);
+  assert.equal(last.more, false);
+  assert.equal(new Set([...page.tasks, ...last.tasks].map(row => row.id)).size, 21);
+  assert.doesNotMatch(JSON.stringify([page, last]), /Not for the model/);
+  const exported = (await request(board.service, "/export")).data;
+  assert.doesNotMatch(JSON.stringify(exported), /agentAccess/);
+  board.stop();
+  const reopened = open();
+  assert.notEqual((await reopened.state()).storage.instanceId, initial.storage.instanceId);
+  assert.equal((await reopened.command("agent.access", patch)).status, 409);
+  assert.equal((await reopened.service.boardTool("kanban_search", {})).ok, false);
+});
+
 test("standalone requires an explicit private directory and a SQLite write lock", t => {
   const { root, open } = fixture(t);
   for (const runtime of [null, {}, { kind: "other", dataDir: root }]) {

@@ -11,8 +11,9 @@ const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const ID = "super-kanban";
 const OUTPUT = join(ROOT, "dist/minimax");
 const PACKAGE_FILES = [
-  ".minimax-plugin/plugin.json", "package.json", "catalog.json", "icon.png",
-  "miniapp/miniapp.json", "miniapp/node/server.mjs", "README.md", "README.zh-CN.md",
+  ".minimax-plugin/plugin.json", "package.json", "catalog.json", "icon.png", "servers.mcp.json",
+  "miniapp/miniapp.json", "miniapp/node/server.mjs", "miniapp/node/board-mcp.mjs",
+  "README.md", "README.zh-CN.md",
 ];
 const WEB_FILES = ["board.js", "index.html", "react-dom.js", "react.js", "react-dom.LICENSE.txt", "react.LICENSE.txt"];
 const MARKET_PATH = ".agents/plugins/marketplace.json";

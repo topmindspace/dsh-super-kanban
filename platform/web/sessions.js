@@ -132,6 +132,14 @@ function miniMaxConversations(app) {
   });
 }
 
+// Own agent runs can invoke this app's MCP even when no approval is asked.
+// Only send the opaque run ID to our local server, never the prompt or reply.
+async function setAnalysisRunning(requestId, running) {
+  const result = await apiRequest("/analysis", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ requestId, running }), signal: AbortSignal.timeout(4000), keepalive: !running });
+  if (result?.ok !== true) throw new Error("analysis-guard-unavailable");
+}
+
 // Both actions use a fresh run with the same cancellation and permission policy.
 function miniMaxAgent(app, prompt) {
   if (!miniMaxSupports(app, "agent.run", app?.agent?.run) ||
@@ -168,9 +176,15 @@ function miniMaxAgent(app, prompt) {
       const result = await Promise.race([stopped, Promise.resolve().then(async () => {
         signal.throwIfAborted();
         if (!miniMaxLive()) throw { code: "AGENT_NOT_STARTED", reason: "CANCELLED" };
+        let guarded = false, unknown = false;
         try {
+          await setAnalysisRunning(requestId, true);
+          guarded = true;
+          if (cancelled || signal.aborted || !miniMaxLive()) throw { code: "CANCELLED" };
           return await app.agent.run({ requestId, text }, { onEvent });
         } catch (error) {
+          if (!guarded) throw { code: "AGENT_NOT_STARTED", reason: "BUSY" };
+          unknown = error?.code === "RESULT_UNKNOWN" || error?.code === "AGENT_OUTCOME_UNKNOWN";
           // Only a direct run rejection can confirm non-dispatch. In particular,
           // the local timeout/abort race also uses CANCELLED after dispatch.
           const reason = error?.code;
@@ -179,6 +193,10 @@ function miniMaxAgent(app, prompt) {
             throw { code: "AGENT_NOT_STARTED", reason };
           }
           throw { code: "NO_RESULT" };
+        } finally {
+          // The UI race can settle while the agent still runs. Only release
+          // here. Unknown outcomes stay blocked until this app run ends.
+          if (!unknown) await setAnalysisRunning(requestId, false).catch(() => {});
         }
       })]);
       if (cancelled || !miniMaxLive() || result?.status !== "finished" || !result.text || result.pendingQuestion) throw { code: "NO_RESULT" };

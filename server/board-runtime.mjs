@@ -24,6 +24,7 @@ export function standaloneDataDir(runtime) {
 const READS = new Set(["/state", "/events", "/merge-candidates", "/export", "/brief-schedule"]);
 const WRITES = new Set(["/paired-sync", "/backup-schedule", "/package/export", "/package/preview", "/package/restore", "/brief-schedule", "/delivery-files", "/command", "/backup", "/backup/preview", "/backup/restore"]);
 const COMMANDS = new Set([
+  "agent.access", "intake.discover", "intake.create", "intake.undo",
   "handoff.wait",
   "transcript.preview", "transcript.apply",
   "external.folders", "external.sessions", "external.create",
@@ -76,6 +77,7 @@ const SINGLE_TASK_EDITS = new Set([
 ]);
 
 const DIRECT = new Set([
+  "agent.access",
   "handoff.wait",
   "idea.add", "project.create", "project.retryCreate", "project.applyPlan", "source.activity",
   "source.matches", "source.suggest", "source.directories", "source.preview", "source.list",
@@ -92,7 +94,7 @@ const METADATA_EDITS = new Set(["project.update", "source.pause", "source.autoRe
 export function commandPlan(op, payload, standalone) {
   if (op === "source.apply") return { mode: "apply" };
   if (SESSION_READS.has(op)) return { mode: "session" };
-  if (op === "task.polishPrompt" || op.startsWith("external.") || op.startsWith("transcript.")) return { mode: "cancellable" };
+  if (op === "task.polishPrompt" || op.startsWith("external.") || op.startsWith("intake.") || op.startsWith("transcript.")) return { mode: "cancellable" };
   if (op === "task.relink" || op === "task.captureSession" || (!standalone && op === "task.reconcileProgress") ||
       (op === "task.linkSession" && payload.remove !== true) ||
       (!standalone && op === "task.update" && payload.patch &&

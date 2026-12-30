@@ -414,6 +414,22 @@ export function miniMaxSourceCase(language) {
       const currentTurn = await saveReviewed("Page loading check");
       assert.equal(currentTurn.externalRefs[0].nativeId, interrupted);
       assert.deepEqual(currentTurn.nextSteps, ["验证缓存"]);
+      await page.keyboard.press("Escape");
+      await drawer.waitFor({ state: "hidden" });
+      const missing = source.add(dir, { title: "Collect survey results" });
+      await project.locator('.sk-project-foot [aria-haspopup="menu"]').click();
+      await page.getByRole("menuitem", { name: t("查看本地会话"), exact: true }).click();
+      await button(row("Collect survey results"), "从正文提取").click();
+      await dialog.getByRole("alert").waitFor();
+      await fit("title-only");
+      const fallback = command("source.apply");
+      await button(dialog, "按标题建卡并关联").click();
+      assert.ok((await fallback).ok());
+      const imported = fixture.readState().tasks.filter(item => item.externalRefs?.some(ref => ref.nativeId === missing));
+      assert.equal(imported.length, 1);
+      assert.equal(imported[0].title, "Collect survey results");
+      assert.equal(imported[0].status, "backlog");
+      assert.equal(imported[0].projectId, task.projectId);
       assert.doesNotMatch(JSON.stringify([sent, fixture.readState()]), /private-history-block|failed-request|failed-reply/);
       assert.deepEqual(errors, []);
     } finally { source.close(); }

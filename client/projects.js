@@ -757,7 +757,7 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
     opened.current = true;
     if (browseFirst && !initial.tools && !initial.manage && !managerWanted.current) void scan(browseFirst, true);
   }, []);
-  const apply = (row, action) => {
+  const apply = (row, action, titleFallback = false) => {
     const current = activeConnection.current;
     if (!current || current.scope !== scope || current.tool !== tool ||
         sourceDirectoryKey(current.directory) !== sourceDirectoryKey(directory) || !preview || preview !== livePreview.current) return;
@@ -771,6 +771,7 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
         } else {
           if (filter === "ignored" || !preview.token) return;
           const result = await command("source.apply", { token: preview.token, nativeId: row.nativeId, action,
+            ...(titleFallback && { titleFallback: true }),
             id: action === "link" ? target : undefined,
             ...(action === "link" && selectedTask?.updatedAt ? { expectedUpdatedAt: selectedTask.updatedAt } : {}) });
           if (action === "link" || action === "create") confirmedTask = result.data?.id;
@@ -1070,6 +1071,7 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
             const extract = preview.token && !connection?.paused && (!owner || (!owner.archived && owner.status !== "done")) &&
               h("button", { type: "button", className: "sk-text", disabled: busy, onClick: e => turnPicker.start(e, {
                 key: { token: preview.token, nativeId: row.nativeId }, tool, owner: owner && taskChoice(owner),
+                useTitle: !owner && row.title && !row.titleFallback && row.title !== row.nativeId && (() => apply(row, "create", true)),
                 title: row.title, at: row.at, scope, pasteOnly,
               }) }, pasteOnly || !supportsTurnRead(tool) ? t("粘贴回复提取") : owner ? t("提取进展") : t("从正文提取"));
             const chosen = sameSource(highlight, connection) && row.nativeId === highlight.nativeId;
@@ -1169,7 +1171,7 @@ function projectImpactTasks(groups) {
   return tasks;
 }
 
-function ProjectsView({ standalone, projectChoices, recovering, onLinked, listCache, onAddTask, onPlan, onInbox, onExample, onMemory, memoryInventory, searchFieldRef, pageHeading = false, onSources, onExternal, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onInspect, inspecting, onEdit, onNew, projectSave, today, onScan, scanBusy }) {
+function ProjectsView({ standalone, projectChoices, recovering, onLinked, listCache, onAddTask, onPlan, onInbox, onExample, onMemory, memoryInventory, searchFieldRef, pageHeading = false, onSources, onExternal, onIntake, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onInspect, inspecting, onEdit, onNew, projectSave, today, onScan, scanBusy }) {
   const [query, setQuery] = React.useState(listCache?.current?.query || "");
   const [focus, setFocus] = React.useState(listCache?.current?.focus || "all");
   const [paging, setPaging] = React.useState(listCache?.current?.paging || {});
@@ -1532,6 +1534,7 @@ function ProjectsView({ standalone, projectChoices, recovering, onLinked, listCa
         h(Icon, { name: "search", size: 14 }),
         h("input", { ref: projectSearch, value: query, "aria-keyshortcuts": "/", placeholder: standalone ? t("搜索项目") : t("搜索项目或工作区"), "aria-label": standalone ? t("搜索项目") : t("搜索项目或工作区"), onChange: (event) => setQuery(event.target.value) }),
         query ? h("button", { type: "button", className: "sk-search-clear", "aria-label": t("清除搜索"), onClick: () => { setQuery(""); projectSearch.current?.focus(); } }, h(Icon, { name: "close", size: 13 })) : null) : null,
+      onIntake && h(IntakeButton, { onClick: onIntake }),
       onScan ? h("button", { type: "button", className: cx("sk-btn", firstAction === "scan" && "primary"), disabled: scanBusy, onClick: onScan }, t("扫描 DSH 会话")) : null,
       onSources ? h("button", { type: "button", className: cx("sk-btn", firstAction === "import" && "primary"), onClick: () => onSources({ scope: "new" }) }, t("从工具导入项目")) : null,
       onExternal && h("button", { type: "button", className: "sk-btn", "aria-haspopup": "dialog", onClick: onExternal }, t("从其他工具建卡")),

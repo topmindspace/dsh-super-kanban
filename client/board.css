@@ -147,6 +147,11 @@
 .sk-modal h3 svg{color:var(--sk-ink-3)}
 .sk-modal .sub{margin:0;font-size:11px;color:var(--sk-ink-3);line-height:1.55}
 .sk-modal.sk-native-review{width:min(440px,100%);min-width:0}
+.sk-header-main .sk-agent-state{font-size:11px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.sk-agent-access .sk-chip{transition:none}
+.sk-agent-access .sk-chip.on{background:var(--sk-primary);border-color:var(--sk-primary);color:var(--sk-on-primary)}
+.sk-agent-example{padding:12px;border-radius:10px;background:var(--sk-hover);font-size:12px}
+.sk-agent-example p{margin:6px 0;line-height:1.5}
 .sk-native-review .sk-modal-foot{flex-wrap:wrap}
 .sk-native-review .sk-modal-body>p{margin:0;line-height:1.55;color:var(--sk-ink-2)}
 .sk-native-targets{margin:0;padding:12px;border-radius:10px;background:var(--sk-surface-2);overflow-wrap:anywhere}
@@ -2420,6 +2425,58 @@ button.sk-project-deadline:focus-visible{outline:2px solid var(--sk-blue);outlin
 .sk-project-deadline[data-deadline=overdue] strong{color:color-mix(in srgb,var(--sk-red) 80%,var(--sk-ink))}
 /* A passive success message can overlap the next action in a narrow pane. */
 .sk-toast:not(.error):not(:has(*)){pointer-events:none}
+
+/* Recent session titles are reviewed in place before a single batch write. */
+.sk-modal.sk-recent-intake{width:min(790px,100%);min-width:0;max-height:min(90dvh,var(--sk-dialog-available,100vh));
+  gap:10px;container:sk-intake / inline-size;overflow-wrap:anywhere}
+.sk-recent-intake .sk-modal-body{gap:10px;overflow-x:hidden}
+.sk-recent-intake .sk-modal-body>*{min-width:0;flex:none}
+.sk-intake-line,.sk-recent-intake .sk-modal-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sk-intake-line>h3,.sk-intake-line>span,.sk-recent-intake .sk-modal-foot>span{margin-inline-end:auto}
+.sk-recent-intake .sk-btn{min-height:32px;height:auto;padding:6px 10px;white-space:normal;line-height:1.4}
+.sk-recent-intake .sk-btn:disabled{opacity:.5;cursor:default}
+.sk-recent-intake :is(.sk-input,.sk-select){min-width:0;max-width:100%;width:100%;height:32px}
+.sk-recent-intake .sk-select{appearance:auto;background-image:none;padding-inline:6px;text-overflow:ellipsis}
+.sk-intake-line .sk-input{flex:1 1 185px}
+.sk-intake-tools{font-size:12px;color:var(--sk-ink-2)}
+.sk-intake-tools summary{cursor:pointer;padding-block:2px}
+.sk-intake-tools .sk-intake-line{gap:0 16px;padding-block:6px}
+.sk-intake-tools p{margin-bottom:8px}
+.sk-intake-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(76px,18%) minmax(85px,24%);
+  gap:6px 10px;align-items:center;padding:5px 8px;border-top:1px solid var(--sk-line-soft)}
+.sk-intake-row>*{min-width:0}
+.sk-intake-choice{display:flex;align-items:center;gap:10px;padding-block:6px;cursor:pointer}
+.sk-intake-choice>span{min-width:0}
+.sk-intake-title{font-weight:550;font-size:13px;line-height:1.5;color:var(--sk-ink)}
+.sk-intake-edit{display:flex;align-items:center;gap:6px;justify-self:end;max-width:100%;
+  padding:6px;border:0;border-radius:6px;min-height:32px;background:none;color:var(--sk-ink-2);font:inherit;font-size:12px;cursor:pointer}
+.sk-intake-edit:is(:hover,:focus-visible,[aria-expanded=true]){color:var(--sk-ink);background:var(--sk-surface-2)}
+.sk-intake-edit>span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sk-intake-edit>svg{flex:none}
+.sk-intake-editor{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;margin:0 0 6px 26px}
+.sk-intake-editor .sk-input{flex:1 1 230px}
+.sk-intake-editor .sk-select{flex:1 1 125px}
+.sk-recent-intake .sk-modal-foot .sk-text{margin-inline-start:8px;white-space:normal;color:var(--sk-accent)}
+.sk-intake-row input[type=checkbox]{flex:none;margin:0;width:16px;height:16px;cursor:pointer;accent-color:var(--sk-accent)}
+.sk-intake-row .sk-input{font-size:13px;font-weight:550}
+.sk-intake-row small{display:block;margin-top:3px;font-size:12px;color:var(--sk-ink-2);line-height:1.45}
+.sk-intake-tag{justify-self:start;font-size:12px;line-height:1.4;padding:3px 7px;border-radius:7px;
+  color:var(--sk-ink-2);background:var(--sk-surface-2)}
+.sk-intake-tag[data-recommended],.sk-intake-receipt{color:var(--sk-green);background:color-mix(in srgb,var(--sk-green) 10%,transparent)}
+.sk-intake-receipt{border-radius:8px;padding:6px 10px}
+.sk-intake-row[data-selected]{background:color-mix(in srgb,var(--sk-accent) 5%,transparent)}
+.sk-recent-intake .sk-modal-foot .sk-select{width:175px}
+@container sk-intake (max-width:565px){
+  .sk-intake-row{grid-template-columns:minmax(0,1fr) minmax(95px,48%);gap:0 6px;padding-inline:4px}
+  .sk-intake-choice{grid-column:1/-1}
+  .sk-intake-tag{margin-inline-start:26px}
+  .sk-recent-intake .sk-modal-foot .sk-select{width:55%}
+  .sk-intake-receipt{max-height:20dvh;overflow:auto}
+  .sk-recent-intake .sk-modal-foot .sk-btn.primary:only-of-type{width:100%}
+}
+@media(max-width:560px){
+  .sk-modal.sk-recent-intake{padding:12px}
+}
 
 /* Session inbox and literal, unverified file references. */
 .sk-modal.sk-session-inbox{width:min(568px,100%);min-width:0;max-height:min(90vh,var(--sk-dialog-available,100vh));overflow-wrap:anywhere}

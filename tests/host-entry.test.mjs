@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { EventEmitter } from "node:events";
 
 import { apply, name } from "../index.mjs";
 import { resolveBoardHome } from "../server/service.mjs";
@@ -45,7 +46,7 @@ class MockResponse {
 }
 
 function fakeCtx(admit) {
-  const captured = { disposers: [], warnings: [] };
+  const captured = { disposers: [], warnings: [], tools: new Map() };
   const connection = { admit };
   const track = (value) => {
     if (typeof value === "function") captured.disposers.push(value);
@@ -58,6 +59,7 @@ function fakeCtx(admit) {
     },
     inject(_deps, callback) {
       callback({
+        tools: { register(tool) { captured.tools.set(tool.name, tool); } },
         effect(fn) {
           return track(fn());
         },
@@ -110,6 +112,75 @@ async function callHandler(registered, { url = `${API_PREFIX}/ping`, method = "G
 }
 
 const owner = { peer: { principal: { kind: "owner" } } };
+
+test("DSH chat tools enforce owner-selected access and use the ordinary card writer", async t => {
+  const { captured } = setup(t, () => owner);
+  const { registered, tools } = captured;
+  assert.deepEqual([...tools.keys()], ["kanban_search", "kanban_create"]);
+  const exec = { agent: { id: "trial-session" }, signal: new AbortController().signal };
+  async function call(name, args, context = exec) {
+    const tool = tools.get(name);
+    const data = await tool.execute(args, context);
+    assert.deepEqual(tool.output.render(args, data), [{ type: "text", text: data }]);
+    return JSON.parse(data);
+  }
+  async function command(op, payload, principal = "owner", status = 200) {
+    const req = Object.assign(new EventEmitter(), { url: API_PREFIX + "/command", method: "POST",
+      headers: { "content-type": "application/json" } });
+    const res = new MockResponse();
+    const pending = registered.handler(req, res, { principal: { kind: principal } });
+    req.emit("data", Buffer.from(JSON.stringify({ op, payload })));
+    req.emit("end");
+    await pending;
+    assert.equal(res.status, status, res.body);
+    return JSON.parse(res.body).data;
+  }
+  const search = () => call("kanban_search", {});
+  const create = title => call("kanban_create", { title });
+  await command("agent.access", { mode: "write", projectId: "" }, "guest", 403);
+  assert.equal((await search()).ok, false);
+  const project = await command("project.create", { name: "Trial" });
+  const grant = async mode => command("agent.access", { mode, projectId: project.id, revision: (await command("agent.access", {})).revision });
+  await command("task.create", { title: "Private card outside project" });
+  await command("task.create", { title: "Prepare review", notes: "Private note", projectId: project.id });
+  await grant("read");
+  assert.equal((await create("Not allowed")).ok, false);
+  const visible = await search();
+  assert.equal(visible.tasks.length, 1);
+  assert.equal(visible.tasks[0].title, "Prepare review");
+  assert.deepEqual(Object.keys(visible.tasks[0]).sort(), ["id", "status", "title"]);
+  await grant("write");
+  for (const args of [{ title: "Wrong", project: "Elsewhere" }, { title: "Bypass", status: "done" },
+    { title: "multi\nline" }, { title: " " }, { title: "a".repeat(81) }]) {
+    assert.equal((await call("kanban_create", args)).ok, false);
+  }
+  assert.equal((await call("kanban_search", {}, {})).ok, false);
+  assert.equal((await call("kanban_create", { title: "Cancelled" }, { ...exec, signal: AbortSignal.abort() })).ok, false);
+  const [first, repeated] = await Promise.all([create("Review layout"), create(" review   layout! ")]);
+  assert.equal(first.created, true);
+  assert.equal(first.task.status, "backlog");
+  assert.deepEqual(repeated, { ...first, created: false });
+  assert.equal((await search()).tasks.length, 2);
+  const old = await command("agent.access", {});
+  await grant("off");
+  await command("agent.access", { mode: "write", projectId: project.id, revision: old.revision }, "owner", 409);
+  assert.equal((await search()).ok, false);
+  await grant("write");
+  const invocation = { ...exec, callId: "one-user-request" };
+  const replay = () => call("kanban_create", { title: "Recheck my task" }, invocation);
+  const added = await replay();
+  assert.equal(added.created, true);
+  assert.equal((await replay()).created, false);
+  await command("task.update", { id: added.task.id, patch: { title: "Revised name" } });
+  assert.equal((await replay()).error, "conflict");
+  await command("task.update", { id: added.task.id, patch: { projectId: null } });
+  assert.equal((await replay()).error, "conflict");
+  assert.equal((await search()).tasks.length, 2);
+  const result = await command("project.update", { id: project.id, patch: { archived: true } });
+  assert.ok(result.archived);
+  await command("project.update", { id: project.id, patch: { archived: false } });
+  assert.equal((await search()).ok, false);
+});
 
 test("index exports the plugin name and mounts an auth-required prefix route", (t) => {
   assert.equal(name, "super-kanban");

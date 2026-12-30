@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { SESSION_FILE_NAME, alternateSessionLog, sessionFileSignature } from "./sessions.mjs";
 import { segmentRoute } from "./session-sqlite.mjs";
-import { indexDirectory, SOURCE_LIMIT, folderBatchSize, validSourceId, matchesIndexFolder, matchesIndexTitle } from "./source-records.mjs";
+import { indexDirectory, SOURCE_LIMIT, folderBatchSize, validSourceId, matchesIndexFolder, matchesIndexTitle, importIdentity } from "./source-records.mjs";
 
 const record = value => value && typeof value === "object" && !Array.isArray(value);
 const safeId = id => validSourceId(id) && id !== "." && id !== ".." && !Object.hasOwn(Object.prototype, id);
@@ -309,7 +309,15 @@ function inspectIndex({ directory, discover = false, now = Date.now(), page, hom
   }
   if (registry.signature !== sessionFileSignature(fs.lstatSync(file)) ||
       stamp !== segmentStamp(segments, fileDb)) throw new Error("locked");
-  const rows = candidates.filter(row => !children.has(row.nativeId));
+  let skipped = 0;
+  const rows = candidates.filter(row => {
+    if (children.has(row.nativeId)) return false;
+    if (!discover && page?.receipts?.size && page.receipts.has(importIdentity(row))) {
+      skipped++;
+      return false;
+    }
+    return true;
+  });
   const sourceFor = row => ({ home, row: { ...row }, log: logs.get(row.nativeId), workspace: file, segments, fileDb,
     cacheFile: path.join(cacheDir, row.nativeId + ".json"), registrySignature: registry.signature, segmentSignature: stamp });
   if (wantedId) {
@@ -326,5 +334,5 @@ function inspectIndex({ directory, discover = false, now = Date.now(), page, hom
   const limit = discover ? folderBatchSize(page) : SOURCE_LIMIT;
   const visible = items.slice(offset, offset + limit);
   if (!discover) for (const row of visible) sources.set(row, sourceFor(row));
-  return { [discover ? "directories" : "rows"]: visible, more: items.length > offset + limit };
+  return { [discover ? "directories" : "rows"]: visible, more: items.length > offset + limit, ...(skipped && { skipped }) };
 }

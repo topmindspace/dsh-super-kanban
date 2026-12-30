@@ -5,15 +5,24 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-**正式版本**　DSH 插件 `0.13.2`，MiniMax Code 轻应用 `0.2.3`。
+**候选准备记录（2026-12-30）**　准备 DSH 插件 `0.13.3` 和 MiniMax Code 轻应用 `0.2.4` 时，公开版本分别为 `0.13.2` 和 `0.2.3`。
 
-**Public releases.** DSH plugin `0.13.2` and MiniMax Code Mini App `0.2.3`.
+**Candidate preparation (2026-12-30).** When preparing DSH plugin `0.13.3` and MiniMax Code Mini App `0.2.4`, the public versions were `0.13.2` and `0.2.3`, respectively.
 
 ## [Unreleased]
 
-- 从其他工具提取时，区分读取权限、问答不完整和过滤后无可用文字。Codex 和 Claude Code 的长工具输出挤掉本轮开头时，在大小限制内补读核对。MiniMax Code 可从提取失败页转到标题草稿，保留已编辑的标题和目标项目，同名任务会提醒。
+## [0.13.3] - 2026-12-30
 
-**English.** External session imports distinguish access problems, incomplete exchanges and filtered replies. Codex and Claude Code can recover the start of a turn after long tool output within the read limit. The Mini App offers a title-only draft after a failed extraction, keeps edits and warns about matching task titles.
+DSH 插件 `0.13.3` 和 MiniMax Code 轻应用 `0.2.4` 独立发布。升级前请暂停同步，导出含附件的完整备份。
+
+**English.** DSH plugin `0.13.3` and MiniMax Code Mini App `0.2.4` ship separately. Pause sync and export a full backup including attachments before upgrading.
+
+- DSH 和 MiniMax Code 新增「发现近期任务」。跨工具推荐近期任务，减少已完成事项、提问和重复标题的干扰。筛选后只处理可见勾选项，逐项说明跳过原因。同一页面重开窗口仍可限时撤销。
+- 在「更多看板操作」里为一个项目开启 AI 对话操作，可按状态分页查询任务或直接建待办。默认关闭，可从看板顶部撤权。MiniMax 内部 AI 提炼期间暂停查建。
+- DSH 自动扫描会跳过只查卡或建卡的对话轮次。跨工具发现时，疑似看板操作的标题留待手动确认。
+- 从其他工具提取时，区分读取权限、问答不完整和过滤后无可用文字。Codex 和 Claude Code 的长工具输出挤掉本轮开头时，在大小限制内补读核对。DSH 已连接来源可按标题建卡并关联。MiniMax Code 可从提取失败页转到标题草稿，保留已编辑的标题和目标项目，同名任务会提醒。
+
+**English.** Both hosts can suggest recent chat titles across tools, assign a project in bulk, skip duplicates and undo a batch. Filters limit batch creation to visible selections. Reopen the same page’s picker to undo. Optional chat tools search by status, page through results or create tasks in one selected project. MiniMax pauses the tools during in-app AI analysis. DSH skips board-only tool turns during automatic scans. Likely board commands stay available for manual review across tools. DSH can use a linked source’s title after a failed extraction. External session imports distinguish access problems, incomplete exchanges and filtered replies. Codex and Claude Code can recover the start of a turn after long tool output within the read limit. The Mini App offers a title-only draft after a failed extraction, keeps edits and warns about matching task titles.
 
 ## [0.13.2] - 2026-12-30
 
@@ -932,7 +941,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.2...HEAD
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.3...HEAD
+[0.13.3]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.11...v0.13.0

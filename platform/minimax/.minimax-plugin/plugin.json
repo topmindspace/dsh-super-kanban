@@ -2,17 +2,17 @@
   "schemaVersion": 1,
   "name": "super-kanban",
   "displayName": "Super Kanban · 个人工作台",
-  "version": "0.2.3",
-  "description": "从最近会话或 DSH 等本机工具的回复提取任务，核对进度与交付后继续工作。",
+  "version": "0.2.4",
+  "description": "从本机会话推荐任务，批量建卡。授权后可在对话中查询看板和新建待办。",
   "author": "topmindspace",
   "category": "Productivity",
   "icon": "icon.png",
   "exampleQueries": [
     "打开 Super Kanban，查看我的项目和任务。",
-    "打开个人工作台，我想把当前会话整理成任务。",
+    "帮我在 Super Kanban 里建一张待办卡，标题是整理上线清单。",
     "Open Super Kanban to review my tasks."
   ],
   "apps": [],
   "skills": [],
-  "mcpServers": []
+  "mcpServers": ["servers.mcp.json"]
 }

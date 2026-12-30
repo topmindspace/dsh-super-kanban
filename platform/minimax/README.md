@@ -83,8 +83,21 @@ Consider this fictional reply. “Fixed the sign-in button. The English interfac
 
 Tracking never calls AI, changes cards or accepts work automatically. Select **Clear and stop** in the list to clear unsaved suggestions and chat titles.
 
+## Batch creation and chat controls
+
+In **Today** or **Projects**, choose **Find recent tasks**. The board suggests tasks locally from seven days of chat titles across tools, without a model. Choose **Select suggestions**, review titles and projects, then confirm. Only visible selections count. The board skips previously imported chats and matching titles in the same project. Review similar titles yourself. Reopen the picker on the same page within five minutes to **Undo batch**. Only untouched new cards without references from the latest batch move to the trash.
+
+If a chat from another tool has a title but no readable reply, choose **Use title only** to continue editing the draft. To record progress, paste a reply and check it before saving.
+
+Open **More board actions → AI chat controls**. Choose **Search tasks** or **Search and create tasks**, select one project or **Unassigned** and save. In your host chat, ask “What’s still open in Super Kanban?” With creation enabled, try “Create a Super Kanban task called Review trial feedback.”
+
+Access starts off. Once enabled, all host chats with these tools can get task IDs, titles and statuses in scope. Creation access lets them add tasks directly. The tools cannot read notes, edit or delete existing cards. Revoke access in the board header at any time. Restarting the service clears it.
+
+While the board runs an AI analysis, its chat tools pause for all chats to prevent imported text from triggering actions. The tools resume when the run ends. If the host loses contact and cannot confirm completion, restart the Mini App and enable access again.
+
 ## Data & access
 
+- **Chat controls.** The host-managed MCP tools use a separate grant on the board. Task results may enter chat history or reach the model.
 - **Chats.** `session:read` covers every user chat, even when you pick one. Check access under **Mini Apps → Installed → App actions → View details**. Some versions use permission switches. After revocation the app may learn of a denial on its next read. Saved cards remain.
 - **Agent.** Confirm each request for refinement, ranking, planning or review. The host agent runs through `agent:run` and may use remote models, credits, files, shell commands and tools. The board requests text only, denies tool requests and tries to cancel when a tool starts. Preauthorized actions may still run. Stopped or timed-out requests may still incur charges.
 - **Local access.** The host starts a Node service on `127.0.0.1`. The board and saved files live under `context.dataDir/super-kanban/`. Imports can read selected files, logs or local tool histories. The app does not directly launch external programs, invoke installed tools or Connectors, use the microphone or camera, send system notifications, handle file extensions or monitor your active host page.
@@ -120,9 +133,9 @@ node platform/scripts/check-minimax.mjs
 Use `dist/minimax/super-kanban/` or the ZIP with its checksum from the same build. Check **Maintenance & backup → Interface build** against `CLIENT_BUILD` in `miniapp/client/board.js`. React and ReactDOM MIT notices are in `miniapp/client/`.
 
 <details>
-<summary>Release files for the changes listed on 2026-12-30</summary>
+<summary>2026-12-30 upgrade checks · previous version for reference only</summary>
 
-Mini App `0.2.3` · [source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.3) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip.sha256)
+Upgrade checks for Mini App candidate `0.2.4` used the previous public release `0.2.3` · [source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.3) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip.sha256)
 
 The version in `.minimax-plugin/plugin.json` must match the release tag. The minimum desktop version is listed in `miniapp/miniapp.json` as `>=3.1.20`.
 
@@ -130,7 +143,9 @@ The version in `.minimax-plugin/plugin.json` must match the release tag. The min
 
 ## Tested environment
 
-**0.2.0 on MiniMax Code 3.1.30, macOS arm64.** Upgraded the manual installation from beta.13. Verified the version and permission prompts, existing task count, a draft in Today, refresh, stop and restart. Both permissions stayed on Ask next time. This account had no third-party marketplace menu. Windows desktop and live model testing are pending.
+**Development build on MiniMax Code 3.1.30, macOS arm64.** A live model searched and created tasks in an isolated Mini App. Cross-tool suggestions, batch creation, duplicate handling and undo used synthetic chats. Windows desktop testing is pending.
+
+**0.2.0 on MiniMax Code 3.1.30, macOS arm64.** Upgraded the manual installation from beta.13. Verified the version and permission prompts, existing task count, a draft in Today, refresh, stop and restart. Both permissions stayed on Ask next time. This account had no third-party marketplace menu.
 
 Earlier builds
 

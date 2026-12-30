@@ -34,6 +34,14 @@ Super Kanban runs inside DSH or as a separately installed MiniMax Code Mini App.
 
 In DSH, the host admits the owner. In MiniMax, the [host's loopback guard](https://github.com/MiniMax-AI/MiniMax-Code-MiniApps/blob/main/docs/runtime.md#loopback-authentication) authenticates requests before the app handler. The app binds only to the assigned 127.0.0.1 port. At startup it keeps its routes closed until an unauthenticated local probe receives HTTP 401. A failed check closes the listener. The app also checks Host and Origin and limits headers and request duration. These checks depend on a trusted host and OS account. Do not expose the listener through a proxy or run the entry as a public server.
 
+### Host chat controls and recent task suggestions
+
+From DSH plugin `0.13.3` and MiniMax Mini App `0.2.4`, **AI chat controls** are off by default. DSH registers native tools. MiniMax uses host-managed MCP behind its loopback guard. Neither integration requires a public MCP server. Host authentication alone does not grant the tools access to the board.
+
+- The board grants access to one project or **Unassigned** for **all host chats able to invoke these tools**. Results can enter chat history and reach the model. `kanban_search` returns the scope, counts and unarchived task IDs, titles and statuses. Hidden tags and view filters do not narrow this grant. The tools cannot read notes or attachments, edit existing cards or delete them.
+- With creation enabled, `kanban_create` can add a task directly without a second board confirmation. Use search-only access if a chat processes untrusted text. Revoke access from the board header. Restarting the service clears the grant. It is excluded from backups and sync. In MiniMax, both tools pause across chats during in-app AI analysis. If the host cannot confirm completion, restart the Mini App before enabling access again.
+- **Find recent tasks** runs locally when opened. The board uses recent titles and metadata from selected tools to suggest tasks without a model. Some adapters read bounded log sections to verify identity or find titles. Check the tool list and project before confirming. This action creates independent cards without enabling background imports. Undo moves only unchanged, unreferenced new cards to the trash. It does not erase data already exported or synced.
+
 ### Where data lives
 
 - In MiniMax Code Mini App 0.2.2 and later, manual package transfers and incoming paired packages use private temporary directories under `context.dataDir/super-kanban/`. Allow space there for the upload and its decrypted copy. DSH continues to use the system temporary directory. Pairing has a separate opt-in for the exchange folder.

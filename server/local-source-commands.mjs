@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { t } from "./i18n.mjs";
 import { badRequest, clipText, conflict, notFound } from "./http.mjs";
 import { TEXT_LIMITS } from "./store.mjs";
+import { identity, importReceipts } from "./external-import.mjs";
 import {
   SOURCE_LIMIT, SOURCE_IGNORE_LIMIT, sameConnection, directoryCatalog, indexDirectory,
   LOCAL_TOOLS, SUGGESTED_TOOLS, FILE_INDEX_TOOLS,
@@ -186,6 +187,9 @@ export function createLocalSourceController({
 
   async function readSource(input, signal) {
     try {
+      // A whole page may have already been captured from the title inbox.
+      // Keep them out of the worker's page, then recheck live ownership after I/O.
+      if (input.page?.filter === "new") input.page.receipts = importReceipts(getState());
       const result = await localPreview(input, { signal });
       if (input.matchOnly || input.discover || input.matchDirectories) return result;
       if (!Array.isArray(result?.rows)) throw new Error("incompatible");
@@ -396,7 +400,8 @@ export function createLocalSourceController({
       // the post-I/O board; no await separates these checks and the transaction.
       const granted = hasGrant();
       const excluded = granted && candidates.length ? excludedForIntake(key) : null;
-      candidates = excluded ? candidates.filter(r => !excluded.has(r.nativeId)) : [];
+      const receipts = excluded && importReceipts(getState());
+      candidates = excluded ? candidates.filter(r => !excluded.has(r.nativeId) && !receipts.has(identity(r))) : [];
       // Hitting exactly ten is fine. Report a deferral only if the cap hid
       // known candidates, or prevented this still-authorized read altogether.
       const limited = granted && (remaining === 0 || candidates.length > remaining ||
@@ -644,6 +649,8 @@ export function createLocalSourceController({
       // The ordinary activity API keeps its original linked + unlinked feed.
       if (joinableOnly === true) {
         for (const task of getState().tasks) for (const ref of task.externalRefs || []) rows.delete(sourceKey(ref));
+        const receipts = importReceipts(getState());
+        for (const [key, { row }] of rows) if (receipts.has(identity(row))) rows.delete(key);
       }
       const ordered = [...rows.values()].sort((a, b) => b.row.at - a.row.at || sourceKey(a.row).localeCompare(sourceKey(b.row)));
       const visible = ordered.slice(0, 6);
@@ -872,6 +879,10 @@ export function createLocalSourceController({
             JSON.stringify(owned) !== JSON.stringify(ownedIds())) {
           throw conflict(t("会话列表已变化，请重新查看此页"));
         }
+        if (filter === "new") {
+          const receipts = importReceipts(getState());
+          result.rows = result.rows.filter(row => !receipts.has(identity(row)));
+        }
         return { ...result, offset, filter, token: filter === "ignored" ? null : storeSourcePreview(key, result.rows) };
       } finally { finishManualRead(job); }
     },
@@ -954,6 +965,16 @@ export function createLocalSourceController({
         if (linked.archived) throw conflict(t("该会话已关联归档任务「{0}」，请先恢复或解除关联", [linked.title]));
         if ((payload.action === "create" || payload.id === linked.id) && withinScope(linked, preview.scope)) return linked;
         throw conflict(t("该会话已关联其他任务"));
+      }
+      // A one-off title import owns this session without being a live link.
+      // Only an explicit link to that same card may upgrade its permissions.
+      const digest = identity(ref);
+      const imported = state.tasks.find(task => task.createIntent === digest);
+      if (imported) {
+        if (payload.action === "create" && !reviewedTitle && !imported.archived && withinScope(imported, preview.scope)) return imported;
+        if (payload.action !== "link" || payload.id !== imported.id) throw conflict(t("该会话已关联其他任务"));
+      } else if (state.recovery?.some(entry => entry.task?.createIntent === digest)) {
+        throw conflict(t("任务或关联已变化。请关闭并重新核对。"));
       }
       let task;
       if (payload.action === "link") {
@@ -1048,16 +1069,19 @@ export function createLocalSourceController({
   // this ID before creating or linking. No asynchronous work inside a write.
   async function applyPreview(payload, signal) {
     const preview = previews.get(payload.token) || activityTokens.get(payload.token);
-    if (["minimax", "pi", "grok"].includes(preview?.tool) && ["create", "link"].includes(payload.action)) {
-      const ref = preview.rows.find(row => row.nativeId === payload.nativeId);
+    const fallback = payload.action === "create" && payload.titleFallback === true;
+    if (fallback || (["minimax", "pi", "grok"].includes(preview?.tool) && ["create", "link"].includes(payload.action))) {
+      const ref = preview?.rows.find(row => row.nativeId === payload.nativeId);
       if (!ref || preview.expires <= Date.now()) throw conflict(t("预览已过期，请刷新来源"));
       const key = localScope(preview);
-      getConnection(key);
+      const connection = getConnection(key), binding = epoch(bindingEpoch, key);
+      if (fallback && (connection.paused || connection.ignored.includes(ref.nativeId) || !ref.title ||
+          ref.titleFallback || ref.title === ref.nativeId)) throw conflict(t("来源已变化，请刷新来源"));
       const job = startManualRead([key]);
       try {
         const { rows } = await readSource({ ...key, ids: [ref.nativeId] }, AbortSignal.any([signal, job.abort.signal]));
         requireCurrentBoard();
-        if (isStopped() || job.cancelled || signal.aborted || rows.length !== 1 ||
+        if (isStopped() || job.cancelled || signal.aborted || rows.length !== 1 || (fallback && binding !== epoch(bindingEpoch, key)) ||
             rows[0].title !== ref.title || rows[0].at !== ref.at || rows[0].titleFallback !== ref.titleFallback) {
           throw conflict(t("来源已变化，请刷新来源"));
         }

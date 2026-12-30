@@ -1,4 +1,5 @@
 import path from "node:path";
+import { createHash } from "node:crypto";
 
 // Intake ignores are shared by all scopes for exactly this tool and directory.
 export const importTarget = key => JSON.stringify([key.tool, key.directory]);
@@ -108,6 +109,12 @@ const storedDirectory = (v) => validDirectory(v) || (typeof v === "string" && v.
   !v.includes("\0") && (path.win32.isAbsolute(v) || path.posix.isAbsolute(v)));
 export const validSourceId = (id) => typeof id === "string" && /^[\w.-]{1,160}$/.test(id);
 export const sourceKey = (ref) => ref.tool + ":" + ref.nativeId;
+// Local import receipts work across restarts and same-host restores without
+// retaining the external ID. They are not a reusable file permission.
+export function importIdentity(row) {
+  return createHash("sha256").update(JSON.stringify(["external-import/v1", row.tool, row.nativeId,
+    row.tool === "dsh" ? row.incarnation : null])).digest("hex");
+}
 // A saved refresh grant is deliberately not an intake grant. Require the
 // timestamp as well as the positive flag; damaged/older grants fail closed.
 export const importStart = c => c?.autoImport === true && Number.isSafeInteger(c.autoImportSince) &&

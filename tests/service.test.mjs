@@ -1758,6 +1758,54 @@ test("scan.cancel acknowledges a scan that owns the mutex", async (t) => {
   assert.match(state.message, /取消/);
 });
 
+test("DSH board tool conversations do not generate extra cards, but later development work still does", async t => {
+  const { home, service, fixture } = await setup(t, { withSessions: true,
+    sessionOptions: { title: "Super Kanban 创建并查询任务" } });
+  const text = value => ({ content: [{ type: "text", text: value }] });
+  function session(id) {
+    const file = path.join(home, "sessions", "escaped-demo", id, SESSION_FILE_NAME);
+    writeFileDeep(file, framesOf([event("session", 1, T0, { id, createdAt: T0, cwd: fixture.workspaceDir })]));
+    let seq = 1;
+    return (type, data) => fs.appendFileSync(file, framesOf([event(type, ++seq, T0 + seq, data)]));
+  }
+  function finish(add, names) {
+    const args = { kanban_create: { title: "核对试用文案" }, kanban_search: { status: "open" }, bash: { command: "npm test" } };
+    for (const name of names) {
+      const callId = "call-" + name;
+      add("tool/call", { name, callId, turn: 1, arguments: args[name] });
+      add("tool/result", { toolCallId: callId, message: text('{"ok":true}') });
+    }
+    add("assistant/message", { message: text("目前有一张待办，核对试用文案。") });
+    add("turn/end", { turn: 1, reason: { kind: "completed" } });
+  }
+  const scan = async () => {
+    await command(service, "scan.start", { mode: "incremental" });
+    const result = await waitForScan(service);
+    assert.equal(result.state, "done");
+    assert.equal(result.processed, 3);
+    return (await request(service, {})).json.tasks.map(task => task.primarySessionId).sort();
+  };
+  const chat = session("sess-alpha"), search = session("search-only"), mixed = session("mixed");
+  search("user/message", text("查一下未完成的任务"));
+  search("turn/start", { turn: 1 });
+  finish(search, ["kanban_search"]);
+  mixed("user/message", text("运行登录测试并在 Super Kanban 上查看待办"));
+  mixed("turn/start", { turn: 1 });
+  mixed("goal/change", { kind: "goal/change", version: 1, operation: "create",
+    goal: { id: "login", revision: 1, phase: "active", objective: "验证登录流程" } });
+  finish(mixed, ["bash", "kanban_search"]);
+  chat("user/message", text("帮我在 Super Kanban 建一张核对试用文案的待办并查回"));
+  chat("turn/start", { turn: 1 });
+  assert.deepEqual(await scan(), ["mixed"], "scan before the model calls its first tool");
+  finish(chat, ["kanban_create", "kanban_search"]);
+  assert.deepEqual(await scan(), ["mixed"]);
+  chat("user/message", text("请修复登录页的排版并补充回归测试"));
+  chat("turn/start", { turn: 2 });
+  chat("assistant/message", { message: text("我会先检查登录页布局。") });
+  chat("turn/end", { turn: 2, reason: { kind: "completed" } });
+  assert.deepEqual(await scan(), ["mixed", "sess-alpha"]);
+});
+
 test("first scan exposes named stages and keeps work signaled by replies and images", async (t) => {
   const { home, service } = await setup(t, { withSessions: true });
   const content = (value) => typeof value === "string" ? [{ type: "text", text: value }] : value;
