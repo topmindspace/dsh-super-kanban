@@ -1,6 +1,6 @@
 // Cross-host transfer is a narrower contract than same-host recovery. Build
 // new records, never copy a task and try to subtract today's host fields.
-import { createHash } from "node:crypto";
+import { taskId } from "./sync-baseline.mjs";
 import { currentAcceptanceReceipt } from "./acceptance.mjs";
 import { standaloneExport } from "./backup-file.mjs";
 import { deliveryBinding } from "./delivery-files.mjs";
@@ -16,13 +16,7 @@ const copy = (row, fields) => Object.fromEntries(fields.filter(key => Object.has
 const locks = new Set(["title", "goal", "status", "progress", "priority", "tags", "issues", "nextSteps",
   "milestones", "subtasks", "goalObject"]);
 
-// DSH automatic IDs are shorter than the portable manual ID space. Preserve
-// compatible IDs, otherwise give every reference the same deterministic ID.
-export function taskId(id) {
-  if (typeof id !== "string" || !id) throw incompatible();
-  if (/^t_(?:[0-9a-f]{16}|[0-9a-f-]{36})$/.test(id)) return id;
-  return "t_" + createHash("sha256").update("portable-task/v1:" + id).digest("hex").slice(0, 16);
-}
+export { taskId };
 
 function projectRecord(project) {
   const result = copy(project, ["id", "name", "notes", "dueDate", "updatedAt", "archived"]);

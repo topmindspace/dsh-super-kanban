@@ -7,6 +7,9 @@ import { setImmediate as yieldTurn } from "node:timers/promises";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { badRequest, conflict, readBody } from "./http.mjs";
 import { t } from "./i18n.mjs";
+import { deliveryBinding, deliveryOwnerConflict } from "./delivery-versions.mjs";
+
+export { deliveryBinding };
 
 const maxFileBytes = 16 * 1024 ** 2;
 const limitBytes = 512 * 1024 ** 2;
@@ -14,9 +17,6 @@ const maxCount = 4096;
 const maxEncoded = Math.ceil(maxFileBytes / 3) * 4;
 const maxBody = maxEncoded + 64 * 1024;
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
-export const deliveryBinding = (key, version) => hash(JSON.stringify([
-  key, version.id, version.at, version.note, version.observed,
-]));
 const validName = name => typeof name === "string" && name.length <= 255 && name.trim() &&
   !/[. ]$/.test(name) && !/[/\\:\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name);
 const stale = () => conflict(t("版本或副本已变化，请重新打开后核对。"));
@@ -139,7 +139,7 @@ function activeBindings(tasks) {
   return owners;
 }
 
-export function deliveryFiles(store, tasks, body) {
+export function deliveryFiles(store, tasks, body, recovering = false) {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw invalid();
   const { action, key, versionId, archiveId } = body;
   const inventory = ["inventory", "recover", "discard"].includes(action);
@@ -168,6 +168,13 @@ export function deliveryFiles(store, tasks, body) {
     }
     if (action !== "list" && !selected) throw stale();
   }
+  // Older boards may already have duplicate owners. Never present these
+  // copies as orphaned or allow an old confirmation to delete shared bytes.
+  const owners = remove || attach || action === "inventory" ? activeBindings(tasks) : null;
+  // Recovery can omit an unreadable delivery series. No current binding
+  // does not establish that its archived bytes were intentionally unlinked.
+  const ownerUnknown = binding => recovering && !owners.has(binding);
+  if (attach && owners.get(selected) === null) throw deliveryOwnerConflict();
   const bytes = attach ? decode(body) : null;
   return store.withCurrentBoard(() => {
     const db = privateDatabase(store.dir, attach);
@@ -201,14 +208,17 @@ export function deliveryFiles(store, tasks, body) {
           result.base64 = Buffer.from(row.content).toString("base64");
           result.files = [file];
         } else {
+          if (owners.get(target.binding) === null) throw deliveryOwnerConflict();
+          if (ownerUnknown(target.binding)) throw conflict(t("看板恢复中，暂时无法确认副本归属。可先下载，核对看板后再移除。"));
           db.prepare("DELETE FROM snapshots WHERE archiveId=?").run(archiveId);
           result.usedBytes -= file.size;
         }
       }
       if (!read && inventory) {
-        const owners = activeBindings(tasks);
         const rows = db.prepare("SELECT " + summary + " FROM snapshots ORDER BY at DESC, archiveId").all();
-        result.files = rows.map(row => ({ ...metadata(row), owner: owners.get(row.binding) || null }));
+        result.files = rows.map(row => ({ ...metadata(row), owner: owners.get(row.binding) || null,
+          ...(ownerUnknown(row.binding) && { ownerUnknown: true }),
+          ...(owners.get(row.binding) === null && { ownerConflict: true }) }));
       } else if (!read) {
         const query = db.prepare("SELECT " + summary + " FROM snapshots WHERE binding=?");
         for (const binding of bindings.keys()) {
@@ -223,7 +233,7 @@ export function deliveryFiles(store, tasks, body) {
   });
 }
 
-export function makeDeliveryFileHandler(store, currentTasks) {
+export function makeDeliveryFileHandler(store, currentTasks, recovering = () => false) {
   // Bound the number of large JSON buffers held during concurrent owner uploads.
   let pendingBytes = 0, pending = 0;
   return async req => {
@@ -242,7 +252,7 @@ export function makeDeliveryFileHandler(store, currentTasks) {
         if (error.message === "request-too-large") throw tooLarge();
         throw invalid();
       });
-      return deliveryFiles(store, currentTasks(), body);
+      return deliveryFiles(store, currentTasks(), body, recovering());
     } finally { pending--; pendingBytes -= length; }
   };
 }

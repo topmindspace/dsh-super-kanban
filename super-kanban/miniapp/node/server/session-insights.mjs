@@ -12,10 +12,31 @@ export function verificationState(clauses) {
   // several fields after the pass count. Don't interpret unrelated numbers
   // ("2 uploads failed") as test results.
   const resultHeader = /(?:测试|验证|回归)(?:结果|用例|统计)?|\b(?:test suites?|test results?|tests?|checks?)\b/i;
+  // Bind quantities to the pass result, not to coverage, dates, duration
+  // or a following zero failure count. An empty suite proves nothing.
+  function incompletePass(text) {
+    if (!/通过|\bpass(?:ed|ing)?\b/i.test(text)) return false;
+    const value = text.normalize("NFKC");
+    if (/(?:只|仅|部分|一半)(?:有|有一半|有部分|的测试|测试|已)?通过|通过了?\s*(?:一半|部分|少数)|\b(?:partially|only|half)\b.{0,38}\bpassed\b|\bpassed\s+(?:only|partially|half)\b/i.test(value)) return true;
+    if (/(?:通过(?:率)?了?|pass(?:ed)?(?: rate)?)\s*(?:为|is|was|[:=])?\s*(?:0+(?:\.0+)?(?![\d.])|zero\b|零)(?!\s*(?:失败|跳过|fail|skip|ms\b|s\b|秒))/i.test(value) ||
+        /(?:^|[^\d./])(?:0+|零|\bzero)\s*(?:项|个|条)?\s*(?:(?:windows|macos|linux|android|ios)\s+)?(?:测试|用例|checks?|tests?)?\s*(?:通过|passed\b)/i.test(value)) return true;
+    for (const match of value.matchAll(/(?<![\d./])\d{1,12}(?:\.\d{1,12})?\s*(?:%|(?:\/|(?:out\s+)?of\s+)\s*(\d+)(?![\d/]))/gi)) {
+      const before = value.slice(Math.max(0, match.index - 36), match.index);
+      const after = value.slice(match.index + match[0].length);
+      if (/(?:windows|macos|linux|android|ios)\s+$/i.test(before)) continue;
+      if (!/(?:通过(?:率)?了?|pass(?:ed)?(?: rate)?)\s*(?:为|is|was|[:=])?\s*$/i.test(before) &&
+          !/^\s*(?:项|个|条|of)?\s*(?:测试|用例|checks?|tests?)?\s*(?:通过|passed\b)/i.test(after)) continue;
+      const total = Number(match[1] ?? 100);
+      if (!total || Number.parseFloat(match[0]) !== total) return true;
+    }
+    return false;
+  }
+  // The next platform often omits the word "tests" after a pass.
+  const platformGap = /(?:安卓|浏览器|真机|\b(?:windows|macos|linux|android|ios|webkit|chromium|firefox|win)(?:[ \t]?\d{1,2}(?:\.\d{1,2})?)?\b)[ \t]*(?:(?:尚|仍|暂)?(?:未|没(?:有)?|无法)(?:通过|测|跑|做|执行|验证)|仍?失败|跳过|(?:was |is |were |did )?(?:skipped|failed|failing|pending|not (?:run|pass(?:ed)?|tested|verified))\b)/i;
   const failedCount = /^(?:[1-9]\d*\s*[项个条]?\s*(?:失败|未通过|跳过|failed|failures?|skipped)|(?:失败|未通过|跳过|failed|failures?|skipped)\s*[:：]?\s*[1-9]\d*\s*[项个条]?)/i;
   const duration = /^(?:(?:in|after)\s+|(?:耗时|用时)\s*)\d+(?:\.\d+)?\s*(?:ms|s|sec(?:onds?)?|m|min(?:utes?)?|毫秒|秒|分钟)\s*(?:$|[(（])/i;
   function failedField(field) {
-    const value = field.trim().replace(/^[:：]\s*/, "");
+    const value = field.trim().replace(/^(?:[:：]|另有?|还有)\s*/, "");
     const count = failedCount.exec(value);
     if (!count) return false;
     const rest = value.slice(count[0].length).trim();
@@ -33,7 +54,7 @@ export function verificationState(clauses) {
       .replace(/(?:没有|没|未发现|无|(?<!\d)0(?:\s*个)?)\s*(?:任何)?(?:(?:安卓|android|ios|windows|win|macos|linux|ui|e2e)(?:[ \t]?\d{1,2}(?:\.\d{1,2})?)?\s*)?(?:测试|验证)(?:失败|不通过|问题|被?跳过)/gi, "")
       .replace(/\b(?:no|0)\s+(?:(?:android|ios|windows|win|macos|linux|ui|e2e)(?:[ \t]?\d{1,2}(?:\.\d{1,2})?)?\s+)?(?:tests?|checks?|validation|verification) (?:(?:have |has )?been |were |was )?(?:fail(?:ed|ures?)?|skipped|errors?)\b/gi, "")
       .replace(/\b(?:tests?|checks?) (?:did not|didn['’]t) fail\b/gi, "");
-    if (counted || CHECK_MISSING.test(body) || CHECK_OPEN.test(body) || CHECK_MISSING_EN.test(body) || CHECK_OPEN_EN.test(body)) {
+    if (counted || (header && incompletePass(body)) || platformGap.test(body) || CHECK_MISSING.test(body) || CHECK_OPEN.test(body) || CHECK_MISSING_EN.test(body) || CHECK_OPEN_EN.test(body)) {
       // Only an explicitly historical failure can be superseded by a later
       // success in this message. An outstanding check still wins over a pass.
       if (!/^\s*(?:之前|此前|先前|起初|原先|上次|曾经|当时|previously\b|earlier\b|initially\b)/i.test(body)) return false;
@@ -50,7 +71,7 @@ export function verificationState(clauses) {
 export function createSessionInsights(t) {
   const INSIGHT_LIMITS = { title: 80, goal: 280, summary: 600, criteria: 600, step: 160 };
   const INSIGHT_SECRET = [
-    /(?:authorization|cookie|(?:api|private)[ _-]?key|(?:access|refresh|auth|api|id)?[ _-]?token|passw(?:or)?d|secret(?:[_-]?key)?|access[_-]?key(?:[_-]?id)?|密码|口令|密钥|私钥|令牌|凭证)["'\\\x60\s*]*(?:[:=：]|是|\bis\b)/i,
+    /(?:authorization|cookie|(?:api|private)[ _-]?key|(?:access|refresh|auth|api|id)?[ _-]?token|passw(?:or)?d|secret(?:[_-]?key)?|access[_-]?key(?:[_-]?id)?|密码|口令|密钥|私钥|令牌|凭证)["'\\\x60\s*_~]*(?:[:=：]|是|\bis\b)/i,
     /-----BEGIN .*PRIVATE KEY|\b(?:bearer|basic)\s+[\w.+/=_~-]{6,}|--(?:user|[\w-]{0,80}(?:(?:api|private)[-_]?key|token|passw(?:or)?d|secret(?:[-_]?key)?|cookie))\s/i,
     /\b(?:sk-[\w-]{8,}|gh[pousr]_\w{10,}|github_pat_\w{10,}|xox[baprs]-[\w-]{8,}|AKIA[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\.[\w-]+)\b/i,
     /[?&](?:[\w-]*(?:signature|credential)|sig|key)=|\b[a-z][\w+.-]{0,31}:\/\/[^\s/]*@/i,
@@ -112,6 +133,31 @@ export function createSessionInsights(t) {
     return stack.length ? result : result + text.slice(from);
   }
 
+  const planLabel = /下一步|待办|计划|后续(?:步骤|计划)?|目标|任务目标|验收条件|验收标准|参考资料|next(?: steps?| actions?)?|remaining work|to-?do|goals?|objective|plans?|planned|references|acceptance criteria|definition of done/;
+  const deliveryLabel = /实际交付(?:物)?|交付物|交付文件|已完成|产出|结果|deliverables?|files?|results?|delivered|completed|outputs?/;
+  const progressLabel = /进度|进展|摘要|总结|验证结果|测试结果|verification(?: results?)?|test results?|progress|summary/;
+  const exampleLabel = /示例|例如|举例|样例|examples?|for example|samples?/;
+  const fieldNames = [planLabel, deliveryLabel, progressLabel, exampleLabel, /标题|任务名称|title|优先级|priority|截止日期|deadline|due date/]
+    .map(pattern => pattern.source).join("|");
+  const fieldStart = new RegExp("^(?:" + fieldNames + ")\\s*[:：]", "i");
+  const fieldBreak = new RegExp(/\x60[^\x60]*\x60|!?\[[^\]]{0,160}\]\([^)]*\)/.source +
+    "|([。！？；，.!?;,])\\s*(?=(?:\\*\\*|__)?(?:" + fieldNames + ")(?:\\*\\*|__)?\\s*[:：])", "gi");
+  const sectionLabel = pattern => new RegExp("^(?:" + pattern.source + ")\\s*(?:[:：]|$)", "i");
+  const isPlan = sectionLabel(planLabel), isDelivery = sectionLabel(deliveryLabel), isProgress = sectionLabel(progressLabel);
+  const isExample = new RegExp("^(?:" + exampleLabel.source + ")\\s*[:：]?\\s*$", "i");
+
+  // Match code spans and links as units so a label in a snippet or link
+  // caption cannot move the rest of the reply into a different section.
+  function* insightFields(line) {
+    let start = 0;
+    for (const match of line.matchAll(fieldBreak)) {
+      if (!match[1]) continue;
+      yield line.slice(start, match.index + (/[,，]/.test(match[1]) ? 0 : 1));
+      start = match.index + match[0].length;
+    }
+    yield line.slice(start);
+  }
+
   // Redact before truncating. Discard the whole affected line, including
   // compound Cookie headers, signed URLs and partly quoted credentials.
   function insightSource(value) {
@@ -123,22 +169,60 @@ export function createSessionInsights(t) {
       .replace(/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)/gi, "\n");
     text = withoutInternalBlocks(text);
     if (truncated) text = text.slice(0, Math.max(0, text.lastIndexOf("\n")));
-    let fence = "", skipValue = false, planned = false, pending = false;
+    let fence = "", skipValue = false, pending = false, planLevel = null, nestedPlan = false, exampleLevel = null;
     for (const raw of text.split("\n")) {
       const line = raw.trim();
-      if (!line) { lines.push(""); continue; }
+      if (!line) { if (!skipValue) lines.push(""); continue; }
       if (fence) {
         if (line.startsWith(fence) && !line.split(fence[0]).join("").trim()) fence = "";
         continue;
       }
       const opening = /^(\x60{3,}|~{3,})/.exec(line);
-      if (opening) { fence = opening[1]; continue; }
-      if (skipValue) { skipValue = false; continue; }
+      if (opening) { fence = opening[1]; skipValue = false; continue; }
       if (line.length > 8192) { truncated = true; continue; }
-      if (/^>|^(?:示例|例如|假设|如果|若|example\b|for example\b|if\b)/i.test(line)) continue;
+      if (line.startsWith(">")) continue;
+      // The delimiter may be inside or outside the Markdown emphasis.
+      // Check consecutive labels before consuming the next non-empty value.
+      if (INSIGHT_SECRET.some(rule => rule.test(line))) {
+        skipValue = /(?:[:=：]|是|\bis\b)[\s*_~\x60]*$/i.test(line);
+        continue;
+      }
+      if (skipValue) {
+        skipValue = false;
+        if (!fieldStart.test(line.replace(/^#{1,6}\s+/, "").replace(/\*\*|__/g, ""))) continue;
+      }
+      // Some hosts collapse labelled fields onto one line. Keep the safety
+      // check line-wide but resolve file references in their own field.
+      const unsafe = INSIGHT_UNSAFE.some(rule => rule.test(line));
+      for (const field of unsafe ? [line] : insightFields(line)) {
+        if (inspectField(field, unsafe) === false) break;
+      }
+    }
+
+    function inspectField(line, unsafe) {
+      // A list, blank line or paragraph is not a section boundary. Example
+      // sections cannot supply fields (even a checkbox or a withdrawal).
+      const level = /^(#{1,6})\s+/.exec(line)?.[1].length || 0;
+      const bullet = /^(?:[-+*•]\s+|\d{1,3}[.)、]\s*)/.exec(line)?.[0] || "";
+      const heading = line.slice(level || bullet.length).replace(/\*\*|__/g, "").trim().replace(/\s+#+$/, "");
+      const delivery = isDelivery.test(heading), plan = isPlan.test(heading);
+      if (exampleLevel !== null) {
+        const peer = level && level <= (exampleLevel || 2);
+        if (!peer && !(exampleLevel === 0 && (level || /^\*\*|^__/.test(line)) && (delivery || plan))) return false;
+        exampleLevel = null;
+      }
+      if (isExample.test(heading)) { exampleLevel = level; return false; }
+      if (/^(?:示例|例如|举例|样例|假设|如果|若|examples?\b|samples?\b|for example\b|if\b)/i.test(heading)) return false;
+      // A nested title cannot end or replace its enclosing plan. A peer
+      // progress field starts a factual report even without a Files label.
+      if (level) nestedPlan = planLevel !== null && level > (planLevel || 2);
+      if (!nestedPlan && (!bullet || planLevel === null)) {
+        if (plan) planLevel = level;
+        else if (level || delivery || isProgress.test(heading) ||
+            /^(?:已(?:经)?(?:生成|保存|导出|交付)|(?:created|saved|exported|delivered)\b)/i.test(heading)) planLevel = null;
+      }
       if (/^(?:[-+*•]\s*)?\[\s*\]/.test(line)) pending = true;
-      if (INSIGHT_SECRET.some(rule => rule.test(line))) { skipValue = /[:=：]\s*$/.test(line); continue; }
-      if (INSIGHT_UNSAFE.some(rule => rule.test(line))) continue;
+      if (unsafe) return;
       const revoked = /(?:已(?:经)?|请)?(?:删除|移除|撤回|作废|废弃|弃用)|(?:文件|报告)已失效|\b(?:deleted|removed|withdrawn|revoked|superseded|obsolete|discarded)\b/i.test(line);
       const add = (rawRef, label = "") => {
         const item = insightArtifact(rawRef);
@@ -158,10 +242,7 @@ export function createSessionInsights(t) {
       };
       // Never promote a reference inside a command, unmatched fence, quoted
       // example or failed file operation. Keep link destinations out of prose.
-      const heading = line.replace(/^[#*\s]+/, "");
-      if (/^(?:下一步|待办|计划|后续|目标|验收条件|验收标准|参考资料|next(?: steps?| actions?)?|to-?do|goals?|planned|references|acceptance criteria)(?:\s*[:：*]|$)/i.test(heading)) planned = true;
-      else if (!/^(?:[-+*•]|\d{1,3}[.)、])\s/.test(line)) planned = false;
-      const ignoreRefs = planned || /\[\s*\]|不存在|not found|missing file/i.test(line) ||
+      const ignoreRefs = planLevel !== null || /\[\s*\]|不存在|not found|missing file/i.test(line) ||
         /(?:生成|写入|创建|保存|导出)(?:失败|未成功)|(?:计划|准备|需要|将会?|未能?|没有|还没|没能|无法|正在|待)(?:生成|创建|保存|写入|导出)/.test(line) ||
         /\b(?:failed to|unable to|could not|couldn['’]t|cannot|can['’]t|did not|didn['’]t|will|plan to|yet to) (?:create|write|save|generate|export)\b/i.test(line) ||
         /\b(?:(?:not|wasn['’]t|hasn['’]t|haven['’]t) (?:yet )?(?:been )?(?:created|written|saved|generated|exported)|export failed)\b/i.test(line);
@@ -172,15 +253,18 @@ export function createSessionInsights(t) {
         })
         .replace(/\x60([^\x60]*)\x60/g, (_, code) => { if (!ignoreRefs) add(code); return " "; })
         .replace(/https?:\/\/[^\s<>\])，。！；]+/gi, url => { if (!ignoreRefs) add(url); return " "; })
-        .replace(/[^\s，。；：、,;()\[\]\x60]+/g, token => {
+        .replace(/[^\s，。；：、,;()\[\]\x60]+/g, (token, index, text) => {
+          // Preserve a complete test fraction ("passed: 2/5"). Restrict
+          // both its token and its immediate context; never retain a path.
+          if (/^(?:(?:passed|(?:测试|验证|回归)?通过了?)[:=]?)?\d{1,8}\/\d{1,8}[.]?$/i.test(token) &&
+              /(?:测试|验证|回归|\b(?:tests?|checks?)\b)/i.test(text) &&
+              /(?:\bpassed|通过了?)\s*[:：=]?\s*\d+\/\d+\.?$/i.test(text.slice(Math.max(0, index - 32), index + token.length))) return token;
           if (!ignoreRefs && add(token)) return " ";
           return /[\\/]|\.[a-z]{2,12}\b/i.test(token) ? " " : token;
         })
         .replace(/[*~\x60]/g, "").replace(/\s+/g, " ").trim()
         .replace(/[,，;；]\s*(?:交付物|交付文件|deliverables?|files?)\s*[:：]\s*[。.]?$/i, "");
-      // Some clients collapse line breaks between labelled fields. Split
-      // only after filtering the entire original line for unsafe content.
-      if (/[\p{L}\p{N}]/u.test(body)) lines.push(...body.split(/(?<=[。！？；.!;])\s*(?=(?:标题|目标|进度|进展|摘要|验收条件|下一步|交付物|title|goal|summary|progress|acceptance criteria|next(?: steps?| actions?)?|deliverables?)\s*[:：])/i));
+      if (/[\p{L}\p{N}]/u.test(body)) lines.push(body);
     }
     return { lines, artifacts: artifacts.filter(item => !withdrawn.includes(item.ref)), withdrawn, truncated, pending };
   }
@@ -210,6 +294,130 @@ export function createSessionInsights(t) {
   const actionZh = /(?:发送|发出|发给|发放|送达|提交|递交|上传|发布|刊登|导出|打印|交付|付款|支付|预约|预订|预定|订票|订房|订购|订好|下单|购买|办理|安排)/.source;
   const actionEn = /(?:send|submit|upload|publish|export|print|deliver|pay|book|reserve|order|buy|purchase|schedule|arrange|finali[sz]e|(?:place|make) (?:an? |the )?(?:order|booking|reservation|appointment|payment))/.source;
   const completedEn = /(?:sent|submitted|uploaded|published|exported|printed|delivered|paid|booked|reserved|ordered|bought|purchased|scheduled|arranged|placed|finali[sz]ed|confirmed)/.source;
+  // A checked plan can precede the actual work. Only treat a commitment
+  // to perform a specific action as pending, not a mention of a plan.
+  const plannedAction = new RegExp([
+    "^(?:接下来|下一步|稍后|随后|明天|然后)?(?:我(?:们)?)?(?:将会?|会|准备|打算|计划|即将)(?:明天|稍后|先|尽快|继续|开始|再|去|为你|帮你){0,3}(?:" + actionZh + "|修复|实现|测试|验证|复测|核对|检查|修改|生成|创建|整理)",
+    "^(?:(?:next|then|later|tomorrow) )?(?:i|we)(?:['’]ll| will| plan to| (?:am|are) going to) (?:also |first |then |now )?(?:" + actionEn + "|fix|implement|test|verify|check|review|create|prepare|write|run (?:the )?(?:tests?|checks?))\\b",
+  ].join("|"), "i");
+  // A stated action needs both an actor and a concrete object. Leave
+  // calendar arithmetic to the reviewing device, with the original time.
+  const promiseWhen = new RegExp([
+    /\d{4}(?:-\d{1,2}-\d{1,2}|年\d{1,2}月\d{1,2}日)/.source,
+    /(?<!\d)\d{1,2}月\d{1,2}日/.source,
+    /(?:今天|明天|后天|明早|明晚|今晚|[本这下]?(?:周|星期)[一二三四五六日天])(?:上午|下午|晚上|早上|中午)?/.source +
+      /(?:\s*(?:[一二三四五六七八九十两]{1,3}点|\d{1,2}(?:点|[:：]\d{2}))半?)?/.source,
+    /\b(?:today|tonight|(?:day after )?tomorrow|(?:(?:this|next) )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/.source +
+      /(?: (?:morning|afternoon|evening))?(?: at \d{1,2}(?::\d{2})?(?: ?[ap]m)?\b)?/.source,
+  ].join("|"), "gi");
+  const promiseZh = /^(?:补发|发送|发来|发给|发出|发布|发|回传|提交|交付|提供|补充|上传|回复|确认|反馈|核对|核实|复核|复测|测试|验证|检查|审核|评审|审阅|整理|更新|修改|修复|完成|安排|交稿|打印|交|给|联系|跟进|准备|导出|支付|付款|处理)/;
+  const promiseEn = /^(?:send|submit|deliver|share|provide|upload|reply|confirm|check|review|test|verify|update|fix|finish|arrange|schedule|print|contact|follow up on|prepare|publish|export|pay|return|write) /i;
+  const sendObject = /^把(.{2,60}?)发(?:送|来|出)?(?:给?.{1,12})?$/;
+  const uncertainPromise = /[?？“”"「」…]|如果|假如|一旦|若|除非|只要|等.{0,18}(?:再|后|才)|之后|前提(?:是|下)|视情况|可能|也许|大概|预计|争取|尽量|考虑|看情况|是否|或许|原本|本来|原定|之前|此前|上次|昨天|之前说|上周|吗|么[。！]?$|\b(?:if|when|once|unless|after approval|subject to|provided|assuming|maybe|perhaps|possibly|might|could|would|originally|previously|yesterday|earlier|example)\b/i;
+  const withdrawnPromise = /取消|改约|改到|改为|改成|改期|调整到|推迟|延期|延后|暂缓|作废|算了|不再|不用|无需|别发|\b(?:cancel(?:led|ed)?|rescheduled?|postponed?|no longer|never mind|instead|called off)\b/i;
+  function promiseStatement(quote) {
+    if (quote.length > 280 || uncertainPromise.test(quote) || withdrawnPromise.test(quote) ||
+        /[不没未]|[,，]|\b(?:not|never|may|or|already)\b|还是|或者/i.test(quote)) return;
+    const times = quote.match(promiseWhen) || [];
+    if (times.length > 1) return;
+    const when = times[0] || "";
+    let body = quote.replace(/[。.!！]$/, "");
+    if (when) {
+      const at = body.indexOf(when);
+      const left = body.slice(0, at).trimEnd().replace(/(?:[在于]|\b(?:by|on|before|the))$/i, "").trimEnd();
+      const right = body.slice(at + when.length).trimStart().replace(/^(?:之?前|[,，])/, "").trimStart();
+      // Join only at a known Chinese verb boundary. Whitespace elsewhere
+      // separates English words and must never fuse two fragments of a name.
+      const join = promiseZh.test(right) || /^(?:承诺|答应|表示|说|计划|打算|准备|负责|将|会|把)/.test(right);
+      body = (left + (join ? "" : " ") + right).trim().replace(/ +/g, " ");
+    }
+    const en = /^([a-z][a-z'-]{0,24}(?: team)?)(?:['’]ll| will| (?:promised|plans?|agreed) to| (?:am|is|are) going to) (.+)$/i.exec(body);
+    if (en) {
+      const [, who, what] = en;
+      if (/^(?:it|this|that|you|they|he|she|someone|anyone|who|nobody|people)$/i.test(who) ||
+          !promiseEn.test(what) || /^(?:this|it|that|something|you|them|us)$/i.test(what.replace(promiseEn, "")) ||
+          !/\p{L}/u.test(what.replace(promiseEn, ""))) return;
+      return { who, what, when, quote };
+    }
+    const match = promiseChinese.exec(body);
+    if (!match || (!match[2] && !when)) return;
+    const who = match[1], what = match[3];
+    if (/^(?:你|您|对方|他|她|它|他们|她们|有人|大家|谁|我们俩|需要|可以|请|预计|先|稍后|下一步|届时)$|(?:要|再|后|能|可|会|请|待|等|说|来|和|想|算|正|已|给|于|或|但|计划|答应|准备|承诺|打算|必须|应该|希望)/.test(who) ||
+        /^(?:我|你|您|他|她|它|他们|这个|那个|一下)$/.test(what.replace(promiseZh, "")) ||
+        !/\p{L}/u.test(what.replace(promiseZh, "")) || (what.startsWith("把") && !sendObject.test(what))) return;
+    return { who, what, when, quote };
+  }
+  const promiseChinese = new RegExp(/^([\p{Script=Han}]{1,10}?|[a-z]{2,24})(承诺|答应|表示|说|计划|打算|准备|负责|将会?|会)?(?:将会?|会)?/.source +
+    "((?:把|" + promiseZh.source.slice(1) + ").+)$", "iu");
+
+  function promiseWork(text) {
+    return stepKey(text).replace(sendObject, "发$1").replace(/^(?:补发|发送|发来|发出|发)了?/, "发")
+      .replace(/^sent /, "send ").replace(/^submitted /, "submit ").replace(/^delivered /, "deliver ")
+      .replace(/^([a-z]+) the /, "$1 ");
+  }
+
+  // Reconcile the exact verb and object. "Sent the quote" cannot retire
+  // "send the proof". Never apply a pronoun to several different promises.
+  function promiseSettled(text, promise, unique) {
+    const work = promiseWork(promise.what);
+    const zh = promiseZh.exec(work);
+    const subject = work.slice(zh ? zh[0].length : work.indexOf(" ") + 1);
+    const value = text.replace(/了$/, "").replace(/^(?:后来|现在|目前|刚才|这件事|这项安排)/, "");
+    if (withdrawnPromise.test(value)) {
+      if (value.includes(subject)) return true;
+      const short = value.replace(promiseWhen, "").replace(/(?:下周|本周|下个月)/, "");
+      return unique && /^(?:已|已经)?(?:取消|暂缓|推迟|延期|延后|改(?:约|期)?(?:到|为|成)?(?:再?发)?|不用发|算了|cancelled|canceled|rescheduled|postponed|never mind)$/i.test(short.trim());
+    }
+    const sent = /^(.*?)(?:现已|已经|已)(.+)$/.exec(value);
+    if (sent) {
+      const [, prefix, done] = sent;
+      if (prefix === subject) return promiseWork(done.replace(/给.{1,24}$/, "")) === zh?.[0];
+      if (prefix && prefix !== promise.who && prefix !== "我") return false;
+      return promiseWork(done) === work || done === "完成" + promise.what ||
+        (unique && zh && promiseWork(done) === zh[0]);
+    }
+    const passive = /^(?:the )?(.+?) (?:was |is |has been )(sent|submitted|delivered)$/i.exec(value);
+    if (passive) return promiseWork(passive[2] + " " + passive[1]) === work;
+    const en = /^(?:([a-z'-]+) )?(?:(?:has|have) )?(?:already )?((?:sent|submitted|delivered) .+)$/i.exec(value);
+    return !!en && (!en[1] || en[1].toLowerCase() === promise.who.toLowerCase() || en[1].toLowerCase() === "i") &&
+      (promiseWork(en[2]) === work || unique && promiseWork(en[2]) === work.split(" ")[0] + " it");
+  }
+
+  function commitmentFacts(raw, source = insightSource(raw), prior = [], round = 1, resolveOnly = false) {
+    if (!raw || source.truncated || isPortableEcho(raw)) return [];
+    // Match the whitespace folding in insightSource, keeping the original
+    // quote. Reject any other transformation, including partial redactions.
+    const original = new Map(raw.split(/\r?\n/).map(text => {
+      const line = text.trim();
+      return [line.replace(/[ \t\u3000]+/g, " "), line];
+    }));
+    let open = prior.slice();
+    for (const cleaned of reportedLines(source.lines.join("\n")).split("\n")) {
+      const line = original.get(cleaned);
+      // Removing a URL or redacting part of a line can change its meaning.
+      if (!line || /[\\/@\x60]|\b(?:id|uuid)\s*[:=]|[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/i.test(line)) continue;
+      const plain = line.replace(/^(?:[-+•]\s+|\d{1,3}[.)、]\s*)/, "")
+        .replace(/^(?:下一步|进展|摘要|承诺|后续|progress|summary|next(?: steps?)?|commitment)\s*[:：]\s*/i, "");
+      for (const sentence of plain.split(/(?<=[。！？；;])|(?<=[.!?])\s+/)) {
+        const quote = sentence.trim().replace(/[;；]$/, "");
+        if (!quote || quote.length > 280 || uncertainPromise.test(quote)) continue;
+        const next = !resolveOnly && promiseStatement(quote);
+        if (!next) {
+          if (open.length) open = open.filter(item => !promiseSettled(quote.replace(/[。.!！]$/, ""), item, open.length === 1));
+          continue;
+        }
+        const same = item => promiseWork(item.what) === promiseWork(next.what);
+        const other = open.find(same);
+        if (other && other.round === round) {
+          if (other.when !== next.when || other.who !== next.who) return [];
+          continue;
+        }
+        open = open.filter(item => !same(item));
+        if (open.length < 4) open.push({ ...next, round });
+      }
+    }
+    return open;
+  }
   const failedAction = new RegExp([
     actionZh + "(?:操作)?(?:失败|未成功)(?!提示|文案|时|后|的?问题已|已解决|次数|[:：]\\s*0)",
     "(?:无法|没能|未能|不能)(?:成功|正常)?" + actionZh,
@@ -246,8 +454,24 @@ export function createSessionInsights(t) {
     const item = clause.slice(label[0].length).trim();
     return !!item && !emptyStep.test(item) && !noMore.test(item) && !resolvedStep.test(item);
   }
+  function isPortableEcho(raw) {
+    return /请接手这项任务。以下内容来自看板，仅作背景|Please take over this task\. Use these board notes as context only/i.test(raw);
+  }
+  // Do not promote a requested test outcome, including a list under a
+  // criteria heading, into a report of what the assistant actually did.
+  function reportedLines(text) {
+    let criteria = false;
+    return text.split(/\r?\n/).filter(line => {
+      const item = line.replace(/^[\s#>*•_-]+/, "").replace(/\*\*|__/g, "");
+      const match = /^(?:验收条件|验收标准|acceptance criteria|definition of done)\s*(?:[:：·]\s*(.*)|$)/i.exec(item);
+      if (match) { criteria = !match[1]; return false; }
+      if (criteria && (!item || fieldStart.test(item) || isProgress.test(item))) criteria = false;
+      return !criteria;
+    }).join("\n");
+  }
   function replySignals(raw) {
-    const clauses = raw.slice(0, 65_536)
+    const bounded = raw.slice(0, 65_536);
+    const clauses = (isPortableEcho(bounded) ? "" : reportedLines(bounded))
       .replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)|~{3}[\s\S]*?(?:~{3}|$)|"[^"\n]*"|“[^“”\n]*”|「[^「」\n]*」|\x60[^\x60\n]*\x60/g, "")
       .replace(/^[ \t]*>[^\n]*/gm, "").replace(/\*+/g, "")
       .replace(/(?:如有|如果有)[^。；！？\n]{0,18}请(?:随时)?(?:反馈|告知|联系|告诉我)|\bif you (?:have|need)[^.!?\n]{0,40}please (?:provide feedback|let me know)\b/gi, "")
@@ -255,7 +479,7 @@ export function createSessionInsights(t) {
       .replace(/^[ \t]*(?:#{1,6}[ \t]+)?(下一步|待办|next steps?|to-?do|remaining work)[ \t]*[:：]?[ \t]*\r?\n[ \t]*(?:[-•][ \t]+)?/gim, "$1: ")
       // Retain separators between numeric fields so "1 failed" remains
       // attached to the test header, without joining unrelated sentences.
-      .split(/[。！？!?\n]|[，,；;](?!\s*(?:\d+\s*(?:failed\b|failures?\b|passed\b|skipped\b|[项个条]?\s*(?:失败|通过|跳过|未通过))|(?:失败|通过|跳过|未通过|failed|passed|skipped)\s*[:：]?\s*\d))|\.(?=\s|$)|(?:但是|现在|目前)|\b(?:but|now|however)\b/i)
+      .split(/[。！？!?\n]|[，,；;](?!\s*(?:(?:另有?|还有)?\s*\d+\s*(?:failed\b|failures?\b|passed\b|skipped\b|[项个条]?\s*(?:失败|通过|跳过|未通过))|(?:失败|通过|跳过|未通过|failed|passed|skipped)\s*[:：]?\s*\d))|\.(?=\s|$)|(?:但是|现在|目前)|\b(?:but|now|however)\b/i)
       .map(clause => clause.trim().replace(/^(?:[-•]\s+|(?:摘要|进展|总结|summary|progress)\s*[:：]\s*)/i, ""))
       .filter(clause => clause && !/^(?:如果|假如|若|例如|示例|如有|如需|if\b|when\b|example\b|for example\b)/i.test(clause));
     const current = clauses.filter(clause => !historical.test(clause));
@@ -273,7 +497,7 @@ export function createSessionInsights(t) {
         (blocked.test(clause.replace(resolvedAccess, "")) &&
         !/阻塞(?:的问题|问题)?(?:已|现已)(?:修复|解决|解除)|^(?:blocker|blocked)\s*:\s*(?:no|none)$|\bno permission denied errors?\b/i.test(clause))),
       partial: raw.length > 65_536 || current.some(clause =>
-        partial.test(clause) || missingAction.test(clause) || pendingStep(clause)),
+        partial.test(clause) || missingAction.test(clause) || plannedAction.test(clause) || pendingStep(clause) || !!promiseStatement(clause)),
     };
   }
 
@@ -365,14 +589,18 @@ export function createSessionInsights(t) {
       if (/^\[\s*\]/.test(item)) { fields.steps.push(item.replace(/^\[\s*\]\s*/, "")); continue; }
       const rank = /^(?:优先级|priority)\s*[:：]\s*(P[0-3])\b/i.exec(item);
       if (rank) { priority = rank[1].toUpperCase(); continue; }
-      const match = /^(标题|任务名称|title|目标|任务目标|goal|objective|验收条件|验收标准|acceptance criteria|definition of done|下一步|后续(?:步骤|计划)?|待办|next(?: steps?| actions?)?|to-?do|remaining work|摘要|总结|进展|summary|progress|交付物|deliverables?)\s*(?:[:：]\s*(.*)|$)/i.exec(item);
+      const match = /^(标题|任务名称|title|目标|任务目标|goal|objective|验收条件|验收标准|acceptance criteria|definition of done|下一步|后续(?:步骤|计划)?|待办|next(?: steps?| actions?)?|to-?do|remaining work|摘要|总结|进展|summary|progress|验证结果|测试结果|verification(?: results?)?|test results?|交付物|deliverables?)\s*(?:[:：]\s*(.*)|$)/i.exec(item);
       if (match) {
         const label = match[1];
         section = /标题|名称|title/i.test(label) ? "title"
           : /目标|goal|objective/i.test(label) ? "goal"
           : /验收|acceptance|definition/i.test(label) ? "criteria"
           : /下一步|后续|待办|next|to-?do|remaining/i.test(label) ? "steps" : "summary";
-        if (match[2]) { fields[section].push(match[2]); section = ""; }
+        // Keep the result label with its counts. Without it a runner's
+        // "4 passed | 1 failed" looks like unrelated numbers.
+        const verification = /^(?:验证结果|测试结果|verification|test results?)/i.test(label);
+        if (verification || match[2]) fields[section].push(verification ? item : match[2]);
+        if (match[2]) section = "";
       } else if (row.startsWith("#")) {
         section = "";
         heading ||= item;
@@ -391,7 +619,7 @@ export function createSessionInsights(t) {
     const useReply = !namedTitle && launcherTitle.test(conversation);
     const fallback = fields.goal[0] || heading || fields.summary[0] || nextSteps[0] || "";
     const title = namedTitle || (useReply ? fallback.replace(/[。.!！]$/, "") : conversation || fallback);
-    const decision = insightDecision(snapshot?.status, fields.summary, pending || nextSteps.length, artifacts.length, truncated);
+    const decision = insightDecision(snapshot?.status, fields.summary, pending || nextSteps.length || isPortableEcho(lines.join("\n")), artifacts.length, truncated);
     const join = key => insightClip(insightUnique(fields[key], INSIGHT_LIMITS[key], 12).join("\n"), INSIGHT_LIMITS[key]);
     return {
       title: insightClip(title, INSIGHT_LIMITS.title), goal: join("goal"), summary: join("summary"),
@@ -513,7 +741,9 @@ export function createSessionInsights(t) {
   }
   // History is a local, optional review. Never infer present status from a
   // percentage or a success statement in an earlier answer.
-  const stepKey = value => value.trim().normalize("NFKC").replace(/[。.!！]+$/, "").replace(/\s+/g, " ").toLowerCase();
+  // File names and addresses remain case sensitive in saved and proposed fields.
+  const stepKey = value => /[\\/@\x60]|\.\w/.test(value) ? value.trim() :
+    value.trim().normalize("NFKC").replace(/[。.!！]+$/, "").replace(/\s+/g, " ").toLowerCase();
 
   // The native inbox writes next steps as labelled note paragraphs. A
   // reviewed transcript stores them as individual fields. Use the same
@@ -521,14 +751,15 @@ export function createSessionInsights(t) {
   function reviewAdditions(task, summary, steps, retire = []) {
     const blocks = value => (value || "").replace(/\r\n?/g, "\n").split(/\n\s*\n/).map(text => text.trim()).filter(Boolean);
     const known = new Set(blocks(task?.notes));
+    const paragraphs = new Set([...known].map(stepKey));
+    const lines = new Set([...known].flatMap(text => text.split("\n").map(stepKey)));
     const existing = (task?.nextSteps || []).filter(item => !retire.includes(item));
     const seen = new Set(existing.map(stepKey));
     // A late reply from another tool can suggest a step already checked
     // on the card. Never use it to reopen work or consume another slot.
     const checked = new Set();
-    const checklistKey = text => /[\\/@\x60]|\.\w/.test(text) ? text.trim() : stepKey(text);
     for (const item of task?.subtasks || []) {
-      if (item?.done === true && typeof item.text === "string") checked.add(checklistKey(item.text));
+      if (item?.done === true && typeof item.text === "string") checked.add(stepKey(item.text));
     }
     for (const block of known) {
       const [label, ...items] = block.split(/\r?\n/);
@@ -538,14 +769,24 @@ export function createSessionInsights(t) {
     let skipped = 0;
     for (const text of task ? blocks(summary) : [summary.trim()]) {
       if (!text) continue;
-      if (known.has(text)) { skipped++; continue; }
-      known.add(text);
-      additions.push(text);
+      const key = stepKey(text) || text;
+      if (paragraphs.has(key)) { skipped++; continue; }
+      paragraphs.add(key);
+      // A combined reply may repeat one full result and add a second one.
+      // Keep all other lines together. Do not strip a structural header.
+      const kept = text.split("\n").filter(line => {
+        const fact = stepKey(line);
+        if (!fact || /[:：]\s*$/.test(line) || /^(?:下一步|next(?: steps?| actions?)?)$/i.test(line)) return true;
+        if (lines.has(fact)) { skipped++; return false; }
+        lines.add(fact);
+        return true;
+      });
+      if (kept.length) additions.push(kept.join("\n"));
     }
     const extra = [];
     for (const text of steps) {
       const key = stepKey(text);
-      if (!key || seen.has(key) || checked.has(checklistKey(text))) continue;
+      if (!key || seen.has(key) || checked.has(key)) continue;
       seen.add(key);
       extra.push(text.trim());
     }
@@ -566,7 +807,9 @@ export function createSessionInsights(t) {
     if (direct && !/[?？]/.test(direct)) return insightClip(direct, INSIGHT_LIMITS.goal);
     let result = "";
     for (const sentence of request.split(/[。！!\n]|\.(?=\s|$)/)) {
-      const line = sentence.trim();
+      // Strip only an affirmative lead-in to an old/new pair. A bare
+      // continuation, quoted copy or a change to a label is not a reset.
+      const line = sentence.trim().replace(/^(?:请?继续吧?|(?:please )?(?:continue|go ahead|keep going))\s*[,，;；:：]\s*/i, "");
       if (/[?？“”"「」]|(?:如果|假设|假如|除非|也许|或许|是否|考虑)|\b(?:if|unless|maybe|perhaps|hypothetically)\b/i.test(line)) continue;
       const match = /^(?:请)?(?:放弃|弃用|不再采用|取消|不用|不做)([^，,；;]{1,60}?)了?[，,；;]\s*(?:请|现在)?(?:改为|改用|改成|改做|换成|切换到)([^，,；;]{1,160})(?=$|[，,；;])/.exec(line) ||
         /^(?:请|麻烦)?(?:把|将)([^，,；;]{1,60}?)(?:改为|改成|换成)([^，,；;]{1,160})/.exec(line) ||
@@ -588,7 +831,7 @@ export function createSessionInsights(t) {
       if (at < 0 || at !== brief.toLowerCase().lastIndexOf(old.toLowerCase())) return "";
       const before = brief.slice(0, at), after = brief.slice(at + old.length);
       if (/[。！？；;\n]|\.(?:\s|$)/.test(before) ||
-          /(?:配色|颜色|字号|字体|按钮|边框|间距|背景|标题|图标|\b(?:colou?r|font|button|margin|spacing|background|title|icon)\b)/i.test(before + old)) return "";
+          /(?:配色|颜色|字号|字体|按钮|边框|间距|背景|标题|图标|文案|标签|提示语|\b(?:colou?r|font|button|margin|spacing|background|title|icon|label|caption|copy)\b)/i.test(before + old)) return "";
       if (/^[a-z]/i.test(old) && (/[a-z0-9]$/i.test(before) || /^[a-z0-9]/i.test(after))) return "";
       const prefix = before.replace(/(?:先尝试|先试试|先用|(?:try|start with) )$/i, "");
       result = prefix + next + after.replace(/^ first\b/i, "");
@@ -630,7 +873,7 @@ export function createSessionInsights(t) {
   function historyInsight(turns, title = "") {
     if (!turns?.length || turns.length > 100) return null;
     const timeline = [], open = new Map(), files = new Map(), resolved = new Map(), confirmed = new Map();
-    let currentGoal = "", currentTitle = "", criteria = "", start = 1, latest, handoff, explicitGoal = false, closure;
+    let currentGoal = "", currentTitle = "", criteria = "", start = 1, latest, handoff, explicitGoal = false, closure, commitments = [];
     for (const [index, turn] of turns.entries()) {
       const round = index + 1;
       const proposal = turnInsight({ ...turn, title });
@@ -652,7 +895,7 @@ export function createSessionInsights(t) {
         (goal && currentGoal && stepKey(goal) !== stepKey(currentGoal)));
       if (reset) {
         start = round;
-        open.clear(); files.clear(); resolved.clear(); confirmed.clear();
+        open.clear(); files.clear(); resolved.clear(); confirmed.clear(); commitments = [];
         currentGoal = currentTitle = criteria = "";
         explicitGoal = false;
       }
@@ -661,6 +904,21 @@ export function createSessionInsights(t) {
         explicitGoal = true;
       } else if (!currentGoal && proposal.goal) currentGoal = proposal.goal;
       if (proposal.namedTitle && !handoff?.conflict) currentTitle = proposal.title;
+      // Retain a contradictory reply as evidence only. Its files, unfinished
+      // work and withdrawals cannot change the owner's current request.
+      if (handoff?.conflict) {
+        timeline.push({
+          round, changed: !!reset, ambiguousHandoff: true, request: insightClip(request, 300), reply: insightClip(reply, 700),
+          clipped: proposal.clipped || request.length > 300 || reply.length > 700,
+          goal: proposal.goal, title: proposal.namedTitle ? proposal.title : "", summary: proposal.summary,
+          progress: proposal.progress, status: proposal.status, files: proposal.artifacts.map(file => file.ref),
+          nextSteps: proposal.nextSteps, withdrawn: [], finished: [],
+        });
+        latest = proposal;
+        continue;
+      }
+      if (commitments.length && turn.request) commitments = commitmentFacts(turn.request, question, commitments, round, true);
+      commitments = commitmentFacts(turn.reply, source, commitments, round);
       if (proposal.criteria) criteria = proposal.criteria;
       const finished = [];
       if (open.size) reviewConfirmation(turn, request, open, confirmed, finished);
@@ -711,10 +969,12 @@ export function createSessionInsights(t) {
     return {
       ...latest, title: currentTitle ||
         (start > 1 || (!title && turns.length > 1) ? insightClip(currentGoal.replace(/[。.!！]$/, ""), INSIGHT_LIMITS.title) : "") || latest.title,
-      ...(closure === "hold" && latest.review && { review: false, reason: t("待确认进度") }),
+      ...(!handoff?.conflict && commitments.length > 0 && { commitments }),
+      ...((closure === "hold" || commitments.length > 0) && latest.review && { review: false, reason: t("待确认进度") }),
       goal: currentGoal, criteria, timeline, start,
       ...(explicitGoal && { explicitGoal: true }),
-      ...(handoff?.conflict && { ambiguousHandoff: true }),
+      ...(handoff?.conflict && { ambiguousHandoff: true, summary: "", progress: null, review: false,
+        status: "in_progress", reason: t("目标变化") }),
       // Earlier work is not silently added to the user's new to-do list.
       nextSteps: current.map(item => item.text),
       earlierSteps: outstanding.filter(item => item.round !== turns.length),
@@ -729,7 +989,7 @@ export function createSessionInsights(t) {
   function parsePasted(text) {
     if (!text?.trim() || text.length > 65536) return null;
     if (looksLikeLog(text)) return pastedAntigravity(text);
-    const pairs = [];
+    const pairs = [], speakers = [];
     let current, role = "", fence = "", preamble = false;
     const plain = withoutInternalBlocks(text.replace(/\r\n?/g, "\n"));
     for (const raw of plain.split("\n")) {
@@ -752,13 +1012,14 @@ export function createSessionInsights(t) {
         role = "request";
       } else {
         if (role !== "request" || !current.request.trim()) return null;
+        speakers.push(marker[1]);
         current.reply = marker[2];
         role = "reply";
       }
     }
     if (fence || !plain.trim()) return null;
     if (!role) return { reply: plain };
-    return role === "reply" && current.reply.trim() && pairs.length <= 100 ? { pairs } : null;
+    return role === "reply" && current.reply.trim() && pairs.length <= 100 ? { pairs, speakers } : null;
   }
   function pastedHistory(text) {
     return parsePasted(text)?.pairs || null;
@@ -770,7 +1031,7 @@ export function createSessionInsights(t) {
     const input = parsePasted(text);
     if (!input) return null;
     const past = historyInsight(input.pairs || [{ request: "", reply: input.reply }]);
-    if (!past) return null;
+    if (!past || past.ambiguousHandoff) return null;
     const items = past.timeline.slice(past.start - 1);
     const changes = {};
     const namedTitle = items.findLast(item => item.title)?.title;
@@ -784,5 +1045,5 @@ export function createSessionInsights(t) {
     }
     return changes;
   }
-  return { turnInsight, historyInsight, changedGoal, parsePasted, looksLikeLog, pastedHistory, earlierFields, stepKey, reviewAdditions, insightArtifact, INSIGHT_SECRET, INSIGHT_UNSAFE, insightSource, sessionInsightText, sessionInsight, modelWording, refineSessionInsight, isActiveSession, replySignals, ownerClosure };
+  return { turnInsight, historyInsight, commitmentFacts, changedGoal, parsePasted, looksLikeLog, pastedHistory, earlierFields, stepKey, reviewAdditions, insightArtifact, INSIGHT_SECRET, INSIGHT_UNSAFE, insightSource, sessionInsightText, sessionInsight, modelWording, refineSessionInsight, isActiveSession, replySignals, isPortableEcho, ownerClosure };
 }

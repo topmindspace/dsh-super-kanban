@@ -1,10 +1,45 @@
 // A revision records the owner's description and verdict. No file access,
 // inferred version number, agent decision or task-level acceptance is involved.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { badRequest, conflict } from "./http.mjs";
 import { t } from "./i18n.mjs";
 
 export const DELIVERY_LIMIT = 64; // per task, across all series
+// Decisions can change without moving the file. Neither a version ID alone
+// nor a task ID that changes during a merge identifies the archived bytes.
+export const deliveryBinding = (key, version) => createHash("sha256").update(JSON.stringify([
+  key, version.id, version.at, version.note, version.observed,
+])).digest("hex");
+
+export function deliveryOwnerConflict() {
+  return conflict(t("同一交付版本关联了多张任务卡。请先下载副本并核对归属。"));
+}
+
+// Only live cards claim revisions. Recovery snapshots can and often should
+// contain the same binding as the task that survived a merge.
+export function deliveryVersionMap(tasks) {
+  const map = new Map();
+  for (const task of tasks) for (const group of task.deliverySeries || []) for (const version of group.versions) {
+    const key = deliveryBinding(group.key, version);
+    if (map.has(key)) throw deliveryOwnerConflict();
+    map.set(key, version.id);
+  }
+  return map;
+}
+
+// A legacy conflict elsewhere on the board must not block an unrelated
+// restore. Scan existing owners once for the whole batch, using IDs only as
+// a cheap prefilter. The immutable tuple decides ownership.
+export function assertRestoredDeliveries(restoring, existing) {
+  const pending = deliveryVersionMap(restoring);
+  if (!pending.size) return;
+  const ids = new Set(pending.values());
+  for (const task of existing) for (const group of task.deliverySeries || []) for (const version of group.versions) {
+    if (ids.has(version.id) && pending.has(deliveryBinding(group.key, version))) throw deliveryOwnerConflict();
+  }
+}
+
 const text = (s, limit) => typeof s === "string" && s.length <= limit && s === s.trim() &&
   !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(s);
 const record = v => v && typeof v === "object" && !Array.isArray(v);
@@ -145,13 +180,25 @@ export function applyDelivery(task, payload, standalone = false) {
   task.deliverySeries = result;
 }
 
-export function mergedDeliveries(a, b) {
+export function mergedDeliveries(a, b, repairOwners = false) {
   if (!b?.length) return a;
   const result = structuredClone(a || []);
   for (const row of b) {
     const old = result.find(item => item.key === row.key);
     if (!old) result.push(structuredClone(row));
-    else old.versions = [...old.versions, ...structuredClone(row.versions)].sort((x, y) => x.at.localeCompare(y.at));
+    else {
+      // A pre-fix restore could give two cards the very same archived version.
+      // Sharing bytes does not imply the owners made identical review decisions.
+      const additions = row.versions.filter(version => {
+        const prior = old.versions.find(item => item.id === version.id);
+        if (!prior) return true;
+        if (!repairOwners || old.name !== row.name || !isDeepStrictEqual(prior, version))
+          throw conflict(t("无法完整保留交付版本，请分别管理这两项任务。"));
+        return false;
+      });
+      old.versions.push(...structuredClone(additions));
+      old.versions.sort((x, y) => x.at.localeCompare(y.at));
+    }
   }
   if (!validDeliverySeries(result)) throw conflict(t("无法完整保留交付版本，请分别管理这两项任务。"));
   return result;

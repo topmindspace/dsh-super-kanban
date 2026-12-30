@@ -1,5 +1,8 @@
 import path from "node:path";
 
+// Intake ignores are shared by all scopes for exactly this tool and directory.
+export const importTarget = key => JSON.stringify([key.tool, key.directory]);
+
 export function sameConnection(a, b) {
   return a.scope === b.scope && a.directory === b.directory && a.tool === b.tool;
 }
@@ -101,12 +104,13 @@ export const sourceKey = (ref) => ref.tool + ":" + ref.nativeId;
 export const importStart = c => c?.autoImport === true && Number.isSafeInteger(c.autoImportSince) &&
   c.autoImportSince > 0 && c.autoImportSince <= 8640000000000000 ? c.autoImportSince : 0;
 export const importGrant = (enable, since = Date.now()) => enable === true ? { autoImport: true, autoImportSince: since } : {};
+export function validExternalExclusion(key) {
+  if (typeof key !== "string") return false;
+  const i = key.indexOf(":");
+  return i > 0 && LOCAL_TOOLS.includes(key.slice(0, i)) && validSourceId(key.slice(i + 1));
+}
 export function normalizeExternalExclusions(value) {
-  return [...new Set((Array.isArray(value) ? value : []).filter(k => {
-    if (typeof k !== "string") return false;
-    const i = k.indexOf(":");
-    return i > 0 && LOCAL_TOOLS.includes(k.slice(0, i)) && validSourceId(k.slice(i + 1));
-  }))];
+  return [...new Set((Array.isArray(value) ? value : []).filter(validExternalExclusion))];
 }
 export function suppressExternalRefs(state, refs) {
   if (refs?.length) state.externalImportExclusions = normalizeExternalExclusions(

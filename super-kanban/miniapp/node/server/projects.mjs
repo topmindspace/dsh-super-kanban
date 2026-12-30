@@ -1,11 +1,71 @@
 import { randomUUID } from "node:crypto";
 import { badRequest, clipText } from "./http.mjs";
 import { t } from "./i18n.mjs";
+import { currentAcceptanceReceipt } from "./acceptance.mjs";
+import { deliveryActions } from "./delivery-versions.mjs";
+import { handoffLineGuard } from "./portable-handoff.mjs";
+import { createSessionInsights } from "./session-insights.mjs";
 
 export const PROJECT_NAME_LIMIT = 60;
 export const NOTES_LIMIT = 4000;
 export const PROJECT_MEMORY_LIMIT = 60;
 export const PROJECT_MEMORY_TEXT_LIMIT = 600;
+
+const { INSIGHT_SECRET, INSIGHT_UNSAFE } = createSessionInsights(t);
+
+export function safeMemoryText(text) {
+  if (typeof text !== "string" || !text.trim() || text.length > 600) return false;
+  const value = text.normalize("NFKC");
+  return !INSIGHT_SECRET.some(rule => rule.test(value)) && !INSIGHT_UNSAFE.some(rule => rule.test(value)) &&
+    !/[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\\]|\b(?:https?|file):|[\w.+-]+@[\w.-]+\.\w+|(?:^|[\s:("'=])(?:\.{0,2}|~|[a-z]:)\/\S|[\w.-]+\/[\w.-]+\.[a-z]{1,12}\b|\x60{3}|~{3}/i.test(value);
+}
+
+export function lessonFieldSafe(value, allowed) {
+  return safeMemoryText(value) && allowed(value.trim()) &&
+    value.normalize("NFKC").split("\n").every(line => allowed(line.trim()));
+}
+
+// A lesson is drawn only from the scope the owner accepted. An individual
+// version decision, a pending replacement or a retired source can't stand in.
+export function lessonReceipt(task) {
+  const receipt = currentAcceptanceReceipt(task);
+  if (!receipt?.at || !task.projectId || task.archived || task.scopeProposal || task.review ||
+      task.issues?.some(issue => issue.source === "manual") || task.subtasks?.some(step => !step.done)) return null;
+  if (task.deliverySeries?.length) {
+    const versions = deliveryActions(task, true);
+    if (versions.length !== task.deliverySeries.length || versions.some(row => row.state !== "accepted")) return null;
+  }
+  const allowed = handoffLineGuard(task);
+  const safe = text => lessonFieldSafe(text, allowed);
+  const evidence = safe(task.acceptanceCriteria) ||
+    task.subtasks?.some(step => step.source === "manual" && step.done && safe(step.text));
+  return evidence ? receipt : null;
+}
+
+export function lessonFingerprint(text) {
+  return text.normalize("NFKC").toLowerCase().replace(/[\s\p{P}]+/gu, "");
+}
+
+function reviewedLesson(project, action, tasks) {
+  const invalid = () => badRequest(t("请检查项目记忆的内容和分类。"));
+  if (!record(action, ["action", "kind", "text", "expiresOn", "source", "acceptedAt"]) ||
+      action.kind !== "lesson" || !validMemorySource(action.source) || !safeMemoryText(action.text)) throw invalid();
+  const { taskId, createdAt, updatedAt } = action.source;
+  const task = tasks.find(row => row.id === taskId);
+  if (!task || task.projectId !== project.id || task.createdAt !== createdAt || task.updatedAt !== updatedAt ||
+      !action.acceptedAt || lessonReceipt(task)?.at !== action.acceptedAt) throw memoryConflict();
+  const key = lessonFingerprint(action.text);
+  if (!key || !lessonFieldSafe(action.text, handoffLineGuard(task))) throw invalid();
+  if (project.memories?.some(row => lessonFingerprint(row.text) === key))
+    throw badRequest(t("已有相同记忆，请核对后再保存。"));
+  if (action.expiresOn != null) {
+    const now = new Date();
+    const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    if (!dateOnly(action.expiresOn) || action.expiresOn < today) throw invalid();
+  }
+  // Drop the transient receipt. Keep the established strict memory format.
+  return { action: "add", kind: "lesson", source: action.source, text: action.text, expiresOn: action.expiresOn ?? null };
+}
 
 // A memory is a reviewed local note, not a model transcript or a live task
 // reference. Its source identifies one specific task incarnation and revision.
@@ -31,6 +91,10 @@ export function validProjectMemories(items) {
     new Set(items.map(item => item.id)).size === items.length;
 }
 
+export function sameMemoryContent(a, b) {
+  return a.kind === b.kind && a.text === b.text;
+}
+
 function normalizedMemories(items) {
   if (!Array.isArray(items)) return [];
   const unique = new Map();
@@ -49,11 +113,12 @@ function memoryConflict() {
 // Only project.update accepts a single reviewed operation. Never trust a
 // caller-provided array, attribution, timestamp or replacement identifier.
 export function changeProjectMemories(project, payload, tasks) {
-  const action = payload.patch?.memory;
+  let action = payload.patch?.memory;
   const current = project.memories || [];
   const invalid = () => badRequest(t("请检查项目记忆的内容和分类。"));
   if (project.archived || typeof payload.expectedUpdatedAt !== "string" ||
       payload.expectedUpdatedAt !== project.updatedAt) throw memoryConflict();
+  if (action?.action === "fromAcceptance") action = reviewedLesson(project, action, tasks);
   if (!record(payload.patch, ["memory"]) || !["add", "edit", "remove", "disable", "review", "detach"].includes(action?.action)) throw invalid();
   const adding = action.action === "add";
   const reviewing = action.action === "review", detaching = action.action === "detach";
@@ -73,7 +138,10 @@ export function changeProjectMemories(project, payload, tasks) {
   if (!record(action, fields) || (Object.hasOwn(action, "expiresOn") && action.expiresOn !== null && !dateOnly(action.expiresOn)) ||
       !memoryKinds.has(action.kind) || !validMemoryText(action.text)) throw invalid();
   if (adding && current.length >= PROJECT_MEMORY_LIMIT) throw badRequest(t("项目记忆已满，请先整理已有记录。"));
-  if (current.some(row => row !== prior && row.kind === action.kind && row.text === action.text)) {
+  // Older sync packages could introduce duplicates. Still permit updating
+  // their expiry or attribution without creating another duplicate.
+  if ((!prior || !sameMemoryContent(prior, action)) &&
+      current.some(row => row !== prior && sameMemoryContent(row, action))) {
     throw badRequest(t("该分类中已有相同记忆。"));
   }
   // Rechecking may advance a revision, never silently switch to another task

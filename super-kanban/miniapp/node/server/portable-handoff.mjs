@@ -1,6 +1,10 @@
 import { analysisLabelKey } from "./analysis-text.mjs";
 import { boundedTodoProgress } from "./todo-progress.mjs";
 
+// The UI and local reminder writer agree on lengths. The private values
+// are never supplied to the portable text builder.
+export const HANDOFF_WAIT_LIMITS = Object.freeze({ who: 80, what: 280 });
+
 // Tool-generated title placeholders can contain all or part of a native ID.
 // A renamed task is safe to consider independently of the old fallback.
 export function sourcePlaceholder(ref) {
@@ -45,6 +49,7 @@ export function continuationWork(task) {
 export function continuationCaution(task, t, selected = null) {
   const session = task.sessionContext || {};
   const warnings = [];
+  if (task.scopeProposal) warnings.push(t("新提案尚未采纳。仅按原任务范围核对，不要继续新事项。"));
   if (boundedTodoProgress(task)?.historical)
     warnings.push(t("请先确认上一轮的清单是否仍适用。"));
   if (task.pendingSessions?.length || task.attention === "waiting_user" || selected?.pendingInteraction)
@@ -58,6 +63,30 @@ export function continuationCaution(task, t, selected = null) {
   return warnings;
 }
 
+export function handoffLineGuard(task) {
+  const privateValues = [task.id, task.projectId, task.primarySessionId, task.sessionContext?.sessionId,
+    task.captureKey, task.workspaceId, ...(task.captureLinks || []).map(link => link.key),
+    ...(task.sessions || []).map(item => item.id), ...(task.reportedFiles || [])];
+  for (const ref of task.externalRefs || []) {
+    privateValues.push(ref.nativeId, ref.directory);
+    const fallback = sourcePlaceholder(ref);
+    if (fallback) privateValues.push(fallback, fallback.slice(0, 79).replace(/[\uD800-\uDBFF]$/, "") + "…");
+  }
+  const ids = privateValues.filter(value => typeof value === "string" && value);
+  const named = /(?:会话|工作区|项目|任务|标识|session|workspace|project|task|thread|chat|id)\s*(?:id|编号)?[\s:：=#"'「（(]*$/i;
+  return line => !ids.some(id => {
+    if (line === id || id.length >= 6) return line.includes(id);
+    // Short IDs may also be ordinary words. Require an explicit label or
+    // a whole identifier with a distinguishing digit, not a substring.
+    for (let pos = line.indexOf(id); pos >= 0; pos = line.indexOf(id, pos + id.length)) {
+      if (/[\w-]/.test(line[pos + id.length] || "")) continue;
+      const prefix = line.slice(Math.max(0, pos - 40), pos);
+      if (named.test(prefix) || (id.length >= 3 && /\d/.test(id) && !/[\w-]$/.test(prefix))) return true;
+    }
+    return false;
+  });
+}
+
 // Also embedded in the client. Build from a single visible card, never from
 // a transcript read, dependency, project memory or an edited in-app draft.
 export function portableHandoff(task, t, insightSource) {
@@ -67,19 +96,11 @@ export function portableHandoff(task, t, insightSource) {
   const tools = new Set();
   if (task.sessions?.length || task.primarySessionId) tools.add(names.dsh);
   if (task.captureKey) tools.add(names.minimax);
-  const privateValues = [task.id, task.projectId, task.primarySessionId, task.sessionContext?.sessionId,
-    task.captureKey, task.workspaceId, ...(task.captureLinks || []).map(link => link.key),
-    ...(task.sessions || []).map(item => item.id), ...(task.reportedFiles || [])];
-  for (const ref of task.externalRefs || []) {
-    if (Object.hasOwn(names, ref.tool)) tools.add(names[ref.tool]);
-    privateValues.push(ref.nativeId, ref.directory);
-    const fallback = sourcePlaceholder(ref);
-    if (fallback) privateValues.push(fallback, short(fallback, 80));
-  }
+  for (const ref of task.externalRefs || []) if (Object.hasOwn(names, ref.tool)) tools.add(names[ref.tool]);
   // Apply the same redaction as intake, before clipping. Do not expose
   // a fallback title that was actually a session ID or an artifact path.
-  const plain = value => insightSource(value).lines.filter(line => line &&
-    !privateValues.some(id => id && (line === id || (id.length >= 6 && line.includes(id)))))
+  const allowed = handoffLineGuard(task);
+  const plain = value => insightSource(value).lines.filter(line => line && allowed(line))
     .join(" ").trim();
   const seen = new Set();
   const collect = (values, count, length) => {
@@ -93,7 +114,7 @@ export function portableHandoff(task, t, insightSource) {
     return items.length <= count ? items : [...items.slice(0, count), t("另有 {0} 项，需回看任务卡。", [items.length - count])];
   };
   const missing = [];
-  const title = privateValues.includes(task.title) ? "" : plain(task.title);
+  const title = task.title && allowed(task.title) ? plain(task.title) : "";
   const goal = plain(task.goal?.text || task.goal), criteria = plain(task.acceptanceCriteria);
   const states = { backlog: t("待办"), in_progress: t("进行中"), blocked: t("受阻"), done: t("已完成") };
   const checklist = continuationWork(task);

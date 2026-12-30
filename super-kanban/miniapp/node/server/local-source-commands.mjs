@@ -8,7 +8,7 @@ import {
   LOCAL_TOOLS, SUGGESTED_TOOLS, FILE_INDEX_TOOLS,
   validDirectory,
   validSourceId,
-  normalizeRefs, importStart, importGrant, suppressExternalRefs,
+  normalizeRefs, importStart, importTarget, importGrant, suppressExternalRefs,
   sourceKey,
   REF_LIMIT,
   FILE_LIMIT,
@@ -43,6 +43,7 @@ export function createLocalSourceController({
   getState,
   isStopped,
   isStateWriteBlocked,
+  isBoardCurrent = () => true,
   localPreview,
   boardWorkspaces,
   workspaceFromPayload,
@@ -85,6 +86,9 @@ export function createLocalSourceController({
   };
   function startManualRead(keys) {
     if (pendingManualSource) throw conflict(t("正在读取本地会话，请稍后重试"));
+    // The explicit directory chooser has no board connection. Lists,
+    // previews and exact-ID rechecks all depend on the current board.
+    if (keys.length) requireCurrentBoard();
     return pendingManualSource = { keys, cancelled: false, abort: new AbortController() };
   }
   function finishManualRead(job) {
@@ -268,9 +272,14 @@ export function createLocalSourceController({
   }
   const activeScope = key => scopeLookup()(key);
 
+  // A second DSH host can revoke the connection without touching our
+  // in-memory epochs. Check before a scoped read and before delivery.
+  function requireCurrentBoard() {
+    if (!isBoardCurrent()) throw conflict(t("来源已变化，请刷新来源"));
+  }
+
   // Different connections may name the same index directory. Intake is
   // board-wide by native identity; never resolve two destinations by array order.
-  const importTarget = key => JSON.stringify([key.tool, key.directory]);
   function conflictingTargets(active = scopeLookup()) {
     const seen = new Set(), conflicts = new Set();
     for (const c of getState().localSources) if (importStart(c) && !c.paused && active(c, true)) {
@@ -285,8 +294,16 @@ export function createLocalSourceController({
   const nextRefreshAt = key => refreshStatus.get(connectionId(key))?.next || 0;
   const dueForAutoRefresh = (c, now = Date.now()) =>
     (c?.autoRefresh === true || importStart(c)) && !c.paused && nextRefreshAt(c) <= now;
-  const readPlan = key => ({ key, binding: epoch(bindingEpoch, key), refresh: epoch(refreshEpoch, key),
+  const readPlan = key => ({ key, generation: sourceGeneration, binding: epoch(bindingEpoch, key), refresh: epoch(refreshEpoch, key),
     intake: epoch(importEpoch, key), grant: importStart(key), linked: key.autoRefresh === true });
+
+  function scanScope() {
+    const state = getState();
+    if (!state.localSources.length) return [];
+    const active = scopeLookup();
+    const bindings = new Map(state.projects.map(p => ["project:" + p.id, p.workspaceId]));
+    return [state.localSources.map(c => [readPlan(c), bindings.get(c.scope), active(c)]), state.externalImportExclusions];
+  }
 
   function excludedForIntake(key) {
     const state = getState();
@@ -324,7 +341,7 @@ export function createLocalSourceController({
 
   // The scan and the timer share the same lane. Explicit scans may refresh
   // existing refs, but only an exact, still-current intake grant can add cards.
-  async function refreshConnection(plan, { generation, signal, automatic, remaining }) {
+  async function refreshConnection(plan, { signal, automatic, remaining, boardCurrent = isBoardCurrent }) {
     const { key } = plan, id = connectionId(key);
     const job = pendingAutoSource = { key, automatic, cancelled: false, abort: new AbortController() };
     const readSignal = signal ? AbortSignal.any([signal, job.abort.signal]) : job.abort.signal;
@@ -336,8 +353,8 @@ export function createLocalSourceController({
     const halt = () => {
       const c = current();
       if (automatic && !dueForAutoRefresh(c)) return { status: "skipped", updated: [] };
-      if (isStopped() || isStateWriteBlocked() || signal?.aborted) return { status: "deferred", reason: "unavailable", updated: [] };
-      if (job.cancelled || generation !== sourceGeneration || epoch(bindingEpoch, key) !== plan.binding || !c || c.paused || !activeScope(c))
+      if (isStopped() || isStateWriteBlocked() || signal?.aborted || !boardCurrent()) return { status: "deferred", reason: "unavailable", updated: [] };
+      if (job.cancelled || plan.generation !== sourceGeneration || epoch(bindingEpoch, key) !== plan.binding || !c || c.paused || !activeScope(c))
         return { status: "deferred", reason: "changed", updated: [] };
       return null;
     };
@@ -409,8 +426,10 @@ export function createLocalSourceController({
     } finally { pendingAutoSource = null; }
   }
 
-  async function refreshConnectedForScan(workspaceId = null, signal, { automatic = false } = {}) {
-    matchCache.clear();
+  // Both manual and automatic scans pin eligible connections before discovery.
+  // A later grant or the disappearance of a competing grant must wait for
+  // a new operation. Each read and write also checks current permission.
+  function captureScanPlan(workspaceId, automatic = false) {
     const state = getState();
     const projects = new Set(state.projects.filter((p) => !p.archived && (!workspaceId || p.workspaceId === workspaceId))
       .map((p) => "project:" + p.id));
@@ -418,21 +437,31 @@ export function createLocalSourceController({
     const active = scopeLookup();
     const targets = state.localSources.filter((c) => (automatic ? dueForAutoRefresh(c, now) : !c.paused) &&
       (c.scope.startsWith("project:") ? projects.has(c.scope) : !workspaceId || c.scope === "ws:" + workspaceId) && active(c));
-    if (!targets.length) return { updated: [], issues: [] };
-    for (const key of targets) invalidateActivity(key);
+    const conflicts = conflictingTargets(active);
+    if (targets.some(c => importStart(c))) targets.sort((a, b) => nextRefreshAt(a) - nextRefreshAt(b));
+    return targets.map(key => {
+      const plan = readPlan(key);
+      if (conflicts.has(importTarget(key))) plan.grant = 0;
+      return plan;
+    });
+  }
+
+  async function refreshConnectedForScan(workspaceId = null, signal,
+    { automatic = false, plans = captureScanPlan(workspaceId, automatic), boardCurrent } = {}) {
+    matchCache.clear();
+    if (!plans.length) return { updated: [], issues: [] };
+    for (const { key } of plans) invalidateActivity(key);
     const unavailable = isStopped() || isStateWriteBlocked() || signal?.aborted;
     if (unavailable || backgroundBusy || pendingManualSource) {
       const reason = unavailable ? "unavailable" : "busy";
-      return { updated: [], issues: normalizeSourceScanIssues(targets.map(({ tool }) => ({ tool, status: "deferred", reason }))) };
+      return { updated: [], issues: normalizeSourceScanIssues(plans.map(({ key }) => ({ tool: key.tool, status: "deferred", reason }))) };
     }
-    const generation = sourceGeneration;
     const updated = new Set(), created = new Set(), issues = [];
-    // Capture every grant before any I/O, not when a queued operation starts.
-    const plans = (targets.some(c => importStart(c)) ? targets.sort((a, b) => nextRefreshAt(a) - nextRefreshAt(b)) : targets).map(readPlan);
     backgroundBusy = true;
     try {
       for (const plan of plans) {
-        const result = await refreshConnection(plan, { generation, signal, automatic, remaining: intakeLimit - created.size });
+        if (signal?.aborted) break;
+        const result = await refreshConnection(plan, { signal, automatic, boardCurrent, remaining: intakeLimit - created.size });
         for (const id of result.updated) updated.add(id);
         for (const id of result.created || []) created.add(id);
         if (result.status === "failed" || result.status === "deferred") {
@@ -451,7 +480,7 @@ export function createLocalSourceController({
     const key = eligible.sort((a, b) => nextRefreshAt(a) - nextRefreshAt(b))[0];
     if (!key) return;
     backgroundBusy = true;
-    try { await refreshConnection(readPlan(key), { generation: sourceGeneration, automatic: true, remaining: intakeLimit }); }
+    try { await refreshConnection(readPlan(key), { automatic: true, remaining: intakeLimit }); }
     finally { backgroundBusy = false; }
   }
 
@@ -481,6 +510,7 @@ export function createLocalSourceController({
       }
     }));
     if (isStopped() || job.abort.signal.aborted) throw conflict(t("项目已变化，请重新选择目标"));
+    requireCurrentBoard();
     verifyProjectDirectory(scope, directory);
     const tools = results.filter((r) => r.matched).map((r) => r.tool);
     const errors = results.filter((r) => r.error);
@@ -510,6 +540,7 @@ export function createLocalSourceController({
         }
       }));
       if (generation !== sourceGeneration || isStopped()) throw conflict(t("项目已变化，请重新选择目标"));
+      requireCurrentBoard();
       if (matchCache.size >= 16) matchCache.delete(matchCache.keys().next().value);
       matchCache.set(key, { results, expires: Date.now() + 300000 });
       return results;
@@ -570,6 +601,7 @@ export function createLocalSourceController({
 
   const commands = {
     async "source.activity"({ scope, refresh, joinableOnly }) {
+      requireCurrentBoard();
       if (typeof scope !== "string") throw badRequest(t("请选择可用项目"));
       if (scope.startsWith("project:") && scope.length > 8) projectAssignment(scope.slice(8));
       else if (!scope.startsWith("ws:") || scope.length <= 3 || !boardWorkspaces()?.some((w) => w.id === scope.slice(3) && w.included !== false)) {
@@ -584,6 +616,7 @@ export function createLocalSourceController({
         catch (error) { return { key, binding, result: { error: error.message } }; }
       }));
       if (isStopped() || generation !== sourceGeneration) throw conflict(t("项目已变化，请重新选择目标"));
+      requireCurrentBoard();
 
       const rows = new Map();
       const errors = [];
@@ -628,6 +661,7 @@ export function createLocalSourceController({
     },
 
     async "source.matches"({ targets, refresh }) {
+      requireCurrentBoard();
       if (!Array.isArray(targets) || !targets.length || targets.length > SOURCE_LIMIT) {
         throw badRequest(t("请选择可用项目"));
       }
@@ -638,6 +672,7 @@ export function createLocalSourceController({
       const generation = sourceGeneration;
       const results = await matchDirectories([...new Set(entries.map((item) => item.directory))].sort(), refresh === true);
       if (generation !== sourceGeneration || isStopped()) throw conflict(t("项目已变化，请重新选择目标"));
+      requireCurrentBoard();
       const matches = [];
       for (const { scope, directory } of entries) {
         verifyProjectDirectory(scope, directory);
@@ -649,6 +684,7 @@ export function createLocalSourceController({
     },
 
     async "source.suggest"(payload) {
+      requireCurrentBoard();
       const scope = payload.scope;
       const directory = verifyProjectDirectory(scope, payload.directory);
       // The MiniMax index cannot prove the current account. Only an explicit
@@ -751,6 +787,7 @@ export function createLocalSourceController({
         const firstPage = ignored.length ? { ...key, page: { filter: "all", ignored } } : key;
         const reads = await Promise.allSettled(keys.map((item, index) =>
           readSource(index === 0 ? firstPage : { ...item, matchOnly: true }, job.abort.signal)));
+        requireCurrentBoard();
         for (const [index, read] of reads.entries()) {
           if (read.status === "rejected") {
             if (keys.length > 1) read.reason.message = keys[index].tool + " · " + read.reason.message;
@@ -826,6 +863,7 @@ export function createLocalSourceController({
           result = await readSource({ ...key, page: { allTime, offset, query: query.trim(), filter, owned, ignored } }, job.abort.signal);
         }
         if (isStopped() || job.cancelled || generation !== sourceGeneration) throw conflict(t("连接未生效，请重新预览"));
+        requireCurrentBoard();
         // DSH can switch a workspace's default environment outside our
         // command queue. Recheck the live scope before returning any titles
         // (including ignored rows) or issuing a reusable preview token.
@@ -839,10 +877,10 @@ export function createLocalSourceController({
     },
 
     "source.restoreIgnored"(payload) {
-      const connection = getConnection(localScope(payload));
+      const key = localScope(payload), connection = getConnection(key);
       connection.ignored = connection.ignored.filter((id) => id !== payload.nativeId);
       invalidateActivity(connection);
-      return { ignored: false };
+      return { ignored: false, _key: key };
     },
 
     "source.pause"(payload) {
@@ -987,6 +1025,7 @@ export function createLocalSourceController({
       if (previews.get(token) !== preview || preview.expires <= Date.now() || isStopped()) {
         throw conflict(t("预览已过期，请刷新来源"));
       }
+      requireCurrentBoard();
       localScope(preview);
       const connection = getConnection(key);
       if (connection.paused || connection.ignored.includes(nativeId)) throw conflict(t("请先启用连接并恢复此会话。"));
@@ -1017,6 +1056,7 @@ export function createLocalSourceController({
       const job = startManualRead([key]);
       try {
         const { rows } = await readSource({ ...key, ids: [ref.nativeId] }, AbortSignal.any([signal, job.abort.signal]));
+        requireCurrentBoard();
         if (isStopped() || job.cancelled || signal.aborted || rows.length !== 1 ||
             rows[0].title !== ref.title || rows[0].at !== ref.at || rows[0].titleFallback !== ref.titleFallback) {
           throw conflict(t("来源已变化，请刷新来源"));
@@ -1029,7 +1069,26 @@ export function createLocalSourceController({
   }
 
   function onCommandSettled(op, payload, connKey) {
+    // Remember revocations even if a later edit reverses them before the
+    // local-tool phase or before an outstanding read completes.
+    if ((op === "settings.update" && ((payload.patch ?? payload).excludeWorkspaces || payload.workspaceChanges?.length)) ||
+        (op === "project.update" && (payload.patch?.archived || Object.hasOwn(payload.patch || {}, "workspaceId")))) {
+      const active = scopeLookup();
+      for (const c of getState().localSources) {
+        if (active(c) && !(op === "project.update" && c.scope === "project:" + payload.id)) continue;
+        advance(bindingEpoch, c);
+        if (pendingAutoSource && sameConnection(pendingAutoSource.key, c)) cancelSourceJob(pendingAutoSource);
+      }
+    }
     if (op === "source.apply" && payload.action === "ignore") revokeBodyReads(connKey, payload.nativeId);
+    // Ignores cover the whole tool directory, including grants on sibling
+    // projects. Removing an ignore cannot expand an already queued intake.
+    if (op === "source.restoreIgnored" || (op === "source.apply" && payload.action === "unignore") ||
+        op === "source.disconnect") {
+      for (const c of getState().localSources) {
+        if (c.tool === connKey.tool && c.directory === connKey.directory) advance(importEpoch, c);
+      }
+    }
     if (op === "source.disconnect" || (op === "source.pause" && payload.paused)) revokeBodyReads(connKey);
     if (op === "source.autoImport" && connKey.changed) {
       advance(importEpoch, connKey);
@@ -1101,6 +1160,8 @@ export function createLocalSourceController({
     commands,
     applyPreview,
     transcriptSelection,
+    scanScope,
+    captureScanPlan,
     refreshNextSource,
     refreshConnectedForScan,
     onCommandSettled,

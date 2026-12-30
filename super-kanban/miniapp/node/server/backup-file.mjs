@@ -1,4 +1,5 @@
 import { validDeliverySeries } from "./delivery-versions.mjs";
+import { encodeStandaloneScopes, validStandaloneScope } from "./acceptance.mjs";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { badRequest, readBody } from "./http.mjs";
@@ -120,7 +121,7 @@ const task = shape({
   goal: shape({ text: text(limits.goal), source: oneOf("task"), status: oneOf("none", "active", "done") }, ["text"]),
   createdAt: stamp, updatedAt: stamp, lastActivityAt: uint, status, progress, priority: oneOf("P0", "P1", "P2", "P3"),
   origin: manual, creationSource: manual, projectId: value => nil(value) || text(38)(value),
-  notes: text(limits.notes), dueDate: due, followUpDate: due, archived: bool, pinned: bool, acceptedAt: stamp,
+  notes: text(limits.notes), dueDate: due, followUpDate: due, archived: bool, pinned: bool, acceptedAt: stamp, acceptedScope: hash,
   completionBasis: oneOf(null, "user"), needsAcceptanceReview: bool,
   tags: list(text(limits.tagText), limits.tags), lockedFields: list(text(32), 20),
   nextSteps: list(text(limits.nextStepText), limits.nextSteps), resolvedIssues: list(text(512), 50),
@@ -143,7 +144,7 @@ const task = shape({
 }, ["id", "title", "origin", "createdAt", "updatedAt", "status"]);
 
 function snapshotTask(row) {
-  if (!task(row) || !row.title.trim()) return false;
+  if (!task(row) || !row.title.trim() || !validStandaloneScope(row)) return false;
   try {
     const { captureLinks: extras, ...primary } = row;
     const checked = captureFields(primary, true);
@@ -201,16 +202,24 @@ function portableContent(state) {
 export function standaloneExport(state) {
   const portable = portableContent(state);
   if (!manualContent(portable)) throw invalidBackup();
-  return { ok: true, generatedAt: new Date().toISOString(), state: portable, format: MINI_FORMAT, sessions: [] };
+  if (state.recoveryRequired) portable.recoveryRequired = "partial";
+  return { ok: true, generatedAt: new Date().toISOString(), state: encodeStandaloneScopes(portable), format: MINI_FORMAT, sessions: [] };
 }
 
 // The first experimental package exported an untagged DSH-shaped envelope.
 // Its disabled settings and empty host state distinguish it from DSH exports.
 // Local recovery points are full snapshots, never accepted as portable files.
-export function standaloneBackupState(file, point) {
+export function standaloneBackupState(file, point, { allowRecovery = false } = {}) {
   const local = point !== undefined;
   if (!local && !fileHeader(file)) throw invalidBackup();
-  const raw = local ? point : file.state;
+  let raw = local ? point : file.state;
+  // Only a reviewed full replacement can bring in a rescue copy.
+  const rescue = allowRecovery && record(raw) && Object.hasOwn(raw, "recoveryRequired");
+  if (rescue) {
+    if (!["partial", "corrupt", "migration"].includes(raw.recoveryRequired)) throw invalidBackup();
+    raw = { ...raw };
+    delete raw.recoveryRequired;
+  }
   const defaults = createEmptyState();
   const settings = { ...defaults.settings, autoScan: false, aiEnabled: false, model: "", aiProvider: "", aiModel: "" };
   if (!local && file.format === MINI_FORMAT) {
@@ -237,5 +246,5 @@ export function standaloneBackupState(file, point) {
     if (!local && [raw.tasks, raw.recovery.map(row => row.task), raw.recovery.map(row => row.beforeTarget)]
       .some(rows => rows.some(row => row && (row.captureKey || row.reportedFiles)))) throw invalidBackup();
   }
-  return { ...portableContent(raw), settings };
+  return { ...portableContent(raw), settings, ...(rescue && { recoveryRequired: "partial" }) };
 }

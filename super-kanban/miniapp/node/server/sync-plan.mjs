@@ -1,13 +1,16 @@
 // File exchange is peer-to-peer. The ledger maintains separate send and
 // receive cursors. Only a confirmed import advances the receive cursor.
-import { createHash } from "node:crypto";
+import { digest, keyOf } from "./sync-baseline.mjs";
+import { currentAcceptanceReceipt } from "./acceptance.mjs";
 import { deliveryBinding } from "./delivery-files.mjs";
 import { validDeliverySeries } from "./delivery-versions.mjs";
 import { badRequest, clipText } from "./http.mjs";
 import { t } from "./i18n.mjs";
 import { portableState, taskId } from "./portable-state.mjs";
 import { portfolioActionKind } from "./portfolio-actions.mjs";
+import { sameMemoryContent } from "./projects.mjs";
 import { recordManualChange } from "./store.mjs";
+import { progressFromSubtasks, reopenIfSubtasksUnfinished, syncGoalStatus, syncProgressFromSubtasks } from "./task-merge.mjs";
 import { editRelation } from "./task-relations.mjs";
 
 const fields = {
@@ -21,10 +24,6 @@ const fields = {
 const defaults = { pinned: false, archived: false, notes: "", acceptanceCriteria: "", tags: [],
   goal: { text: "", source: "task", status: "none" }, nextSteps: [], reportedFiles: [], deliverySeries: [] };
 const value = (row, key) => row[key] ?? defaults[key] ?? null;
-const keyOf = (kind, row, project = "") => [kind, project, row.id].join("/");
-const digest = value => createHash("sha256").update(JSON.stringify(value, (_, item) =>
-  item && typeof item === "object" && !Array.isArray(item)
-    ? Object.fromEntries(Object.keys(item).sort().map(k => [k, item[k]])) : item)).digest("base64url");
 const invalid = () => badRequest(t("同步基线无效，请重新建立同步。"));
 
 // Dates of local saves, history, and host-only fields never trigger a
@@ -222,11 +221,18 @@ function touch(row, remote) {
 
 // Choices are applied only to the exact fields shown by this plan. The
 // caller verifies completeness and board/file revisions before committing.
-export function planSync({ state, incoming, baseline, choices = {}, uncertain = false, authors }) {
+export function planSync({ state, incoming, baseline, choices = {}, uncertain = false, reset = false, authors }) {
   const merged = structuredClone(state);
   const local = portableState(state).backup.state;
   const remote = portableState(incoming).backup.state;
   const { nextBaseline } = snapshot(remote, baseline);
+  // Acknowledging a local send advances the three-way base, but is not a
+  // decision to move a version or to reassign a task. Keep only fingerprints
+  // of the precise pairs already reviewed on this receiving installation.
+  const reviewed = !uncertain && !reset ? baseline?.reviewed : null;
+  const decisions = { ...reviewed };
+  const assignment = (row, here, there) => digest([row.createdAt, here, there,
+    !!projects.get(here)?.archived, !!projects.get(there)?.archived]);
   const summary = { added: 0, updated: 0, unchanged: 0, kept: 0, skipped: 0 };
   const conflicts = [], touched = new Set();
   const automatic = [], retained = [];
@@ -250,19 +256,66 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
   const remapSource = row => { if (row.source) row.source.taskId = original(row.source.taskId); };
   const mismatched = new Set();
   const rejected = new Set();
+  // A peer can merge two cards without deleting either card here. Compare
+  // portable bindings (including converted host aliases) before appending a
+  // series. Moving it would take a reviewed version away from its local owner.
+  const owners = new Map();
+  for (const task of local.tasks) revisions(task, id => owners.set(id, task));
+  const heldDeliveries = new Set();
+  const deliveryReason = () => t("该交付版本已关联本机其他任务，保留原归属");
+  const archiveReason = () => t("本机项目已归档，请确认是否沿用来源归属");
+  const archivedPeers = new Set(remote.projects.filter(row => row.archived).map(row => row.id));
   for (const row of remote.projects) {
+    delete decisions["archive/" + row.id];
     if (!projects.has(row.id) && previous("project", row)) rejected.add(row.id);
   }
   // Reserve all new IDs before resolving links, independently of source order.
   const inserted = new Set();
   for (const row of remote.tasks) {
+    const deliveryKey = "delivery/" + row.id;
+    delete decisions[deliveryKey];
+    delete decisions["project/" + row.id];
     const current = tasks.get(row.id);
     const prior = previous("task", row);
     if (current && (current.createdAt !== row.createdAt || (prior?.born && prior.born !== digest(row.createdAt)))) {
       mismatched.add(row.id);
+      continue;
     }
-    if (current || prior || unavailable.has(row.id) || rejected.has(row.projectId)) continue;
+    if (!current && (prior || unavailable.has(row.id) || rejected.has(row.projectId))) continue;
+    if (row.deliverySeries?.length) {
+      // Keep a series intact. A suffix cannot safely stand in for a missing
+      // prefix. The ledger still records the actual, unfiltered peer snapshot.
+      const otherOwners = new Set();
+      const allowed = row.deliverySeries.filter(group => {
+        let available = true;
+        for (const version of group.versions) {
+          const owner = owners.get(deliveryBinding(group.key, version));
+          if (!owner || owner.id === row.id) continue;
+          otherOwners.add(owner);
+          available = false;
+        }
+        return available;
+      });
+      if (allowed.length !== row.deliverySeries.length) {
+        const fingerprint = digest([row.createdAt, row.deliverySeries,
+          Array.from(otherOwners, task => [task.id, task.createdAt, task.deliverySeries])]);
+        decisions[deliveryKey] = fingerprint;
+        if (reviewed?.[deliveryKey] !== fingerprint) heldDeliveries.add(row.id);
+        if (allowed.length) row.deliverySeries = allowed;
+        else delete row.deliverySeries;
+      }
+    }
+    if (current) continue;
     const task = { ...row, relations: [] };
+    // Projects imported together with their history are not yet in this
+    // index. Only a project already archived on this installation is gated.
+    if (projects.get(task.projectId)?.archived) {
+      const id = digest([keyOf("task", row), "projectId", digest(null), digest(task.projectId)]);
+      conflicts.push({ id, ...detail("task", row, "projectId", archiveReason(),
+        comparison(null, task.projectId, "projectId", projects)) });
+      if (choices[id] === "local") decisions["project/" + row.id] = assignment(row, null, task.projectId);
+      if (choices[id] !== "incoming") task.projectId = null;
+    }
     tasks.set(row.id, task);
     native.set(row.id, task);
     inserted.add(row.id);
@@ -279,16 +332,28 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
     }
     const task = kind === "task";
     const changed = [];
+    let progressChange, progressChoice, checklistDiffers = false, checklistChange = false;
     const describe = (field, reason, here, there) =>
       detail(kind, before, field, reason, { ...(task && { taskId: target.id }), ...comparison(here, there, field, projects) });
     if (task) permitted.add(source.id);
     const closed = task && (target.status === "done" || source.status === "done");
+    const accepted = task && (currentAcceptanceReceipt(target) || target.needsAcceptanceReview === true);
+    let adoptedScope = false;
     for (const field of fields[kind]) {
       if (field === "followUpDate" && !Object.hasOwn(source, field)) continue;
       const here = value(before, field), there = value(source, field);
       if (["relations", "reportedFiles", "deliverySeries"].includes(field)) continue;
       const current = digest(here);
       if (current === hashes[field]) continue;
+      if (field === "subtasks") checklistDiffers = true;
+      const archive = kind === "project" && field === "archived";
+      const reviewKey = archive ? "archive/" + source.id : field === "projectId" ? "project/" + source.id : null;
+      const decision = archive ? digest([here, there]) : reviewKey ? assignment(source, here, there) : null;
+      if (reviewKey && reviewed?.[reviewKey] === decision) {
+        decisions[reviewKey] = decision;
+        result.kept = true;
+        continue;
+      }
       if (!uncertain && hashes[field] === base?.[field]) {
         retained.push(describe(field, t("只有本机改过此项"), here, there));
         result.kept = true;
@@ -310,41 +375,109 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
         }
         continue;
       }
-      if (target.archived || field === "archived" ||
-          (closed && !["pinned", "tags", "notes", "priority", "dueDate"].includes(field)) ||
-          (field === "projectId" && (rejected.has(there) || target.workspaceId || target.externalRefs?.length)) ||
-          (field === "goal" && target.goal?.source === "session") ||
-          (["issues", "milestones", "subtasks"].includes(field) && target[field]?.some(entry =>
-            entry.sessionId || entry.seq != null || (entry.source && entry.source !== "manual")))) {
+      // Compare the scope that was actually accepted. A goal's derived
+      // status is not a new goal. Portable checklist IDs are positional,
+      // so their only varying fields here are the text and completion bit.
+      const scope = accepted && (field === "acceptanceCriteria" || field === "nextSteps" || field === "subtasks" ||
+        (field === "goal" && here.text !== there.text) || (field === "title" && !before.goal?.text));
+      const protectedField = (closed && !["pinned", "tags", "notes", "priority", "dueDate"].includes(field)) ||
+        (field === "projectId" && (rejected.has(there) || target.workspaceId || target.externalRefs?.length)) ||
+        (field === "goal" && target.goal?.source === "session") ||
+        (["issues", "milestones", "subtasks"].includes(field) && target[field]?.some(entry =>
+          entry.sessionId || entry.seq != null || (entry.source && entry.source !== "manual")));
+      if (target.archived || field === "archived" || (!scope && protectedField)) {
         const review = closed && field === "status" && source.status === "done" && target.status !== "done" && !target.archived;
+        if (archive) decisions[reviewKey] = decision;
         retained.push({ ...describe(field, target.archived || field === "archived" ? t("归档状态由本机管理") :
           closed ? t("完成和验收需在本机独立确认") : t("保留本机关联与原始依据"), here, there), review });
         result.skipped = true;
         continue;
       }
       const actor = task ? provenance(source, field, authors) : {};
-      const unverified = task && target.origin === "auto" && !actor.by;
+      // A portable card loses machine history, and the last manual edit may
+      // have aged out. Ask before discarding a non-checklist percentage.
+      const unverified = task && !actor.by && (target.origin === "auto" ||
+        (field === "progress" && Number.isFinite(there) && there !== progressFromSubtasks(source.subtasks) &&
+          digest(value(before, "subtasks")) !== hashes.subtasks));
       const original = field === "followUpDate" && base && !base[field] ? digest(null) : base?.[field];
-      const confirm = uncertain || unverified || current !== original || target.lockedFields?.includes(field) ||
+      // A peer that kept an archived project unassigned must not silently
+      // erase the original assignment on the return trip.
+      const archivedAssignment = field === "projectId" && projects.get(there)?.archived;
+      const confirm = scope || archivedAssignment || (field === "projectId" && here && (!there || archivedPeers.has(here))) ||
+        uncertain || unverified || current !== original || target.lockedFields?.includes(field) ||
         (kind === "memory" && (field === "disabledAt" && !there || field === "expiresOn" && here && (!there || there > here)));
       if (confirm) {
         const choice = digest([id, field, current, hashes[field]]);
-        conflicts.push({ id: choice, ...describe(field, unverified ? t("改动来源不明，请核对后选择") :
+        conflicts.push({ id: choice, ...describe(field, scope ? t("采用此项会使本机原验收失效，请重新核对。") :
+          archivedAssignment ? archiveReason() : unverified ? t("改动来源不明，请核对后选择") :
           target.lockedFields?.includes(field) ? t("本机已固定此项") : t("两端内容不同，请选择保留哪一份"), here, there) });
         if (choices[choice] !== "incoming") {
+          if (field === "progress") progressChoice = choices[choice] ?? "pending";
           // A confirmed local choice is itself a change, even when we
           // already sent exactly this value. Send it once on the next turn.
           // Automatic skips (e.g. local-only acceptance) must not undo the
           // peer's independent decision or start an endless reply loop.
-          if (choices[choice] === "local") touched.add(id);
+          if (choices[choice] === "local") {
+            if (reviewKey) decisions[reviewKey] = decision;
+            // Keeping an acceptance local is not an instruction to
+            // overwrite the peer's new scope on the return trip.
+            if (!scope) touched.add(id);
+          }
           result.kept = true;
           continue;
         }
-      } else automatic.push(describe(field, t("只有来源端改过此项"), here, there));
-      if (task && (actor.by === "user" || confirm)) changed.push({ field, here, there, actor });
+      } else if (field !== "progress") automatic.push(describe(field, t("只有来源端改过此项"), here, there));
+      if (field === "progress") progressChange = { field, here, there, actor, confirm };
+      else if (task && (actor.by === "user" || confirm)) changed.push({ field, here, there, actor });
       if (source[field] === undefined) delete target[field];
       else target[field] = source[field];
-      result.updated = true;
+      if (scope) adoptedScope = true;
+      if (field === "subtasks") checklistChange = true;
+      if (field !== "progress") result.updated = true;
+    }
+    // A progress decision is independent of the checklist decision. The
+    // same percentage can come back with a changed (even empty) checklist
+    // and no scalar delta. Check authorship before treating it as derived.
+    if (progressChange || checklistChange) {
+      const actor = progressChange?.actor ?? provenance(source, "progress", authors);
+      const incomingManual = target.progress === source.progress && actor.by === "user" &&
+        (actor.locked || source.progress !== progressFromSubtasks(source.subtasks));
+      const local = target.history?.findLast(entry => entry.kind === "progress");
+      const recorded = local?.by === "user" && local.to === target.progress;
+      const localManual = !progressChange && recorded && target.progress !== progressFromSubtasks(before.subtasks);
+      const independent = Number.isFinite(target.progress) &&
+        (progressChoice || progressChange?.confirm || incomingManual || localManual);
+      let derived = false;
+      if (checklistDiffers && !independent) {
+        if (!checklistChange && !target.subtasks?.length) {
+          // Rejecting the peer's only item also rejects its automatic 100%.
+          target.progress = before.progress;
+          derived = true;
+        } else {
+          derived = syncProgressFromSubtasks(target, {
+            clearWhenEmpty: checklistChange && !progressChange && !!before.subtasks?.length,
+          });
+        }
+      }
+      if (derived) {
+        const kept = target.progress === before.progress;
+        (kept ? retained : automatic).push(detail(kind, target, "progress", t("按最终清单计算进度")));
+        result.kept = true;
+      } else if (progressChange) {
+        const { here, there, actor, confirm } = progressChange;
+        if (!confirm) automatic.push(describe("progress", t("只有来源端改过此项"), here, there));
+        if (actor.by === "user" || confirm) changed.push(progressChange);
+      } else if (progressChoice === "local" && checklistChange && !recorded && Number.isFinite(target.progress) &&
+          target.progress !== progressFromSubtasks(target.subtasks)) {
+        // Keeping a formerly derived value against another checklist is a
+        // new manual decision. Carry its provenance back without adding a lock.
+        changed.push({ field: "progress", here: before.progress, there: target.progress, actor: {} });
+      }
+      if (target.progress !== before.progress) result.updated = true;
+    }
+    if (task && heldDeliveries.has(source.id)) {
+      retained.push(detail(kind, target, "deliverySeries", deliveryReason()));
+      result.skipped = true;
     }
     if (task && !target.archived && target.status !== "done") {
       const files = {}, versions = {}, links = {};
@@ -360,12 +493,23 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
       // These additive fields skip the scalar loop. A closed card may not
       // take new links or files, but its peer must see what was declined.
       for (const field of ["reportedFiles", "deliverySeries", "relations"]) {
+        if (field === "deliverySeries" && decisions["delivery/" + source.id]) continue;
         if (digest(value(before, field)) === hashes[field] || (!uncertain && base?.[field] === hashes[field])) continue;
         retained.push(detail(kind, target, field, target.archived ? t("归档状态由本机管理") : t("完成和验收需在本机独立确认")));
         result.skipped = true;
       }
     }
     if (result.updated) {
+      if (adoptedScope) {
+        // Do not copy a peer receipt or settle any native proposal. A new
+        // open item reopens work exactly like a local checklist edit.
+        delete target.acceptedAt;
+        delete target.acceptedScope;
+        target.completionBasis = null;
+        target.needsAcceptanceReview = true;
+        reopenIfSubtasksUnfinished(target, before.subtasks);
+        syncGoalStatus(target);
+      }
       if (task) applyHumanChanges(target, changed);
       touched.add(id);
       // Preserve a later peer revision only on a clean fast-forward. A
@@ -424,10 +568,11 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
       permitted.add(row.id);
       const links = {};
       addLinks(target, row, null, links);
-      if (links.skipped) {
-        retained.push(detail("task", row, "relations", t("与本机已有版本或关系冲突")));
-        summary.partial = (summary.partial || 0) + 1;
-      }
+      if (links.skipped) retained.push(detail("task", row, "relations", t("与本机已有版本或关系冲突")));
+      if (heldDeliveries.has(row.id)) retained.push(detail("task", row, "deliverySeries", deliveryReason()));
+      const partial = links.skipped || heldDeliveries.has(row.id);
+      if (partial) summary.partial = (summary.partial || 0) + 1;
+      if (partial || target.projectId !== row.projectId) touch(target, row);
       addedRow("task", row);
       summary.added++;
     } else update("task", target, priorTasks.get(row.id), row);
@@ -441,10 +586,39 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
     for (const memory of row.memories || []) {
       const old = target.memories?.find(item => item.id === memory.id);
       if (before && target.archived) { skipped("memory", memory, t("归档状态由本机管理")); continue; }
+      // Text and kind are unique within a project, even when the two
+      // independently created memories have distinct IDs. Do not combine
+      // the two owners' citations, approval state or expiry.
+      const duplicate = candidate => target.memories?.find(item => item !== old && sameMemoryContent(item, candidate)) ||
+        added.find(item => sameMemoryContent(item, candidate));
+      const match = duplicate(memory);
+      const base = previous("memory", memory, row.id);
+      const hashes = nextBaseline.rows[keyOf("memory", memory, row.id)];
+      const held = base?.duplicate && base.born === hashes.born;
+      // A local change to one field can combine with a peer edit to the
+      // other. If such a split could create a duplicate, retain the entire
+      // memory rather than presenting field choices we cannot honour.
+      const mayKeep = field => old && (uncertain || digest(old[field]) !== base?.[field]);
+      if ((!old || !sameMemoryContent(old, memory)) && (match ||
+          (mayKeep("text") && duplicate({ text: old.text, kind: memory.kind })) ||
+          (mayKeep("kind") && duplicate({ text: memory.text, kind: old.kind })))) {
+        // Linked tasks carry the whole project. Remember a reviewed pair
+        // only as a digest in the ordinary inbound baseline. Never mark a
+        // previously deleted row, or re-use approval after either side edits.
+        if (!old && match && (!base || held)) {
+          hashes.duplicate = digest([match, memory]);
+          if (!uncertain && !reset && hashes.duplicate === base?.duplicate) {
+            summary.unchanged++;
+            continue;
+          }
+        }
+        skipped("memory", memory, t("本机已有同分类、同内容的记忆，请核对来源和有效期"));
+        continue;
+      }
       if (old) {
         const prior = before.memories.find(item => item.id === memory.id);
         if (update("memory", old, prior, memory, row.id)) changed = true;
-      } else if (previous("memory", memory, row.id)) skipped("memory", memory);
+      } else if (base && !(held && (base.text !== hashes.text || base.kind !== hashes.kind))) skipped("memory", memory);
       else {
         remapSource(memory);
         added.push(memory);
@@ -483,11 +657,13 @@ export function planSync({ state, incoming, baseline, choices = {}, uncertain = 
   // Reproject the final state to verify limits, links and alias uniqueness.
   // Scope each binding to the same task as well as the precise revision.
   const final = portableState(merged);
-  const owners = new Map(), bindings = new Map();
+  owners.clear();
+  const bindings = new Map();
   for (const task of remote.tasks) if (permitted.has(task.id)) revisions(task, id => owners.set(id, task.id));
   const inverse = new Map(Array.from(final.bindings, ([native, portable]) => [portable, native]));
   for (const task of final.backup.state.tasks) revisions(task, id => {
     if (owners.get(id) === task.id) bindings.set(id, inverse.get(id));
   });
+  if (Object.keys(decisions).length) nextBaseline.reviewed = decisions;
   return { merged, nextBaseline, summary, conflicts, automatic, retained, bindings, touched };
 }

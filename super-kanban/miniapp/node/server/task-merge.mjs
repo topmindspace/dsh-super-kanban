@@ -1,4 +1,5 @@
 import { analysisLabelKey } from "./analysis-text.mjs";
+import { rememberHandledScope } from "./acceptance.mjs";
 import { t } from "./i18n.mjs";
 import { captureLinks } from "./session-plan.mjs";
 import { setCaptureLinks } from "./session-capture.mjs";
@@ -473,9 +474,19 @@ export function setTaskAcceptanceCriteria(task, value) {
   return true;
 }
 
-export function mergeTaskInto(target, source, { state, touchTask }) {
+export function mergeTaskInto(target, source, { state, touchTask, keepNextSteps, repairDeliveryOwners }) {
+  if (source.scopeProposal) throw conflict(t("来源任务有待核对的新范围，请先在原卡处理提案再合并。"));
+  let nextSteps = [...new Set([...(target.nextSteps || []), ...(source.nextSteps || [])])];
+  if (nextSteps.length > NEXTSTEP_LIMIT || keepNextSteps !== undefined) {
+    if (nextSteps.length <= NEXTSTEP_LIMIT || !Array.isArray(keepNextSteps) ||
+        !keepNextSteps.length || keepNextSteps.length > NEXTSTEP_LIMIT ||
+        new Set(keepNextSteps).size !== keepNextSteps.length || keepNextSteps.some(step => !nextSteps.includes(step))) {
+      throw badRequest(t("合并前请从两张任务卡的建议中选择保留 1–5 条。"));
+    }
+    nextSteps = nextSteps.filter(step => keepNextSteps.includes(step));
+  }
   const beforeTarget = structuredClone(target);
-  const deliverySeries = mergedDeliveries(target.deliverySeries, source.deliverySeries);
+  const deliverySeries = mergedDeliveries(target.deliverySeries, source.deliverySeries, repairDeliveryOwners);
   const reported = [...new Set([...(target.reportedFiles || []), ...(source.reportedFiles || [])])];
   if (reported.length > 24) throw badRequest(t("合并后文件引用超过 24 条，请先精简引用。"));
   const pendingCapture = source.captureKey && source.attention === "acceptance";
@@ -552,6 +563,14 @@ export function mergeTaskInto(target, source, { state, touchTask }) {
     throw conflict(t("合并会使一个 DSH 会话同时属于多张卡。请先核对其他卡片的来源并解除重复关联。"));
   }
   target.sessions = nextSessions;
+  // Only the decisions about transferred inputs follow the source. The
+  // target retains its own proposal, acceptance receipt and undo snapshot.
+  for (const row of source.handledScopes || []) {
+    if (ownsNativeSession(source, row.sessionId)) rememberHandledScope(target, row);
+  }
+  if (target.handledScopes?.length > MAX_SESSIONS_PER_TASK) {
+    target.handledScopes = target.handledScopes.filter(row => sessions.has(row.sessionId));
+  }
   if (deliverySeries?.length) target.deliverySeries = deliverySeries;
   target.primarySessionId ||= source.primarySessionId;
   if (!target.review && source.review) target.review = { ...source.review };
@@ -576,12 +595,15 @@ export function mergeTaskInto(target, source, { state, touchTask }) {
     target.tags = [...new Set([...(target.tags || []), ...(source.tags || [])])].slice(0, TAG_LIMIT);
   }
   const importedTags = source.tags?.some(tag => tag.trim() && target.tags?.includes(tag));
-  // Status and numeric progress belong to the surviving card. Neither is
-  // imported from the supporting card, so its locks must not freeze them.
+  // Do not freeze a surviving value just because a different field value
+  // on the supporting card was locked. Explicitly empty target tags are protected.
   const importedLocks = (source.lockedFields || []).filter(field =>
-    field !== "status" && field !== "progress" && (field !== "tags" || importedTags));
+    !["status", "progress", "title", "priority"].includes(field) &&
+    (!["goal", "goalObject"].includes(field) || (!beforeTarget.goal?.text && source.goal?.text)) &&
+    (field !== "tags" || importedTags) &&
+    (field !== "nextSteps" || source.nextSteps?.some(step => nextSteps.includes(step))));
   target.lockedFields = [...new Set([...(target.lockedFields || []), ...importedLocks])];
-  target.nextSteps = [...new Set([...(target.nextSteps || []), ...(source.nextSteps || [])])].slice(0, NEXTSTEP_LIMIT);
+  target.nextSteps = nextSteps;
   target.milestones = dedupeByText([...(target.milestones || []), ...(source.milestones || [])], MILESTONE_LIMIT);
   target.lastActivityAt = Math.max(target.lastActivityAt || 0, source.lastActivityAt || 0);
   target.origin = target.origin === "auto" ? "auto+edited" : target.origin;

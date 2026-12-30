@@ -139,7 +139,7 @@ async function prepareCall({ llm, provider, model, signal, maxTokens = MAX_OUTPU
  * One provider attempt: accumulate text deltas, capture usage and the terminal
  * finish. Never throws for provider outcomes — they become `{ok:false, code}`.
  */
-async function collectStream({ llm, provider, model, system, messages, maxTokens = MAX_OUTPUT_TOKENS, onText, maxChars = 96_000 }, controller, reportUsage) {
+async function collectStream({ llm, provider, model, system, messages, maxTokens = MAX_OUTPUT_TOKENS, onText, maxChars = 96_000, beforeDispatch, canDispatch }, controller, reportUsage) {
   let text = "";
   let finish = null;
   let failureStage = "prepare-failed";
@@ -149,9 +149,15 @@ async function collectStream({ llm, provider, model, system, messages, maxTokens
   try {
     const call = await prepareCall({ llm, provider, model, signal: controller.signal, maxTokens });
     if (controller.signal.aborted) return { ok: false, code: "aborted" };
+    if (beforeDispatch && !await beforeDispatch()) return { ok: false, code: "aborted", skipped: true };
+    if (controller.signal.aborted) return { ok: false, code: "aborted" };
     failureStage = "llm-failed";
     const config = call ? { ...call.config } : { provider, model, maxTokens };
+    if (config.provider !== provider || config.model !== model) throw invalidPreparedCall();
     const options = { ...config, messages, system, signal: controller.signal };
+    // Adapter preparation can yield to a per-session scope or ownership change.
+    // Keep the last check synchronous with handing the prompt to the provider.
+    if (canDispatch && !canDispatch()) return { ok: false, code: "aborted", skipped: true };
     const iterable = call ? call.stream(options) : llm.stream(options);
     for await (const chunk of iterable) {
       if (controller.signal.aborted) break;
@@ -184,7 +190,9 @@ async function collectStream({ llm, provider, model, system, messages, maxTokens
   }
   if (truncatedByChars) return { ok: false, code: "truncated", message: "output truncated by maxChars" };
   if (!finish) return { ok: false, code: "stream-closed", message: "LLM stream ended without a terminal finish" };
-  if (finish.kind === "aborted") return { ok: false, code: "aborted" };
+  // Only a local cancellation is exempt from provider failure cooldown.
+  if (finish.kind === "aborted") return controller.signal.aborted
+    ? { ok: false, code: "aborted" } : providerFailure({ code: "ABORTED" });
   if (finish.kind === "error") return providerFailure(finish.failure, "provider-failed");
   if (finish.kind === "max-tokens") return { ok: false, code: "truncated", message: "output truncated by maxTokens" };
   if (finish.kind === "tool-calls" || sawToolCall) return { ok: false, code: "tool-calls", message: "unexpected tool call" };

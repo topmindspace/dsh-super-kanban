@@ -1,6 +1,8 @@
 // Captured references are unverified text. Never pass them to stat, file
 // previews, session lookup or native file handlers. The task owns the receipt.
-import { badRequest, conflict } from "./http.mjs";
+import { badRequest, conflict, validSessionId } from "./http.mjs";
+import { NOTES_LIMIT } from "./projects.mjs";
+import { createSessionInsights } from "./session-insights.mjs";
 import { createHash } from "node:crypto";
 import { t } from "./i18n.mjs";
 import { CAPTURE_LINK_LIMIT, captureLinks, sessionStepChoices } from "./session-plan.mjs";
@@ -23,6 +25,54 @@ export function assertInboxVersion(input, meta) {
     ? !!input.inboxVersion && inboxVersion(meta, stamp) === input.inboxVersion
     : !!stamp && !!observed && Math.floor(observed) <= stamp;
   if (!current) throw Object.assign(new Error(t("会话已有变化，请核对最新回复。")), { code: "revision-conflict" });
+}
+
+const { reviewAdditions, stepKey } = createSessionInsights(t);
+
+// Only a reviewed append is allowed. Never take a replacement card, session
+// links or read watermarks from the caller. Check before discovery and again
+// under the board write lease, including ownership by a different card.
+export function reviewedProgress(state, task, payload, boardId, standalone) {
+  const changed = () => conflict(t("任务或关联已变化。请关闭并重新核对。"));
+  const invalid = () => badRequest(t("请检查提交的内容后重试。"));
+  const exact = (row, fields) => row && typeof row === "object" && !Array.isArray(row) &&
+    Object.keys(row).length === fields.length && fields.every(key => Object.hasOwn(row, key));
+  const { sources, addition, projectId, workspaceId } = payload;
+  if (!exact(payload, ["id", "boardId", "expectedCreatedAt", "expectedUpdatedAt", "projectId", "workspaceId",
+      "expectedProjectUpdatedAt", "sources", "addition"]) ||
+      !Array.isArray(sources) || !sources.length || sources.length > 10 ||
+      typeof addition !== "string" || !addition.trim() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(addition)) throw invalid();
+  const project = projectId && state.projects.find(row => row.id === projectId);
+  if (payload.boardId !== boardId || !task.createdAt || task.createdAt !== payload.expectedCreatedAt ||
+      !task.updatedAt || task.updatedAt !== payload.expectedUpdatedAt || task.archived || task.status === "done" ||
+      task.scopeProposal || task.lockedFields?.includes("notes") || (task.projectId || "") !== projectId ||
+      (task.workspaceId || "") !== workspaceId || (projectId && (!project?.updatedAt || project.archived)) ||
+      (project?.updatedAt || "") !== payload.expectedProjectUpdatedAt) throw changed();
+  const ids = new Set();
+  for (const source of sources) {
+    if (!exact(source, standalone ? ["captureKey", "captureStamp"] : ["sessionId", "inboxStamp", "inboxVersion"])) throw invalid();
+    const key = standalone ? source.captureKey : source.sessionId;
+    const stamp = standalone ? source.captureStamp : source.inboxStamp;
+    if (ids.has(key) || !Number.isSafeInteger(stamp) || stamp <= 0 || (!standalone && !validSessionId(key))) throw invalid();
+    ids.add(key);
+    if (standalone) {
+      const link = captureLinks(task).find(row => row.key === key);
+      if (!link || link.stamp > stamp) throw changed();
+      assertCaptureOwner(state.tasks, captureFields(source, true, task), task);
+    } else {
+      if (!task.sessions?.some(link => link.id === key) || state.tasks.some(other => other !== task &&
+          (other.primarySessionId === key || other.sessions?.some(link => link.id === key)))) throw changed();
+      captureFields(source, false, task);
+    }
+  }
+  const notes = (task.notes ? task.notes + "\n\n" : "") + addition.trim();
+  if (notes.length > NOTES_LIMIT) throw badRequest(t("追加后超出备注上限 {0} 个字符，请精简进展。", [notes.length - NOTES_LIMIT]));
+  const recorded = new Set([...(task.nextSteps || []), ...(task.subtasks || []).map(item => item.text),
+    ...(task.reportedFiles || [])].map(stepKey));
+  if (reviewAdditions(task, addition, []).skipped || addition.split(/\r?\n/).some(line => recorded.has(stepKey(line)))) {
+    throw conflict(t("任务已有变化，请重新查看建议。"));
+  }
+  return notes;
 }
 
 export function captureFields(input, standalone, task) {

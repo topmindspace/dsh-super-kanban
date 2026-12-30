@@ -1,8 +1,26 @@
 /** Small board projections for transcript-backed commands. Parsed transcripts never cross worker IPC. */
+import { createHash } from "node:crypto";
 import { analyzeSessionRules, inferStatus, isCasualConversation, isSmallForAutoAi, normalizeAnalysis, pendingUserSequence, progressSignals } from "./analyzer-rules.mjs";
 import { clipText } from "./http.mjs";
 import { EVIDENCE_QUOTE_LIMIT } from "./store.mjs";
 import { completeTodoSeq, currentTurnEnd, latestOwnerIntentSeq, LOCAL_SUBTASK_LIMIT, turnOutcome } from "./sessions.mjs";
+
+// A backup may replace a log without changing its header or sequence numbers.
+// Compare the material covered by an ignore verdict, not paths, timestamps,
+// tool chatter, or later appends. Only a fixed-size key leaves the read lane.
+function ignoreInputKey(parsed, through = Infinity) {
+  const hash = createHash("sha256");
+  const add = (kind, rows, project) => {
+    for (const row of rows) if (row.seq <= through) hash.update(JSON.stringify([kind, row.seq, project(row)]));
+  };
+  const message = row => [row.text, row.images];
+  add("user", parsed.users, message);
+  add("assistant", parsed.assistants, message);
+  add("end", parsed.turnEnds, row => row.kind);
+  add("todos", parsed.todoSnapshots, row => row.todos);
+  add("files", parsed.deliverables, row => row.files);
+  return hash.digest("hex");
+}
 
 export function compactTaskMeta(source, parsed) {
   const meta = { ...source.metaFromParsed(parsed), pendingUserSeq: pendingUserSequence(parsed) };
@@ -102,7 +120,8 @@ export function readTaskProjection(source, task) {
   const parsed = source.loadParsed(meta);
   let result;
   if (task.kind === "scanDigest") {
-    result = { digest: source.buildDigest(parsed, { workspaceTitle: meta.workspaceTitle, baselineSeq: task.baselineSeq || 0 }) };
+    result = { digest: source.buildDigest(parsed, { workspaceTitle: meta.workspaceTitle, baselineSeq: task.baselineSeq || 0 }),
+      ignoreInput: ignoreInputKey(parsed) };
   } else if (task.kind === "taskTodos") {
     const todos = source.extractSubtasks(parsed, { forceAll: true });
     const rule = inferStatus(parsed);
@@ -111,6 +130,7 @@ export function readTaskProjection(source, task) {
       ruleStatus: rule.status, ruleReason: rule.reason, attention: rule.attention, discussionTurn: rule.discussionTurn };
   } else {
     const parsedMeta = task.kind === "taskCitations" ? null : compactTaskMeta(source, parsed);
+    if (parsedMeta && meta.aiIgnored && meta.aiLastSeq) parsedMeta.aiIgnoreInput = ignoreInputKey(parsed, meta.aiLastSeq);
     const casual = parsedMeta && (parsedMeta.discussionOnly || isCasualConversation(parsed));
     if (task.kind === "scanRules" && (task.withPlan === false || !parsedMeta.hasUserMessages || parsedMeta.origin !== "main" || parsedMeta.delegatedTask)) {
       result = { parsedMeta, casual }; // child evidence/maintenance metadata needs no task, quote lookup or artifact scan
@@ -123,6 +143,7 @@ export function readTaskProjection(source, task) {
         workspacePath: meta.workspacePath, maxTasks: task.maxTasks });
       result = { parsedMeta, casual, rules,
         context: buildV2Context(source, evidence, meta, rules.tasks[0]),
+        ...(task.withDigest && { ignoreInput: ignoreInputKey(parsed) }),
         digest: task.withDigest ? source.buildDigest(parsed, { workspaceTitle: meta.workspaceTitle, baselineSeq: 0 }) : "" };
     }
   }
