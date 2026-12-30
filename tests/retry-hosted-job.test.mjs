@@ -57,6 +57,16 @@ function capacityRun() {
 
 const expected = "/repos/topmindspace/dsh-super-kanban/actions/jobs/20/rerun";
 
+test("unexpanded PR matrices do not block a targeted retry of a required Node job", () => {
+  const f = fixture();
+  f.job.name = "Node 22.19";
+  const skipped = { ...f.job, id: 21, name: "desktop", conclusion: "skipped" };
+  f.jobs.push(skipped);
+  assert.equal(f.check(), expected);
+  skipped.name = "Node 24";
+  assert.throws(f.check, /cancelled, unstarted/);
+});
+
 test("a failed run can contain only successes and cancelled capacity checks", () => {
   const f = fixture();
   f.run.conclusion = "failure";

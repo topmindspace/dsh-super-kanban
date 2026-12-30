@@ -1,19 +1,14 @@
 name: MiniMax Code preview
 
 on:
-  pull_request:
-    branches: [main]
   push:
     branches: [main]
+    paths: [.github/market-preview.json, .github/minimax-preview.json]
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: minimax-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scope:
@@ -29,7 +24,7 @@ jobs:
           persist-credentials: false
       - id: diff
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.before }}
         run: |
           # A changed classifier must not authorize its own shortcut.
           if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&

@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    paths: [.github/market-preview.json, .github/minimax-preview.json]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -26,6 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      # PRs share the two Linux jobs. Only candidates and explicit runs need the matrix.
+      extended: ${{ github.event_name != 'pull_request' && steps.diff.outputs.mode == 'full' }}
       mode: ${{ steps.diff.outputs.mode }}
       mini: ${{ steps.diff.outputs.mini }}
       pack: ${{ steps.diff.outputs.pack }}
@@ -77,18 +80,13 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: Show tool versions
-        run: |
-          node --version
-          npm --version
-
-      - name: Check generated browser client
-        if: needs.scope.outputs.mode != 'limited'
-        run: npm run check:client
-
       - name: Unit tests
-        if: needs.scope.outputs.mode != 'limited'
+        if: needs.scope.outputs.mode != 'limited' && (matrix.node == '22.19' || needs.scope.outputs.extended == 'true')
         run: npm test
+
+      - name: Market history and release documentation tests
+        if: needs.scope.outputs.mode == 'limited' && matrix.node == '22.19'
+        run: node --test tests/market-index.test.mjs tests/release-pin-and-docs.test.mjs
 
       # Reusable runs inherit the caller's event, but only direct dispatch declares this input.
       - name: Unit test coverage report (non-blocking)
@@ -101,36 +99,31 @@ jobs:
           tail -40 coverage.log >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Repository validation (manifest, files, syntax, market index format 1)
-        if: needs.scope.outputs.mode != 'limited'
-        run: npm run validate
-
-      - name: Market history and release documentation tests
-        if: needs.scope.outputs.mode == 'limited'
-        run: node --test tests/market-index.test.mjs tests/release-pin-and-docs.test.mjs
-
-      - name: Privacy scan
-        run: npm run check:privacy
-
-      - name: Documentation links, screenshots and structure
-        run: npm run check:docs
-
-      - name: Build demo page and its media
-        if: needs.scope.outputs.mode != 'limited'
-        run: npm run build:demo
-
-      - name: Version, changelog, compatibility and generated market listing
+      - name: Generated client, manifest, files and syntax
+        if: needs.scope.outputs.mode != 'limited' && (matrix.node == '24' || needs.scope.outputs.extended == 'true')
         run: |
+          npm run check:client
+          npm run validate
+
+      - name: Privacy, documentation, demo, versions and market
+        if: matrix.node == '24' || needs.scope.outputs.extended == 'true'
+        run: |
+          npm run check:privacy
+          npm run check:docs
           npm run check:version
           node scripts/build-market-index.mjs --check
 
+      - name: Build demo page and its media
+        if: needs.scope.outputs.extended == 'true'
+        run: npm run build:demo
+
       - name: Package contents (npm pack --dry-run)
-        if: needs.scope.outputs.mode != 'limited' || (needs.scope.outputs.pack == 'true' && matrix.node == '22.19')
+        if: needs.scope.outputs.extended == 'true' || (matrix.node == '24' && (needs.scope.outputs.mode != 'limited' || needs.scope.outputs.pack == 'true'))
         run: npm pack --dry-run --ignore-scripts --json | node scripts/check-package.mjs
 
-      # Full runs already cover these inputs in the MiniMax package job.
+      # An uncertain PR must also test the Mini App. Release runs have a dedicated job.
       - name: Check affected Mini App sources and bundled guides
-        if: needs.scope.outputs.mini == 'true' && matrix.node == '22.19'
+        if: matrix.node == '22.19' && (needs.scope.outputs.mini == 'true' || (github.event_name == 'pull_request' && needs.scope.outputs.mode == 'full'))
         run: |
           npm ci --prefix platform --ignore-scripts
           npm test --prefix platform
@@ -139,7 +132,7 @@ jobs:
 
   browser:
     needs: scope
-    if: needs.scope.outputs.mode != 'limited' && needs.scope.outputs.mode != 'core'
+    if: needs.scope.outputs.extended == 'true'
     name: ${{ matrix.engine }} on ${{ matrix.os }} ${{ matrix.cases }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -168,7 +161,7 @@ jobs:
 
   desktop:
     needs: scope
-    if: needs.scope.outputs.mode != 'limited' && needs.scope.outputs.mode != 'core'
+    if: needs.scope.outputs.extended == 'true'
     name: ${{ matrix.os }} Node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
