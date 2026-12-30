@@ -8,11 +8,12 @@ const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const tools = BOARD_TOOLS.filter(tool => tool.name === "kanban_search" || tool.name === "kanban_create");
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
 
-export async function handleBoardMcp(req, res, getService, signal) {
+export async function handleBoardMcp(req, res, getService, signal, analyses) {
   if (req.method !== "POST") return res.writeHead(405, { Allow: "POST" }).end();
   if (!/^application\/json(?:\s*;|\s*$)/i.test(req.headers["content-type"] || "")) return res.writeHead(415).end();
   const version = req.headers["mcp-protocol-version"];
   if (version !== undefined && !VERSIONS.includes(version)) return res.writeHead(400).end();
+  const duringAnalysis = analyses.size > 0;
 
   let request, id = null;
   const error = (code, message, status = 200) => json(res, status, { jsonrpc: "2.0", id, error: { code, message } });
@@ -47,7 +48,9 @@ export async function handleBoardMcp(req, res, getService, signal) {
     // The shared tools validate argument fields and check permissions.
     // JSON-RPC ids only correlate responses, never card creations.
     signal.throwIfAborted();
-    const result = await getService().boardTool(name, args, { signal });
+    const result = duringAnalysis || analyses.size ? { ok: false, error: "analysis-in-progress",
+      message: "看板正在分析，请稍后再试。如果分析已结束，请重启轻应用。 Board analysis in progress. Retry later or restart the Mini App if analysis has ended." }
+      : await getService().boardTool(name, args, { signal });
     return reply({ content: [{ type: "text", text: JSON.stringify(result) }], isError: !result.ok });
   } catch {
     return error(-32603, "Board unavailable");

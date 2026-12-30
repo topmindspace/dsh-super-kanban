@@ -438,6 +438,7 @@ function BoardPage(props) {
   const [inboxOpen, setInboxOpen] = React.useState(null);
   const [externalOpen, setExternalOpen] = React.useState(false);
   const [intake, setIntake] = React.useState(null);
+  const intakeUndo = React.useRef(null);
   const openExternal = standalone && !connectionExpired ? () => setExternalOpen(true) : null;
   const recovering = Boolean(data?.storage?.recoveryRequired);
   const feed = useSessionFeed(host, data?.tasks || [], surfaceActive && !connectionExpired && !recovering,
@@ -451,7 +452,7 @@ function BoardPage(props) {
   const writeBlock = boardWriteBlock(data, connectionExpired, error);
   const canCreate = !writeBlock;
   const openIntake = surface === "page" && canCreate && !recovering
-    ? () => setIntake({ boardId: data.storage?.boardId }) : null;
+    ? () => setIntake({ boardId: data.storage?.boardId, epoch: data.storage?.instanceId }) : null;
   const onRetryWrite = connectionExpired ? null : () => reload(true);
   const retryTrigger = React.useRef(null);
   React.useLayoutEffect(() => {
@@ -1538,7 +1539,7 @@ function BoardPage(props) {
     ...headerTools.slice(toolCount),
     toolCount < headerTools.length && "divider",
     openInbox && { label: t("会话收件箱"), icon: "chat", run: openInbox },
-    { label: t("AI 对话操作"), icon: "spark", run: () => setAgentOpen(true) },
+    data.agentAccess && { label: t("AI 对话操作"), icon: "spark", run: () => setAgentOpen(true) },
     mode !== "maintenance" && { label: t("维护与备份"), icon: "refresh", run: () => setMode("maintenance") },
     { label: t("只导出记录 · 明文，不含文件"), icon: "file", run: exportJson },
   ];
@@ -1656,12 +1657,18 @@ function BoardPage(props) {
       searchRef.current?.focus();
     } }, h(Icon, { name: "close", size: 13 })) : null);
   const scopeName = selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title;
+  const access = data.agentAccess;
+  const agentScope = access?.projectId ? projects.find(p => p.id === access.projectId) : null;
+  const agentLabel = access?.mode === "write" ? t("AI 可查任务和建卡") : t("AI 只读");
   const headerNode = h("header", { className: "sk-header-v3" },
     h("div", { className: "sk-header-main" },
       surface === "page" ? h("h1", { className: "sk-title-v3", tabIndex: -1, title: scopedStats ? scopeName : undefined },
         mode === "projects" ? t("项目总览") : mode === "today" ? scopeHeadingText(scopeName) || t("个人工作台") :
           scopedStats && scopeHeadingText(scopeName) || (mode === "board" ? t("任务看板") : VIEW_MODES[mode])) : null,
-      !firstUse && mode !== "maintenance" && statsLine),
+      !firstUse && mode !== "maintenance" && statsLine,
+      access && access.mode !== "off" && h("button", { type: "button", className: "sk-text sk-agent-state",
+        "aria-haspopup": "dialog", onClick: () => setAgentOpen(true) },
+        agentLabel, " · ", agentScope?.displayName || agentScope?.name || t("未归属"))),
     h("div", { className: "sk-header-actions" },
       !isNarrow && showFilters && mode !== "artifacts" ? searchField : null,
       standalone || scanRunning || (firstUse && !retryScan) ? null : scanButton, !standalone && chatButton, ideaButton,
@@ -2385,7 +2392,8 @@ function BoardPage(props) {
             await reload(true);
           } })
       : null,
-    intake && !recovering && intake.boardId === data.storage?.boardId ? h(RecentIntake, {
+    intake && !recovering && intake.boardId === data.storage?.boardId && intake.epoch === data.storage?.instanceId ? h(RecentIntake, {
+      scope: intake, undoRef: intakeUndo,
       standalone, projects, writeBlock, expired: connectionExpired, onRefresh: () => reload(true),
       onBrowse: () => {
         setIntake(null);
@@ -2465,8 +2473,9 @@ function BoardPage(props) {
     chatOpen ? h(QuickChat, { board: data, projectOptions: projects, key: chatToken, route: aiRoute, modelOpen, onModel: openModel, onRefreshRoute: () => reload(true), host, sessionId, seed: chatSeed, pushToast,
       workspaceId: quickCapturePayload("", tasks, sessionId).workspaceId, expired: connectionExpired, readError: error,
       onClose: () => { setChatOpen(false); setChatSeed(null); } }) : null,
-    agentOpen && h(AgentAccessDialog, { projects, preferred: selectedProject && !selectedProject.archived ? selectedProject.id : "",
-      pushToast, onClose: () => setAgentOpen(false) }),
+    agentOpen && access && h(AgentAccessDialog, { projects, tasks: data.tasks, access, writeBlock,
+      preferred: selectedProject && !selectedProject.archived ? selectedProject.id : "",
+      pushToast, onClose: () => setAgentOpen(false), onRefresh: () => reload(true) }),
     settingsOpen
       ? h(SettingsModal, {
           standalone, settings, writeBlock, onRetryWrite,

@@ -757,7 +757,7 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
     opened.current = true;
     if (browseFirst && !initial.tools && !initial.manage && !managerWanted.current) void scan(browseFirst, true);
   }, []);
-  const apply = (row, action) => {
+  const apply = (row, action, titleFallback = false) => {
     const current = activeConnection.current;
     if (!current || current.scope !== scope || current.tool !== tool ||
         sourceDirectoryKey(current.directory) !== sourceDirectoryKey(directory) || !preview || preview !== livePreview.current) return;
@@ -771,6 +771,7 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
         } else {
           if (filter === "ignored" || !preview.token) return;
           const result = await command("source.apply", { token: preview.token, nativeId: row.nativeId, action,
+            ...(titleFallback && { titleFallback: true }),
             id: action === "link" ? target : undefined,
             ...(action === "link" && selectedTask?.updatedAt ? { expectedUpdatedAt: selectedTask.updatedAt } : {}) });
           if (action === "link" || action === "create") confirmedTask = result.data?.id;
@@ -1070,6 +1071,7 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
             const extract = preview.token && !connection?.paused && (!owner || (!owner.archived && owner.status !== "done")) &&
               h("button", { type: "button", className: "sk-text", disabled: busy, onClick: e => turnPicker.start(e, {
                 key: { token: preview.token, nativeId: row.nativeId }, tool, owner: owner && taskChoice(owner),
+                useTitle: !owner && row.title && !row.titleFallback && row.title !== row.nativeId && (() => apply(row, "create", true)),
                 title: row.title, at: row.at, scope, pasteOnly,
               }) }, pasteOnly || !supportsTurnRead(tool) ? t("粘贴回复提取") : owner ? t("提取进展") : t("从正文提取"));
             const chosen = sameSource(highlight, connection) && row.nativeId === highlight.nativeId;

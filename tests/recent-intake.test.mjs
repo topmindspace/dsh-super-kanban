@@ -42,7 +42,7 @@ async function board(t, standalone, localPreview, prepare) {
     assert.equal(status, expected, op + " " + JSON.stringify(data));
     return data.data;
   };
-  return { run, snapshot: async () => {
+  return { run, current: async () => (await request(service, "/state")).data, snapshot: async () => {
     const { status, data } = await request(service, "/export");
     assert.equal(status, 200, data.message);
     return data.state;
@@ -234,4 +234,160 @@ test("an existing automatic grant cannot admit an inbox session again, including
     assert.equal(state.tasks.length, undo ? 0 : 1);
   }
   assert.equal(scans, 2);
+});
+
+test("only recommend likely new work, keep questions, cancellations and reports for manual review", async t => {
+  const suggest = ["请帮我修复登录超时", "实现导出按钮", "回归测试用户权限", "Please review the release notes", "Fix login bug"];
+  const review = ["已修复登录页面并完成验证", "部署已完成", "不要提交这些文件", "暂不部署生产环境", "为什么需要更新证书",
+    "如何测试本地插件", "支持哪些工具？附原文", "更新过了吗", "Do not deploy this change",
+    "How to implement rate limiting", "Should we update the cache", "Done: fix mobile layout", "test suite passed",
+    "修复" + "登录".repeat(50)];
+  const rows = [...suggest, ...review].map((title, i) => row("seed-" + i, title));
+  const { run } = await board(t, true, fake(rows));
+  const result = await run("intake.discover", { tools: ["codex"] });
+  assert.equal(result.rows.length, rows.length);
+  assert.deepEqual(result.rows.filter(r => r.reason === "recommended").map(r => r.title).sort(), suggest.sort());
+  assert.ok(result.expiresAt > Date.now());
+});
+
+test("duplicate-heavy pages and a broken folder do not crowd out a second tool or a later healthy folder", async t => {
+  const rows = Array.from({ length: 50 }, (_, i) => row("dup-" + i, "Review support inbox"));
+  rows.push(row("broken", "Ignore this unreadable folder", { directory: other }),
+    row("later", "Fix app sidebar", { directory: path.resolve("/later") }),
+    row("other", "Update guide", { tool: "opencode", at: Date.now() - 5000 }));
+  const { run } = await board(t, true, input => {
+    if (input.directory === other) throw Error("permission");
+    return fake(rows)(input);
+  });
+  const result = await run("intake.discover", { tools: ["codex", "opencode"] });
+  assert.ok(result.more);
+  assert.equal(result.rows.length, 50);
+  assert.equal(result.errors.length, 1);
+  assert.deepEqual(result.rows.filter(r => r.reason === "recommended").map(r => r.title).sort(),
+    ["Fix app sidebar", "Review support inbox", "Update guide"]);
+});
+
+test("report which selections changed or failed while independently creating healthy choices", async t => {
+  const data = [row("a", "Fix spellcheck"), row("b", "Write notes"), row("c", "Add tests"),
+    row("d", "Make a draft", { tool: "claude" }), row("e", "Build web app")];
+  let unavailable = false;
+  const { run } = await board(t, true, input => {
+    if (unavailable && input.tool === "claude") throw Error(privateText);
+    return fake(data)(input);
+  });
+  const { rows } = await run("intake.discover", { tools: ["codex", "claude"] });
+  const items = data.map(record => pick(rows.find(r => r.title === record.title)));
+  await run("task.create", { title: "fix spellcheck!" });
+  data[1].title = "A changed title";
+  items[2].projectId = projectId;
+  await run("project.update", { id: projectId, patch: { archived: true } });
+  unavailable = true;
+  const result = await run("intake.create", { items: [...items, items[4]] });
+  assert.equal(result.created, 1);
+  assert.equal(result.skipped, 5);
+  assert.deepEqual(result.skippedItems, ["title", "changed", "project", "unavailable", "source"]
+    .map((reason, i) => ({ reason, token: items[i].token })));
+  assert.ok(result.undoExpiresAt > Date.now());
+  assert.ok(!JSON.stringify(result).includes(privateText));
+});
+
+test("undo keeps cards with private handoffs or references on recoverable cards", async t => {
+  const { run, current } = await board(t, true, fake([row("a", "Review trip plan"), row("b", "Update docs"), row("c", "Fix inbox")]));
+  const { rows } = await run("intake.discover", { tools: ["codex"] });
+  const batch = await run("intake.create", { items: rows.map(r => pick(r)) });
+  const view = await current(), card = view.tasks.find(task => task.id === batch.ids[0]);
+  await run("handoff.wait", { boardId: view.storage.boardId, id: card.id, expectedCreatedAt: card.createdAt,
+    expectedUpdatedAt: card.updatedAt, expectedRevision: null, wait: { who: "Team", what: "Opinion", followUpDate: "" } });
+  const owner = await run("task.create", { title: "Review work" });
+  await run("task.relate", { id: owner.id, type: "depends_on", taskId: batch.ids[1] });
+  await run("task.delete", { id: owner.id });
+  const undo = await run("intake.undo", { token: batch.undoToken });
+  assert.deepEqual(undo, { undone: 1, skipped: 2, undoneTokens: [batch.createdTokens[2]] });
+  assert.equal((await current()).handoffWaits[0].id, card.id);
+});
+
+test("recheck ownership and paused directories before fetching more pages or returning titles", async () => {
+  const signal = new AbortController().signal;
+  for (const otherInstance of [true, false]) {
+    const state = createEmptyState();
+    let current = true;
+    const reads = [];
+    const source = fake([row("a", "Fix banner"), row("b", "Create docs", { directory: other })]);
+    const intake = createRecentIntake({ getState: () => state, workspaces: () => [], blocked: () => false, isCurrent: () => current,
+      preview: async input => {
+        if (!input.discover) {
+          reads.push(input.directory);
+          if (otherInstance) current = false;
+          else state.localSources = [{ ...key, directory: other, paused: true }];
+        }
+        return source(input);
+      } });
+    const pending = intake.commands["intake.discover"]({ tools: ["codex"] }, signal);
+    if (otherInstance) await assert.rejects(pending);
+    else assert.equal((await pending).rows.length, 1);
+    assert.deepEqual(reads, [directory]);
+  }
+});
+
+test("fifty prior title imports cannot starve the connected source picker or the next automatic import", async t => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { readLocalIndex } = await import("../server/local-sources.mjs");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "recent-page-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(home, ".codex"));
+  const db = new DatabaseSync(path.join(home, ".codex", "state_5.sqlite"));
+  const now = Date.now();
+  try {
+    db.exec("CREATE TABLE threads(id,title,cwd,archived,agent_role,updated_at)");
+    const insert = db.prepare("INSERT INTO threads VALUES (?,?,?,0,NULL,?)");
+    for (let i = 0; i <= 50; i++) insert.run("row-" + i, "Review ticket " + i, directory, Math.floor(now / 1000) - i);
+  } finally { db.close(); }
+  const { run, snapshot } = await board(t, false, input => readLocalIndex(input, { home, env: {}, now }), state => {
+    state.localSources = [{ ...key, ignored: [], autoImport: true, autoImportSince: now - 60000 }];
+  });
+  const { rows } = await run("intake.discover", { tools: ["codex"] });
+  assert.equal((await run("intake.create", { items: rows.map(r => pick(r)) })).created, 50);
+  const next = await run("intake.discover", { tools: ["codex"] });
+  assert.deepEqual(next.rows.map(row => row.title), ["Review ticket 50"]);
+  const fresh = await run("source.list", { ...key, filter: "new" });
+  assert.deepEqual(fresh.rows.map(row => row.title), ["Review ticket 50"]);
+  const { startedAt } = await run("scan.start", { mode: "incremental" });
+  for (const deadline = performance.now() + 5000; performance.now() < deadline;) {
+    const state = await snapshot();
+    if (state.scan.startedAt === startedAt && state.scan.state !== "running") {
+      assert.equal(state.scan.newTasks, 1);
+      assert.equal(state.tasks.length, 51);
+      return;
+    }
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.fail("scan did not settle");
+});
+
+test("connected title fallback rechecks the exact session without authorizing a transcript or writing from paused sources", async t => {
+  const data = [row("selected", "Review all notes")], checked = [];
+  const { run, snapshot } = await board(t, false, input => {
+    assert.equal(input.turnRequest, undefined);
+    if (input.ids) checked.push(input.ids);
+    return fake(data)(input);
+  }, state => { state.localSources = [{ ...key, ignored: [] }]; });
+  const { token } = await run("source.list", key);
+  const action = { token, nativeId: "selected", action: "create", titleFallback: true };
+  const original = data[0];
+  for (const change of [{ title: "New title" }, { at: original.at + 1 }, { nativeId: "different" }]) {
+    data[0] = { ...original, ...change };
+    await run("source.apply", action, 409);
+  }
+  data[0] = original;
+  await run("source.pause", { ...key, paused: true });
+  const paused = await run("source.list", key);
+  await run("source.apply", { ...action, token: paused.token }, 409);
+  assert.equal(checked.length, 3);
+  assert.equal((await snapshot()).tasks.length, 0);
+  await run("source.pause", { ...key, paused: false });
+  const fresh = await run("source.list", key);
+  const card = await run("source.apply", { ...action, token: fresh.token, title: "Ignored client edit" });
+  assert.equal(card.title, original.title);
+  assert.equal(card.projectId, projectId);
+  assert.deepEqual(checked, Array(4).fill(["selected"]));
 });

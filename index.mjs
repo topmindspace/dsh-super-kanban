@@ -51,17 +51,23 @@ export function apply(ctx) {
   // plain JSON schemas so the plugin needs no second copy of the host SDK.
   ctx.inject(["tools"], toolCtx => {
     if (typeof toolCtx.tools?.register !== "function") return;
-    for (const { name, description, inputSchema } of BOARD_TOOLS) {
-      toolCtx.tools.register({
-        name, description, parameters: structuredClone(inputSchema),
-        output: { schema: { type: "string" }, render: (_args, text) => [{ type: "text", text }] },
-        isConcurrencySafe: () => name === "kanban_search",
-        async execute(args, exec) {
-          const sessionId = exec?.agent?.id;
-          if (!validSessionId(sessionId)) return JSON.stringify({ ok: false, error: "session-required" });
-          return JSON.stringify(await service.boardTool(name, args, { signal: exec.signal, sessionId }));
-        },
-      });
+    const register = ({ name, description, inputSchema }) => toolCtx.tools.register({
+      name, description, parameters: structuredClone(inputSchema),
+      output: { schema: { type: "string" }, render: (_args, text) => [{ type: "text", text }] },
+      isConcurrencySafe: () => name === "kanban_search",
+      async execute(args, exec) {
+        const sessionId = exec?.agent?.id;
+        if (!validSessionId(sessionId)) return JSON.stringify({ ok: false, error: "session-required" });
+        return JSON.stringify(await service.boardTool(name, args, { signal: exec.signal, sessionId, callId: exec.callId }));
+      },
+    });
+    try {
+      BOARD_TOOLS.forEach(register);
+      service.setToolsAvailable(true);
+      toolCtx.effect(() => () => service.setToolsAvailable(false), "super-kanban: chat access");
+    } catch {
+      service.setToolsAvailable(false);
+      ctx.logger?.warn?.("[super-kanban] chat tools unavailable");
     }
   });
 

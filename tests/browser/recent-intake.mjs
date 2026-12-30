@@ -48,6 +48,8 @@ export async function verifyRecentIntake(page, url, fixture, language) {
   await modal.getByText(label("部分工具未能检查")).waitFor();
   assert.equal(await modal.locator(".sk-intake-tag[data-recommended]").count(), 2);
   assert.equal(await checked.count(), 0);
+  assert.equal(await rows.getByRole("textbox").count(), 0);
+  assert.equal(await rows.getByRole("combobox").count(), 0);
   assert.ok(await submit.isDisabled());
   const before = fixture.readState();
   await button("勾选推荐").click();
@@ -60,14 +62,18 @@ export async function verifyRecentIntake(page, url, fixture, language) {
   await search.fill("mobile");
   assert.equal(await rows.count(), 2);
   assert.equal(await checked.count(), 1);
+  assert.ok((await submit.innerText()).includes("1"));
+  await rows.first().getByRole("button").click();
   await rows.first().getByRole("textbox").fill("Update mobile help");
   await page.keyboard.press("Escape");
   await button("继续编辑").click();
   assert.equal(await search.inputValue(), "mobile");
-  await search.fill("");
+  await modal.locator(".sk-modal-foot .sk-text").click();
+  assert.equal(await checked.count(), 2);
   await page.setViewportSize({ width: 320, height: 680 });
   assert.equal(await rows.nth(1).getByRole("textbox").inputValue(), "Update mobile help");
   await modal.getByRole("checkbox", { name: /Fix layout.*2/ }).check();
+  await rows.filter({ hasText: label("疑似重复") }).getByRole("button").click();
   await rows.filter({ hasText: label("疑似重复") }).getByRole("combobox").selectOption(projectId);
   assert.equal(await checked.count(), 3);
   assert.ok(await modal.locator(".sk-intake-row,.sk-modal-body,.sk-modal-foot").evaluateAll(items =>
@@ -79,26 +85,37 @@ export async function verifyRecentIntake(page, url, fixture, language) {
   assert.deepEqual(after.tasks.filter(item => item.projectId === projectId).map(item => item.title).sort(),
     ["Fix layout", "Update mobile help"]);
   await modal.getByText(label("已跳过"), { exact: true }).waitFor();
-  await button("撤销本次").click();
-  await button("撤销本次").waitFor({ state: "hidden" });
-  assert.deepEqual(fixture.readState().tasks, before.tasks);
+  await modal.getByText(label("同一项目已有同名任务，可修改标题或项目。")).waitFor();
   await button("关闭").click();
   await button("放弃编辑").click();
   await page.setViewportSize({ width: 1100, height: 850 });
   await page.locator("[data-sk-view=projects]").click();
   await open();
   await rows.nth(2).waitFor();
-  assert.equal(await rows.count(), 3, "undo leaves the two created cards in the trash");
+  assert.equal(await rows.count(), 3);
+  await button("撤销本次").click();
+  await button("撤销本次").waitFor({ state: "hidden" });
+  assert.deepEqual(fixture.readState().tasks, before.tasks, "undo still works after reopening from Projects");
   await modal.locator(".sk-intake-tools summary").click();
   const extra = modal.getByRole("checkbox", { name: "pi", exact: true });
   assert.ok(!(await extra.isChecked()));
   await extra.check();
   assert.equal(calls.filter(item => item.op === "intake.discover").length, 2);
+  assert.equal(await submit.count(), 0, "never submit stale candidates after changing tools");
   await button("查找所选工具").click();
   await button("勾选推荐").click();
   assert.ok(calls.filter(item => item.op === "intake.discover").at(-1).payload.tools.includes("pi"));
+  await rows.filter({ hasText: "Daily notes" }).locator(".sk-intake-title").click();
+  assert.equal(await checked.count(), 2);
+  await search.fill("Fix layout");
+  assert.equal(await checked.count(), 1);
   await submit.click();
   await button("撤销本次").waitFor();
+  assert.equal(calls.filter(row => row.op === "intake.create").at(-1).payload.items.length, 1);
+  assert.equal(fixture.readState().tasks.length, before.tasks.length + 1);
+  await search.fill("");
+  assert.equal(await checked.count(), 1, "the hidden selection was neither written nor lost");
+  await button("清空选择").click();
   const blank = rows.filter({ hasText: label("请补充标题") });
   await blank.getByRole("checkbox").check();
   assert.ok(await submit.isDisabled());
@@ -108,16 +125,33 @@ export async function verifyRecentIntake(page, url, fixture, language) {
   assert.equal(await button("撤销本次").count(), 0, "an all-skipped batch cannot undo the previous batch");
   const skipped = rows.filter({ hasText: label("已跳过") });
   await skipped.getByRole("checkbox").check();
+  await skipped.getByRole("button").click();
   await skipped.getByRole("textbox").fill("New title");
+  let expired = false;
   await page.route("**/api/command", async route => {
-    if (route.request().postDataJSON().op !== "intake.create") return route.continue();
-    await route.fulfill({ status: 503, json: { ok: false } });
+    const { op } = route.request().postDataJSON();
+    if (op === "intake.create") return route.fulfill({ status: 503, json: { ok: false } });
+    if (op !== "intake.discover") return route.continue();
+    const response = await route.fetch(), body = await response.json();
+    if (!expired) body.data.expiresAt = Date.now() - 1000;
+    else body.data.rows = [];
+    expired = true;
+    return route.fulfill({ response, json: body });
   });
   await submit.click();
   await modal.getByText(label("没能确认写入结果，请先核对看板，再重新查找。")).waitFor();
   assert.equal(await submit.count(), 0);
   // Projects also checks its own folder matches when first opened.
   assert.deepEqual(calls.map(item => item.op).filter(op => op !== "source.matches"),
-    ["intake.discover", "intake.create", "intake.undo", "intake.discover", "intake.discover",
+    ["intake.discover", "intake.create", "intake.discover", "intake.undo", "intake.discover",
       "intake.create", "intake.create", "intake.create"]);
+  await button("重新查找").click();
+  await button("放弃编辑").click();
+  await modal.getByText(label("候选已过期，请重新查找。")).waitFor();
+  assert.equal(await submit.count(), 0);
+  await button("重新查找").click();
+  await modal.getByText(label("可读取的会话中没有新候选。")).waitFor();
+  await modal.locator(".sk-source-warnings summary").click();
+  await button("重试").waitFor();
+  assert.equal(calls.filter(item => item.op === "intake.create").length, 4, "no automatic writes when refreshing expired results");
 }

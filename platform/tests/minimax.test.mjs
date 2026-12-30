@@ -94,7 +94,7 @@ test("MiniMax managed MCP uses the guarded board, current grant and only the two
     assert.equal(result.ok, true);
     return result.data;
   };
-  const grant = (mode, projectId) => command("agent.access", { mode, projectId });
+  const grant = async (mode, projectId) => command("agent.access", { mode, projectId, revision: (await command("agent.access", {})).revision });
   assert.equal((await fetch(endpoint, { method: "POST" })).status, 401);
   assert.equal((await fetch(endpoint, { headers })).status, 405);
   for (const Origin of [host.url, "https://example.invalid", "null"]) assert.equal((await post({}, { Origin })).status, 403);
@@ -130,6 +130,21 @@ test("MiniMax managed MCP uses the guarded board, current grant and only the two
     params: { name: "kanban_create", arguments: { title: "Missing id" } } })).status, 400);
   const task = await create("Review trial");
   assert.equal(task.created, true);
+  const analysis = (requestId, running, origin = host.url) => fetch(api + "/analysis", {
+    method: "POST", headers: { ...headers, Origin: origin }, body: JSON.stringify({ requestId, running }),
+  });
+  const runA = crypto.randomUUID(), runB = crypto.randomUUID();
+  assert.equal((await fetch(api + "/analysis", { method: "POST" })).status, 401);
+  assert.equal((await analysis(runA, true, "https://example.invalid")).status, 403);
+  assert.equal((await analysis("bad-id", true)).status, 400);
+  assert.equal((await analysis(runA, true)).status, 200);
+  assert.equal((await analysis(runB, true)).status, 200);
+  assert.equal((await rpc("tools/list")).result.tools.length, 2);
+  assert.equal((await create("Ignored internal action")).error, "analysis-in-progress");
+  assert.equal((await analysis(runA, false)).status, 200);
+  assert.equal((await analysis(runA, false)).status, 200);
+  assert.equal((await call("kanban_search")).error, "analysis-in-progress");
+  assert.equal((await analysis(runB, false)).status, 200);
   assert.equal((await create("Review trial")).created, false);
   assert.equal((await create("Update notes")).created, true);
   await grant("read", project.id);
@@ -137,6 +152,9 @@ test("MiniMax managed MCP uses the guarded board, current grant and only the two
   assert.deepEqual((await call("kanban_search")).tasks, []);
   await grant("read", "");
   assert.deepEqual((await call("kanban_search", { query: "trial" })).tasks, [task.task]);
+  assert.equal((await call("kanban_search", { status: "open", offset: 1 })).tasks.length, 1);
+  assert.equal((await call("kanban_search", { status: "done" })).total, 0);
+  assert.equal((await call("kanban_search", { offset: -1 })).error, "invalid-input");
   await grant("off");
   assert.equal((await call("kanban_search")).ok, false);
   const board = await (await fetch(api + "/state", { headers })).json();

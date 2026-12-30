@@ -259,6 +259,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       recoveryEpoch = randomUUID();
       lastManualScan = null;
       localSources?.onCommandSettled("backup.restore", {});
+      boardInstanceId = randomUUID();
       externalImport?.clear();
       recentIntake.clear();
       boardTools.clear();
@@ -1007,7 +1008,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       ideas: state.ideas,
       localSources: localSources?.metadataSources() || [],
       writeOverlaps: fileWriteOverlaps(),
-      storage: { boardId, writable: !storageFailed && !loaded.stateWriteBlocked,
+      agentAccess: boardTools.access(),
+      storage: { boardId, instanceId: boardInstanceId, writable: !storageFailed && !loaded.stateWriteBlocked,
         ...(state.recoveryRequired && {
           recoveryRequired: state.recoveryRequired === "sources" ? "partial" : state.recoveryRequired,
           ...(loaded.partialBackup && { partialBackup: true }),
@@ -3786,17 +3788,24 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     getState: () => state,
     create: (payload, digest) => commitState(() => ops["task.create"](payload, { id: "t_" + randomUUID(), digest })),
   }) : null;
+  let boardInstanceId = randomUUID();
   const actionsBlocked = () => !!(stopped || state.recoveryRequired || loaded.stateWriteBlocked || storageFailed);
+  function isBoardCurrent() {
+    try { store.assertStateCurrent(); return true; }
+    catch { return false; }
+  }
   const recentIntake = createRecentIntake({
     standalone, preview: localPreview,
     resolveDshHome: () => resolveBoardHome(process.env.DSH_HOME),
     getState: () => state,
     workspaces: () => standalone ? [] : boardWorkspaces({ forSources: true }),
     commit: commitState, blocked: actionsBlocked,
+    isCurrent: isBoardCurrent, handoff: tasks => waits.snapshot(tasks),
     create: (payload, receipt) => ops["task.create"](payload, receipt, null, standalone ? null : "manual"),
     remove: payload => ops["task.batch"](payload),
   });
   const boardTools = createBoardTools({
+    available: standalone, onChange: () => { if (!stopped) emitChanged("settings"); },
     getState: () => state,
     blocked: actionsBlocked,
     assertCurrent: () => store.assertStateCurrent(),
@@ -3806,10 +3815,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     getState: () => state,
     isStopped: () => stopped,
     isStateWriteBlocked: () => loaded.stateWriteBlocked,
-    isBoardCurrent() {
-      try { store.assertStateCurrent(); return true; }
-      catch { return false; }
-    },
+    isBoardCurrent,
     localPreview,
     boardWorkspaces: () => boardWorkspaces({ forSources: true }),
     workspaceFromPayload: ({ workspaceId }) => boardWorkspaces({ forSources: true })?.find(w => w.id === workspaceId),
@@ -5874,6 +5880,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
             transcriptReview.clear();
           }
           if (replaced || op === "board.reset") {
+            boardInstanceId = randomUUID();
             recentIntake.clear();
             boardTools.clear();
             lastManualScan = null;
@@ -6208,7 +6215,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   // start hook then binds teardown to its host lifetime.
   start();
 
-  return { handle, start, stop, boardTool: (...args) => runWithLanguage(resolveBoardLanguage(), () => boardTools.invoke(...args)) };
+  return { handle, start, stop, setToolsAvailable: boardTools.setAvailable,
+    boardTool: (...args) => runWithLanguage(resolveBoardLanguage(), () => boardTools.invoke(...args)) };
 }
 
 export { DEFAULT_SETTINGS, EVIDENCE_LIMIT };

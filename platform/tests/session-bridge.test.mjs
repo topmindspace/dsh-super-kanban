@@ -7,14 +7,16 @@ const source = readFileSync(new URL("../web/sessions.js", import.meta.url), "utf
 const entry = readFileSync(new URL("../web/minimax.js", import.meta.url), "utf8");
 const conversations = runInNewContext(source + "\nminiMaxConversations", {
   newCreationIntentId: () => "test-request", boardLifetime: { active: true },
+  AbortSignal, apiRequest: async () => ({ ok: true }),
 });
 const noAccess = () => assert.fail("unexpected access to a reply or host capability");
 
-function miniApp(miniapp) {
+function miniApp(miniapp, apiRequest = noAccess) {
   const boardLifetime = { active: true };
   let next = 0;
   const host = runInNewContext(source + "\n" + entry + "\nhost", {
     newCreationIntentId: () => "req-" + ++next, boardLifetime,
+    AbortSignal, apiRequest,
     document: { documentElement: { dataset: {} }, getElementById() {} },
     navigator: { language: "en" }, matchMedia: () => ({}),
     window: { miniapp, ReactDOM: { createRoot: () => ({ render() {} }) }, addEventListener() {} },
@@ -237,6 +239,62 @@ test("MiniMax: respect unavailable methods while supporting clients without a ca
   const limited = conversations({ ...app, capabilities: { has: name => !["agent.cancel", "session.list"].includes(name) } });
   for (const key of ["watch", "list", "analyze"]) assert.equal(limited[key], null);
   assert.equal(conversations({ ...app, capabilities: { has: () => false } }), null);
+});
+
+test("MiniMax: isolate analysis and project reviews until the actual host run settles", async () => {
+  const active = new Set(), finished = Promise.withResolvers(), launched = Promise.withResolvers();
+  const released = Promise.withResolvers();
+  const { host } = miniApp({ session: { get: noAccess }, agent: {
+    async run({ requestId }) {
+      assert.ok(active.has(requestId));
+      if (requestId === "req-1") { launched.resolve(); return finished.promise; }
+      return { status: "finished", text: "Reviewed" };
+    }, cancel() {},
+  } }, async (route, options) => {
+    assert.equal(route, "/analysis");
+    const { requestId, running } = JSON.parse(options.body);
+    if (running) active.add(requestId);
+    else { active.delete(requestId); if (!active.size) released.resolve(); }
+    return { ok: true };
+  });
+  const controller = new AbortController();
+  const pending = host.conversations.analyze("data", controller.signal);
+  await launched.promise;
+  controller.abort();
+  await assert.rejects(pending, { code: "NO_RESULT" });
+  assert.equal(await host.reviewProject("prompt", new AbortController().signal), "Reviewed");
+  assert.deepEqual([...active], ["req-1"]);
+  finished.resolve({ status: "aborted" });
+  await released.promise;
+  assert.equal(active.size, 0);
+});
+
+test("MiniMax: never dispatch an internal agent if the board cannot confirm isolation", async () => {
+  for (const error of [new Error("timeout"), { status: 401 }]) {
+    let calls = 0;
+    const signals = [];
+    const { host } = miniApp({ agent: { run() { calls++; }, cancel: noAccess } }, async (_, options) => {
+      signals.push(JSON.parse(options.body).running);
+      throw error;
+    });
+    await assert.rejects(host.reviewProject("data", new AbortController().signal), { code: "AGENT_NOT_STARTED" });
+    assert.equal(calls, 0);
+    assert.deepEqual(signals, [true, false]);
+  }
+});
+
+test("MiniMax: release the analysis block on denial but keep it for an unknown host outcome", async () => {
+  for (const code of ["PERMISSION_DENIED", "BUSY", "RESULT_UNKNOWN", "AGENT_OUTCOME_UNKNOWN"]) {
+    const signals = [];
+    const { host } = miniApp({ agent: { async run() { throw { code }; }, cancel: noAccess } }, async (_, options) => {
+      signals.push(JSON.parse(options.body).running);
+      return { ok: true };
+    });
+    const unknown = code.endsWith("_UNKNOWN");
+    await assert.rejects(host.reviewProject("data", new AbortController().signal),
+      { code: unknown ? "NO_RESULT" : "AGENT_NOT_STARTED" });
+    assert.deepEqual(signals, unknown ? [true] : [true, false]);
+  }
 });
 
 test("MiniMax: stop promptly on a tool, a question or a failed denial even when the host hangs", async () => {

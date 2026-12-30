@@ -610,7 +610,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
       h("div", { tabIndex: -1, "data-sk-initial-focus": true, className: "sub" },
         target ? t("仅在本机整理回复，保存时只更新「{0}」。不读取或关联会话，不发送给模型。", [target.title]) :
           detached ? t("可新建任务或追加进展，不读取或关联任何会话。") : [TOOL_NAMES[choice.tool], choice.title, boardTime(choice.at)].filter(Boolean).join(" · ")),
-      offerTitle && connecting && note(t("返回会话列表可直接按标题建为待办。")),
+      offerTitle && connecting && choice.useTitle && note(t("按标题建卡会关联当前会话，不会推断进度。")),
       !preview && error && choice.tool === "grok" && !manual && note(t("部分 Grok Build 版本无法确认回复是否结束，可改用粘贴。")),
       discard === "question" ? (unchanged ? t("放弃手写的追问稿并打开任务？") : t("放弃手写的追问稿并保存进展？")) :
       discard ? t("放弃尚未保存的编辑？") : draft ? edit() : !preview ? (!error && note(t("读取中…"))) :
@@ -635,7 +635,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
       h(React.Fragment, null, button(t("返回"), close, false, saving || placing),
         !preview && error && history && !manual && button(t("只看最近一轮"), toggleHistory, false, disabled),
         !preview && error && !manual && button(t("粘贴回复提取"), () => { setHistory(false); setManual(true); }, false, disabled),
-        offerTitle && choice.useTitle && button(t("只用标题"), () => { back(); choice.useTitle(); }, true, disabled),
+        offerTitle && choice.useTitle && button(connecting ? t("按标题建卡并关联") : t("只用标题"), () => { back(); choice.useTitle(); }, true, disabled),
         !draft && manual && preview && button(t("本地提取"), extractPaste,
           true, disabled || !pasted.trim() || pasted.length > 65536),
         draft && button(saved || unchanged ? t("打开任务") : saving ? t("保存中…") : link ? t("关联并保存进展") : owner ? t("保存进展") : duplicate ? t("仍要新建") : t("创建任务"),

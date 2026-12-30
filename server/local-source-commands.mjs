@@ -187,6 +187,9 @@ export function createLocalSourceController({
 
   async function readSource(input, signal) {
     try {
+      // A whole page may have already been captured from the title inbox.
+      // Keep them out of the worker's page, then recheck live ownership after I/O.
+      if (input.page?.filter === "new") input.page.receipts = importReceipts(getState());
       const result = await localPreview(input, { signal });
       if (input.matchOnly || input.discover || input.matchDirectories) return result;
       if (!Array.isArray(result?.rows)) throw new Error("incompatible");
@@ -1066,16 +1069,19 @@ export function createLocalSourceController({
   // this ID before creating or linking. No asynchronous work inside a write.
   async function applyPreview(payload, signal) {
     const preview = previews.get(payload.token) || activityTokens.get(payload.token);
-    if (["minimax", "pi", "grok"].includes(preview?.tool) && ["create", "link"].includes(payload.action)) {
-      const ref = preview.rows.find(row => row.nativeId === payload.nativeId);
+    const fallback = payload.action === "create" && payload.titleFallback === true;
+    if (fallback || (["minimax", "pi", "grok"].includes(preview?.tool) && ["create", "link"].includes(payload.action))) {
+      const ref = preview?.rows.find(row => row.nativeId === payload.nativeId);
       if (!ref || preview.expires <= Date.now()) throw conflict(t("预览已过期，请刷新来源"));
       const key = localScope(preview);
-      getConnection(key);
+      const connection = getConnection(key), binding = epoch(bindingEpoch, key);
+      if (fallback && (connection.paused || connection.ignored.includes(ref.nativeId) || !ref.title ||
+          ref.titleFallback || ref.title === ref.nativeId)) throw conflict(t("来源已变化，请刷新来源"));
       const job = startManualRead([key]);
       try {
         const { rows } = await readSource({ ...key, ids: [ref.nativeId] }, AbortSignal.any([signal, job.abort.signal]));
         requireCurrentBoard();
-        if (isStopped() || job.cancelled || signal.aborted || rows.length !== 1 ||
+        if (isStopped() || job.cancelled || signal.aborted || rows.length !== 1 || (fallback && binding !== epoch(bindingEpoch, key)) ||
             rows[0].title !== ref.title || rows[0].at !== ref.at || rows[0].titleFallback !== ref.titleFallback) {
           throw conflict(t("来源已变化，请刷新来源"));
         }

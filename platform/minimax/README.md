@@ -83,9 +83,11 @@ Consider this fictional reply. “Fixed the sign-in button. The English interfac
 
 Tracking never calls AI, changes cards or accepts work automatically. Select **Clear and stop** in the list to clear unsaved suggestions and chat titles.
 
-In **Today** or **Projects**, choose **Find recent tasks** to see local chat titles from the last seven days. Choose **Select suggestions**, edit titles or assign a project, then confirm. Review similar titles yourself. The board skips previously imported sessions and matching titles in the same project. Keep the window open to **Undo batch** within five minutes. Only untouched new cards without references go to the trash.
+In **Today** or **Projects**, choose **Find recent tasks** to see local chat titles from the last seven days. Choose **Select suggestions**, edit titles or assign a project, then confirm. Review similar titles yourself. The board skips previously imported sessions and matching titles in the same project. Filtering limits creation to visible selections. Reopen **Find recent tasks** on the same page within five minutes to **Undo batch**. Only untouched new cards without references go to the trash.
 
-In **More board actions → AI chat controls**, choose one project or Unassigned, then allow search or search and creation. Try “Create a Super Kanban task called Review trial feedback” in your host chat. All chats with these tools can get titles and statuses in that scope and add tasks directly if enabled. The tools cannot read notes, change cards or delete tasks. Access is off by default, can be revoked anytime and expires on service restart.
+In **More board actions → AI chat controls**, choose one project or Unassigned, then allow search or search and creation. Try “Create a Super Kanban task called Review trial feedback” in your host chat. All chats with these tools can get titles and statuses in that scope and add tasks directly if enabled. The tools cannot read notes, change cards or delete tasks. Ask “What tasks are still open?” to filter by status. Access starts off, can be revoked from the board header and expires when the service restarts.
+
+While the board runs an AI analysis, its chat tools pause for all chats to prevent imported text from triggering actions. The tools resume when the run ends. If the host loses contact and cannot confirm completion, restart the Mini App and enable access again.
 
 ## Data & access
 

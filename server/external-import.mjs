@@ -1,10 +1,10 @@
 // The Mini App can request a one-off import from another local tool. It never
 // grants a directory, runs a scanner, opens a foreign chat or persists a token.
 import path from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { badRequest, conflict, notFound } from "./http.mjs";
 import { t } from "./i18n.mjs";
-import { SOURCE_LIMIT, directoryCatalog, indexDirectory, validSourceId } from "./source-records.mjs";
+import { SOURCE_LIMIT, directoryCatalog, indexDirectory, validSourceId, importIdentity as identity } from "./source-records.mjs";
 import { TITLE_TEXT_LIMIT } from "./store.mjs";
 
 const TOOLS = new Map(Object.entries({
@@ -38,12 +38,6 @@ function readError(error, standalone) {
   }
 }
 
-// A local creation receipt survives a restart and a same-host restore. It is
-// not a native captureKey, a reusable file permission, or a portable task ID.
-function identity(row) {
-  return createHash("sha256").update(JSON.stringify(["external-import/v1", row.tool, row.nativeId,
-    row.tool === "dsh" ? row.incarnation : null])).digest("hex");
-}
 // DSH one-off imports deliberately do not grant a directory or retain its
 // native IDs. Compare incoming rows to their receipts, including the trash.
 export function importReceipts(state) {
