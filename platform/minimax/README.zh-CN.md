@@ -133,9 +133,9 @@ node platform/scripts/check-minimax.mjs
 使用 `dist/minimax/super-kanban/` 或同次构建的 ZIP 和校验文件。核对「维护与备份 → 界面版本」与 `miniapp/client/board.js` 中的 `CLIENT_BUILD`。React 和 ReactDOM 的 MIT 许可在 `miniapp/client/`。
 
 <details>
-<summary>2026-12-30 升级验证所用的旧版，仅供复现</summary>
+<summary>2026-12-30 正式版与下载文件</summary>
 
-轻应用候选版 `0.2.4` 的升级验证使用下列上一正式版 `0.2.3` · [源码](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.3) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip) · [校验文件](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip.sha256)
+轻应用 `0.2.4` · [源码](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.4) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip) · [校验文件](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip.sha256)
 
 `.minimax-plugin/plugin.json` 的版本须与发布标签一致。`miniapp/miniapp.json` 声明的桌面端最低版本为 `>=3.1.20`。
 
@@ -143,7 +143,7 @@ node platform/scripts/check-minimax.mjs
 
 ## 测试环境
 
-**本次开发版 · MiniMax Code 3.1.30，macOS arm64。** 在隔离轻应用中用真实模型验证了查任务和建卡。跨工具推荐、批量建卡、去重和撤销使用模拟会话验证。Windows 桌面端待验。
+**0.2.4 试用 · MiniMax Code 3.1.30，macOS arm64。** 在隔离轻应用中用真实模型验证了查任务和建卡。跨工具推荐、批量建卡、去重和撤销使用模拟会话验证。Windows 桌面端待验。
 
 **0.2.0 实测 · MiniMax Code 3.1.30，macOS arm64。** 从手动安装的 beta.13 升级，核对版本、旧任务数量、今日草稿、刷新、停止与重启。两项权限保持「下次询问」。测试账号未显示第三方市场入口。
 

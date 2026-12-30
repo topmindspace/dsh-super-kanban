@@ -60,9 +60,9 @@ New DSH boards scan sessions with local rules by default. Turn this off in board
 <details>
 <summary>Release examples and compatibility · changelog dated 2026-12-30</summary>
 
-DSH plugin `dsh-super-kanban@0.13.2` and MiniMax Code Mini App `0.2.3` ([ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip.sha256)).
+DSH plugin `dsh-super-kanban@0.13.3` and MiniMax Code Mini App `0.2.4` ([ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip.sha256)).
 
-Plugin `0.13.2` supports DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1 || 0.4.0-rc.2 || 0.4.1-alpha.1`.
+Plugin `0.13.3` supports DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1 || 0.4.0-rc.2 || 0.4.1-alpha.1`.
 
 The official DSH CLI packages for `0.4.0-rc.2` and `0.4.1-alpha.1` require Node.js `^24.22.3 || >=26.13.1`.
 

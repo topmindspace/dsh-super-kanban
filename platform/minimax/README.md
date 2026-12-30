@@ -133,9 +133,9 @@ node platform/scripts/check-minimax.mjs
 Use `dist/minimax/super-kanban/` or the ZIP with its checksum from the same build. Check **Maintenance & backup → Interface build** against `CLIENT_BUILD` in `miniapp/client/board.js`. React and ReactDOM MIT notices are in `miniapp/client/`.
 
 <details>
-<summary>2026-12-30 upgrade checks · previous version for reference only</summary>
+<summary>Release files for the changes listed on 2026-12-30</summary>
 
-Upgrade checks for Mini App candidate `0.2.4` used the previous public release `0.2.3` · [source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.3) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip.sha256)
+Mini App `0.2.4` · [source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.4) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip.sha256)
 
 The version in `.minimax-plugin/plugin.json` must match the release tag. The minimum desktop version is listed in `miniapp/miniapp.json` as `>=3.1.20`.
 
@@ -143,7 +143,7 @@ The version in `.minimax-plugin/plugin.json` must match the release tag. The min
 
 ## Tested environment
 
-**Development build on MiniMax Code 3.1.30, macOS arm64.** A live model searched and created tasks in an isolated Mini App. Cross-tool suggestions, batch creation, duplicate handling and undo used synthetic chats. Windows desktop testing is pending.
+**0.2.4 trial on MiniMax Code 3.1.30, macOS arm64.** A live model searched and created tasks in an isolated Mini App. Cross-tool suggestions, batch creation, duplicate handling and undo used synthetic chats. Windows desktop testing is pending.
 
 **0.2.0 on MiniMax Code 3.1.30, macOS arm64.** Upgraded the manual installation from beta.13. Verified the version and permission prompts, existing task count, a draft in Today, refresh, stop and restart. Both permissions stayed on Ask next time. This account had no third-party marketplace menu.
 
