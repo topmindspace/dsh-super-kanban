@@ -537,6 +537,7 @@ function checkWorkflowYaml(root, failures) {
   const workflows = [
     ".github/workflows/ci.yml",
     ".github/workflows/minimax.yml",
+    ".github/workflows/desktop.yml",
     ".github/workflows/release.yml",
     ".github/dependabot.yml",
     ".github/ISSUE_TEMPLATE/bug_report.yml",
@@ -587,6 +588,41 @@ function checkWorkflowReferences(root, failures) {
 /* Runner                                                              */
 /* ------------------------------------------------------------------ */
 
+// The npm and Mini App packages retain these guides after promotion. Check
+// both source and packaged text with the same rules, without building a ZIP.
+export function installGuideErrors(file, guide, plugin, published) {
+  const errors = [];
+  const report = message => errors.push(file + ": " + message);
+  const instructions = guide.replace(/<details>\s*<summary>[^<]*\d{4}-\d{2}-\d{2}[^<]*<\/summary>[\s\S]*?<\/details>/gu, "");
+  if (/dsh-super-kanban@\d|\/(?:tree|releases\/download)\/minimax-v\d|\/releases\/latest\b/iu.test(instructions)) {
+    report("keep fixed examples in a <details> block with a YYYY-MM-DD date in <summary>");
+  }
+  if (/尚?未发布|un(?:published|released) candidate/iu.test(instructions)) report("remove unpublished claims from installation steps");
+  if (!instructions.includes(REPO + "/releases)") || !instructions.includes("minimax-v") ||
+      !instructions.includes("super-kanban.zip.sha256")) report("link to Releases and explain the minimax-v checksum");
+
+  if (!file.startsWith("platform/")) {
+    if (!instructions.includes("https://topmindspace.github.io/dsh-super-kanban/#install)")) report("link to the installation page");
+    return errors;
+  }
+  const zh = file.endsWith(".zh-CN.md");
+  if (published !== plugin.version) {
+    const candidate = zh ? "轻应用候选版" : "Mini App candidate";
+    const release = zh ? "正式版" : "public release";
+    if (!guide.includes(candidate + " `" + plugin.version + "`")) report("missing candidate label " + candidate + " `" + plugin.version + "`");
+    if (!guide.includes(release + " `" + published + "`")) report("missing public release label " + release + " `" + published + "`");
+  }
+  if (!published.includes("-")) {
+    const zip = REPO + "/releases/download/minimax-v" + published + "/" + plugin.name + ".zip";
+    const links = [...guide.matchAll(/\]\(([^)\s]+\/minimax-v[^)\s]+)\)/g)].map(match => match[1]);
+    const expected = [REPO + "/tree/minimax-v" + published, zip, zip + ".sha256"];
+    if (links.length !== expected.length || !expected.every(url => links.includes(url))) {
+      report("include only the published source tag, ZIP and checksum for minimax-v" + published);
+    }
+  }
+  return errors;
+}
+
 // Check live literal routes in the service and capability lists. Dynamic
 // session subroutes use the named placeholders documented separately.
 function checkHostDocs(root, failures) {
@@ -598,13 +634,15 @@ function checkHostDocs(root, failures) {
   }
   const manifest = optional("platform/minimax/.minimax-plugin/plugin.json");
   if (manifest) {
-    let version, published;
+    let plugin, published;
     try {
-      version = JSON.parse(manifest).version;
-      published = miniMaxPublicVersion(root, version);
+      plugin = JSON.parse(manifest);
+      published = miniMaxPublicVersion(root, plugin.version);
     } catch (error) { fail(failures, "Mini App manifest or minimax-preview.json: " + error.message); }
+    const version = plugin?.version;
     for (const file of ["README.md", "README.en.md", "platform/minimax/README.md", "platform/minimax/README.zh-CN.md"]) {
       const guide = optional(file);
+      if (guide && typeof published === "string") failures.push(...installGuideErrors(file, guide, plugin, published));
       if (!version || !guide.includes("\x60" + version + "\x60")) fail(failures,file + ": Mini App version differs from its manifest");
       if (published && published !== version && !guide.includes("\x60" + published + "\x60"))
         fail(failures, file + ": missing published Mini App version " + published);

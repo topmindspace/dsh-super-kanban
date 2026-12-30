@@ -5,7 +5,7 @@ import fs from "node:fs";
 const workflow = key => fs.readFileSync(new URL("../.github/workflows/" + key + ".yml", import.meta.url), "utf8");
 const job = (file, name) => file.split("\n  " + name + ":\n")[1].split(/^  [\w-]+:/m)[0];
 
-test("one unfiltered PR workflow, candidate-only main pushes and full release entry points", () => {
+test("one PR workflow, candidate and verifier pushes, and trusted release entry points", () => {
   const ci = workflow("ci");
   assert.match(ci, /^  pull_request:\n    branches: \[main\]\n  workflow_dispatch:/m);
   assert.match(ci, /group: ci-.*github\.event_name == 'pull_request' && github\.ref \|\| github\.run_id/);
@@ -14,7 +14,7 @@ test("one unfiltered PR workflow, candidate-only main pushes and full release en
   for (const key of ["ci", "minimax"]) {
     const file = workflow(key);
     assert.doesNotMatch(file, /: write|pull_request_target|paths-ignore/);
-    assert.match(file, /^  push:\n    branches: \[main\]\n    paths: \[\.github\/market-preview\.json, \.github\/minimax-preview\.json\]$/m);
+    assert.match(file, /^  push:\n    branches: \[main\]\n    paths: \[\.github\/market-preview\.json, \.github\/minimax-preview\.json, scripts\/verify-main-ci\.mjs\]$/m);
     assert.match(file, /^  workflow_dispatch:$/m);
     assert.match(file, /^  workflow_call:$/m);
     const scope = job(file, "scope");
@@ -28,10 +28,12 @@ test("one unfiltered PR workflow, candidate-only main pushes and full release en
   }
   assert.match(job(ci, "scope"), /github\.event\.pull_request\.base\.sha \|\| github\.event\.before/);
   assert.match(job(ci, "scope"), /extended: .*github\.event_name != 'pull_request' && steps\.diff\.outputs\.mode == 'full'/);
-  for (const name of ["desktop", "browser"]) {
-    assert.match(job(ci, name), /needs: scope\s+if: needs\.scope\.outputs\.extended == 'true'\n/);
+  const browser = job(ci, "browser");
+  assert.match(browser, /needs: scope\s+if: needs\.scope\.outputs\.extended == 'true'\n/);
+  assert.doesNotMatch(ci + workflow("minimax"), /windows-latest|macos-latest|desktop\.yml/);
+  for (const shard of [1, 2]) {
+    assert.ok(browser.includes('os: ubuntu-latest, engine: chromium, cases: "--shard=' + shard + '/2"'));
   }
-  assert.match(job(ci, "browser"), /os: macos-latest, engine: webkit, cases: "--collect"/);
   assert.match(job(workflow("minimax"), "package"), /needs: scope\s+if: needs\.scope\.outputs\.mode != 'limited' && needs\.scope\.outputs\.mode != 'core'/);
 });
 
@@ -71,4 +73,16 @@ test("Linux coverage is opt-in for direct manual runs on Node 22.19", () => {
   assert.match(coverage, /^        continue-on-error: true$/m);
   assert.match(coverage, /node --test --experimental-test-coverage "tests\/\*\*\/\*\.test\.mjs"/);
   assert.match(coverage, /tail -40 coverage\.log >> "\$GITHUB_STEP_SUMMARY"/);
+});
+
+test("desktop checks run one chosen platform and suite, only on demand", () => {
+  const file = workflow("desktop");
+  assert.match(file, /^on:\n  workflow_dispatch:\n/m);
+  assert.doesNotMatch(file, /workflow_call|pull_request|push:|schedule:|: write|matrix:|self-hosted/);
+  assert.match(file, /contents: read/);
+  assert.match(file, /inputs.platform == 'macOS' && 'macos-latest' \|\| 'windows-latest'/);
+  assert.match(file, /inputs.suite == 'Node 24' && '24' \|\| '22.19'/);
+  assert.match(file, /'webkit' \|\| 'chromium'/);
+  assert.match(file, /'--collect' \|\| '--filter=FirstUse'/);
+  assert.match(file, /npm run check:preview/);
 });

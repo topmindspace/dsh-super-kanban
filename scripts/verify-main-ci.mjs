@@ -10,12 +10,7 @@ const actions = "/repos/" + repository + "/actions";
 export const official = repo => repo?.id === 1445998344 && repo.full_name === repository;
 const linux = ["Node 22.19", "Node 24"];
 export const required = {
-  ci: [
-    ...linux, "windows-latest Node 22.19", "windows-latest Node 24",
-    "macos-latest Node 22.19", "chromium on ubuntu-latest --shard=1/2",
-    "chromium on ubuntu-latest --shard=2/2", "chromium on windows-latest --filter=FirstUse",
-    "webkit on macos-latest --collect",
-  ],
+  ci: [...linux, "chromium on ubuntu-latest --shard=1/2", "chromium on ubuntu-latest --shard=2/2"],
   minimax: ["package"],
 };
 

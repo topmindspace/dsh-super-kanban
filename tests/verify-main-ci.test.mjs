@@ -5,10 +5,7 @@ import { verifyMainCI } from "../scripts/verify-main-ci.mjs";
 const sha = "a".repeat(40);
 const repo = { id: 1445998344, full_name: "topmindspace/dsh-super-kanban" };
 const names = {
-  ci: ["Node 22.19", "Node 24", "windows-latest Node 22.19", "windows-latest Node 24",
-    "macos-latest Node 22.19", "chromium on ubuntu-latest --shard=1/2",
-    "chromium on ubuntu-latest --shard=2/2", "chromium on windows-latest --filter=FirstUse",
-    "webkit on macos-latest --collect"],
+  ci: ["Node 22.19", "Node 24", "chromium on ubuntu-latest --shard=1/2", "chromium on ubuntu-latest --shard=2/2"],
   minimax: ["package"],
 };
 

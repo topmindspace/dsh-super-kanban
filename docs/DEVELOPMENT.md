@@ -168,23 +168,29 @@ npm pack --dry-run    # 查看将发布的 tarball 内容
 
 随包指南变化也要验对应包。涉及共享源码或轻应用时，Node 22.19 加验平台测试、ZIP 和 Git 导入目录。新宿主按[准入规则](MARKET.md#预发布版的准入)验证。涉及平台行为时按影响在分支补测，可直接用本机或云端结果。
 
-普通合入不重复跑。主线变动 `.github/market-preview.json` 或 `.github/minimax-preview.json` 才触发两份工作流，新增或修改候选跑完整矩阵，发版后正常移除走精简检查。手动与标签调用各自跑完整套件，标签只[复用同一提交的完整结果](MARKET.md#发布时怎样复用主线检查)。
+普通合入不重复跑。主线的任一预览标记或 `scripts/verify-main-ci.mjs` 变化才触发两份工作流。新增或更新标记、调整发版检查清单时，跑 Linux Node 22.19 和 24、两组 Chromium、MiniMax 成品检查。正常移除标记走精简检查。标签[复用同一提交的完整结果](MARKET.md#发布时怎样复用主线检查)。
 
-完整 CI 在 Linux Node 22.19 和 24 执行生成文件检查、`npm test`、`npm run validate`（含 JavaScript 语法检查）、演示页和 npm 包检查。Windows 两版 Node 与 macOS Node 22.19 跑 `check:preview` 和包检查。浏览器保留 Linux Chromium 两个分片、macOS WebKit 和 Windows Chromium 首次使用检查。MiniMax 另验轻应用、跨端交换、打包及重启。
+修改安装说明、准备候选或更新入口时，推送前运行 `npm run check:docs`。这一步同时检查双语说明、固定链接的历史日期、候选与正式版标识、MiniMax 源码和两份下载链接，无需安装平台依赖。
 
-覆盖率默认关闭。需要报告时，在 GitHub 的 **Actions → CI → Run workflow** 选择分支并勾选 `coverage`。这次手动全量运行会在 Linux Node 22.19 的运行摘要附上 **非阻塞** 报告，仅供参考。PR、推送、标签补跑和可复用调用均跳过覆盖率。也可在仓库根目录直接运行同一条命令。
+覆盖率默认关闭。需要报告时，在 GitHub 的 **Actions → CI → Run workflow** 选择分支并勾选 `coverage`。这次手动运行会在 Linux Node 22.19 的运行摘要附上 **非阻塞** 报告，仅供参考。PR、推送、标签补跑和可复用调用均跳过覆盖率。也可在仓库根目录直接运行同一条命令。
 
 ```sh
 node --test --experimental-test-coverage "tests/**/*.test.mjs"
 ```
 
-全量 CI 还在 Linux Chromium 中验证便签转任务、双窗口编辑与清理、任务验收、窄屏会话关联和备份预览冲突。浏览器测试在临时 DSH 目录中运行，使用模拟宿主界面和实际看板服务。本地运行：
+候选 CI 在 Linux Chromium 中验证便签转任务、双窗口编辑与清理、任务验收、窄屏会话关联和备份预览冲突。浏览器测试在临时 DSH 目录中运行，使用模拟宿主界面和实际看板服务。本地运行：
 
 ```bash
 npm ci --prefix tests/browser
 npm run install:chromium --prefix tests/browser
 npm test --prefix tests/browser
 ```
+
+### 按需验证桌面平台
+
+- 日常改动只跑相关用例。涉及路径、安装、文件权限或原生集成时，选择受影响系统。涉及浏览器差异时，选对应引擎和场景。优先复用本机或云端实测，记录提交、环境、结果和未验项。只有文档或 CI 变化且相关输入未变时，保留原有验证。
+- 本机 macOS 安装浏览器依赖后，首次运行 `npm run install:webkit --prefix tests/browser`。用 `KANBAN_BROWSER_ENGINE=webkit npm test --prefix tests/browser -- --collect` 验证 WebKit。Windows 上安装 Chromium 后运行 `npm test --prefix tests/browser -- --filter=FirstUse`。验证两端打包时用 `npm run check:preview`。
+- 缺少设备时，用 **Actions → Desktop checks → Run workflow** 选择已审阅的同仓分支、系统和一项检查。Browser 在 macOS 跑 WebKit，在 Windows 跑 Chromium 首次使用。Node 选 22.19 或 24。只启动一个任务，PR、主线与标签不会自动启动它。排队不算通过，确认存在影响发布的问题时先修复。
 
 新增行为时：
 
