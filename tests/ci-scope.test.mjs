@@ -157,6 +157,20 @@ test("product work with CHANGELOG, new modules, browser tests and shared code st
   assert.deepEqual(plan(tests, { before: root, after: tests }), { mode: "core", mini: false, pack: false });
 });
 
+test("source-only DSH pins keep in-repo revisions on core until a release candidate lands", t => {
+  const { root, commit, scope } = fixture(t);
+  const marker = ".github/unreleased-dsh.json";
+  const pins = { [marker]: "additional host", "package.json": "range", "CHANGELOG.md": "unreleased" };
+  const head = commit(pins, root);
+  const changes = { ...pins, "server/service.mjs": "follow-up" };
+  const next = commit(changes, head);
+  for (const key of ["ci", "minimax"]) assert.equal(scope(next, { before: root, after: next }, key), "core");
+  const merge = commit(changes, root, next);
+  for (const key of ["ci", "minimax"]) assert.equal(scope(merge, pull(root, next), key), "core");
+  const release = commit({ [marker]: null, ".github/market-preview.json": "candidate" }, next);
+  for (const key of ["ci", "minimax"]) assert.equal(scope(release, { before: next, after: release }, key), "full");
+});
+
 test("either candidate marker added or updated requires full main CI, including multi-commit pushes", t => {
   const { root, commit, scope } = fixture(t);
   for (const marker of [".github/market-preview.json", ".github/minimax-preview.json"]) {

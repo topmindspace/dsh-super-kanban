@@ -10,7 +10,8 @@ const preview = ".github/market-preview.json";
 const miniPreview = ".github/minimax-preview.json";
 const guides = new Set(["AGENTS.md", "CHANGELOG.md", "CODE_OF_CONDUCT.md", "CONTRIBUTING.md",
   "README.md", "README.en.md", "SECURITY.md", ".github/PULL_REQUEST_TEMPLATE.md"]);
-const product = new Set(["client.js", "index.mjs", "package.json", "scripts/build-client.mjs",
+// Source-only compatibility pins are validated with the manifest. They cannot be released.
+const product = new Set([".github/unreleased-dsh.json", "client.js", "index.mjs", "package.json", "scripts/build-client.mjs",
   "scripts/build-i18n.mjs", "scripts/replay.mjs", "scripts/validate.mjs", "scripts/check-docs.mjs",
   "scripts/check-version.mjs", "platform/minimax/.minimax-plugin/plugin.json",
   "platform/minimax/miniapp/miniapp.json", "platform/minimax/miniapp/node/server.mjs",
