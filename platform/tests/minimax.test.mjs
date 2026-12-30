@@ -113,6 +113,10 @@ test("MiniMax managed MCP uses the guarded board, current grant and only the two
   assert.equal(await ack.text(), "");
   const { tools } = (await rpc("tools/list")).result;
   assert.deepEqual(tools.map(tool => tool.name).sort(), ["kanban_create", "kanban_search"]);
+  for (const tool of tools) {
+    assert.ok(tool.description.includes("Super Kanban · 个人工作台"));
+    assert.ok(!tool.inputSchema.required?.includes("project"));
+  }
   assert.equal((await rpc("command", { op: "agent.access" })).error.code, -32601);
   for (const name of ["agent.access", "task.delete"]) {
     assert.equal((await rpc("tools/call", { name, arguments: {} })).error.code, -32602);
@@ -123,6 +127,8 @@ test("MiniMax managed MCP uses the guarded board, current grant and only the two
   assert.equal((await create("Disabled")).ok, false);
   const project = await command("project.create", { name: "Other" });
   await grant("write", "");
+  assert.equal((await call("kanban_search", { project: "Super Kanban · 个人工作台" })).error, "project-mismatch");
+  assert.equal((await call("kanban_search", { status: "open" })).total, 0);
   assert.equal((await call("kanban_create", { title: "Invalid", sessionId: "forged" })).error, "invalid-input");
   assert.equal((await call("kanban_search", { query: {} })).error, "invalid-input");
   assert.equal((await call("kanban_create", { title: "Wrong scope", project: "Other" })).ok, false);

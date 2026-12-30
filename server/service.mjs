@@ -1744,7 +1744,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     if (!inScanScope(meta)) return false;
     if (meta.origin !== "main") return false;
     // A plugin's own maintenance run is machine work, not an owner task.
-    if (isMachineDelegatedSession(meta)) return false;
+    if (isMachineDelegatedSession(meta) || meta.boardOperationOnly) return false;
     if (!meta.hasUserMessages) return false;
     const activityAt = Number(meta.lastActivityAt) || 0;
     return !activityAt || activityAt >= cutoff || source.sessionLiveness(meta);

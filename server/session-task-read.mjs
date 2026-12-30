@@ -22,8 +22,28 @@ function ignoreInputKey(parsed, through = Infinity) {
   return hash.digest("hex");
 }
 
+// DSH can name a chat "Create and query tasks" even if the card the user
+// requested has a completely different title. Classify the current request
+// from tool events, so a restart or closing chat access cannot replay it.
+function boardOperationOnly(parsed, meta) {
+  const since = meta.lastOwnerIntentSeq;
+  if (!since) return false;
+  let called = false;
+  for (let i = parsed.toolCalls.length - 1; i >= 0; i--) {
+    const call = parsed.toolCalls[i];
+    if (call.seq <= since) break;
+    if (call.name !== "kanban_create" && call.name !== "kanban_search") return false;
+    called = true;
+  }
+  if (called) return true;
+  // A slow first response can span an incremental scan. Defer a likely
+  // board command only until the host reports a tool call or finishes.
+  return meta.hasOpenTurn && /super\s*kanban|看板|建卡|待办/i.test(parsed.users.at(-1)?.text || "");
+}
+
 export function compactTaskMeta(source, parsed) {
   const meta = { ...source.metaFromParsed(parsed), pendingUserSeq: pendingUserSequence(parsed) };
+  if (boardOperationOnly(parsed, meta)) meta.boardOperationOnly = true;
   Object.assign(meta, progressSignals(parsed));
   meta.smallForAutoAi = meta.discussionTurn || isSmallForAutoAi(parsed, meta);
   if (meta.origin === "subagent" && meta.parentSession) meta.childEvidence = {
@@ -132,7 +152,8 @@ export function readTaskProjection(source, task) {
     const parsedMeta = task.kind === "taskCitations" ? null : compactTaskMeta(source, parsed);
     if (parsedMeta && meta.aiIgnored && meta.aiLastSeq) parsedMeta.aiIgnoreInput = ignoreInputKey(parsed, meta.aiLastSeq);
     const casual = parsedMeta && (parsedMeta.discussionOnly || isCasualConversation(parsed));
-    if (task.kind === "scanRules" && (task.withPlan === false || !parsedMeta.hasUserMessages || parsedMeta.origin !== "main" || parsedMeta.delegatedTask)) {
+    if (task.kind === "scanRules" && (task.withPlan === false || !parsedMeta.hasUserMessages ||
+        parsedMeta.origin !== "main" || parsedMeta.delegatedTask || parsedMeta.boardOperationOnly)) {
       result = { parsedMeta, casual }; // child evidence/maintenance metadata needs no task, quote lookup or artifact scan
     } else if (task.kind === "taskCitations") {
       const evidence = { ...parsed, evidence: source.collectEvidence(parsed) };

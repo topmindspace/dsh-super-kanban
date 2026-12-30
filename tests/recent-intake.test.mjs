@@ -237,11 +237,13 @@ test("an existing automatic grant cannot admit an inbox session again, including
 });
 
 test("only recommend likely new work, keep questions, cancellations and reports for manual review", async t => {
-  const suggest = ["请帮我修复登录超时", "实现导出按钮", "回归测试用户权限", "Please review the release notes", "Fix login bug"];
+  const suggest = ["请帮我修复登录超时", "实现导出按钮", "回归测试用户权限", "Please review the release notes", "Fix login bug",
+    "修复 Super Kanban 创建任务时的闪退"];
   const review = ["已修复登录页面并完成验证", "部署已完成", "不要提交这些文件", "暂不部署生产环境", "为什么需要更新证书",
     "如何测试本地插件", "支持哪些工具？附原文", "更新过了吗", "Do not deploy this change",
     "How to implement rate limiting", "Should we update the cache", "Done: fix mobile layout", "test suite passed",
-    "修复" + "登录".repeat(50)];
+    "Super Kanban 创建并查询任务", "在看板新建配色待办", "Create a task in Super Kanban",
+    "查询未完成任务并新建只读验证待办", "列出未完成的任务", "修复" + "登录".repeat(50)];
   const rows = [...suggest, ...review].map((title, i) => row("seed-" + i, title));
   const { run } = await board(t, true, fake(rows));
   const result = await run("intake.discover", { tools: ["codex"] });

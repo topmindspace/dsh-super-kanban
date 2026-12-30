@@ -5,7 +5,8 @@ import { BOARD_TOOLS } from "./server/board-tools.mjs";
 import { json, readBody } from "./server/http.mjs";
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
-const tools = BOARD_TOOLS.filter(tool => tool.name === "kanban_search" || tool.name === "kanban_create");
+const tools = BOARD_TOOLS.filter(tool => tool.name === "kanban_search" || tool.name === "kanban_create")
+  .map(tool => ({ ...tool, description: `「${plugin.displayName}」是轻应用名。只提到看板或应用时省略 project，使用已授权范围。 ${tool.description}` }));
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
 
 export async function handleBoardMcp(req, res, getService, signal, analyses) {

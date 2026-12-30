@@ -20,10 +20,13 @@ const sameTitle = (projectId, title) => JSON.stringify([projectId || "", project
 // vetoes and clipped titles stay available for deliberate manual selection.
 function actionable(title) {
   if (title.length > TITLE_TEXT_LIMIT || normalizeTitleKey(title).length < 4) return false;
+  // A second host sees only the conversation title, not native tool events.
+  // Keep likely board commands in manual review, not in “Select suggestions”.
+  if (/(?:kanban|看板)/i.test(title) && /^(?:(?:在|用|通过)?\s*(?:super\s*kanban|kanban|看板).{0,18})?(?:创建|添加|新建|查询|查找|create\b|add\b|search\b).*(?:任务|待办|卡片|\btasks?\b|\bcards?\b|\bto-?dos?\b)/i.test(title)) return false;
   if (/[？?]|如何|为何|为什么|怎么|是否|能否|哪些|什么|[吗么呢][。！!]*$|^(?:how|why|what|when|where|which|should|could|can|would)\b/i.test(title)) return false;
   if (/不要|不用|无需|不必|暂不|先不|禁止|暂缓|取消|\b(?:do not|don['’]t|never|must not|no need|cancel(?:led|ed)?)\b/i.test(title)) return false;
   if (/已(?:经)?(?:完成|修复|解决|实现|更新|部署|提交|通过|支持|处理)|(?:完成|修复|解决|通过|结束)了?[。！!]*$|\b(?:done|completed|resolved|fixed|passed)\b/i.test(title)) return false;
-  return /修复|解决|优化|实现|完善|增加|添加|新增|整理|准备|更新|完成|改进|调整|重构|设计|编写|排查|检查|测试|跟进|开发|创建|迁移|部署|提交|补充|集成|支持|\b(?:fix|resolve|improve|implement|build|add|create|prepare|update|write|review|test|debug|investigate|migrate|refactor|design|deploy)\b/i.test(title);
+  return /修复|解决|优化|实现|完善|增加|添加|新增|整理|准备|更新|(?<!未)完成|改进|调整|重构|设计|编写|排查|检查|测试|跟进|开发|创建|迁移|部署|提交|补充|集成|支持|\b(?:fix|resolve|improve|implement|build|add|create|prepare|update|write|review|test|debug|investigate|migrate|refactor|design|deploy)\b/i.test(title);
 }
 
 // Score plausible matches only. Exact title and source checks on write
