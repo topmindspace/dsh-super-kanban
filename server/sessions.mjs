@@ -3,6 +3,7 @@ import { createSessionInsights } from "./session-insights.mjs";
 import { validSessionId } from "./http.mjs";
 import { readSqliteSession, segmentRoute, sqliteCatalog, sqliteHasSession, sqliteSignature } from "./session-sqlite.mjs";
 import { changedGoal, projectedGoal } from "./session-goal.mjs";
+import { createPtcTurn } from "./ptc-dispatch.mjs";
 import { currentLanguage, t } from "./i18n.mjs";
 /**
  * Super Kanban — session source.
@@ -29,7 +30,7 @@ import { decodeSessionFrame, ZSTD_MAGIC } from "./session-frame.mjs";
 
 const PLAIN_SESSION_FILE_NAME = "session.v4.jsonl";
 export const SESSION_FILE_NAME = PLAIN_SESSION_FILE_NAME + ".zstd";
-export const NATIVE_IDENTITY_REV = 3;
+export const NATIVE_IDENTITY_REV = 4;
 
 // Keep the historical end for timelines and pending owner requests. It cannot
 // certify work started later, even after a writer lock has expired.
@@ -342,6 +343,9 @@ const TOOL_CALL_TEXT_LIMIT = 600;
 // subsequent tools target a different machine. Preserve an invalid selection
 // as unknown, never as a fallback to local execution.
 export function workspaceRootContext(data) {
+  // DSH 0.2.3-alpha.4 used "environment" for a non-local selection.
+  // Its local cwd cannot identify the target, even for identical paths.
+  if (data?.environment !== undefined) return { cwd: null, hostId: null };
   const remote = data?.host !== undefined;
   const cwd = remote ? data.host?.cwd : data?.cwd;
   const id = data?.host?.id;
@@ -518,6 +522,9 @@ export function extractArtifacts(parsed, { workspacePath = null, max = LOCAL_ART
       : null;
   const candidates = [];
   const failedCalls = failedToolCalls(parsed);
+  // Unlike ordinary imported paths, a PTC write is pinned to the exact
+  // execution directory observed at the start, even after a worktree switch.
+  for (const item of parsed.ptcWrites || []) candidates.push({ ...item, description: "", priority: 1 });
   for (const item of parsed.deliverables || []) {
     if (Object.hasOwn(item, "hostId")) continue;
     for (const file of item.files || []) {
@@ -539,6 +546,13 @@ export function extractArtifacts(parsed, { workspacePath = null, max = LOCAL_ART
     if (seen.has(candidate.absPath)) continue;
     // Only advertise artifacts that still exist on disk (DSH preview must open).
     try {
+      if (candidate.cwd) {
+        const target = fs.realpathSync.native(candidate.absPath);
+        // PTC mutation metadata can corroborate the path, never redirect it.
+        if (candidate.reportedPath !== undefined && candidate.reportedPath !== target) continue;
+        const relative = path.relative(fs.realpathSync.native(candidate.cwd), target);
+        if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) continue;
+      }
       if (!fs.statSync(candidate.absPath, { throwIfNoEntry:false })?.isFile()) continue;
     } catch {
       continue;
@@ -796,6 +810,23 @@ function latestNodeReport(parsed, floor) {
   return receipt;
 }
 
+// The last sentence often qualifies the opening claim. Take complete
+// sentences from the already masked window, never an arbitrary suffix that
+// could turn "do not publish" into "publish". Keep room for the opening.
+function digestTail(text, maxChars, bytes) {
+  if (bytes < 32) return "";
+  const window = text.slice(-Math.floor(maxChars * 0.75));
+  let result = "";
+  for (const stop of window.matchAll(/(?:[。！？!?；;]|\.(?=\s))\s*(?=\S)/gu)) {
+    const tail = window.slice(stop.index + stop[0].length);
+    const width = Buffer.byteLength(tail);
+    if (width > bytes * 0.75) continue;
+    result = tail;
+    if (width <= bytes / 2 && tail.length <= maxChars / 2) break;
+  }
+  return result;
+}
+
 /** Preserve intent and current evidence within the existing 1.5KB privacy
  * budget. Per-section byte ceilings keep long CJK/emoji excerpts from starving
  * another speaker. A caller can request a smaller ceiling, never a larger one. */
@@ -806,8 +837,9 @@ export function buildDigest(
   const pieces = [];
   const budget = Math.max(0, Math.min(DIGEST_MAX_BYTES, Number.isFinite(maxBytes) ? Math.floor(maxBytes) : DIGEST_MAX_BYTES));
   let used = 0;
-  const add = (label, value, maxItemChars = 240, sectionBytes = budget) => {
-    const text = analysisText(String(value || "").slice(0, 4096)).replace(/\s+/g, " ").trim().toWellFormed();
+  const add = (label, value, maxItemChars = 240, sectionBytes = budget, keepEnding = false) => {
+    const raw = String(value || "");
+    const text = analysisText(raw.slice(0, 4096)).replace(/\s+/g, " ").trim().toWellFormed();
     if (!text) return;
     const bytes = Math.min(sectionBytes, budget - used) - Buffer.byteLength(label) - (pieces.length ? 1 : 0);
     if (bytes < 4) return;
@@ -820,9 +852,16 @@ export function buildDigest(
     }
     if (truncated) {
       // Drop whole Unicode characters (never one half of an emoji).
+      const tail = keepEnding && raw.length <= 4096 ? digestTail(text, maxItemChars, bytes) : "";
       const points = [...excerpt];
-      while (points.length && n + 3 > bytes) n -= Buffer.byteLength(points.pop());
-      excerpt = points.join("") + "…";
+      let chars = excerpt.length + 1 + tail.length;
+      n += 3 + Buffer.byteLength(tail);
+      while (points.length && (n > bytes || chars > maxItemChars)) {
+        const point = points.pop();
+        n -= Buffer.byteLength(point);
+        chars -= point.length;
+      }
+      excerpt = points.join("") + "…" + tail;
     }
     if (excerpt === "…" || !excerpt) return;
     const line = label + excerpt;
@@ -852,7 +891,7 @@ export function buildDigest(
     endKind + (Number.isSafeInteger(endSeq) ? `[${endSeq}]` : "") + (parsed.goal?.status === "done" ? " | goal:done" : ""), goal]);
   add("", header, 240, 340);
   if (latestIntent?.images && latestIntent !== latestUser) add("", `OWNER_IMAGE[${latestIntentSeq}] not included`);
-  if (latestUser && latestUser.seq >= scopeStart) add(`U[${latestUser.seq}] `, latestUser.text, 200, firstUser === latestUser ? 440 : 340);
+  if (latestUser && latestUser.seq >= scopeStart) add(`U[${latestUser.seq}] `, latestUser.text, 200, firstUser === latestUser ? 440 : 340, true);
   if (firstUser && firstUser !== latestUser) {
     if (!revision) add(`ORIGIN U[${firstUser.seq}] `, firstUser.text, 120, 235);
     else if (revision.seq !== latestUser.seq && revision.seq !== parsed.goalChangeSeq) {
@@ -868,7 +907,7 @@ export function buildDigest(
   // Keep trace locations, not potentially sensitive command output or provider error messages.
   if (errors.length) add(t("错误:"), errors.map((e) => `[${e.seq}] ${e.source === "turn" ? "turn-error" : "tool-error"}`).join(" "));
   const latestAssistant = parsed.assistants?.at(-1);
-  if (latestAssistant && latestAssistant.seq > Math.max(latestIntentSeq, scopeStart)) add(`A[${latestAssistant.seq}] `, latestAssistant.text, 200, 335);
+  if (latestAssistant && latestAssistant.seq > Math.max(latestIntentSeq, scopeStart)) add(`A[${latestAssistant.seq}] `, latestAssistant.text, 200, 335, true);
 
   const lastTodo = parsed.todoSnapshots?.at(-1);
   if ((lastTodo?.todos?.length || lastTodo?.incomplete) && (!scopeStart || lastTodo.seq > scopeStart)) {
@@ -922,18 +961,38 @@ function workspaceRoots(entry, environments) {
   return resources.map(item => item.path);
 }
 
+const registryRecord = value => value && typeof value === "object" && !Array.isArray(value);
+
+function validWorkspaceRegistry(raw) {
+  const global = raw?.global;
+  return registryRecord(raw) && registryRecord(raw.tables) && registryRecord(raw.tables.workspaces) &&
+    (global === undefined || (registryRecord(global) && !global.pendingMutation && global.initialized !== false &&
+      (global.workspaceIds === undefined || Array.isArray(global.workspaceIds))));
+}
+
 // Registry order is for display only. Validate explicit claims before
 // considering cwd or parent hints, including claims on unresolved roots.
 function indexWorkspaceRegistry({ global, tables }) {
-  const table = tables.workspaces || {};
-  const order = Array.isArray(global?.workspaceIds) ? new Set(global.workspaceIds) : Object.keys(table);
+  const table = tables.workspaces;
+  const order = new Set(global?.workspaceIds || []);
+  // The host may update the display list separately from an ownership
+  // transfer. An omitted row still claims its sessions (and may be excluded).
+  for (const id of Object.keys(table)) order.add(id);
   const workspaces = [], sessionWorkspace = new Map(), byDirectory = new Map();
   let ownershipInvalid = false;
   for (const id of order) {
-    if (typeof id !== "string" || !Object.hasOwn(table, id)) continue;
+    if (typeof id !== "string" || !Object.hasOwn(table, id)) {
+      ownershipInvalid = true;
+      continue;
+    }
     const entry = table[id];
-    if (!entry) continue;
-    const sessionIds = Array.isArray(entry.sessionIds) ? [...new Set(entry.sessionIds)] : [];
+    if (!entry && !id) continue;
+    if (!registryRecord(entry) || (entry.sessionIds !== undefined &&
+        (!Array.isArray(entry.sessionIds) || entry.sessionIds.some(value => typeof value !== "string" || !value)))) {
+      ownershipInvalid = true;
+      continue;
+    }
+    const sessionIds = [...new Set(entry.sessionIds)];
     const roots = workspaceRoots(entry, tables.environments);
     if (!roots.length || !id) {
       if (sessionIds.length) ownershipInvalid = true;
@@ -949,8 +1008,10 @@ function indexWorkspaceRegistry({ global, tables }) {
     workspaces.push(workspace);
     for (const directory of roots) {
       const key = path.resolve(directory);
-      if (!byDirectory.has(key)) byDirectory.set(key, workspace);
-      else if (byDirectory.get(key) !== workspace) byDirectory.set(key, null);
+      // Shared roots still have a bounded set of valid owners. Preserve
+      // membership even when no single workspace can be inferred.
+      if (!byDirectory.has(key)) byDirectory.set(key, new Map());
+      byDirectory.get(key).set(id, workspace);
     }
     for (const sessionId of sessionIds) {
       if (sessionWorkspace.has(sessionId)) ownershipInvalid = true;
@@ -959,6 +1020,34 @@ function indexWorkspaceRegistry({ global, tables }) {
   }
   if (ownershipInvalid) sessionWorkspace.clear();
   return { workspaces, sessionWorkspace, byDirectory, ownershipInvalid };
+}
+
+function registeredFor(registry, id, cwd) {
+  // undefined means no hint, null means multiple owners share the path.
+  const explicit = registry.sessionWorkspace.get(id);
+  if (explicit || !cwd) return explicit;
+  const candidates = registry.byDirectory?.get(path.resolve(cwd));
+  if (!candidates) return undefined;
+  return candidates.size === 1 ? candidates.values().next().value : null;
+}
+
+function discoveredWorkspace(cwd) {
+  return {
+    id: `ws_${shortHash(path.resolve(cwd), 12)}`,
+    title: basenameOf(cwd), path: cwd, sessionIds: [],
+    createdAt: 0, updatedAt: 0, source: "discovered", synthetic: true,
+  };
+}
+
+function indexParents(projections) {
+  const childToParent = new Map(), ambiguousParents = new Set();
+  for (const [parentId, cache] of projections) {
+    for (const childId of cache?.children || []) {
+      if (!childToParent.has(childId)) childToParent.set(childId, parentId);
+      else if (childToParent.get(childId) !== parentId) ambiguousParents.add(childId);
+    }
+  }
+  return { childToParent, ambiguousParents };
 }
 
 export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_LIMIT } = {}) {
@@ -990,18 +1079,24 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       }
       const signature = sessionFileSignature(stat);
       if (workspaceRegistryCache?.signature === signature) return workspaceRegistryCache.value;
-      const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (!raw || typeof raw !== "object" || Array.isArray(raw) || !raw.tables || typeof raw.tables !== "object" ||
-          Array.isArray(raw.tables) || (Array.isArray(raw.global?.workspaceIds) && raw.global.workspaceIds.length && !raw.tables.workspaces) ||
-          (Object.hasOwn(raw.tables, "workspaces") &&
-            (!raw.tables.workspaces || typeof raw.tables.workspaces !== "object" || Array.isArray(raw.tables.workspaces)))) {
+      // Cache structural failures as well. Otherwise a damaged registry
+      // would be re-read and parsed for every pending job in the scan.
+      const content = fs.readFileSync(file);
+      let raw;
+      // Replacement characters could silently change an excluded session ID.
+      try { raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(content)); } catch { raw = null; }
+      if (!validWorkspaceRegistry(raw)) {
         diagnostics.push({ kind: "workspace-registry", message: "workspace.json has an unexpected shape" });
+      } else {
+        registry = indexWorkspaceRegistry(raw);
+        if (registry.ownershipInvalid) diagnostics.push({
+          kind: "workspace-registry", message: "Cannot resolve unique workspace ownership",
+        });
+      }
+      if (sessionFileSignature(fs.lstatSync(file)) !== signature) {
+        diagnostics.push({ kind: "workspace-registry", message: "workspace.json changed during read" });
         return { workspaces: [], sessionWorkspace: new Map(), diagnostics };
       }
-      registry = indexWorkspaceRegistry(raw);
-      if (registry.ownershipInvalid) diagnostics.push({
-        kind: "workspace-registry", message: "Cannot resolve unique workspace ownership",
-      });
       workspaceRegistryCache = { signature, value: { ...registry, diagnostics } };
     } catch (error) {
       diagnostics.push({
@@ -1013,12 +1108,22 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     return { ...registry, diagnostics };
   }
 
+  function projectionDirectoryVersion() {
+    try {
+      const stat = fs.lstatSync(path.join(home, ...PROJCACHE_DIR), { throwIfNoEntry: false });
+      if (!stat) return "";
+      return stat.isDirectory() ? sessionFileSignature(stat) : null;
+    } catch { return null; }
+  }
+
   function readProjcache(sessionId) {
     const file = path.join(home, ...PROJCACHE_DIR, `${sessionId}.json`);
+    let signature;
     try {
       const stat = fs.lstatSync(file);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4 * 1024 * 1024) return null;
-      const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+      signature = sessionFileSignature(stat);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4 * 1024 * 1024) return { invalid: true, signature };
+      const raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(file)));
       const record = raw?.record || {};
       const rows = record.rows || {};
       const catalogValues = rows.subagentCatalog?.val?.head?.values;
@@ -1031,6 +1136,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
         for (const member of teamMembers) if (member?.id) children.add(String(member.id));
       }
       return {
+        signature,
         title: typeof rows.title?.val === "string" ? rows.title.val : null,
         createdAt: Number(record.identity?.createdAt) || 0,
         cwd: typeof record.identity?.cwd === "string" && record.identity.cwd ? record.identity.cwd
@@ -1043,8 +1149,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
         children: [...children],
         goal: projectedGoal(rows.goal?.val),
       };
-    } catch {
-      return null;
+    } catch (error) {
+      return error?.code === "ENOENT" ? null : { invalid: true, signature };
     }
   }
 
@@ -1052,7 +1158,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
    * Walk $DSH_HOME/sessions. Cheap: only stats files and reads small projcache
    * JSON blobs — no zstd work here (that happens lazily in loadParsed).
    */
-  function discover({ verifyUniqueId } = {}) {
+  function discover({ verifyUniqueId, trackParents = false } = {}) {
+    if (trackParents) resetCatalog();
     let duplicateId = false;
     const registry = readWorkspaceRegistry();
     const diagnostics = [...registry.diagnostics];
@@ -1081,6 +1188,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
 
     const routed = new Set();
     const projcache = new Map();
+    const projectionVersion = projectionDirectoryVersion();
     let segmented = false;
     if (sessionDirs.some(entry => entry.name === ".segments")) {
       try {
@@ -1161,41 +1269,38 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
 
     // Parent/child: DSH records spawned subagents in the parent's projcache
     // (subagentCatalog / agentTeam). Build the reverse index once.
-    const childToParent = new Map(), ambiguousParents = new Set();
-    for (const [parentId, cache] of projcache) {
-      for (const childId of cache?.children || []) {
-        if (!childToParent.has(childId)) childToParent.set(childId, parentId);
-        else if (childToParent.get(childId) !== parentId) ambiguousParents.add(childId);
+    const { childToParent, ambiguousParents } = indexParents(projcache);
+    if (trackParents) {
+      // The worker retains only file versions and reverse edges, never
+      // titles or session content. A new scan replaces this index.
+      const projections = new Map();
+      for (const [id, row] of projcache) projections.set(id, row && { signature: row.signature, children: row.children });
+      catalog = { childToParent, ambiguousParents, projections, projectionVersion, dirty: true };
+      if (projectionVersion) {
+        try { catalog.newClaims = newParentClaims(true); }
+        catch { catalog.orphans = null; } // Retry during validation before any use.
       }
+      watchProjections(catalog);
     }
     const evidenceParents = new Map(childToParent);
     for (const childId of ambiguousParents) evidenceParents.delete(childId);
 
     // Workspace mapping: registry session list first, then cwd, then parent.
-    const byPath = registry.byDirectory || new Map();
-    const sessionWorkspace = registry.sessionWorkspace;
+    const ownership = new Map();
     const synthetic = new Map(); // path -> workspace
 
     const fallbackWorkspace = (cwd) => {
       if (!cwd) return null;
       const key = path.resolve(cwd);
-      if (!synthetic.has(key)) {
-        synthetic.set(key, {
-          id: `ws_${shortHash(key, 12)}`,
-          title: basenameOf(cwd),
-          path: cwd,
-          sessionIds: [],
-          createdAt: 0,
-          updatedAt: 0,
-          source: "discovered",
-        });
-      }
+      if (!synthetic.has(key)) synthetic.set(key, discoveredWorkspace(cwd));
       return synthetic.get(key);
     };
 
-    const registeredFor = (id, cwd) => sessionWorkspace.get(id) || (cwd && byPath.get(path.resolve(cwd))) || null;
     const lineageFor = (sessionId, cwd) => {
-      const direct = registeredFor(sessionId, cwd);
+      const direct = registeredFor(registry, sessionId, cwd);
+      // Preserve synthetic labels for display, but a shared directory or
+      // conflicting ancestor is never permission to scan or attach evidence.
+      let ambiguous = direct === null;
       let current = sessionId, depth = 0, nearestRegistry = null, nearestCwd = null;
       const seen = new Set([current]);
       while (childToParent.has(current)) {
@@ -1205,16 +1310,20 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
           // parent card is established. Never send a child's evidence to the
           // first claimant merely because its catalog was traversed first.
           evidenceParents.delete(sessionId);
-          return { parentSession: null, depth: Math.max(1, depth), workspace: direct || fallbackWorkspace(cwd) };
+          return { parentSession: null, depth: Math.max(1, depth), direct, ambiguous,
+            workspace: direct || fallbackWorkspace(cwd) };
         }
         depth++;
         seen.add(parent);
-        const parentCwd = projcache.get(parent)?.cwd;
-        nearestRegistry ||= registeredFor(parent, parentCwd);
+        const parentCwd = discovered.get(parent)?.header?.cwd || projcache.get(parent)?.cwd;
+        const ancestor = registeredFor(registry, parent, parentCwd);
+        const owner = direct || nearestRegistry;
+        if (ancestor === null || (owner && ancestor && owner.id !== ancestor.id)) ambiguous = true;
+        nearestRegistry ||= ancestor;
         nearestCwd ||= parentCwd;
         current = parent;
       }
-      return { parentSession: childToParent.get(sessionId) || null, depth,
+      return { parentSession: childToParent.get(sessionId) || null, depth, direct, ambiguous,
         workspace: direct || nearestRegistry || fallbackWorkspace(cwd || nearestCwd) };
     };
 
@@ -1223,7 +1332,11 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       const cache = item.projcache;
       const createdAt = item.header?.createdAt ?? cache?.createdAt ?? 0;
       const cwd = item.header?.cwd || cache?.cwd || null;
-      const { parentSession, depth, workspace } = lineageFor(item.id, cwd);
+      const { parentSession, depth, workspace, direct, ambiguous } = lineageFor(item.id, cwd);
+      // Keep original claims separate from the display list below, which
+      // includes inferred members. Never persist these scan-only witnesses.
+      ownership.set(item.id, { projection: cache?.signature ?? null, ambiguous: ambiguous || Boolean(cache?.invalid),
+        explicit: registry.sessionWorkspace.has(item.id), registered: Boolean(direct) });
       return {
         id: item.id,
         file: item.file,
@@ -1255,7 +1368,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
 
     // Merge synthetic workspaces into the public workspace list.
     const workspaces = [...registry.workspaces.map((workspace) => ({ ...workspace, synthetic: false }))];
-    for (const candidate of synthetic.values()) workspaces.push({ ...candidate, synthetic: true });
+    for (const candidate of synthetic.values()) workspaces.push(candidate);
 
     const byWorkspace = new Map(workspaces.map((workspace) => [workspace.id, new Set(workspace.sessionIds)]));
     const mainCounts = new Map();
@@ -1270,8 +1383,211 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       workspace.sessionCount = mainCounts.get(workspace.id) || 0;
     }
     workspaces.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || a.title.localeCompare(b.title, "zh"));
-    return { workspaces, sessions, diagnostics, childToParent: evidenceParents, complete: !inaccessible && !segmented, inaccessible, segmented,
+    // JSONL headers are decoded lazily. Their cwd must be resolved against
+    // the roots present at discovery, including secondary environment roots.
+    const directoryOwners = new Map();
+    for (const [directory, candidates] of registry.byDirectory || []) directoryOwners.set(directory, new Set(candidates.keys()));
+    return { workspaces, sessions, diagnostics, ownership, directoryOwners, childToParent: evidenceParents,
+      complete: !inaccessible && !segmented, inaccessible, segmented,
       ...(verifyUniqueId ? { duplicateId } : {}) };
+  }
+
+  let catalog = null;
+  // An unreferenced watcher still owns a directory handle on Windows.
+  // Release it before replacing the index or removing a temporary profile.
+  function closeWatch(index) {
+    const watcher = index?.watcher;
+    if (!watcher) return;
+    index.watcher = null;
+    watcher.close();
+  }
+
+  function resetCatalog() {
+    closeWatch(catalog);
+    catalog = null;
+  }
+
+  function close() {
+    resetCatalog();
+    parsedCache.clear();
+    workspaceRegistryCache = null;
+  }
+
+  function watchProjections(index) {
+    closeWatch(index);
+    if (!index.projectionVersion) return;
+    try {
+      const watcher = fs.watch(path.join(home, ...PROJCACHE_DIR), { persistent: false }, () => { index.dirty = true; });
+      index.watcher = watcher;
+      watcher.on("error", () => {
+        if (index.watcher === watcher) closeWatch(index);
+      });
+      watcher.on("close", () => {
+        if (index.watcher === watcher) index.watcher = null;
+      });
+    } catch { /* Recheck metadata on every request when watching is unavailable. */ }
+  }
+
+  // A new filename can belong to a parent whose log was also created
+  // after discovery. An orphan projection alone cannot establish that
+  // relationship. Consult discovery only for the children it names.
+  function newParentClaims(directoryChanged) {
+    // A projection can predate its log. Cache orphan edges, including
+    // in-place changes, without ever treating the projection alone as a log.
+    const dir = path.join(home, ...PROJCACHE_DIR);
+    if (directoryChanged || !catalog.orphans) {
+      const orphans = new Map();
+      for (const name of fs.readdirSync(dir)) {
+        if (!name.endsWith(".json")) continue;
+        const id = name.slice(0, -5);
+        if (!catalog.projections.has(id) && validSessionId(id)) orphans.set(id, catalog.orphans?.get(id));
+      }
+      catalog.orphans = orphans;
+    }
+    const claims = new Set();
+    for (const [id, previous] of catalog.orphans) {
+      const signature = sessionFileSignature(fs.lstatSync(path.join(dir, id + ".json")));
+      if (previous?.signature !== signature) {
+        const row = readProjcache(id);
+        if (row?.signature !== signature) throw new Error("projection-changed");
+        catalog.orphans.set(id, { signature, children: row.children });
+      }
+      for (const child of catalog.orphans.get(id).children || []) {
+        if (catalog.projections.has(child)) claims.add(child);
+      }
+    }
+    return claims;
+  }
+
+  // A new parent can claim even an explicitly registered session. Directory
+  // timestamps miss in-place edits, so check individual versions after each
+  // adapter preparation and on entry to each scan phase. Within a phase a
+  // watcher lets consecutive rule-only jobs share the same metadata pass.
+  function parentClaimsCurrent(lineage, phase) {
+    // The read lane may retire its worker during a long model call.
+    if (!catalog) discover({ trackParents: true });
+    const version = projectionDirectoryVersion();
+    if (!catalog || version === null) return false;
+    const directoryChanged = version !== catalog.projectionVersion;
+    const verify = directoryChanged || (version && (!phase || phase !== catalog.phase || catalog.dirty || !catalog.watcher));
+    if (verify) catalog.newClaims = version ? newParentClaims(directoryChanged) : null;
+    if (catalog.newClaims && lineage.some(([id]) => catalog.newClaims.has(id))) {
+      discover({ trackParents: true });
+      if (!catalog || version !== catalog.projectionVersion) return false;
+    }
+    if (verify) {
+      catalog.dirty = true;
+      const changes = new Map();
+      for (const [id, previous] of catalog.projections) {
+        if (!previous && !directoryChanged) continue;
+        const file = path.join(home, ...PROJCACHE_DIR, id + ".json");
+        const stat = version && fs.lstatSync(file, { throwIfNoEntry: false });
+        const signature = stat ? sessionFileSignature(stat) : null;
+        if (signature === (previous?.signature ?? null)) continue;
+        const projection = stat ? readProjcache(id) : null;
+        if (projection?.invalid || (projection?.signature ?? null) !== signature ||
+            (stat && sessionFileSignature(fs.lstatSync(file)) !== signature)) return false;
+        changes.set(id, projection && { signature, children: projection.children });
+      }
+      if (version !== projectionDirectoryVersion()) return false;
+      // Publish file versions and reverse edges together, even if another
+      // projection was unreadable during the previous attempt.
+      for (const [id, value] of changes) catalog.projections.set(id, value);
+      if (changes.size) Object.assign(catalog, indexParents(catalog.projections));
+      catalog.projectionVersion = version;
+      if (directoryChanged) watchProjections(catalog);
+      catalog.phase = phase;
+      catalog.dirty = false;
+    }
+    return lineage.every(([id, parent]) => catalog.projections.has(id) && !catalog.ambiguousParents.has(id) &&
+      (catalog.childToParent.get(id) || null) === parent);
+  }
+
+  // Validate just this row and its bounded lineage at each dispatch and
+  // apply. The registry index is cached by file identity, not by scan.
+  // SQLite heads and migration markers are verified in the scan read lane.
+  function createScanOwnership(discovery, rows = new Map(discovery.sessions.map(row => [row.id, row]))) {
+    const missing = discovery.diagnostics.some(issue => issue.kind === "workspace-registry" && issue.missing);
+    const workspaces = new Map(discovery.workspaces.map(item => [item.id, item]));
+    const resolved = new Map();
+
+    // Bind a worker-verified log (or the same cached revision) to its
+    // discovery row. Never use a previous header's fallback cwd as a claim.
+    function resolve(row, meta) {
+      const initial = row && discovery.ownership?.get(row.id);
+      if (!initial || initial.ambiguous || rows.get(row.id) !== row ||
+          meta?.id !== row.id || meta.file !== row.file || meta.sigKey !== row.sigKey || meta.parseError ||
+          meta.nativeIdentityRev !== NATIVE_IDENTITY_REV || typeof meta.cwdFromLog !== "boolean") return false;
+      const previous = resolved.get(row.id);
+      const projected = previous ? previous.projected : row.cwd;
+      const cwd = meta.cwdFromLog ? meta.cwd : projected;
+      const key = cwd ? path.resolve(cwd) : null;
+      const candidates = key ? discovery.directoryOwners.get(key) : undefined;
+      if ((previous && previous.cwd !== cwd) || (cwd && cwd.includes("\0")) ||
+          (candidates?.size > 1 && !initial.explicit) ||
+          (candidates && row.workspaceId && !candidates.has(row.workspaceId)) ||
+          (!initial.explicit && projected && cwd && path.resolve(projected) !== key && !candidates)) {
+        initial.ambiguous = true;
+        return false;
+      }
+      if (!row.workspaceId && cwd) {
+        const workspace = candidates ? workspaces.get(candidates.values().next().value) : discoveredWorkspace(cwd);
+        if (!workspace) return false;
+        if (!workspaces.has(workspace.id)) {
+          workspaces.set(workspace.id, workspace);
+          discovery.workspaces.push(workspace);
+        }
+        row.workspaceId = workspace.id;
+        row.workspacePath = workspace.path;
+        row.workspaceTitle = workspace.title;
+      }
+      row.cwd = cwd;
+      Object.assign(meta, { cwd, workspaceId: row.workspaceId, workspaceTitle: row.workspaceTitle, workspacePath: row.workspacePath });
+      resolved.set(row.id, { projected, cwd, candidates, workspaceId: row.workspaceId, file: row.file, sigKey: row.sigKey });
+      return true;
+    }
+
+    function currentOwner(row, { checkLog = true } = {}) {
+      try {
+        if (!row || !discovery.ownership) return false;
+        const registry = readWorkspaceRegistry();
+        if (registry.diagnostics.some(issue => !missing || !issue.missing)) return false;
+        let lineageOwner = null;
+        for (let depth = 0; depth <= MAX_LINEAGE_DEPTH; depth++) {
+          const initial = discovery.ownership.get(row.id);
+          if (!initial || initial.ambiguous ||
+              initial.explicit !== registry.sessionWorkspace.has(row.id)) return false;
+          const log = resolved.get(row.id);
+          if (log && (row.cwd !== log.cwd || row.file !== log.file || row.sigKey !== log.sigKey ||
+              row.workspaceId !== log.workspaceId)) return false;
+          // A second root or changed projection can transfer a previously
+          // resolved session without touching a single transcript byte.
+          if (log?.cwd) {
+            const actual = registry.byDirectory?.get(path.resolve(log.cwd));
+            if (actual?.size !== log.candidates?.size) return false;
+            if (actual) {
+              const member = actual.get(row.workspaceId);
+              if (!member || member.path !== row.workspacePath || member.title !== row.workspaceTitle ||
+                  !log.candidates.isSubsetOf(actual)) return false;
+            }
+          }
+          if (row.workspaceId && lineageOwner && lineageOwner !== row.workspaceId) return false;
+          lineageOwner ||= row.workspaceId;
+          const owner = registeredFor(registry, row.id, log ? log.projected : row.cwd);
+          if (owner === null || initial.registered !== Boolean(owner) || (owner && (owner.id !== row.workspaceId ||
+              owner.path !== row.workspacePath || owner.title !== row.workspaceTitle))) return false;
+          const projection = fs.lstatSync(path.join(home, ...PROJCACHE_DIR, row.id + ".json"), { throwIfNoEntry: false });
+          if ((projection ? sessionFileSignature(projection) : null) !== initial.projection) return false;
+          if (checkLog && row.file !== database && fileSigKey(row.file) !== row.sigKey) return false;
+          if (!row.parentSession) return !row.delegationDepth;
+          row = rows.get(row.parentSession);
+          if (!row) return false;
+        }
+      } catch { return false; }
+      return false;
+    }
+    currentOwner.resolve = resolve;
+    return currentOwner;
   }
 
   /** Current signature of a session file ("" when unreadable). */
@@ -1446,7 +1762,16 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
     let goalFromLog = fork, goalChangeSeq = 0;
     const initialCwd = typeof sessionInfo.cwd === "string" ? sessionInfo.cwd : meta.cwd;
     let root = { cwd: typeof initialCwd === "string" && path.isAbsolute(initialCwd) ? initialCwd : null };
+    // DSH workingDirectory v3 resumes in the header directory until a
+    // workspace-root/change. Only historical native calls follow legacy moves.
+    let ptcRoot = workspaceRootContext({ cwd: sessionInfo.cwd });
     let hasHostRoot = false;
+    let ptc;
+    const ptcWrites = [];
+    function closeProgramTurn() {
+      if (ptc) ptcWrites.push(...ptc.writes());
+      ptc = null;
+    }
 
     for (let index = 0; index < events.length; index++) {
       const event = events[index];
@@ -1455,10 +1780,12 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       // selection, never a parent's work or tool output, belongs to the child.
       if (event.type === "workspace-root/change") {
         root = workspaceRootContext(data);
+        ptcRoot = root;
         hasHostRoot = true;
-      } else if (!hasHostRoot && event.type === "working-directory/change" &&
-                 typeof data.cwd === "string" && path.isAbsolute(data.cwd)) {
-        root = { cwd: data.cwd };
+      } else if (!hasHostRoot && event.type === "working-directory/change") {
+        root = workspaceRootContext(data);
+        // A host selection or invalid cwd is not a valid legacy move.
+        if (Object.hasOwn(root, "hostId")) ptcRoot = { cwd: null, hostId: null };
       }
       if (index < start) continue;
       // buildForkSeed closes the inherited open turn *after* its cut. These
@@ -1466,6 +1793,12 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       if (sessionInfo.isSeeded === true && event.type === "tool/result" && typeof data.message?.source?.callId === "string" &&
           data.message?.id === `forked-tool-result-${data.message?.source?.callId}-${event.seq}`) continue;
       if (fork && event.type === "turn/end" && data.reason?.kind === "forked") continue;
+      if (event.type === "turn/start" || event.type === "turn/end" || event.type === "session/end-seed") closeProgramTurn();
+      if (event.type === "tool/call" && data.name === "run_code" && !ptc) ptc = createPtcTurn(extractToolCallDetail);
+      if (ptc && (event.type === "tool/call" || event.type === "tool/result" ||
+          event.type === "tool/ptc-dispatch-start" || event.type === "tool/ptc-dispatch")) {
+        ptc.observe(event, ptcRoot);
+      }
       if (event.time > lastActivityAt) lastActivityAt = event.time;
       lastEvent = event;
       const day = isoDay(event.time);
@@ -1527,7 +1860,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
                 time: event.time,
                 name: String(content.name),
                 callId: content.id,
-                ...root,
+                ...(content.name === "run_code" ? ptcRoot : root),
                 args: typeof content.arguments === "string" ? content.arguments : JSON.stringify(content.arguments ?? ""),
               });
             }
@@ -1542,7 +1875,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
               name: String(data.name),
               callId: data.callId || null,
               ...(data.name === "bash" ? { nativeCall: true, nativeTurn: data.turn } : {}),
-              ...root,
+              ...(data.name === "run_code" ? ptcRoot : root),
               args: typeof data.arguments === "string" ? data.arguments : JSON.stringify(data.arguments ?? ""),
             });
           }
@@ -1649,6 +1982,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       }
     }
 
+    const ptcPreviews = ptc?.previews();
+    closeProgramTurn();
     toolCalls.sort((a, b) => a.seq - b.seq);
     // seq → wall-clock time, used to enrich LLM evidence citations (which only
     // know seq numbers) when mapping into the task model.
@@ -1670,7 +2005,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       for (const item of list) if (!timeBySeq.has(item.seq)) timeBySeq.set(item.seq, item.time);
     }
     const createdAt = Number(sessionInfo.createdAt) || meta.createdAt || (events[0]?.time ?? 0);
-    const cwd = typeof sessionInfo.cwd === "string" ? sessionInfo.cwd : meta.cwd;
+    const cwdFromLog = typeof sessionInfo.cwd === "string" && Boolean(sessionInfo.cwd);
+    const cwd = cwdFromLog ? sessionInfo.cwd : meta.cwd;
     // Prefer the latest usable session/title event. The discovery / projcache
     // title (meta.title) is often an early placeholder such as "会话 ab12cd"
     // and must only fill in when the log has no readable title. Do not pass the
@@ -1724,6 +2060,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
         origin: sessionInfo.origin || (delegationDepth > 0 ? "subagent" : "main"),
         agentPreset: sessionInfo.agentPreset || null,
       },
+      cwdFromLog,
       title: resolvedTitle,
       titleSource,
       goalFromLog,
@@ -1737,6 +2074,8 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       signals,
       timeBySeq,
       assistants,
+      ...(ptcWrites.length && !diagnostics.length ? { ptcWrites } : {}),
+      ...(ptcPreviews?.size && !diagnostics.length ? { ptcPreviews } : {}),
       toolCalls,
       toolResults,
       todoSnapshots,
@@ -1788,6 +2127,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
       titleSource: parsed.titleSource,
       createdAt: parsed.session.createdAt,
       cwd: parsed.session.cwd,
+      cwdFromLog: parsed.cwdFromLog,
       parentSession: parsed.parentSession,
       delegationDepth: parsed.delegationDepth,
       origin: parsed.origin,
@@ -2068,6 +2408,7 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
   /** Locate one correlated tool call by callId in a parsed session log. */
   function findToolCall(parsed, callId) {
     if (!parsed || typeof callId !== "string" || !callId) return null;
+    if (parsed.ptcPreviews?.has(callId)) return parsed.ptcPreviews.get(callId);
     for (let index = (parsed.toolCalls || []).length - 1; index >= 0; index -= 1) {
       const call = parsed.toolCalls[index];
       if (call?.callId === callId) {
@@ -2079,6 +2420,9 @@ export function createSessionSource({ dshHome, parsedCacheLimit = PARSED_CACHE_L
 
   return {
     discover,
+    close,
+    parentClaimsCurrent,
+    createScanOwnership,
     nativeArchiveReason,
     fileSigKey,
     readWorkspaceRegistry,

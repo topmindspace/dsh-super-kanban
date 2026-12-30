@@ -75,16 +75,22 @@ function projectMemoryKinds() {
 const memoryStopWords = new Set((
   "任务 项目 工作 完成 核对 检查 验收 复核 测试 确认 更新 需要 必须 进行 保留 使用 整理 记录 提交 交付 之前 之后 " +
   "今天 明天 这个 这些 当前 所有 一个 一项 一种 两个 两项 两种 问题 要求 版本 文件 内容 结果 新增 修改 调整 方案 继续 支持 " +
+  "发布 发送 创建 新建 制作 编写 准备 执行 处理 解决 跟进 分析 设计 优化 增加 删除 导出 导入 下载 上传 推送 完善 " +
+  "修复 验证 排查 开发 收集 清理 保存 添加 补充 运行 实现 复盘 需求 状态 新版 最后 重新 提供 说明 " +
+  "信息 资料 进度 相关 步骤 以下 下次 方法 经验 流程 事项 目标 条件 待办 通过 核实 核验 复查 完整 最终 正式 " +
+  "publish publishing published send create make build prepare write edit add fix remove import export upload download " +
+  "release launch finish save collect run change improve implement validate required followup status progress " +
+  "next final steps follow checks results updates information process ensure please when then each only your can are " +
   "the and for this that with from into before after both all must should have use keep need new update check " +
   "review verify inspect confirm task project work complete done file version changes deliver delivery tests test"
 ).split(" "));
 
-function memoryTerms(value, segmenter) {
+function memoryTerms(value, segmenter, allowed) {
   const words = new Set();
-  if (!safeMemoryText(value)) return words;
+  if (allowed ? !lessonFieldSafe(value, allowed) : !safeMemoryText(value)) return words;
   const text = value.normalize("NFKC").toLowerCase();
   const add = word => {
-    if (word.length <= 32 && !memoryStopWords.has(word) &&
+    if (word.length <= 32 && !memoryStopWords.has(word) && (!allowed || allowed(word)) &&
         (/^[\p{Script=Han}]{2,}$/u.test(word) || /^[\p{L}][\p{L}\p{N}]{2,}$/u.test(word))) words.add(word);
   };
   if (segmenter) {
@@ -122,11 +128,11 @@ function projectMemoryRecommendations(project, tasks = [], targets, today = loca
   for (const { id, label } of targets || []) {
     const task = active.get(id);
     if (!task) continue;
-    const terms = new Map();
+    const terms = new Map(), allowed = handoffLineGuard(task);
     const field = (value, name, weight) => {
-      for (const word of memoryTerms(value, segmenter)) if (!terms.has(word)) terms.set(word, { name, weight });
+      for (const word of memoryTerms(value, segmenter, allowed)) if (!terms.has(word)) terms.set(word, { name, weight });
     };
-    field(task.title, t("任务标题"), 5);
+    if (projectContextTitle(task)) field(task.title, t("任务标题"), 5);
     for (const tag of task.tags || []) field(tag, t("标签"), 4);
     field(task.acceptanceCriteria, t("验收条件"), 3);
     for (const step of projectManualSteps(task)) if (!step.done) field(step.text, t("未勾选的步骤"), 3);
@@ -137,9 +143,9 @@ function projectMemoryRecommendations(project, tasks = [], targets, today = loca
   const found = new Map(), kinds = projectMemoryKinds();
   for (const row of project.memories) {
     if (!Object.hasOwn(kinds, row.kind) || !safeMemoryText(row.text) ||
-        projectMemoryStatus(row, project.id, tasks, today) !== "active") continue;
+        projectMemoryStatus(row, project.id, active, today) !== "active") continue;
     const source = row.source && active.get(row.source.taskId);
-    const words = memoryTerms(row.text, segmenter);
+    const words = memoryTerms(row.text, segmenter, source && handoffLineGuard(source));
     let best = null;
     for (const { id, label, terms } of contexts) {
       const direct = source?.id === id;
@@ -170,7 +176,9 @@ function projectMemoryRecommendations(project, tasks = [], targets, today = loca
     b.row.updatedAt.localeCompare(a.row.updatedAt)).slice(0, 3);
 }
 
-function TaskMemorySuggestions({ task, project, tasks, pushToast }) {
+function TaskMemorySuggestions({ task, boardId, project, tasks }) {
+  const [notice, setNotice] = React.useState(null);
+  const copyMemory = useProjectMemoryCopy(boardId, project, tasks, setNotice);
   const locale = displayLocale(), today = localDateKey(Date.now());
   const matches = React.useMemo(() => projectMemoryRecommendations(project, tasks, [{ id: task.id }], today),
     [project, task, tasks, locale, today]);
@@ -188,17 +196,35 @@ function TaskMemorySuggestions({ task, project, tasks, pushToast }) {
         h("small", { className: "sk-memory-reason" }, reason)),
       h("p", null, row.text),
       h("button", { type: "button", className: "sk-text",
-        onClick: () => copyCurrentMemory(project, row, pushToast) }, t("复制这条记忆")))));
+        onClick: () => { setNotice(null); copyMemory(row); } }, t("复制这条记忆")))),
+    h("div", { role: "status", className: "sub" }, notice));
 }
 
-async function copyCurrentMemory(project, row, pushToast) {
-  try {
-    const board = await inboxRequest(signal => apiRequest("/state?maintenance=summary", { signal }), null, 10000);
-    const live = board.projects.find(item => item.id === project.id);
-    const picked = { id: project.id, revision: project.updatedAt, items: [row] };
-    if (!projectMemoryHandoff(live, picked, board.tasks)) throw new Error();
-    await copyWithToast(row.text, t("项目记忆"), pushToast);
-  } catch { pushToast(t("无法核对最新记忆，未复制。请刷新后重试。"), "error"); }
+// The same project and memory revisions can exist on another board.
+function checkedProjectMemory(board, picked) {
+  if (!picked?.boardId || board?.storage?.boardId !== picked.boardId || board.storage.recoveryRequired ||
+      board.storage.writable !== true || !Array.isArray(board.tasks)) return null;
+  const project = board.projects?.find(item => item.id === picked.id);
+  return project && !project.archived ? projectMemoryHandoff(project, picked, board.tasks) : null;
+}
+
+function useProjectMemoryCopy(boardId, project, tasks, pushToast) {
+  const current = React.useRef(null);
+  React.useLayoutEffect(() => {
+    current.current = { boardId, project, tasks };
+    return () => { current.current = null; };
+  }, [boardId, project, tasks]);
+  return async row => {
+    const picked = { boardId, id: project.id, revision: project.updatedAt, items: [row] };
+    try {
+      const board = await inboxRequest(signal => apiRequest("/state?maintenance=summary", { signal }), null, 10000);
+      const visible = current.current;
+      if (!visible) return;
+      if (visible.boardId !== boardId || !visible.tasks || visible.project?.archived ||
+          !projectMemoryHandoff(visible.project, picked, visible.tasks) || !checkedProjectMemory(board, picked)) throw new Error();
+      await copyWithToast(row.text, t("项目记忆"), pushToast);
+    } catch { pushToast(t("无法核对最新记忆，未复制。请刷新后重试。"), "error"); }
+  };
 }
 
 // Preserve the reviewed order. Replacing even one entry invalidates the
@@ -220,9 +246,10 @@ function projectMemoryHandoff(project, picked, tasks) {
   return lines.join("\n\n");
 }
 
-function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters, host, route, onClose, onSaved, pushToast, disabled }) {
+function ProjectMemoryModal({ project, boardId, tasks = [], inventory = tasks, onFilters, host, route, onClose, onSaved, pushToast, disabled, lesson }) {
   const ref = React.useRef(null);
-  const [draft, setDraft] = React.useState(null);
+  const saving = React.useRef(false);
+  const [draft, setDraft] = React.useState(lesson?.initial || null);
   const [query, setQuery] = React.useState("");
   const [filter, setFilter] = React.useState("");
   const [leaving, setLeaving] = React.useState(false);
@@ -237,13 +264,14 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
   const [preview, setPreview] = React.useState(null);
   const [candidates, setCandidates] = React.useState(false);
   const [refining, setRefining] = React.useState(false);
-  const handoff = inventory && projectMemoryHandoff(project, picked, tasks);
+  const copyMemory = useProjectMemoryCopy(boardId, project, inventory && tasks, pushToast);
+  const handoff = inventory && picked?.boardId === boardId && projectMemoryHandoff(project, picked, tasks);
   const canCopy = !!preview && preview === handoff && !disabled;
-  const eligible = React.useRef(false);
+  const eligible = React.useRef(null);
   React.useLayoutEffect(() => {
-    eligible.current = canCopy;
-    return () => { eligible.current = false; };
-  }, [canCopy]);
+    eligible.current = canCopy ? picked : null;
+    return () => { eligible.current = null; };
+  }, [canCopy, picked]);
   const invalidateSelection = () => {
     setPicked(null);
     setPreview(null);
@@ -255,7 +283,7 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
   const select = (row, include) => {
     const prior = handoff ? picked.items : [];
     const items = include ? [...prior, { ...row }] : prior.filter(item => item.id !== row.id);
-    setPicked(items.length ? { id: project.id, revision: project.updatedAt, items } : null);
+    setPicked(items.length ? { boardId, id: project.id, revision: project.updatedAt, items } : null);
     setMessage("");
   };
   const copyHandoff = async () => {
@@ -266,9 +294,8 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
       // An event in another window may still be in transit. Read through
       // the host without a cached response before changing the clipboard.
       const board = await inboxRequest(signal => apiRequest("/state?maintenance=summary", { signal }), null, 10000);
-      if (!eligible.current) return;
-      const live = board.projects.find(item => item.id === picked.id);
-      if (projectMemoryHandoff(live, picked, board.tasks) !== preview) {
+      if (eligible.current !== picked) return;
+      if (checkedProjectMemory(board, picked) !== preview) {
         invalidateSelection();
         await onSaved?.();
         return;
@@ -282,7 +309,7 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
     task.createdAt && task.updatedAt), [tasks, project, inventory]);
   const entries = project?.memories || [];
   const kinds = projectMemoryKinds();
-  const adding = draft?.action === "add", removing = draft?.action === "remove";
+  const adding = !!lesson || draft?.action === "add", removing = draft?.action === "remove";
   const disabling = draft?.action === "disable", reviewing = draft?.action === "review", detaching = draft?.action === "detach";
   const today = localDateKey(Date.now()), labels = projectMemoryStatusLabels();
   const expired = !!draft?.expiresOn && draft.expiresOn < today;
@@ -293,14 +320,18 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
   const status = row => projectMemoryStatus(row, project?.id, available, today, inventory);
   const restricted = state => ["hidden", "unavailable", "archived", "moved"].includes(state);
   const lost = row => row?.source && status({ ...row, disabledAt: null }) === "missing";
-  const stale = draft && (project?.updatedAt !== draft.revision ||
+  const stale = draft && (project?.updatedAt !== draft.revision || (lesson && !currentLessonDraft(draft, lesson.current)) ||
     (detaching && !lost(draft)) ||
     (!removing && !disabling && !detaching && draft.source && source(draft)?.updatedAt !== draft.source.updatedAt));
   const blocked = !project || project.archived || disabled || busy || uncertain || refreshing;
+  const fingerprint = lesson ? lessonFingerprint : memoryFingerprint;
   const duplicate = draft && !removing && entries.some(row => row.id !== draft.id &&
-    (draft.candidate || row.kind === draft.kind) && memoryFingerprint(row.text) === memoryFingerprint(draft.text));
+    (draft.candidate || row.kind === draft.kind) && fingerprint(row.text) === fingerprint(draft.text));
   const modelEnabled = host?.standalone ? !!host.reviewProject : !!route?.ok;
-  const back = () => { setDraft(null); setLeaving(false); setMessage(""); };
+  const back = () => {
+    if (lesson) return onClose();
+    setDraft(null); setLeaving(false); setMessage("");
+  };
   const close = () => {
     if (busy) return;
     if (refining) setRefining(false);
@@ -311,7 +342,7 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
     else if (candidates) { setCandidates(false); setMessage(""); }
     else onClose();
   };
-  useDialogFocus(ref, close);
+  useDialogFocus(ref, close, lesson?.trigger);
   useBodyScrollLock(ref);
   React.useLayoutEffect(() => {
     const body = ref.current?.querySelector(".sk-modal-body");
@@ -332,18 +363,23 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
       source: action === "review" && task ? { ...row.source, updatedAt: task.updatedAt } : row?.source });
     setMessage("");
   };
-  const canSave = !blocked && !stale && !refining && draft && (removing || disabling || (!duplicate && draft.text.trim() &&
+  const lessonTask = lesson && source(draft);
+  const canSave = !blocked && !stale && !refining && draft && (!lesson || !!acceptanceLessonPayload(project, draft, lesson.current, lessonTask)) &&
+    (removing || disabling || (!duplicate && draft.text.trim() &&
     (adding || reviewing || detaching || draft.dirty) && (!(reviewing || detaching) || !expired) && draft.text.length <= 600));
   const save = async () => {
-    if (!canSave || !validEditorDates(ref.current)) return;
+    if (!canSave || saving.current || !validEditorDates(ref.current)) return;
     const { id, kind, action, text } = draft;
-    const memory = removing || disabling ? { action, id } : { action, kind, text: text.trim(),
+    const payload = lesson && acceptanceLessonPayload(project, draft, lesson.current, lessonTask);
+    if (lesson && !payload) return;
+    const memory = payload ? payload.patch.memory : removing || disabling ? { action, id } : { action, kind, text: text.trim(),
       expiresOn: draft.expiresOn || null, ...(!adding && { id }),
       ...((adding || reviewing) && draft.source && { source: draft.source }) };
+    saving.current = true;
     setBusy(true);
     setMessage("");
     try {
-      const { data } = await inboxRequest(signal => command("project.update", {
+      const { data } = await inboxRequest(signal => command("project.update", payload || {
         id: project.id, expectedUpdatedAt: draft.revision, patch: { memory },
       }, signal), null, 20000);
       // Older DSH services can silently ignore unfamiliar patch fields.
@@ -366,7 +402,7 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
       setMessage(error?.code === "revision-conflict" ? t("项目或来源任务已变化，请核对后再保存。") :
         error?.status === 400 ? error.message : t("无法确认记忆是否已保存。请刷新后核对，避免重复提交。"));
     } finally {
-      try { await onSaved?.(); } finally { setBusy(false); }
+      try { await onSaved?.(); } finally { saving.current = false; setBusy(false); }
     }
   };
   const button = (label, onClick, inactive = false, style = "") => h("button", {
@@ -406,7 +442,7 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
     h("div", { className: "sub" }, state === "missing" ? "" : sourceLabel(row),
       row.expiresOn && h("span", null, state !== "missing" && " · ", t("有效至 {0}", [row.expiresOn]))),
     h("div", { className: "sk-memory-tools" },
-      active && button(t("复制"), () => copyCurrentMemory(project, row, pushToast), disabled, "ghost"),
+      active && button(t("复制"), () => copyMemory(row), disabled, "ghost"),
       !project.archived && (active ? button(t("编辑"), () => start("edit", row), blocked, "ghost") :
         button(missing ? t("转为手动记录") : row.disabledAt ? t("核对并恢复") : t("核对更新"),
           () => start("review", row), blocked)),
@@ -482,13 +518,19 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
       (!sameText || draft.kind !== original.kind) && button(t("还原原文"), restore, busy, "ghost")),
     h("small", { className: "sub" }, t("核对后可保留原文或修改，保存时将关联到当前任务版本。")));
   const edit = () => h("div", { className: "sk-memory-form" },
+    lesson && h(LessonSource, { draft, current: lesson.current, task: lessonTask, stale, blocked,
+      full: entries.length >= 60, onReview: next => {
+        setDraft(next);
+        setMessage("");
+        ref.current?.querySelector("textarea")?.focus();
+      } }),
     detaching && h("p", { role: "status" }, t("保存后将解除来源关联，作为可引用的手动记忆。")),
     updated ? compare() : latest && h("div", { className: "sk-memory-check" },
       h("strong", null, t("当前任务 · {0}", [stamp(latest.updatedAt)])),
       h("p", null, projectMemorySeed(latest)),
       h("small", { className: "sub" }, t("核对后可保留原文或修改，保存时将关联到当前任务版本。")),
       !sameText && button(t("还原原文"), restore, busy, "ghost")),
-    h("label", { className: "sk-field" }, t("记忆分类"),
+    !lesson && h("label", { className: "sk-field" }, t("记忆分类"),
       h("select", { className: "sk-select", "aria-label": t("记忆分类"), value: draft.kind, disabled: busy,
         onChange: e => setDraft({ ...draft, kind: e.target.value, dirty: true }) },
       Object.entries(kinds).map(([key, value]) => h("option", { key, value: key }, value)))),
@@ -499,7 +541,7 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
       invalidChoice && h("option", { value: "__stale", disabled: true }, labels[status(draft)]),
       h("option", { value: "" }, t("手动记录")),
       available.map(task => h("option", { key: JSON.stringify([task.id, task.createdAt]), value: task.id }, task.title)))),
-    (!adding || draft.candidate) && draft.source && !latest && h("div", { className: "sub" }, sourceLabel(draft)),
+    !lesson && (!adding || draft.candidate) && draft.source && !latest && h("div", { className: "sub" }, sourceLabel(draft)),
     h("label", { className: "sk-field" }, t("记忆内容"),
       h("textarea", { className: "sk-textarea", "aria-label": t("记忆内容"), rows: 6,
         value: draft.text, maxLength: 600, disabled: busy, onChange: e => setDraft({ ...draft, text: e.target.value, dirty: true }) })),
@@ -508,16 +550,18 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
       h("input", { className: "sk-input", type: "date", "aria-label": t("记忆有效期"), max: "9999-12-31",
         value: draft.expiresOn || "", disabled: busy, onChange: e => setDraft({ ...draft, expiresOn: e.target.value, dirty: true }) })),
     expired && h("p", { role: "status" }, t("有效期已过，请延长或清空日期后再引用。")),
-    h("p", { className: "sub" }, t("只保存你核对的文字。选择来源可填入进展摘要，手动修改的内容会保留。")),
+    h("p", { className: "sub" }, lesson ? t("只保存核对后的经验。换工具续做时可手动引用，不会自动发送。") :
+      t("只保存你核对的文字。选择来源可填入进展摘要，手动修改的内容会保留。")),
     duplicate && h("p", { role: "alert" }, t("已有相同记忆，请核对后再保存。")),
     draft.candidate && draft.text !== draft.candidate &&
       h("details", null, h("summary", null, t("查看提取依据")), h("p", { className: "sk-memory-preview" }, draft.candidate)),
-    modelEnabled && !draft.attempted && draft.text.trim() && !duplicate && memoryRefinable(draft, project, available) && (safeMemoryText(draft.text) ?
+    !lesson && modelEnabled && !draft.attempted && draft.text.trim() && !duplicate && memoryRefinable(draft, project, available) && (safeMemoryText(draft.text) ?
       button(t("预览 AI 提炼"), () => setRefining(true), blocked || stale) :
       h("p", { className: "sub" }, t("含敏感信息、路径或指令的内容仅可在本机使用。"))));
+  const title = lesson ? t("提炼验收经验") : t("项目记忆");
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "" },
-    h("section", { ref, className: "sk-modal sk-memory", role: "dialog", "aria-modal": "true", "aria-label": t("项目记忆") },
-      h("h3", null, t("项目记忆"), project && " · " + project.name),
+    h("section", { ref, className: cx("sk-modal sk-memory", lesson && "sk-lesson"), role: "dialog", "aria-modal": "true", "aria-label": title },
+      h("h3", null, title, project && " · " + project.name),
       h("div", { className: "sk-modal-body", tabIndex: -1 },
         !project && h("p", { role: "alert" }, t("项目不存在")),
         project?.archived && h("p", { role: "status" }, t("已归档项目仅可查看和复制记忆。")),
@@ -542,8 +586,8 @@ function ProjectMemoryModal({ project, tasks = [], inventory = tasks, onFilters,
         refreshing ? button(t("刷新看板"), onSaved) :
           refining || (candidates && !draft) ? null : preview ? button(t("复制交接摘要"), copyHandoff, !canCopy, "primary") :
           leaving ? button(t("放弃修改"), back) : draft ? h(React.Fragment, null,
-          (stale || uncertain) && draft.dirty && button(t("复制"), () => copy(draft.text)),
-          button(removing ? t("确认移除") : disabling ? t("确认停用") : reviewing ? t("确认有效并保存") :
+          !lesson && (stale || uncertain) && draft.dirty && button(t("复制"), () => copy(draft.text)),
+          button(lesson ? t("确认保存到项目记忆") : removing ? t("确认移除") : disabling ? t("确认停用") : reviewing ? t("确认有效并保存") :
             detaching ? t("确认转为手动记录") : t("保存记忆"), save, !canSave, removing ? "danger" : "primary")) :
           h(React.Fragment, null,
             handoff && button(t("预览交接摘要（{0}）", [picked.items.length]),

@@ -2,13 +2,17 @@ import assert from "node:assert/strict";
 
 const names = {
   zh: { settings: "设置", more: "更多看板操作", title: "看板设置", updates: "任务更新方式", ai: "AI 与数据",
-    model: "使用 AI 分析会话", aiOff: /快聊和润色仍会使用模型/, global: /自动扫描和 AI 分析对整个看板生效/,
+    model: "使用 AI 分析会话", aiOff: /续做草稿的「AI 润色」不可用/, chat: /快聊（含「润色」模式）仍可单独调用模型/,
+    polish: /只有点击「AI 润色」才会发送续做草稿/, manual: /仅手动扫描和重新分析会发送会话摘要/, global: /自动扫描和 AI 分析对整个看板生效/,
+    budgetHelp: "额度说明", shared: /会话分析和续做草稿润色共用每日额度。每次分析或润色计 1 次/,
     auto: "自动扫描", interval: "扫描间隔", period: "近期任务范围", save: "保存设置", display: "提醒与外观", privacy: "数据与隐私", detail: /关闭 AI 分析时/,
     consent: /所选模型会收到会话摘要，以及当前关联卡片的标题和状态（如有）/, unavailable: /请检查 DSH 的版本和模型设置/,
     budget: "今日分析额度已用完", reset: "本机午夜重置", daily: "每日分析额度", scope: "扫描范围",
     usage: "用量明细", counters: /模型尝试/, cancelled: "取消", discard: "放弃修改并关闭", leave: "有未保存的设置" },
   en: { settings: "Settings", more: "More board actions", title: "Board settings", updates: "How tasks update", ai: "AI and data",
-    model: "Use AI to analyze chats", aiOff: /Quick chat and polishing still use the model/, global: /apply to the entire board after you save/,
+    model: "Use AI to analyze chats", aiOff: /Polish with AI is unavailable for continuation drafts/, chat: /Quick chat, including Polish mode, can still use the model independently/,
+    polish: /Continuation drafts are sent only when you select Polish with AI/, manual: /Only manual scans and reanalysis send session summaries/, global: /apply to the entire board after you save/,
+    budgetHelp: "How the budget works", shared: /Chat analysis and continuation draft polishing share the daily budget\. Each analysis or polish uses one unit/,
     auto: "Automatic scans", interval: "Scan interval", period: "Recent task range", save: "Save settings", display: "Notifications and appearance", privacy: "Data and privacy", detail: /With AI analysis off/,
     consent: /model receives the session summary and, if there is a linked card, its title and status/, unavailable: /Check your DSH version and model settings/,
     budget: "Daily analysis budget reached", reset: "Resets at local midnight", daily: "Daily analysis budget", scope: "Scan scope",
@@ -49,10 +53,13 @@ export async function verifySettingsDecisions(page, fixture) {
       assert.deepEqual(await form.locator("section > h4").allTextContents(), [n.updates, n.ai]);
       assert.ok(await form.getByText(n.global).isVisible());
       const ai = form.getByRole("switch", { name: n.model, exact: true });
+      const consentText = () => ai.evaluate(el => document.getElementById(el.getAttribute("aria-describedby"))?.textContent);
       await ai.click();
-      await form.getByText(n.aiOff).waitFor();
+      assert.match(await consentText(), n.aiOff);
+      assert.match(await consentText(), n.chat);
       assert.equal(await form.getByText(n.budget, { exact: true }).count(), 0);
       await ai.click();
+      assert.match(await consentText(), n.polish);
       assert.deepEqual(writes, []);
       assert.equal(await form.getByRole("combobox", { name: n.period }).inputValue(), "21");
       assert.equal(await form.getByRole("combobox", { name: n.interval }).inputValue(), "75");
@@ -76,9 +83,14 @@ export async function verifySettingsDecisions(page, fixture) {
       await open();
       const auto = form.getByRole("switch", { name: n.auto, exact: true });
       await auto.click(); assert.equal(await form.getByRole("combobox", { name: n.interval }).count(), 0);
+      assert.match(await consentText(), n.manual);
+      assert.match(await consentText(), n.polish);
       await auto.click(); assert.equal(await form.getByRole("combobox", { name: n.interval }).inputValue(), "75");
       const quota = form.locator("summary").filter({ hasText: n.budget });
       await transition(quota, touch); const daily = form.getByRole("combobox", { name: n.daily });
+      const budgetHelp = form.locator(".sk-settings-help > summary").filter({ hasText: n.budgetHelp });
+      await transition(budgetHelp, touch); assert.ok(await form.getByText(n.shared).isVisible());
+      await transition(budgetHelp, touch);
       const usage = form.locator(".sk-settings-help > summary").filter({ hasText: n.usage });
       const counters = form.getByText(n.counters);
       assert.equal(await counters.isVisible(), false);

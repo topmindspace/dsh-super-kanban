@@ -93,7 +93,7 @@ test("standalone never opens DSH, providers, timers, session lanes or local sour
     assert.equal((await request(f.service, route, {})).status, 403, route);
   }
   for (const op of ["settings.model", "settings.update", "session.ignore", "scan.start", "scan.history",
-    "task.analyze", "task.polishPrompt", "task.linkSession", "task.relink", "task.importTodos",
+    "task.analyze", "task.polishPrompt", "task.cancelPolish", "task.linkSession", "task.relink", "task.importTodos",
     "task.nativeArchivePreview", "source.list", "source.suggest", "source.preview", "source.apply",
     "source.attachFile", "backup.restore", "backup.points", "board.reset", "future.operation"]) {
     const result = await f.command(op, {});

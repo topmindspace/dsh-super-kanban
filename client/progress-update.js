@@ -62,7 +62,7 @@ function taskProgressHints(task, tasks, addition) {
     dependent: dependent?.title };
 }
 
-function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, onClose, onChanged }) {
+function TaskProgressDialog({ task, handoffBoard, sessionFeed, onWaitOpen, tasks, draft, setDraft, writable, trigger, onClose, onChanged, picker, projects, standalone, host, pushToast }) {
   const [review, setReview] = React.useState(null);
   const [discard, setDiscard] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -71,10 +71,26 @@ function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, o
   const titleId = React.useId(), targetId = React.useId();
   const plan = review || taskProgressPlan(task, draft);
   const saved = !!review?.savedAt, undone = !!review?.undone;
+  const waiting = useHandoffWait({ board: handoffBoard, task, disabled: !writable || busy || discard, onChanged, pushToast });
+  const [commitment, setCommitment] = React.useState(null);
+  const [pinned, pin] = React.useState(null);
+  const match = React.useMemo(() => {
+    if (!pinned || !draft.trim() || draft.length > TEXT_LIMITS.notes) return null;
+    const outcome = waitConclusion(pastedWaitEvidence(pinned.review.record, pinned.task, draft));
+    return outcome && { ...pinned, outcome };
+  }, [pinned, draft]);
+  const candidates = React.useMemo(() => !picker.choice && writable && !saved && !discard && !waiting.record &&
+    draft && draft.length <= TEXT_LIMITS.notes ? availableCommitments(pastedCommitments(draft), task) : [],
+    [picker.choice, writable, saved, discard, waiting.record, draft, task]);
+  const waitOpen = !!waiting.dialog || !!commitment;
+  const followUp = commitment && h(CommitmentDialog, { choice: commitment, board: handoffBoard,
+    disabled: !writable || busy || discard, onRefresh: onChanged, onClose: () => setCommitment(null), pushToast });
+  React.useLayoutEffect(() => { onWaitOpen(waitOpen); }, [onWaitOpen, waitOpen]);
   const payload = taskProgressPayload(review, task);
   const warning = !writable ? t("暂时无法核对看板，请刷新后再保存。") :
     task.archived ? t("请先恢复归档任务再补充进展。") :
     !review ? plan.warning : !undone && !payload ? saved ? t("任务版本不匹配，无法安全撤销。") : t("任务已更新，请返回修改并重新预览。") : "";
+  const waitSection = !discard && (!review || saved) && waiting.section;
   const hints = review && !undone && payload && taskProgressHints(task, tasks, review.addition);
 
   const related = React.useMemo(() => review && !undone && !warning && !failure
@@ -88,9 +104,10 @@ function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, o
   React.useLayoutEffect(() => () => { pending.current = null; }, []);
   React.useLayoutEffect(() => {
     if (!busy) focus.current?.focus();
-  }, [review, discard, busy]);
+  }, [review, discard, busy, picker.choice]);
 
   const back = () => {
+    if (picker.choice) return picker.dismiss();
     if (pending.current) return;
     if (discard) setDiscard(false);
     else if (saved || !draft.trim()) onClose();
@@ -128,9 +145,26 @@ function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, o
   const button = (text, onClick, primary = false, disabled = false, ref) => h("button", {
     type: "button", className: cx("sk-btn", primary && "primary"), disabled: busy || disabled, onClick, ref,
   }, text);
+  // The ordinary note stays mounted in drawer state. Never copy its contents
+  // into the pasted reply or clear it when saving the reviewed fields.
+  const project = projects.find(item => item.id === task.projectId);
+  const canPaste = writable && task.createdAt && task.updatedAt && !task.archived && task.status !== "done" &&
+    (task.projectId ? project && !project.archived : !task.workspaceId);
+  if (picker.choice) return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "" },
+    h("section", { ref: dialog, className: "sk-modal sk-progress-dialog sk-turn-review", role: "dialog",
+      "aria-modal": waitOpen ? undefined : "true", inert: inertProp(waitOpen), "aria-labelledby": titleId },
+      h(TurnReview, { picker, headingId: titleId, standalone, host, projects, tasks: [task],
+        handoffBoard, onCommitment: setCommitment,
+        expired: !writable || picker.choice.boardId !== handoffBoard?.storage?.boardId, onRefresh: onChanged,
+        onOpen: current => {
+          if (!sameTaskChoice(picker.choice.target, current)) return;
+          picker.back();
+          if (!draft.trim()) onClose();
+        } })), followUp);
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "",
     onMouseDown: event => { if (event.target === event.currentTarget && !discard) back(); } },
-    h("section", { ref: dialog, className: "sk-modal sk-progress-dialog", role: "dialog", "aria-modal": "true",
+    h("section", { ref: dialog, className: "sk-modal sk-progress-dialog", role: "dialog",
+      "aria-modal": waitOpen ? undefined : "true", inert: inertProp(waitOpen),
       "aria-labelledby": titleId, "aria-describedby": targetId },
       h("h3", { id: titleId, tabIndex: -1, ref: review ? focus : null }, undone ? t("已撤销本次追加") :
         saved ? t("进展已追加到备注") : review ? t("预览进展") : t("补充进展")),
@@ -143,11 +177,22 @@ function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, o
           h("label", { className: "sk-field" }, t("进展内容"),
             h("textarea", { ref: !discard ? focus : null, className: "sk-textarea", value: draft,
               "data-sk-initial-focus": true, disabled: discard, placeholder: t("粘贴一条消息，或写下刚完成的事和下一步。"),
-              onChange: event => setDraft(event.target.value) }))),
+              onChange: event => {
+                if (!draft.trim()) pin(waitTarget(handoffBoard, task));
+                setDraft(event.target.value);
+              } }))),
+        sessionFeed && !discard && !review && task.status !== "done" && !task.archived && h(ReconcileProgress, {
+          feed: sessionFeed, boardId: handoffBoard?.storage?.boardId, projects, target: task, disabled: !writable || busy,
+          handoffBoard, onCommitment: setCommitment, onRefresh: onChanged }),
+        candidates.length > 0 && !warning && !failure && h(CommitmentList, { board: handoffBoard, task,
+          items: candidates, disabled: busy, onPick: setCommitment }),
         !saved && plan.before && h("details", { className: "sk-progress-before" },
           h("summary", null, t("保留原有备注")), h("p", { className: "sk-preserve-lines" }, plan.before)),
         !saved && plan.skipped > 0 && plan.addition && h("p", { className: "sub" }, t("已跳过 {0} 段重复进展。", [plan.skipped])),
         !saved && h("p", { className: "sub" }, t("只追加到这张卡的备注。状态、进度和子任务不变，不新建任务，也不发送消息。")),
+        !discard && !saved && !warning && !failure && writable && match ?
+          h(WaitReconciliation, { board: handoffBoard, task, match, disabled: busy, onPick: setCommitment }, waitSection) : waitSection,
+        !discard && waiting.record && h("p", { className: "sub" }, t("补充进展不会结束等待。")),
         hints?.text && h("div", null, h("strong", null, hints.next), h("p", null, hints.text)),
         hints?.dependent && h("div", null, h("strong", null, t("依赖这项工作的任务")), h("p", null, hints.dependent)),
         related && h("div", { className: "sk-progress-related" },
@@ -164,6 +209,11 @@ function TaskProgressDialog({ task, tasks, draft, setDraft, writable, trigger, o
           button(t("返回任务卡"), back, true)) :
         review ? h(React.Fragment, null, button(t("返回修改"), back),
           button(busy ? t("保存中…") : t("确认追加进展"), submit, true, !payload || !!warning || !!failure)) :
-        h(React.Fragment, null, button(t("取消"), back), button(t("预览进展"), () => setReview(plan), true,
-          !plan.addition || !!warning)))));
+        h(React.Fragment, null, button(t("取消"), back),
+          canPaste && button(t("粘贴 AI 回复"), event => picker.start(event, { key: { detached: true },
+            target: task, title: task.title, projectId: task.projectId, projectUpdatedAt: project?.updatedAt,
+            boardId: handoffBoard?.storage?.boardId })),
+          button(t("预览进展"), () => setReview(plan), true,
+          !plan.addition || !!warning)))),
+    waiting.dialog, followUp);
 }

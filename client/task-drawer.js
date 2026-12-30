@@ -273,7 +273,7 @@ function CaptureRemovalDialog({ receipt, task, guarded, onClose, onChanged, push
 
 // Editing a native date field emits intermediate years. Save only an explicit
 // choice, and never apply a staged change to a task refreshed in another tab.
-function TaskSchedule({ task, disabled, save, saveReminder }) {
+function TaskSchedule({ task, disabled, save, saveReminder, recordWait }) {
   const [draft, setDraft] = React.useState(null);
   const trigger = React.useRef(null);
   const due = task.dueDate || "", reminder = task.followUpDate || "";
@@ -331,11 +331,158 @@ function TaskSchedule({ task, disabled, save, saveReminder }) {
           disabled: disabled || !reviewDate(draft.value) || draft.value === date || (following && draft.value < today),
           onClick: () => assign(draft.value) }, following ? draft.value === tomorrow ? t("明天提醒") : t("保存提醒") : t("保存")),
         date && h("button", { type: "button", className: "sk-text", disabled, onClick: () => assign("") },
-          !following ? t("清除到期日") : ready ? t("已跟进") : t("取消提醒"))),
+          !following ? t("清除到期日") : ready ? t("已跟进") : t("取消提醒")),
+        following && recordWait),
       h("button", { type: "button", className: "sk-text", onClick: close }, t("取消"))));
 }
 
-function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, onDiscardDraft, signal, onVersion, canReviewReferences, canUpdateProgress = true, simpleCompleted = false, onSimpleDone, tasks, memoryTasks = tasks, workspaces, projects = [], onOpenTask: navigateToTask, prevTaskId, nextTaskId, initialEditing = false, initialSection = null, continueOpen = false, onContinue, ctxProps, settings, aiRoute, budgetEmpty, desktopFiles, onClose, onChanged, onAskChat, pushToast }) {
+// Capture the visible order before the resolved card drops out of the filter.
+// Do not pick up an unrelated card which first appeared during the refresh.
+function scopeQueueSnapshot(task, queue) {
+  const at = queue?.rows.findIndex(row => sameTaskChoice(task, row)) ?? -1;
+  if (at < 0 || !hasScopeProposal(task)) return null;
+  const rows = [...queue.rows.slice(at + 1), ...queue.rows.slice(0, at)];
+  return { key: queue.key, choices: rows.filter(hasScopeProposal).map(row =>
+    ({ ...taskChoice(row), proposalId: row.scopeProposal.id })) };
+}
+
+function sameScopeChoice(choice, row) {
+  return sameTaskChoice(choice, row) && hasScopeProposal(row) && choice.proposalId === row.scopeProposal.id;
+}
+
+function ScopeResult({ receipt, task, tasks, queue, onOpenTask }) {
+  const active = React.useRef(null), panel = React.useRef(null);
+  const created = receipt.created && tasks.find(row => sameTaskChoice(receipt.created, row) && !row.archived);
+  let next = null;
+  if (receipt.queue && queue && receipt.queue.key === queue.key && !queue.rows.some(row => row.id === task.id)) {
+    const visible = new Set(queue.rows.filter(hasScopeProposal).map(taskChoiceKey));
+    const live = new Map(tasks.map(row => [row.id, row]));
+    for (const choice of receipt.queue.choices) {
+      const row = live.get(choice.id);
+      if (sameScopeChoice(choice, row) && visible.has(taskChoiceKey(row))) {
+        next = row;
+        break;
+      }
+    }
+  }
+  // A detached button must not bypass the current drawer's draft guard.
+  const open = (row, section) => {
+    if (active.current === open) onOpenTask(row.id, section, taskChoice(row));
+  };
+  React.useLayoutEffect(() => {
+    active.current = open;
+    return () => { active.current = null; };
+  });
+  React.useLayoutEffect(() => {
+    const target = panel.current;
+    if (target && target.ownerDocument.activeElement === target.ownerDocument.body) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "nearest" });
+    }
+  }, [receipt]);
+  if (!created && !next) return null;
+  return h("div", { className: "sk-scope-result", ref: panel, tabIndex: -1 },
+    created && h("span", { role: "status" }, t("已另建任务「{0}」", [created.title])),
+    h("div", { className: "sk-overview-actions" },
+      created && h("button", { type: "button", className: "sk-btn", onClick: () => open(created, null) }, t("打开新任务")),
+      next && h("button", { type: "button", className: "sk-btn", title: next.title,
+        onClick: () => open(next, "scope") }, t("继续核对下一条"))));
+}
+
+// Keep new work outside the accepted checklist and evidence. A choice is
+// local until the owner confirms the consequence against this exact revision.
+function ScopeProposal({ task, disabled, beforeLeave, openSourceSession, onChanged, pushToast, headingRef, beginResolution }) {
+  const proposal = task.scopeProposal;
+  const originalGoal = goalInfoOf(task)?.text || task.title;
+  const accepted = isAccepted(task);
+  const completed = new Set(subtasksOf(task).filter(item => item.done).map(item => item.text));
+  const repeated = proposal.subtasks?.filter(item => completed.has(item)).length;
+  const [choice, setChoice] = React.useState(null);
+  const [busy, setBusy] = React.useState(false);
+  const active = React.useRef(null), pending = React.useRef(false), cancel = React.useRef(null);
+  const revision = JSON.stringify([task.id, task.createdAt, task.updatedAt, task.title,
+    originalGoal, task.acceptanceCriteria, accepted, repeated, proposal]);
+  const stale = choice && choice.revision !== revision;
+  const blocked = disabled || task.archived || !task.updatedAt;
+  const actions = {
+    create: [t("另建任务"), t("确认另建"), t("将提案另存为未验收的手工任务，不关联原会话。原任务保留验收记录。")],
+    reopen: [t("重开原任务"), t("确认重开"), t("在原任务上采纳新目标和步骤。任务将重新开始，需要再次验收。")],
+    ignore: [t("忽略提案"), t("确认忽略"), t("保留原任务和验收记录，不再提示这份提案。")],
+  };
+  React.useLayoutEffect(() => { if (choice) cancel.current?.focus(); }, [choice, stale]);
+  const confirm = async () => {
+    if (!choice || active.current !== confirm || pending.current || !beforeLeave()) return;
+    pending.current = true;
+    setBusy(true);
+    const finish = beginResolution?.();
+    let resolved;
+    try {
+      const { data } = await command("task.resolveScope", { id: task.id, expectedCreatedAt: task.createdAt ?? null,
+        expectedUpdatedAt: task.updatedAt, proposalId: proposal.id, action: choice.action });
+      const saved = sameTaskChoice(task, data?.task) && !data.task.scopeProposal && !data.task.archived &&
+        (choice.action !== "create" || (data.created?.id && data.created.id !== task.id && data.created.createdAt &&
+          !data.created.archived && data.created.status !== "done")) &&
+        (choice.action !== "reopen" || data.task.status !== "done");
+      if (!saved) pushToast(t("未能确认操作结果，请刷新任务核对。"), "error");
+      else {
+        resolved = { source: taskChoice(task), created: choice.action === "create" ? taskChoice(data.created) : null };
+        pushToast(choice.action === "create" ? t("已另建任务「{0}」", [data.created.title]) :
+          choice.action === "reopen" ? t("原任务已重开，需重新验收。") : t("已忽略这份提案"), "info");
+      }
+    } catch (cause) {
+      pushToast(cause.status === 409 ? t("任务或提案已变化，请重新核对。") : t("未能确认操作结果，请刷新任务核对。"), "error");
+    } finally {
+      active.current = null;
+      setChoice(null);
+      let board;
+      try { board = await onChanged(); } catch { /* The board reports readback failures. Never repeat a decision. */ }
+      pending.current = false;
+      setBusy(false);
+      if (resolved) finish?.(resolved, board);
+    }
+  };
+  React.useLayoutEffect(() => {
+    active.current = blocked || stale ? null : confirm;
+    return () => { active.current = null; };
+  });
+  const steps = (label, items) => items?.length ? h("div", null, h("strong", null, label),
+    h("ul", null, items.map((item, i) => h("li", { key: i }, item)))) : null;
+  const differences = [
+    originalGoal === (proposal.goal || proposal.title) ? t("目标不变") : t("目标有变"),
+    proposal.nextSteps?.length && t("下一步 {0} 项", [proposal.nextSteps.length]),
+    proposal.subtasks?.length && t("子任务 {0} 项", [proposal.subtasks.length]),
+    repeated && t("其中 {0} 项已完成，采纳后需重做", [repeated]),
+  ].filter(Boolean);
+  return h("section", { className: "sk-scope-proposal", "aria-label": t("新范围待核对"), "aria-busy": busy || undefined },
+    h("div", { className: "sk-acceptance-heading" }, h("h3", { ref: headingRef, tabIndex: -1 }, t("新范围待核对")),
+      h("span", { className: "sk-note-tiny" }, traceEngine(proposal.engine), proposal.seq ? " · #" + proposal.seq : "")),
+    h("p", { className: "sk-scope-diff" }, h("strong", null, t("本次差异")), " · ", differences.join(" · ")),
+    h("div", { className: "sk-scope-comparison" },
+      h("div", { className: "sk-scope-original" },
+        h("strong", null, accepted ? t("原范围已验收") : t("原任务（未验收）")),
+        h("p", null, originalGoal),
+        task.acceptanceCriteria && h("div", null, h("strong", null, t("验收条件")), h(EvidenceQuote, { text: task.acceptanceCriteria }))),
+      h("div", { className: "sk-scope-incoming" },
+        h("strong", null, t("新要求（未采纳）")),
+        h("p", null, proposal.title),
+        proposal.goal && proposal.goal !== proposal.title ? h("p", null, proposal.goal) : null,
+        steps(t("下一步"), proposal.nextSteps), steps(t("子任务"), proposal.subtasks))),
+    proposal.sessionId ? h("button", { type: "button", className: "sk-text sk-link-text", disabled: busy,
+      onClick: () => openSourceSession(proposal.sessionId) }, t("打开来源会话")) : null,
+    task.archived ? h("p", null, t("恢复归档任务后可处理提案。")) : choice ?
+      h("div", { className: "sk-scope-confirm" },
+        h("p", { role: "status" }, stale ? t("任务或提案已变化，请重新核对。") : actions[choice.action][2]),
+        h("div", { className: "sk-overview-actions" },
+          h("button", { ref: cancel, type: "button", className: "sk-btn ghost", disabled: busy,
+            onClick: () => { active.current = null; setChoice(null); } }, stale ? t("重新核对") : t("取消")),
+          !stale && h("button", { type: "button", className: "sk-btn primary", disabled: busy || blocked,
+            onClick: confirm }, busy ? t("处理中…") : actions[choice.action][1]))) :
+      h("div", { className: "sk-overview-actions" }, Object.entries(actions).map(([action, [label]]) =>
+        h("button", { key: action, type: "button", className: "sk-btn", disabled: busy || blocked,
+          onClick: () => { if (active.current === confirm && !pending.current && beforeLeave()) setChoice({ revision, action }); } }, label))));
+}
+
+function TaskDrawer({ impact, relationScope, task, sessionFeed, missingSource = false, onDraftStatus, onDiscardDraft, signal, onVersion, canReviewReferences, canUpdateProgress = true, simpleCompleted = false, onSimpleDone, tasks, memoryTasks = tasks, workspaces, projects = [], onOpenTask: navigateToTask, prevTaskId, nextTaskId, initialEditing = false, initialSection = null, scopeQueue = null, continueOpen = false, onContinue, ctxProps, settings, aiRoute, budgetEmpty, desktopFiles, onClose, onChanged, handoffBoard, onAskChat, pushToast }) {
   const host = (ctxProps && ctxProps.host) || {};
   const standalone = host.standalone === true;
   const goal = goalInfoOf(task);
@@ -378,6 +525,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
   const [subtasksExpanded, setSubtasksExpanded] = React.useState(initialSection === "remaining");
   const firstIncompleteRef = React.useRef(null), checklistHeading = React.useRef(null);
   const deliveryRef = React.useRef(null);
+  const acceptanceHeading = React.useRef(null);
   const referencesHeading = React.useRef(null);
   const showReferences = () => {
     referencesHeading.current?.focus({ preventScroll: true });
@@ -451,6 +599,8 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
   const [nativeReview, setNativeReview] = React.useState(null);
   const [removal, setRemoval] = React.useState(() => null);
   const [progressDraft, setProgressDraft] = React.useState(null);
+  const [progressWaitOpen, setProgressWaitOpen] = React.useState(false);
+  const replyPicker = useTurnPicker();
   const progressTrigger = React.useRef(null);
   const progressOpen = progressDraft !== null;
   const nativeTrigger = React.useRef(null);
@@ -472,7 +622,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
   const needsConsent = Boolean(versionKey && keptVersions !== versionKey);
   React.useEffect(() => { setKeptVersions(null); }, [versionKey]);
   const manual = manualCompletionInfo(task);
-  const canAccept = (!simpleCompleted || accepted) && canAcceptTask(task, primaryArtifact);
+  const canAccept = !task.scopeProposal?.id && (!simpleCompleted || accepted) && canAcceptTask(task, primaryArtifact);
   const sessionCompletion = sessionCompletionLabel(task);
   const reviewDelivery = ready || Boolean(sessionCompletion && !taskRunningLabel(task) && !pending.length);
   const showAcceptance = reviewDelivery || (Boolean(manual) && (!simpleCompleted || accepted)) || task.needsAcceptanceReview === true || versions.length > 0;
@@ -480,8 +630,11 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
   const issueSignal = signal?.kind === "issue";
   const focusIssues = issueSignal && !focusAcceptance && !pending.length && !task.archived;
   // Both dates already have controls. Don't let a repeated date replace the next step.
-  const overviewSignal = (showAcceptance && ready) || issueSignal ||
-    ["version", "followup", "due"].includes(signal?.kind) ? null : signal;
+  // The full signal owns version receipts. Only the scoped dependency list
+  // below may name or open a prerequisite in this view.
+  const overviewSignal = signal?.kind === "dependency"
+    ? impact?.waiting.has(task.id) ? null : { label: signal.label, text: t("前置任务待核实") }
+    : (showAcceptance && ready) || issueSignal || ["version", "followup", "due", "scope"].includes(signal?.kind) ? null : signal;
   const remainingSubtasks = unfinishedSubtasks(task);
   const nextSteps = Array.isArray(task.nextSteps) ? task.nextSteps : [];
   // Match the board: concrete checklist counts, a recorded percentage, or no fabricated progress.
@@ -585,12 +738,8 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
   }, [discardEdit, missing, draft, unresolved]);
   const subtaskHint = subtaskBusy === "add" ? t("正在添加子任务，请稍候。") : newSubtask.trim() ? t("这条子任务还没添加。请先添加，或清空输入。") : "";
   const issueHint = issueBusy === "add" ? t("正在记录问题，请稍候。") : issueText.trim() ? t("这个问题还没添加。请先添加，或清空输入。") : "";
-  const inlineHint = issueHint || subtaskHint || (progressDraft?.trim() ? t("请先保存或放弃这条进展。") : "");
+  const inlineHint = issueHint || subtaskHint || (progressDraft?.trim() || replyPicker.choice ? t("请先保存或放弃这条进展。") : "");
   const dirty = editDirty || Boolean(inlineHint);
-  React.useLayoutEffect(() => {
-    missingRef.current = missing;
-    onDraftStatus?.(task, dirty, missing, inlineHint);
-  }, [task, dirty, missing, inlineHint, onDraftStatus]);
   React.useLayoutEffect(() => {
     if (missing) recoveryText.current?.focus({ preventScroll: true });
   }, [missing]);
@@ -628,7 +777,59 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
     warnDirty();
     return false;
   };
-  const onOpenTask = navigateToTask && (id => { if (beforeLeave()) navigateToTask(id); });
+  const onOpenTask = navigateToTask && ((...args) => { if (beforeLeave()) navigateToTask(...args); });
+  const openProgress = event => {
+    if (!beforeLeave()) return;
+    progressTrigger.current = event.currentTarget;
+    setProgressDraft("");
+  };
+  const reviewDisabled = !canUpdateProgress || missing || protection.busy || !!(subtaskBusy || issueBusy || acceptBusy || analyzeBusy);
+  const waiting = useHandoffWait({ board: handoffBoard, task, onChanged, pushToast, beforeOpen: beforeLeave,
+    onReply: openProgress, disabled: reviewDisabled });
+  const lesson = useAcceptanceLesson({ task, project: projects.find(row => row.id === task.projectId), tasks: memoryTasks,
+    boardId: handoffBoard?.storage?.boardId, initialFocus: initialSection === "lesson", onSaved: onChanged, pushToast,
+    disabled: reviewDisabled });
+  const followup = useProofFollowup({ board: handoffBoard, task, host, beforeOpen: beforeLeave, onReply: openProgress,
+    disabled: reviewDisabled || !canReviewReferences });
+  // Keep private editors mounted if the original disappears. Their text
+  // must never be spliced into the downloadable card draft.
+  const keepProgress = progressWaitOpen || !!replyPicker.choice;
+  const privateEditor = !!waiting.dialog || keepProgress || !!lesson.dialog || !!followup.dialog;
+  React.useLayoutEffect(() => {
+    missingRef.current = missing;
+    onDraftStatus?.(task, dirty || privateEditor, missing, inlineHint);
+  }, [task, dirty, privateEditor, missing, inlineHint, onDraftStatus]);
+  // A board event may remove the proposal before its command returns. Own the
+  // receipt here, for the lifetime of this drawer only, without navigating.
+  const scopeHeading = React.useRef(null), scopeFlight = React.useRef(null);
+  const [scopeResult, setScopeResult] = React.useState(null);
+  React.useLayoutEffect(() => {
+    setScopeResult(null);
+    return () => { scopeFlight.current = null; };
+  }, [task.id, task.createdAt, task.archived, missing, standalone]);
+  React.useLayoutEffect(() => {
+    if (task.scopeProposal?.id) {
+      scopeFlight.current = null;
+      setScopeResult(null);
+    }
+  }, [task.scopeProposal?.id]);
+  const beginScopeResolution = () => {
+    const queue = scopeQueueSnapshot(task, scopeQueue);
+    const flight = scopeFlight.current = {};
+    return ({ source, created }, board) => {
+      if (scopeFlight.current !== flight) return;
+      scopeFlight.current = null;
+      if (created && tasks.some(row => row.id === created.id)) return;
+      if (Array.isArray(board?.tasks)) {
+        const live = new Map(board.tasks.map(row => [row.id, row]));
+        const original = live.get(source.id);
+        if (!sameTaskChoice(source, original) || original.archived || original.scopeProposal) return;
+        if (created && !sameTaskChoice(created, live.get(created.id))) created = null;
+        if (queue) queue.choices = queue.choices.filter(choice => sameScopeChoice(choice, live.get(choice.id)));
+      }
+      if (created || queue?.choices.length) setScopeResult({ source, created, queue });
+    };
+  };
   const rebaseDraft = (field, keepMine) => {
     if (!active()) return;
     if (field) {
@@ -719,13 +920,37 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
   React.useEffect(() => {
     if (initialSection === "issues") openIssues();
     if (initialSection === "trace") focusTaskDisclosure(tracePanel.current);
+    const selector = { dependencies: ".sk-task-impact", reply: ".sk-approval-list, .sk-session-actions",
+      next: ".sk-drawer-next", followup: ".sk-followup-trigger", deadline: ".sk-date-trigger", progress: ".sk-add-progress" }[initialSection];
+    if (selector) {
+      const target = dialogRef.current?.querySelector(selector);
+      if (!target && initialSection === "dependencies") return focusTaskDisclosure(linksPanel.current);
+      const entry = target || dialogRef.current?.querySelector(".sk-add-progress");
+      if (entry && entry.tagName !== "BUTTON") entry.tabIndex = -1;
+      entry?.focus({ preventScroll: true });
+      entry?.scrollIntoView({ block: "nearest" });
+    }
+    if (initialSection === "handoff") {
+      waiting.heading.current?.focus({ preventScroll: true });
+      waiting.heading.current?.scrollIntoView({ block: "nearest" });
+    }
+    if (initialSection === "scope") {
+      scopeHeading.current?.focus({ preventScroll: true });
+      scopeHeading.current?.scrollIntoView({ block: "start" });
+    }
+    if (initialSection === "acceptance") {
+      // A shortcut should focus the evidence, never the confirmation button.
+      acceptanceHeading.current?.focus({ preventScroll: true });
+      acceptanceHeading.current?.scrollIntoView({ block: "start" });
+    }
     if (initialSection === "versions") {
       versionList.current?.querySelector("button")?.focus({ preventScroll: true });
       versionList.current?.scrollIntoView({ block: "nearest" });
     }
-  }, [initialSection]);
+  }, [initialSection, task.id, task.createdAt]);
   // Opening a file from a card or a list only reviews its record. Preview is a separate user action.
   React.useEffect(() => {
+    if (initialSection === "references") return showReferences();
     if (initialSection !== "delivery") return;
     const entry = deliveryRef.current;
     if (!entry) return showReferences();
@@ -807,6 +1032,10 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
     resetDraft();
     setEditing(false);
   };
+  const progressDialog = progressOpen && h(TaskProgressDialog, { task, handoffBoard, sessionFeed, tasks: memoryTasks, host,
+    draft: progressDraft, setDraft: setProgressDraft, picker: replyPicker, projects, standalone, pushToast,
+    writable: canUpdateProgress && !missing, trigger: progressTrigger, onWaitOpen: setProgressWaitOpen,
+    onClose: () => setProgressDraft(null), onChanged });
   if (missing) {
     const text = draftText();
     const copy = async () => {
@@ -820,7 +1049,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
     return h(React.Fragment, null,
       h("div", { className: "sk-mask", "data-window-drag-exclude": "", onClick: requestClose, "aria-hidden": "true" }),
       h("aside", { className: "sk-drawer sk-drawer-v3", ref: dialogRef, "data-window-drag-exclude": "",
-        role: "dialog", "aria-modal": "true", "aria-labelledby": titleId },
+        role: "dialog", "aria-modal": privateEditor ? undefined : "true", inert: inertProp(privateEditor), "aria-labelledby": titleId },
         h("header", { className: "sk-drawer-head" }, h("h2", { className: "sk-drawer-title-v3", id: titleId }, t("未保存的任务草稿"))),
         h("div", { className: "sk-drawer-body" }, h("div", { className: "sk-drawer-sec" },
           h("p", { role: "alert" }, t("原任务已移出看板，未保存的草稿仍在这里。")),
@@ -832,7 +1061,8 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
             onClick: () => setConfirmDiscard(!confirmDiscard) }, t("放弃草稿并关闭")),
           confirmDiscard ? h("div", { role: "group", "aria-label": t("确认放弃草稿") },
             h("button", { type: "button", className: "sk-btn ghost", ref: cancelDiscard, onClick: cancelDraftDiscard }, t("取消")),
-            h("button", { type: "button", className: "sk-btn danger", onClick: onDiscardDraft || onClose }, t("确认放弃草稿"))) : null)));
+            h("button", { type: "button", className: "sk-btn danger", onClick: onDiscardDraft || onClose }, t("确认放弃草稿"))) : null)),
+      waiting.dialog, keepProgress && progressDialog, lesson.dialog, followup.dialog);
   }
 
   const run = async (label, fn, toastText) => {
@@ -907,6 +1137,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
       onClick: () => protection.toggle("status") },
       statusLocked ? unlockAction : t("保持我选的状态")));
   const schedule = h(TaskSchedule, {
+    recordWait: !waiting.record && !handoffBoard?.handoffWaitUnavailable && waiting.section,
     key: taskChoiceKey(task), task, disabled: protection.busy || Boolean(subtaskBusy || issueBusy || acceptBusy || analyzeBusy),
     saveReminder: next => {
       if (quickPending.current || !beforeLeave() || (task.followUpDate || null) === next) return false;
@@ -1047,10 +1278,15 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
     artifactButton(primaryArtifact),
     artifactSource ? h("span", { className: "sk-note-tiny" }, t("来源 · {0}", [artifactSource.title || t("关联会话")])) : null) : null;
   const acceptanceCriteria = task.acceptanceCriteria ? h("div", { className: "sk-overview-item" },
-    h("h3", null, t("验收条件")), h(EvidenceQuote, { text: task.acceptanceCriteria })) : null;
+    h("h3", !showAcceptance && canAccept ? { ref: acceptanceHeading, tabIndex: -1 } : null, t("验收条件")),
+    h(EvidenceQuote, { text: task.acceptanceCriteria })) : null;
   const referenceJump = task.reportedFiles?.length ? h("button", {
     type: "button", className: "sk-text sk-link-text sk-references-jump", onClick: showReferences,
   }, t("查看未核实的文件引用（{0}）", [task.reportedFiles.length]), h(Icon, { name: "chevron", size: 12 })) : null;
+  const proof = !task.archived && !missing && !accepted && (showAcceptance || canAccept) ?
+    h(AcceptanceProof, { task, boardId: handoffBoard?.storage?.boardId, host, pushToast,
+      beforeLeave, onVersion, onIssues: openIssues, canReview: canReviewReferences && !protection.busy,
+      onFollowup: followup.open, onProgress: task.updatedAt && !reviewDisabled ? openProgress : null }) : null;
   const acceptanceHint = task.needsAcceptanceReview === true
     ? task.archived ? t("验收条件已变更，恢复归档任务后可重新验收。") : t("验收条件已变更，需重新验收。")
     : ready && signal?.text && signal.text !== primaryArtifact?.name ? signal.text : "";
@@ -1070,13 +1306,15 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
 
   const startContinue = (target, purpose) => { if (beforeLeave()) onContinue?.(target, purpose, purpose === "verify" ? primaryArtifact?.sessionId : undefined); };
 
-  const draftIssue = (issue) => {
+  const draftItem = (item, checklist = false) => {
     if (!beforeLeave()) return;
-    const source = issue.sessionId;
+    const source = item.sessionId;
     const linked = source && (source === session.sessionId || task.sessions?.some(item => item.id === source));
     onContinue?.(session.sessionId ? "session" : "newSession", "continue", linked ? source : undefined,
-      { issue, title: task.title, createdAt: task.createdAt, updatedAt: task.updatedAt });
+      { ...(checklist ? { subtask: { id: item.id, text: item.text } } : { issue: item }),
+        title: task.title, createdAt: task.createdAt, updatedAt: task.updatedAt });
   };
+  const draftIssue = issue => draftItem(issue);
 
   const openTerminal = async () => {
     if (!session.sessionId || !beforeLeave()) return;
@@ -1189,7 +1427,9 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
     ),
     bareExternal ? h("p", null, t("这里只带入了会话标题和活动时间，没有导入对话正文。")) : null) : null;
 
-  const subtaskRows = (subtasksExpanded ? subtasks : subtasks.slice(0, 8)).map((item) =>
+  const draftableSteps = onContinue && !task.archived && task.status !== "done" && !bounded?.historical &&
+    Array.isArray(task.subtasks) && task.createdAt && task.updatedAt;
+  const subtaskRows = (subtasksExpanded ? subtasks : subtasks.slice(0, 8)).map((item, index) =>
     h(
       "div",
       { key: item.id, className: cx("sk-subtask", item.done && "done") },
@@ -1207,6 +1447,9 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
         h("span", { className: "sk-subtask-box" }, item.done ? h(Icon, { name: "check", size: 10 }) : null),
         h("span", { className: "sk-subtask-text" }, item.text),
       ),
+      draftableSteps && !item.done && task.subtasks[index]?.id === item.id &&
+        h("button", { type: "button", className: "sk-text sk-subtask-draft", disabled: !canUpdateProgress || Boolean(subtaskBusy),
+          "aria-label": t("只续办这一项「{0}」", [item.text]), onClick: () => draftItem(task.subtasks[index], true) }, t("续办")),
       h(
         "button",
         { type: "button", className: "sk-subtask-del", disabled: Boolean(subtaskBusy), title: t("删除子任务"), "aria-label": t("删除子任务：{0}", [item.text]), onClick: () => removeSubtask(item) },
@@ -1231,8 +1474,8 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
         "data-window-drag-exclude": "",
         ref: dialogRef,
         role: "dialog",
-        "aria-modal": continueOpen || nativeReview || removal || progressOpen ? undefined : "true",
-        inert: inertProp(continueOpen || Boolean(nativeReview || removal) || progressOpen),
+        "aria-modal": continueOpen || nativeReview || removal || progressOpen || privateEditor ? undefined : "true",
+        inert: inertProp(continueOpen || Boolean(nativeReview || removal) || progressOpen || privateEditor),
         "aria-labelledby": titleId,
         onClick: (event) => event.stopPropagation(),
         onKeyDown: (event) => {
@@ -1361,13 +1604,14 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
                     onClick: () => { if (beforeLeave()) onSimpleDone(); },
                   }, h(Icon, { name: "check", size: 13 }), t("标记完成")),
                   !task.archived && task.updatedAt && canUpdateProgress ? h("button", {
-                    type: "button", className: "sk-btn sk-add-progress", ref: progressTrigger, "aria-haspopup": "dialog",
+                    type: "button", className: "sk-btn sk-add-progress", "aria-haspopup": "dialog",
                     disabled: protection.busy || Boolean(subtaskBusy || issueBusy || acceptBusy || analyzeBusy),
-                    onClick: () => { if (beforeLeave()) setProgressDraft(""); },
+                    onClick: openProgress,
                   }, h(Icon, { name: "plus", size: 13 }), t("补充进展")) : null,
                   h("button", { type: "button", className: "sk-text sk-summary-edit", ref: editButton, disabled: saving || Boolean(protection.pending),
                     onClick: () => editPlanning("title") }, h(Icon, { name: "edit", size: 12 }), t("编辑"))),
                 !task.archived && task.status !== "done" && schedule,
+                (waiting.record || handoffBoard?.handoffWaitUnavailable) && waiting.section,
                 protection.reply?.error && protection.reply.touched === "status" ?
                   h("span", {role:"status", className:"sk-field-lock-receipt", "data-tone":"warn"}, protection.reply.text) : null,
                 pending.length ? renderPendingInteractions(pending, { openSession: openSourceSession, pushToast }) : null,
@@ -1376,7 +1620,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
                   "aria-label": t("交付与验收"),
                 },
                   h("div", { className: "sk-acceptance-heading" },
-                    h("h3", null, t("交付与验收")),
+                    h("h3", { ref: acceptanceHeading, tabIndex: -1 }, t("交付与验收")),
                     manual ? h("div", { className: "sk-overview-actions" },
                       !accepted || !acceptanceButton ? h("span", { className: "sk-acceptance-state" }, manual.label) : null,
                       accepted || !versions.length ? acceptanceButton : null) :
@@ -1385,6 +1629,8 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
                   deliveryDetails,
                   referenceJump,
                   acceptanceCriteria,
+                  proof,
+                  lesson.button,
                   versions.length ? h("div", { className: "sk-version-actions", ref: versionList },
                     versions.map((version, index) => h("div", { key: version.versionId },
                       h("span", null, deliveryActionText(version),
@@ -1401,7 +1647,16 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
                         : t("仅验收整项，保留 {0} 个待处理版本", [versions.length])),
                       acceptanceButton) : null) : null,
                   focusAcceptance && remainingSubtasks > 0 ? h("span", { className:"sk-note-tiny" }, t("还需完成 {0} 个子任务", [remainingSubtasks])) : remainingHint()) : null,
+                !standalone && (hasScopeProposal(task) || (task.archived && task.scopeProposal?.id)) ? h(ScopeProposal, {
+                  key: taskChoiceKey(task), task, beforeLeave, openSourceSession, onChanged, pushToast,
+                  headingRef: scopeHeading, beginResolution: beginScopeResolution,
+                  disabled: !canUpdateProgress || protection.busy || Boolean(subtaskBusy || issueBusy || acceptBusy || analyzeBusy || missing),
+                }) : !standalone && !missing && !task.archived && !task.scopeProposal && onOpenTask &&
+                    sameTaskChoice(scopeResult?.source, task) ? h(ScopeResult, {
+                  receipt: scopeResult, task, tasks, queue: scopeQueue, onOpenTask,
+                }) : null,
                 h("div", { className: "sk-task-overview" },
+                  onOpenTask && !missing && h(TaskDependencyImpact, { task, impact, onOpenTask }),
                   !pending.length && !task.writeOverlap && !issueSignal && (overviewSignal?.text || overviewSignal?.sessionId || overviewSignal?.taskId || nextSuggestion) ? h("div", { className: "sk-overview-item sk-drawer-next" },
                       h("h3", null, overviewSignal?.label && overviewSignal.label !== progressText ? overviewSignal.label : t("下一步")),
                       overviewSignal?.taskId && tasks.some((item) => item.id === overviewSignal.taskId)
@@ -1423,6 +1678,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
                     h("h3", null, goal?.text ? t("目标") : t("备注")), h(EvidenceQuote, { text:briefText })) : null,
                   externalBrief,
                   !showAcceptance && canAccept ? acceptanceCriteria : null,
+                  !showAcceptance && proof,
                   !focusAcceptance && !manual && !versions.length && acceptanceButton ? h("div", { className: "sk-overview-actions" },
                     !showAcceptance ? remainingHint() : null, acceptanceButton) : null),
               ),
@@ -1499,7 +1755,8 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
         archivedCompletion ? h("p", { className: "sk-note-tiny" }, t("任务已归档且已完成。请先恢复任务，再新增子任务或取消勾选。")) : null,
         !editing ? h(React.Fragment, null,
           !task.archived && task.projectId && h(TaskMemorySuggestions, {
-            key: task.projectId, task, tasks: memoryTasks, project: visibleProjects.find(item => item.id === task.projectId), pushToast,
+            key: JSON.stringify([handoffBoard?.storage?.boardId, task.projectId, task.id]), task,
+            boardId: handoffBoard?.storage?.boardId, tasks: memoryTasks, project: visibleProjects.find(item => item.id === task.projectId),
           }),
           h("details", { className: "sk-drawer-sec sk-drawer-fold sk-props-fold" },
             h("summary", null, t("任务属性")),
@@ -1639,7 +1896,7 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
               session.todoTotal ? h("span", null, t("待办 {0}/{1}", [session.todoDone, session.todoTotal])) : null,
           ),
         ) : null,
-        h(TaskLinks, { task, tasks, projects, host, run, panelRef: linksPanel, onOpenTask, beforeOpenSession: beforeLeave, reviewArchivedSession: reviewNative, pushToast }),
+        h(TaskLinks, { task, tasks, projects, impact, relationScope, host, run, panelRef: linksPanel, onOpenTask, beforeOpenSession: beforeLeave, reviewArchivedSession: reviewNative, pushToast }),
         standalone && task.captureKey ? h(CaptureLinks, { task, feed: sessionFeed, busy: protection.busy, reviewRemoval }) : null,
         task.reportedFiles?.length ? h("section", { className: "sk-drawer-sec" },
           h("h4", { className: "sk-drawer-sec-title", tabIndex: -1, ref: referencesHeading }, t("会话提及的文件")),
@@ -1740,8 +1997,10 @@ function TaskDrawer({ task, sessionFeed, missingSource = false, onDraftStatus, o
             ),
       ),
     ),
-    progressOpen ? h(TaskProgressDialog, { task, tasks: memoryTasks, draft: progressDraft, setDraft: setProgressDraft,
-      writable: canUpdateProgress, trigger: progressTrigger, onClose: () => setProgressDraft(null), onChanged }) : null,
+    waiting.dialog,
+    progressDialog,
+    lesson.dialog,
+    followup.dialog,
     removal ? h(CaptureRemovalDialog, { receipt: removal, task, guarded: dirty || missing || Boolean(pendingSave.current),
       onClose: () => setRemoval(null), onChanged, pushToast }) : null,
     nativeReview ? h(NativeSessionReview, { key:nativeReview.mode + ":" + nativeReview.sessionId, receipt:nativeReview, task, host,

@@ -8,9 +8,13 @@ function continuePurposes() {
 }
 
 /** Host 未就绪时的本地模板（0 token），保证「继续任务」可用。 */
-function localContinuePrompt(task, purpose, sessionId, issueFocus) {
-  if (issueFocus) {
-    return [t("任务：{0}", [issueFocus.title]), "", t("待处理问题："), issueFocus.issue.text, "",
+function localContinuePrompt(task, purpose, sessionId, itemFocus) {
+  if (itemFocus?.subtask) {
+    return [t("任务：{0}", [itemFocus.title]), "", t("未完成子任务"), itemFocus.subtask.text, "",
+      t("只推进上面这一项，先核对限制和所需信息，再说明结果和验证依据。不要代我验收整项任务。")].join("\n");
+  }
+  if (itemFocus) {
+    return [t("任务：{0}", [itemFocus.title]), "", t("待处理问题："), itemFocus.issue.text, "",
       t("只处理上面这个问题。先说明怎么核实，再提出处理步骤和验证方法；缺少信息时先问我。")].join("\n");
   }
   const goal = goalInfoOf(task);
@@ -83,25 +87,41 @@ function continuationOption(item, items, primary) {
   return label + " · " + suffix;
 }
 
-function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPurpose, initialSessionId, issueFocus, ctxProps, workspaces, pushToast, feedback, returnFocus, onClose, onDone, expectedRoute = null, onRefreshRoute }) {
+function ContinueTaskModal({ task, handoffBoard, memoryTasks, unavailable = false, initialTarget, initialPurpose, initialSessionId, itemFocus, ctxProps, workspaces, pushToast, feedback, returnFocus, onClose, onDone, expectedRoute = null, onRefreshRoute }) {
   const host = (ctxProps && ctxProps.host) || {};
   const standalone = host.standalone === true;
-  const [placementResult, setPlacementResult] = React.useState("");
+  const boardId = handoffBoard?.storage?.boardId;
+  const draftKey = !standalone && !itemFocus && boardId && task.createdAt && host.unplacedDrafts
+    ? JSON.stringify([boardId, task.id, task.createdAt]) : null;
+  const [recovered] = React.useState(() => draftKey ? host.unplacedDrafts.get(draftKey) : null);
+  const held = React.useRef(recovered);
+  React.useLayoutEffect(() => {
+    // Reopening the editor takes ownership from a delayed navigation.
+    if (recovered && host.unplacedDrafts.get(draftKey) === recovered) {
+      held.current = { ...recovered };
+      host.unplacedDrafts.set(draftKey, held.current);
+    }
+  }, []);
+  const [placementResult, setPlacementResult] = React.useState(recovered?.result || "");
   const session = sessionContextOf(task);
   const workspaceOptions = (workspaces || []).filter((item) => !item.synthetic || item.id === task.workspaceId);
   const sessions = task.sessions?.length ? task.sessions : session.sessionId ? [{ id: session.sessionId, title: session.title }] : [];
-  const [target, setTarget] = React.useState(initialTarget === "newSession" || !session.sessionId ? "newSession" : "session");
-  const [purpose, setPurpose] = React.useState(initialPurpose || "continue");
+  const [target, setTarget] = React.useState(recovered ? "session" : initialTarget === "newSession" || !session.sessionId ? "newSession" : "session");
+  const [purpose, setPurpose] = React.useState(recovered?.purpose || initialPurpose || "continue");
   const [optionsExpanded, setOptionsExpanded] = React.useState(null);
-  const [selectedId, setSelectedId] = React.useState(() => initialSessionId || session.sessionId || sessions[0]?.id || "");
+  const [selectedId, setSelectedId] = React.useState(() => recovered?.sessionId || initialSessionId || session.sessionId || sessions[0]?.id || "");
   const [requestedWorkspace, setWorkspaceId] = React.useState(() => task.workspaceId || (workspaceOptions.length === 1 ? workspaceOptions[0].id : ""));
   const [lostSession, setLostSession] = React.useState(false);
   const [lostWorkspace, setLostWorkspace] = React.useState(false);
-  const [prompt, setPrompt] = React.useState("");
+  const [prompt, setPrompt] = React.useState(recovered?.text || "");
   // The copy-only export has an independent editor. Switching between it
   // and the host draft never copies the user's private edits across.
   const [portable, setPortable] = React.useState(false);
   const [handoff, setHandoff] = React.useState(null);
+  const [picked, setPicked] = React.useState(null);
+  const [memoryFailure, setMemoryFailure] = React.useState(false);
+  const [copyNotice, setCopyNotice] = React.useState("");
+  const copying = React.useRef(null);
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState("");
   const [note, setNote] = React.useState("");
@@ -117,14 +137,18 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
   const returnToDraft = React.useRef(false);
   // Synchronous guards also cover a queued key/click before React repaints.
   const lifecycle = React.useRef({ confirming: false, placing: false, closed: false, unknown: false });
-  const draftMemory = React.useRef({ text: "", template: "", undoEdited: false, proposal: false });
+  const draftMemory = React.useRef({ text: recovered?.text || "", template: "", undoEdited: false, proposal: false });
   const handoffEdited = handoff && handoff.text !== handoff.initial;
   const switchDraft = () => {
-    if (busy || lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed) return;
-    if (!portable && !handoffEdited) {
+    if (busy || copying.current || lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed) return;
+    if (!portable && !handoff) {
       const text = portableHandoff(task, t, insightSource);
-      setHandoff({ text, initial: text, updatedAt: task.updatedAt });
+      setHandoff({ text, initial: text, updatedAt: task.updatedAt, waitReview: handoffWaitReview(handoffBoard, task),
+        owner: { ...taskChoice(task), updatedAt: task.updatedAt, projectId: task.projectId, boardId: handoffBoard?.storage?.boardId } });
     }
+    setPicked(null);
+    setCopyNotice("");
+    setMemoryFailure(false);
     lifecycle.current.portable = !portable;
     setPortable(!portable);
   };
@@ -146,8 +170,8 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
   const destinationKey = hasDestination ? target + ":" + (target === "session" ? sessionId : workspaceId) : "";
   const currentDestination = React.useRef(destinationKey);
   React.useLayoutEffect(() => {
+    if (!standalone && currentDestination.current !== destinationKey) setPlacementResult("");
     currentDestination.current = destinationKey;
-    if (!standalone) setPlacementResult("");
   }, [destinationKey, standalone]);
   React.useLayoutEffect(() => {
     if (selectedId && !chosenSession) setLostSession(true);
@@ -163,29 +187,69 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
   // to a restored/reused ID. A fresh opening can use the restored card.
   const lostSource = React.useRef(false);
   const [linkConflict, setLinkConflict] = React.useState(false);
-  const [issueUnverified, setIssueUnverified] = React.useState(false);
-  // A task revision is conservative on purpose: removing and re-adding an
-  // identical manual issue must never redirect an already reviewed draft.
-  const issueChanged = issueFocus && (task.createdAt !== issueFocus.createdAt || task.updatedAt !== issueFocus.updatedAt ||
-    !task.issues?.some(issue => issue.text === issueFocus.issue.text));
-  const copyOnly = unavailable || lostSource.current || linkConflict || issueUnverified || issueChanged;
-  const blockIssue = () => { lostSource.current = true; setIssueUnverified(true); };
-  const verifyIssue = async (signal) => {
-    const { issue, createdAt, updatedAt } = issueFocus;
-    const res = await command("task.continuePrompt", { id: task.id, target, sessionId, issueFocus: { issue, createdAt, updatedAt } }, signal);
+  const [itemUnverified, setItemUnverified] = React.useState(false);
+  // Removing and re-adding identical text must not redirect a reviewed draft.
+  const step = itemFocus?.subtask;
+  const itemChanged = itemFocus && (task.createdAt !== itemFocus.createdAt || task.updatedAt !== itemFocus.updatedAt ||
+    (step ? task.status === "done" || !task.subtasks?.some(item => item.id === step.id && !item.done && item.text === step.text)
+      : !task.issues?.some(issue => issue.text === itemFocus.issue.text)));
+  const staleDraft = recovered && (recovered.updatedAt !== task.updatedAt || !sessions.some(row => row.id === recovered.sessionId));
+  const copyOnly = unavailable || lostSource.current || linkConflict || itemUnverified || itemChanged || staleDraft;
+  const owner = portable && !copyOnly && sameTaskChoice(handoff.owner, task) && task.projectId === handoff.owner.projectId &&
+    task.updatedAt === handoff.owner.updatedAt ? handoff.owner : null;
+  const memoryDay = owner?.projectId && localDateKey(Date.now()), memoryLocale = displayLocale();
+  const available = React.useMemo(() => owner ? handoffMemoryOptions(owner, handoffBoard, memoryTasks) : null,
+    [owner, handoffBoard, memoryTasks, memoryDay, memoryLocale]);
+  const combined = picked && composeHandoffMemory(handoff.text, available, picked);
+  const invalidMemory = picked && (memoryFailure || !combined || (picked.preview && picked.preview !== combined));
+  const preview = !invalidMemory && picked?.preview;
+  const reviewed = React.useRef(null);
+  React.useEffect(() => {
+    if (invalidMemory) setMemoryFailure(true);
+  }, [invalidMemory]);
+  React.useLayoutEffect(() => {
+    reviewed.current = !confirmClose && !invalidMemory && !copyOnly && portable ? picked : null;
+    return () => { reviewed.current = null; };
+  });
+  const changeMemories = next => {
+    if (copying.current) return;
+    setCopyNotice("");
+    setMemoryFailure(false);
+    setPicked(next);
+  };
+  React.useLayoutEffect(() => {
+    if (preview) {
+      draftRef.current?.focus();
+      if (draftRef.current) draftRef.current.scrollTop = draftRef.current.scrollHeight;
+    }
+  }, [preview]);
+  const waiting = useHandoffWait({ board: handoffBoard, task, original: handoff?.waitReview,
+    disabled: copyOnly || !portable || confirmClose || !!busy, onChanged: onRefreshRoute, pushToast,
+    // A successful wait operation advances only its own revision. Never
+    // rebase a portable draft onto a newer task from the refresh.
+    onSaved: (record, fresh) => setHandoff(previous => ({ ...previous,
+      waitReview: { ...previous.waitReview, record, revision: record?.revision || fresh?.handoffWaitRevisions?.[task.id] },
+    })),
+  });
+  const blockItem = () => { lostSource.current = true; setItemUnverified(true); };
+  const verifyItem = async (signal) => {
+    const { issue, createdAt, updatedAt } = itemFocus;
+    const selection = step ? { subtaskFocus: { subtask: step, createdAt, updatedAt } } : { issueFocus: { issue, createdAt, updatedAt } };
+    const res = await command("task.continuePrompt", { id: task.id, target, sessionId, ...selection }, signal);
     const proof = res?.data || res;
     // Older services ignore the selector and return a general task prompt. It
     // is never displayed or placed (including after the confirmation click).
-    return proof?.verifiedIssue === issue.text && proof.taskId === task.id && proof.createdAt === createdAt &&
+    return (step ? proof?.verifiedSubtask === step.id : proof?.verifiedIssue === issue.text) &&
+      proof.taskId === task.id && proof.createdAt === createdAt &&
       proof.updatedAt === updatedAt && proof.target === target && (target !== "session" || (proof.sessionId && proof.sessionId === sessionId));
   };
   React.useLayoutEffect(() => {
-    if (!unavailable && !issueChanged) return;
+    if (!unavailable && !itemChanged) return;
     lostSource.current = true;
     polishAbortRef.current?.abort();
     setBusy((value) => value === "polish" ? "" : value);
-  }, [unavailable, issueChanged]);
-  const dirtyRef = React.useRef(false);
+  }, [unavailable, itemChanged]);
+  const dirtyRef = React.useRef(Boolean(recovered));
   const promptKeyRef = React.useRef("");
 
   const writeTemplate = (text) => {
@@ -206,6 +270,7 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
   const finishClose = () => {
     if (lifecycle.current.closed) return;
     lifecycle.current.closed = true;
+    if (draftKey && held.current && host.unplacedDrafts.get(draftKey) === held.current) host.unplacedDrafts.delete(draftKey);
     polishAbortRef.current?.abort();
     onClose();
   };
@@ -214,7 +279,7 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
     if (copyOnly || destinationLost) {
       // Preserve the reviewed draft; do not generate a template for another destination.
       // A refresh can win the race against the very first template response.
-      if (!dirtyRef.current && !draftMemory.current.text) writeTemplate(localContinuePrompt(task, purpose, sessionId, issueFocus));
+      if (!dirtyRef.current && !draftMemory.current.text) writeTemplate(localContinuePrompt(task, purpose, sessionId, itemFocus));
       setLoading(false);
       setNote("");
       return undefined;
@@ -225,17 +290,22 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
       setNote(t("已保留编辑。请核对草稿与当前用途和目标。"));
       return undefined;
     }
-    if (promptKeyRef.current === key) return undefined;
+    if (promptKeyRef.current === key) {
+      // Returning to the displayed template cancels the intervening request.
+      // Its aborted completion will never release the editor.
+      setLoading(false);
+      return undefined;
+    }
     const controller = new AbortController();
     setLoading(true);
     setNote("");
-    const request = inboxRequest(signal => issueFocus ? verifyIssue(signal) :
+    const request = inboxRequest(signal => itemFocus ? verifyItem(signal) :
       command("task.continuePrompt", { id: task.id, target, purpose, sessionId, destinationInEditor: !standalone }, signal), controller.signal, 5000);
     request.then((res) => {
         if (controller.signal.aborted || lostSource.current) return;
-        if (issueFocus) {
-          if (res !== true) blockIssue();
-          if (!dirtyRef.current) writeTemplate(localContinuePrompt(task, purpose, sessionId, issueFocus));
+        if (itemFocus) {
+          if (res !== true) blockItem();
+          if (!dirtyRef.current) writeTemplate(localContinuePrompt(task, purpose, sessionId, itemFocus));
           promptKeyRef.current = key;
           return;
         }
@@ -253,15 +323,15 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
       .catch(() => {
         if (controller.signal.aborted || lostSource.current || dirtyRef.current) return;
         promptKeyRef.current = key;
-        writeTemplate(localContinuePrompt(task, purpose, sessionId, issueFocus));
-        if (issueFocus) blockIssue();
+        writeTemplate(localContinuePrompt(task, purpose, sessionId, itemFocus));
+        if (itemFocus) blockItem();
         else setNote(t("已用当前任务内容生成草稿。"));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [target, purpose, task.id, task.updatedAt, sessionId, workspaceId, templateRevision, copyOnly, destinationLost, issueFocus]);
+  }, [target, purpose, task.id, task.updatedAt, sessionId, workspaceId, templateRevision, copyOnly, destinationLost, itemFocus]);
 
   const restoreTemplate = () => {
     if (lifecycle.current.confirming || lifecycle.current.placing) return;
@@ -280,28 +350,74 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
   };
 
   const copy = async () => {
-    if (!!lifecycle.current.portable !== portable || lifecycle.current.confirming || lifecycle.current.closed) return;
-    const ok = await copyToClipboard(portable ? handoff.text : prompt);
-    if (!ok) { draftRef.current?.focus(); draftRef.current?.select?.(); }
-    pushToast(ok ? t("提示词已复制") : t("浏览器拦截了剪贴板，请手动选择文本复制"), ok ? "info" : "error");
-    return ok;
+    const field = draftRef.current;
+    const value = portable ? picked ? preview : handoff.text : prompt;
+    if (copying.current || !value || !field || field.value !== value) return;
+    const valid = () => mountedRef.current && !!lifecycle.current.portable === portable &&
+      !lifecycle.current.closed && !lifecycle.current.confirming && draftRef.current === field &&
+      field.value === value && (!picked || reviewed.current === picked);
+    if (!valid()) return;
+    copying.current = field;
+    if (portable) { setBusy("copy"); setCopyNotice(""); }
+    // A remote edit or midnight expiry can precede the next board poll.
+    const verify = async () => {
+      const fresh = await inboxRequest(signal => apiRequest("/state?maintenance=summary", { signal }), null, 10000);
+      if (!valid()) return false;
+      if (handoffMemoryText(handoff.text, handoff.owner, fresh, memoryTasks, picked) === value) return true;
+      setMemoryFailure(true);
+      void onRefreshRoute?.();
+      return false;
+    };
+    try {
+      if (picked && !(await verify())) return;
+      if (!valid()) return;
+      // Don't retry a rejected clipboard write with stale memory text.
+      const ok = await copyToClipboard(value, () => !picked && valid());
+      if (!ok && picked && valid() && !(await verify())) return;
+      if (!valid()) return;
+      if (!ok) { field.focus(); field.select(); }
+      const manual = t("浏览器拦截了剪贴板，请手动选择文本复制");
+      if (portable) setCopyNotice(ok ? t("交接稿已复制，未发送。") : manual);
+      else pushToast(ok ? t("提示词已复制") : manual, ok ? "info" : "error");
+      return ok;
+    } catch {
+      if (valid()) setMemoryFailure(true);
+    } finally {
+      copying.current = null;
+      if (portable && mountedRef.current) setBusy("");
+    }
   };
   const toastCopiedOrManual = async (text) => {
+    if (step) {
+      setNote(text + t("，请手动复制提示词"));
+      return false;
+    }
     const copied = await copyToClipboard(prompt);
     pushToast(copied ? text + t("，提示词已复制") : text + t("，请手动复制提示词"), copied ? "info" : "error");
     return copied;
   };
 
+  const polishDisabled = handoffBoard?.settings?.aiEnabled === false;
   const polish = async () => {
-    if (issueFocus || lifecycle.current.portable || lostSource.current || lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed || !prompt.trim()) return;
+    if (polishDisabled || copyOnly || itemFocus || lifecycle.current.portable || lostSource.current || lifecycle.current.confirming || lifecycle.current.placing || lifecycle.current.closed || !prompt.trim()) return;
     polishAbortRef.current?.abort();
     const controller = new AbortController();
     polishAbortRef.current = controller;
+    const abortOnExit = () => controller.abort();
+    globalThis.addEventListener?.("pagehide", abortOnExit, { once: true });
     setBusy("polish");
     setNote("");
     showSuggestion(null);
     try {
-      const res = await command("task.polishPrompt", { id: task.id, prompt, expectedRoute }, controller.signal);
+      const cancelToken = newCreationIntentId();
+      // Some desktop transports keep the upstream request alive when the
+      // renderer aborts fetch. The separate POST carries only the ticket.
+      controller.signal.addEventListener("abort", () => {
+        void apiRequest("/command", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ op: "task.cancelPolish", payload: { cancelToken } }), keepalive: true })
+          .catch(() => host.draftNotice?.(t("未能确认润色已停止。请稍后核对模型用量。")));
+      }, { once: true });
+      const res = await command("task.polishPrompt", { id: task.id, prompt, expectedRoute, cancelToken }, controller.signal);
       if (controller.signal.aborted || !mountedRef.current) return;
       const data = (res && res.data) || res || {};
       const text = typeof data.prompt === "string" ? data.prompt : "";
@@ -318,8 +434,11 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
       setNote(t("润色失败，保留原文：") + cause.message);
       if (cause.code === "route-changed") void onRefreshRoute?.();
     } finally {
-      if (polishAbortRef.current === controller) polishAbortRef.current = null;
-      if (mountedRef.current && !controller.signal.aborted) setBusy("");
+      globalThis.removeEventListener?.("pagehide", abortOnExit);
+      if (polishAbortRef.current === controller) {
+        polishAbortRef.current = null;
+        if (mountedRef.current) setBusy("");
+      }
     }
   };
 
@@ -331,11 +450,11 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
     const stillSelected = () => !lostSource.current && currentDestination.current === destinationKey;
     try {
       // Re-read at the action boundary; the board can lag another window.
-      if (issueFocus) {
+      if (itemFocus) {
         let verified = false;
-        try { verified = await inboxRequest(verifyIssue, null, 5000); } catch { /* unavailable means copy only */ }
+        try { verified = await inboxRequest(verifyItem, null, 5000); } catch { /* unavailable means copy only */ }
         if (!mountedRef.current || !stillSelected()) return;
-        if (!verified) { blockIssue(); return; }
+        if (!verified) { blockItem(); return; }
       }
       if (standalone) {
         const result = await appendReviewedDraft(host, prompt);
@@ -353,7 +472,7 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
       // DSH can mount the destination asynchronously. A post-navigation check
       // cannot undo a draft written to a session that the card no longer owns.
       // An accepted normal navigation may unmount its originating global page.
-      const mayPlace = () => (!issueFocus || mountedRef.current) && lifecycle.current.placing &&
+      const mayPlace = () => (!itemFocus || mountedRef.current) && lifecycle.current.placing &&
         !lifecycle.current.closed && !lifecycle.current.confirming && stillSelected();
       if (target === "newSession") {
         const placement = await host.prepareSession?.(workspaceId, prompt, mayPlace);
@@ -366,8 +485,8 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
           await toastCopiedOrManual(t("未能确认草稿放置"));
           return;
         }
-        if (issueFocus) {
-          // An issue draft is deliberately narrower than a task hand-off:
+        if (itemFocus) {
+          // An item draft is deliberately narrower than a task hand-off:
           // placing text must not change task ownership or audit history.
           pushToast(t("提示词已放入输入框，确认后发送"), "info");
           finishClose();
@@ -393,7 +512,25 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
         onDone?.();
         return;
       }
-      const result = host.placeDraft ? await host.placeDraft(sessionId, prompt, mayPlace) : { ok: false, reason: "missing" };
+      if (draftKey) {
+        held.current = { text: prompt, purpose, sessionId, updatedAt: task.updatedAt, result: "unconfirmed" };
+        host.unplacedDrafts.set(draftKey, held.current);
+      }
+      const ownsDraft = () => !draftKey || host.unplacedDrafts.get(draftKey) === held.current;
+      const result = host.placeDraft ? await host.placeDraft(sessionId, prompt, () => ownsDraft() && mayPlace()) : { ok: false, reason: "missing" };
+      if (!ownsDraft()) return;
+      if (draftKey && !(result?.ok && result.result === "applied")) {
+        // Keep our own text even if the host removed the originating page.
+        // An existing draft or attachments in the input stay private.
+        const preserved = result?.result === "preserved";
+        const reason = preserved ? "occupied" : "unconfirmed";
+        held.current.result = reason;
+        setPlacementResult(reason);
+        host.draftNotice(preserved
+          ? t("输入框已有草稿。回原卡点“继续此任务”可取回本稿。")
+          : t("未确认放入。请检查输入框，回原卡点“继续此任务”可取回本稿。"));
+        return;
+      }
       if (result?.reason === "superseded") return; // do not copy or notify after another navigation
       if (!stillSelected()) return;
       if (result && result.ok) {
@@ -462,36 +599,46 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
         className: "sk-modal sk-continue-modal",
         ref: dialogRef,
         role: "dialog",
-        "aria-modal": "true",
+        "aria-modal": waiting.dialog ? undefined : "true",
+        inert: inertProp(!!waiting.dialog),
         "aria-labelledby": titleId,
         "aria-describedby": confirmClose ? titleId + "-discard" : undefined,
       },
-      h("h3", { id: titleId }, h(Icon, { name: "play", size: 15 }), issueFocus ? t("起草处理方案") : t("继续此任务")),
+      h("h3", { id: titleId }, h(Icon, { name: "play", size: 15 }), step ? t("只续办这一项") : itemFocus ? t("起草处理方案") : t("继续此任务")),
       h(
         "div",
         { className: "sk-modal-body", style: confirmClose ? { display: "none" } : undefined, inert: inertProp(confirmClose) },
         h("div", { className: "sk-continue-heading" },
           h("p", { className: "sk-continue-task-name" }, task.title),
-          !issueFocus && (!copyOnly || portable || handoff) && h("button", { type: "button", className: "sk-text",
+          !itemFocus && (!copyOnly || portable || handoff) && h("button", { type: "button", className: "sk-text",
             onClick: switchDraft, disabled: !!busy }, portable ? t("返回原草稿") : t("换工具续做"))),
         portable ? h(React.Fragment, null,
-          h("p", { className: "sub" }, t("只用这张卡片整理交接。请删去私密信息后复制，粘贴到其他工具。不会自动发送。")),
+          h("p", { className: "sub" }, t("复制前请删去私密信息。复制不会发送消息、设置提醒或更改任务状态。")),
           (copyOnly || task.updatedAt !== handoff.updatedAt) && h("p", { className: "sk-note-tiny", role: "status" },
             t("任务已变化，保留了这份交接稿。复制前请核对最新进展。")),
           h("label", { className: "sk-field sk-continue-draft-field" },
-            h("span", { className: "sk-field-label" }, t("交接草稿")),
-            h("textarea", { className: "sk-continue-textarea", ref: draftRef, "aria-label": t("交接草稿"),
-              value: handoff.text, spellCheck: false, rows: 12, onChange: event => {
-                if (lifecycle.current.confirming || !lifecycle.current.portable || lifecycle.current.closed) return;
+            h("span", { className: "sk-field-label" }, preview ? t("交接稿预览") : t("交接草稿")),
+            h("textarea", { className: "sk-continue-textarea", ref: draftRef, "aria-label": preview ? t("交接稿预览") : t("交接草稿"),
+              value: preview || handoff.text, readOnly: !!preview || busy === "copy", spellCheck: false, rows: 12, onChange: event => {
+                if (preview || copying.current || lifecycle.current.confirming || !lifecycle.current.portable || lifecycle.current.closed) return;
                 lifecycle.current.handoffEdited = event.target.value !== handoff.initial;
+                setCopyNotice("");
                 setHandoff({ ...handoff, text: event.target.value });
               } })),
-          h("p", { className: "sub" }, t("收到回复后，可用“粘贴回复建卡”提取进展，再选择这张任务卡。"))) :
+          invalidMemory ? h("p", { role: "alert", className: "sk-note-tiny" },
+            t("无法核对任务或项目记忆，未复制。移除引用后可继续编辑原稿。")) :
+            available && !preview && h(HandoffMemoryPicker, { options: available, draft: handoff.text, picked, onChange: changeMemories }),
+          !preview && h("p", { className: "sub" }, task.status !== "done" && !task.archived && task.createdAt && (task.projectId || !task.workspaceId)
+            ? t("收到回复后，回到原卡，点“补充进展 → 粘贴 AI 回复”核对后保存。")
+            : t("收到回复后，可用“补充进展”追加备注。")),
+          !preview && waiting.section) :
         h(React.Fragment, null,
         copyOnly
           ? h("p", { className: "sk-note-tiny", role: "status" }, linkConflict
             ? t("草稿已放入新会话，但原任务已变更，未自动关联。你仍可在这里复制草稿。")
-            : issueFocus ? t("未能核实原问题或任务版本。草稿仍可复制；请重新打开任务，确认问题后再放入会话。")
+            : staleDraft ? t("原任务或关联已变化。请复制保留的草稿，核对后再使用。")
+            : step ? t("未能核实这项子任务是否仍待办。可复制草稿，请重新打开任务核对。")
+            : itemFocus ? t("未能核实原问题或任务版本。草稿仍可复制；请重新打开任务，确认问题后再放入会话。")
             : t("原任务已归档或移除。草稿仍可编辑和复制；要放入会话，请从恢复后的任务重新打开。"))
           : standalone ? h("p", { className: "sub", role: "status" }, draftResultMessage(placementResult, host))
           : h("p", { className: "sub" }, t("草稿会放入会话输入框，由你检查后发送。")),
@@ -504,17 +651,17 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
             setHandoff(null);
             draftRef.current?.focus();
           } }, t("确认放弃交接稿"))),
-        !copyOnly && standalone ? !issueFocus && h(OptionPills, {
+        !copyOnly && standalone ? !itemFocus && h(OptionPills, {
           label: t("工作目的"), value: purpose, disabled: !!busy, onChange: setPurpose,
           options: Object.entries(purposeOptions).map(([value, [label]]) => ({ value, label })),
         }) : !copyOnly ? h("details", { className: "sk-continue-options", open: expanded, onToggle: (event) => {
           if (event.currentTarget.open !== expanded) setOptionsExpanded(event.currentTarget.open);
         } },
           h("summary", null,
-            h("span", null, issueFocus ? t("放入位置") : t("用途与位置")),
-            issueFocus ? h("small", null, destination) : h("small", null, purposeOptions[purpose]?.[0] || purposeOptions.continue[0], " · ", destination)),
+            h("span", null, itemFocus ? t("放入位置") : t("用途与位置")),
+            itemFocus ? h("small", null, destination) : h("small", null, purposeOptions[purpose]?.[0] || purposeOptions.continue[0], " · ", destination)),
           h("div", { className: "sk-continue-options-fields" },
-            !issueFocus ? h("div", { className: "sk-field" },
+            !itemFocus ? h("div", { className: "sk-field" },
               h("span", { className: "sk-field-label" }, t("工作目的")),
               h(OptionPills, {
                 label: t("工作目的"),
@@ -538,7 +685,7 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
                   "button",
                   { type: "button", "aria-pressed": target === "newSession", disabled: !!busy, className: target === "newSession" ? "is-on" : "", onClick: () => setTarget("newSession") },
                   t("新会话"),
-                  h("small", null, issueFocus ? t("仅放入草稿，不关联任务") : t("放入后关联此任务")),
+                  h("small", null, itemFocus ? t("仅放入草稿，不关联任务") : t("放入后关联此任务")),
                 ),
               )),
             target === "newSession" && workspaceOptions.length > 0 ? h("label", { className: "sk-field" },
@@ -599,10 +746,12 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
               draftRef.current?.focus();
             } }, t("保留原稿")))) : null,
         feedback ? h("div", { className: "sk-note-tiny", role: "status" }, feedback) : null,
-        !standalone && !issueFocus && !copyOnly && !suggestion && !polishTooLong && expectedRoute ? h("div",
+        !standalone && !itemFocus && !copyOnly && !suggestion && polishDisabled ? h("div", { className: "sk-note-tiny" },
+          t("AI 润色已关闭。如需使用，请在看板设置中开启「使用 AI 分析会话」。")) :
+        !standalone && !itemFocus && !copyOnly && !suggestion && !polishTooLong && expectedRoute ? h("div",
           { className: "sk-note-tiny", style: { overflowWrap: "anywhere" } },
           t("点击润色会将当前草稿发送给 {0}。", [modelLabel(expectedRoute.provider, expectedRoute.model)])) : null,
-        !standalone && !issueFocus && polishTooLong && !copyOnly ? h("div", { className: "sk-note-tiny" }, t("超过 3000 字的草稿可直接放入会话。精简后可使用 AI 润色。")) : null),
+        !standalone && !itemFocus && !polishDisabled && polishTooLong && !copyOnly ? h("div", { className: "sk-note-tiny" }, t("超过 3000 字的草稿可直接放入会话。精简后可使用 AI 润色。")) : null),
       ),
       confirmClose ? h("div", { className: "sk-modal-body", id: titleId + "-discard" },
         h("p", { role: "status" }, handoffEdited ? t("关闭会丢失这次草稿编辑。") : t("续做草稿尚未放入会话，关闭会丢失这次编辑。"))) : null,
@@ -611,12 +760,22 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
         h("button", { type: "button", className: "sk-btn danger", onClick: () => {
           if (lifecycle.current.confirming && !lifecycle.current.placing) finishClose();
         } }, t("确认放弃草稿"))) : portable ? h("div", { className: "sk-modal-foot" },
-          h("button", { type: "button", className: "sk-btn ghost", onClick: close }, t("取消")),
-          h("button", { type: "button", className: "sk-btn primary", onClick: copy, disabled: !handoff.text.trim() }, t("复制交接稿"))) : h(
+          copyNotice && !invalidMemory && h("div", { role: "status", className: "sk-preserved" }, copyNotice),
+          h("button", { type: "button", className: "sk-btn ghost", disabled: !!busy,
+            onClick: preview ? () => changeMemories({ ...picked, preview: null }) : close }, preview ? t("返回修改") : t("取消")),
+          picked && h("button", { type: "button", className: "sk-btn", disabled: !!busy,
+            onClick: () => changeMemories(null) }, t("移除引用")),
+          !invalidMemory && h("button", { type: "button", className: "sk-btn primary", disabled: !!busy || !handoff.text.trim(),
+            onClick: picked && !preview ? () => changeMemories({ ...picked, preview: combined }) : copy },
+            picked && !preview ? t("预览交接稿") : t("复制交接稿"))) : h(
         "div",
         { className: "sk-modal-foot" },
         !standalone && !copyOnly && placementResult === "preserved" && h("div", { className: "sk-preserved", role: "status" },
           t("新会话已有未发送的草稿。可复制本稿或改选会话。")),
+        !standalone && !copyOnly && ["occupied", "unconfirmed"].includes(placementResult) &&
+          h("div", { className: "sk-preserved", role: "status" }, placementResult === "occupied"
+            ? t("输入框已有草稿，已保留原草稿。本稿可在这里复制。")
+            : t("未确认放入。请先检查输入框，避免重复。")),
         !standalone && !copyOnly && hasDestination && h("button", {
           type: "button", className: "sk-text sk-draft-to", disabled: !!busy, title: destination,
           onClick: () => {
@@ -631,9 +790,10 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
         }, t("放入位置") + " · " + destination),
         h("button", { type: "button", className: "sk-btn ghost", onClick: close, disabled: busy === "place" }, t("取消")),
         h("button", { type: "button", className: copyPrimary ? "sk-btn primary" : "sk-btn", onClick: copy, disabled: loading || busy === "place" || !prompt.trim() }, t("复制草稿")),
-        standalone || issueFocus ? null : suggestion ? h("button", { type: "button", className: "sk-btn", onClick: () => suggestionRef.current?.focus() }, t("查看润色稿")) : h(
+        standalone || itemFocus ? null : suggestion ? h("button", { type: "button", className: "sk-btn", onClick: () => suggestionRef.current?.focus() }, t("查看润色稿")) : h(
           "button",
-          { type: "button", className: "sk-btn", onClick: polish, disabled: copyOnly || loading || !!busy || !prompt.trim() || polishTooLong, title: t("消耗 1 次 AI 调用") },
+          { type: "button", className: "sk-btn", onClick: polish, disabled: polishDisabled || copyOnly || loading || !!busy || !prompt.trim() || polishTooLong,
+            title: polishDisabled ? t("AI 润色已关闭。如需使用，请在看板设置中开启「使用 AI 分析会话」。") : t("消耗 1 次 AI 调用") },
           busy === "polish" ? t("润色中…") : t("AI 润色"),
         ),
         (!standalone || host.appendDraft) && h(
@@ -643,5 +803,6 @@ function ContinueTaskModal({ task, unavailable = false, initialTarget, initialPu
         ),
       ),
     ),
+    waiting.dialog,
   );
 }

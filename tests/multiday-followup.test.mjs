@@ -60,6 +60,21 @@ test("an incoming update clears a quiet reminder before the next clock tick", ()
   assert.equal(read([{ ...card, sessions: [{ inboxStamp: clock - 50 }] }]), null);
 });
 
+test("scope labels preserve full names, but use clean, trimmed keys for collisions", () => {
+  const name = "Very long project name ".repeat(14);
+  const project = { id: "long", name };
+  const workspace = { id: "ws", title: name };
+  assert.equal(api.labeledProjects([project])[0], project);
+  assert.equal(api.labeledWorkspaces([workspace], [])[0], workspace);
+  assert.equal(api.labeledWorkspaces([workspace], [{ id: "p", name: name.trim() }])[0].displayTitle,
+    "工作区：" + name.trim());
+  const twins = api.labeledProjects([{ id: "b", name: " Twin " }, { id: "a", name: "Twin" },
+    { id: "c", name: "Twin · #1" }, { id: "d", name: "Line\nBreak\u202e" }]);
+  assert.equal(twins[0].displayName, "Twin · #3");
+  assert.equal(twins[1].displayName, "Twin · #2");
+  assert.equal(twins[3].displayName, "Line Break");
+});
+
 test("a workspace and a personal project with the same title are separate navigation targets", () => {
   const spaces = [{id: "b", title: "Book club"}, {id: "a", title: "Book club"}, {id: "c", title: "Solo"}];
   const projects = [{id: "p", name: "Book club"}];

@@ -478,12 +478,25 @@ async function check(browser, { url, headers }, language) {
     assert.deepEqual(commands.filter(c => c.op === "transcript.preview").map(c => c.payload.history === true), [false, true, false]);
     assert.equal(commands.filter(c => c.op === "transcript.apply").length, 1);
 
+    // Creating this card moved it out of Backlog and protected its status.
+    // Exercise both a protected card and one with only that field released.
+    assert.ok(reviewed.lockedFields.includes("status"));
+    if (!zh) {
+      const unlocked = await cmd("task.unlock", { id: reviewed.id, expectedUpdatedAt: reviewed.updatedAt, fields: ["status"] });
+      assert.deepEqual(unlocked.lockedFields, reviewed.lockedFields.filter(field => field !== "status"));
+      assert.equal(unlocked.status, reviewed.status);
+      assert.equal(unlocked.progress, reviewed.progress);
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    }
+
     // A second read of the same reply must preserve newer progress and avoid
     // re-adding the step or reference already saved on the bound task.
     await openDsh();
     const linked = picker.locator(".sk-inbox-item").filter({ hasText: dsh.second });
     await btn("提取进展", "Extract progress", linked).click();
     assert.equal(await progress.inputValue(), "65");
+    assert.equal(await status.isDisabled(), zh);
+    assert.ok(await progress.isEnabled());
     assert.equal(await steps.inputValue(), "");
     assert.ok(await file("reports/check.md").isChecked());
     assert.ok(await file("reports/check.md").isDisabled());
@@ -506,7 +519,11 @@ async function check(browser, { url, headers }, language) {
     assert.equal(await recentOnly.count(), 0);
     await fit("dsh-history-update");
     // Keep the user's progress in one run, explicitly adopt the suggestion in the other.
-    if (!zh) {
+    if (zh) {
+      assert.ok(await status.isDisabled());
+      assert.equal(await btn("采用建议状态和进度", "Apply suggested status and progress").count(), 0);
+    } else {
+      assert.ok(await status.isEnabled());
       await status.selectOption("blocked");
       await btn("采用建议状态和进度", "Apply suggested status and progress").click();
       assert.equal(await status.inputValue(), "in_progress");
@@ -522,6 +539,7 @@ async function check(browser, { url, headers }, language) {
     assert.equal(updated.createdAt, reviewed.createdAt);
     assert.equal(updated.notes, notes + "\n\n" + update);
     assert.equal(updated.status, "in_progress");
+    assert.equal(updated.lockedFields.includes("status"), zh);
     assert.equal(updated.progress, zh ? 65 : 60);
     assert.deepEqual(updated.nextSteps, [dsh.next]);
     assert.deepEqual(updated.reportedFiles, ["reports/check.md"]);

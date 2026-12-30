@@ -177,7 +177,7 @@ test("source-only DSH pins cannot promote, rewrite or silently widen the publish
     { encoding: "utf8" });
   assert.notEqual(release.status, 0);
   assert.match(release.stderr, /source-only/i);
-  for (const suffix of [[], ["0.4.0-alpha.2"], ["0.4.0-rc.1", "0.4.0-rc.1"], ["0.4.0-rc.2"], [">=0.4.0-rc.1"]]) {
+  for (const suffix of [[], ["0.4.0-alpha.2"], ["0.4.0-rc.1", "0.4.0-rc.1"], ["0.4.0-rc.3"], ["0.4.1-alpha.2"], [">=0.4.0-rc.1"]]) {
     write(suffix);
     assert.notEqual(run("--check").status, 0);
   }
@@ -232,7 +232,8 @@ test("future releases must exclude next-minor prereleases in the builder and the
   for (const range of [unsafe, `${safe} || >=0.3.0-alpha.1`, `${safe} || >=0.3.0-rc.1`,
     `${safe} || >=0.3.0-rc.2`, `${safe} || 0.3.0-rc.6`, `${safe} || >=0.4.0-alpha.2`,
     `${safe} || 0.4.0-alpha.4`, `${safe} || >=0.4.0-alpha.3`, `${safe} || >=0.4.0-rc.1`,
-    `${safe} || 0.4.0-rc.2`, `${safe} || 0.4.0`, `${safe} || 0.3.0`]) {
+    `${safe} || 0.4.0-rc.3`, `${safe} || 0.4.1-alpha.2`, `${safe} || >=0.4.1-alpha.1`,
+    `${safe} || 0.4.1`, `${safe} || 0.4.0`, `${safe} || 0.3.0`]) {
     next.engines = { ...pkg.engines, dsh: range };
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(next));
     assert.throws(() => buildMarketIndex({ pkg: next, commit: COMMIT_B, previous: index }), /0\.3\.0-0/);

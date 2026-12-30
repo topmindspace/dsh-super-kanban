@@ -2,7 +2,7 @@
 // user-authored edits are used as evidence of a previous assistant turn.
 function replySnapshot(insight, stamp) {
   if (!insight) return null;
-  return { stamp, summary: insight.summary, status: insight.status, reason: insight.reason,
+  return { stamp, summary: insight.summary, goal: insight.goal, status: insight.status, reason: insight.reason,
     review: insight.review, nextSteps: insight.nextSteps, refs: insight.artifacts.map(item => item.ref), dueDate: insight.dueDate };
 }
 
@@ -35,6 +35,7 @@ function mergeSessionRows(previous, incoming, replace = false) {
       workspaceTitle: value.workspaceTitle || (value.event ? old?.workspaceTitle : ""),
       hostStamp: value.event ? old?.hostStamp : value.stamp,
       hidden: !changed && old.hidden, seen: !changed && old.seen,
+      ...(keep && value.stamp === old.stamp && { version: old.version, extractedFor: old.extractedFor }),
       last: value.last || old?.last, prior, proposal: value.proposal || (keep ? old?.proposal : null) });
   }
   // A full cache of unrelated, more recent rows must not evict a requested
@@ -77,12 +78,14 @@ function catchupReport(rows, tasks, standalone, owner) {
   let uncertain = 0, newer = 0;
   for (const row of rows) {
     const key = standalone ? row.key : row.id;
-    const task = owner(row);
-    if (!task || task.archived || task.status === "done" || !missing.delete(key)) continue;
+    const task = owner(row), shared = owner.shared?.(row);
+    if ((!shared && (!task || task.archived || task.status === "done")) || !missing.delete(key)) continue;
     matches.push(row);
-    const seen = sessionWatermark(task, row);
-    if (!row.stamp || !seen) uncertain++;
-    else if (row.stamp > seen) newer++;
+    // Count the conversation once, even if only one of its cards has
+    // already acknowledged this turn. A known update outranks uncertainty.
+    const stamps = (shared || [task]).map(item => sessionWatermark(item, row));
+    if (stamps.some(stamp => stamp && row.stamp > stamp)) newer++;
+    else if (!row.stamp || stamps.includes(0)) uncertain++;
     else continue;
     ids.add(row.id);
   }

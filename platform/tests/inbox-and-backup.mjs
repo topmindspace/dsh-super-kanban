@@ -194,6 +194,17 @@ async function checkInbox(page) {
   assert.ok(await button(page, "更新任务").isDisabled());
   assert.deepEqual((await state(page)).tasks, created.tasks);
   await include.check();
+  // The reviewed wording changed both the goal and the note. Selecting
+  // the original note alone does not acknowledge the goal conflict.
+  const comparison = dialog.locator(".sk-progress-compare");
+  const confirm = dialog.getByRole("checkbox", { name: "已核对冲突，仍要保存本次修改", exact: true });
+  assert.ok(await button(page, "更新任务").isDisabled());
+  assert.equal(await confirm.isChecked(), false);
+  await comparison.locator("summary").click();
+  const goal = comparison.locator('[data-state="conflict"]').filter({ hasText: "完成海报初稿" });
+  assert.match(await goal.innerText(), /目标冲突.*确认主色调与活动时间/);
+  await comparison.locator("summary").click();
+  await confirm.check();
   assert.ok(await button(page, "更新任务").isEnabled());
   assert.match(await summary.innerText(), /新增备注 1 段/);
   await summary.click();
@@ -201,6 +212,11 @@ async function checkInbox(page) {
   assert.match(await changes.innerText(), /原备注\s+主色调已定/);
   await include.uncheck();
   assert.ok(await button(page, "更新任务").isDisabled());
+  await include.check();
+  assert.equal(await confirm.isChecked(), false, "editing the selection requires a fresh conflict check");
+  assert.ok(await button(page, "更新任务").isDisabled());
+  await include.uncheck();
+  assert.deepEqual((await state(page)).tasks, created.tasks);
   await button(page, "返回列表").click();
   await button(page, "放弃编辑").click();
   await button(page, "关闭").click();

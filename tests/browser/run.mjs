@@ -2,7 +2,7 @@ import { verifyBriefDisable, verifyBriefClear } from "./brief-controls.mjs";
 import { verifyDraftTransfer, verifyProjectPlanning, verifyCrossToolUpdates, verifyMultiDay, verifyReschedule } from "./workbench-roundtrip.mjs";
 import { verifyCaptureReview, verifyPersonalTasks } from "./personal-tasks.mjs";
 import { verifyManualLog } from "./manual-log.mjs";
-import { verifyProgressUpdate } from "./progress-update.mjs";
+import { verifyCardReply, verifyProgressUpdate } from "./progress-update.mjs";
 import { translatedCard, verifyReviewedInputs } from "./reviewed-inputs.mjs";
 import { verifyDeliveryDecisions } from "./delivery-decisions.mjs";
 import { verifyFilteredSources } from "./filtered-sources.mjs";
@@ -11,10 +11,30 @@ import { verifyPortfolioMock } from "./portfolio-review.mjs";
 import { verifyToday, verifyTodayAdvisorRouteDrain, verifyTodayAdvisor, verifyUrgentToday, verifyScheduleConflict } from "./today.mjs";
 import { seedLongBoard, verifyLongBoard } from "./long-board.mjs";
 import { verifyDailyWork, verifyProjectTaskDestination } from "./daily-work.mjs";
-import { verifySessionInbox } from "./session-inbox.mjs";
+import { splitSessionCards, verifySessionInbox, verifySplitSession } from "./session-inbox.mjs";
 import { verifyBoardWriteAccess } from "./board-write-access.mjs";
 import { verifyTaskTags } from "./task-tags.mjs";
+import { verifyProjectFocus } from "./project-focus.mjs";
+import { verifyProjectNext } from "./project-next.mjs";
+import { handoffWait } from "./handoff-wait.mjs";
+import { handoffMemory } from "./handoff-memory.mjs";
+import { replyEvidence } from "./reply-evidence.mjs";
+import { replyPlacement } from "./reply-placement.mjs";
+import { projectAction } from "./project-action.mjs";
+import { projectRisk } from "./project-risk.mjs";
+import { progressReconcile } from "./progress-reconcile.mjs";
+import { lessonSuggestion } from "./lesson-suggestion.mjs";
+import { phaseResults } from "./phase-results.mjs";
+import { commitments } from "./commitments.mjs";
+import { acceptanceProof } from "./acceptance-proof.mjs";
+import { waitReconcile } from "./wait-reconcile.mjs";
+import { projectDigest } from "./project-digest.mjs";
+import { proofFollowup } from "./proof-followup.mjs";
+import { acceptanceLesson } from "./acceptance-lesson.mjs";
+import { caseDependencyImpact } from "./dependency-impact.mjs";
+import { verifyProjectIntake } from "./project-intake.mjs";
 import { verifyProjectWorkspace } from "./project-workspace.mjs";
+import { verifyProjectCheck, pendingVerificationCase, verifyMovedReview } from "./project-review.mjs";
 import { verifyDeadlineShortcut } from "./deadlines.mjs";
 import { drainFixtureRoutes, startFixture, multiToolCase, multiDayCase } from "./fixture.mjs";
 import { verifyHostFirstBoardUnmount } from "./board-refresh-unload.mjs";
@@ -27,7 +47,7 @@ import { verifyBoundedAttention, verifyIdeaPromotionRebases, verifyQuickChatKeep
 import { verifyArchivedTaskStatus } from "./round-six-archive.mjs";
 import { verifyBulkDeleteConfirmation } from "./round-six-bulk.mjs";
 import { verifyArchiveEmptyRecovery } from "./round-six-empty.mjs";
-import { verifyContinuationDraftExit } from "./round-six-continuation.mjs";
+import { verifyContinuationDraftExit, verifyDetachedDraft } from "./round-six-continuation.mjs";
 import { verifyHiddenSideSync, verifyHiddenSideSyncCache, verifyHiddenSideSyncFailures,
   verifyHiddenMaintenance, verifySideInboxDraft } from "./round-six-side.mjs";
 
@@ -80,6 +100,8 @@ import { verifyFloatingArchivedSource, verifyFloatingChecklistHandoff, verifyNat
 import { verifyTaskDraftSource, verifyBatchFilterSelection } from "./round-twenty-four-task-flow.mjs";
 import { verifyOverlayAiRecovery, verifyManualAiScanAndQuota } from "./round-twenty-five-ai-decisions.mjs";
 import { verifyColumnDraftLifetime, verifyExportResponse } from "./round-twenty-six-ux.mjs";
+import { scopeFixture, queueFixture, verifyScopeProposal, verifyScopeQueue } from "./scope-proposal.mjs";
+import { verifyRecoveryIsolation, verifySourceIsolation } from "./recovery-isolation.mjs";
 import { verifyBackupGoals } from "./board-package.mjs";
 import { verifyFloatingLandingAndSearch, verifyFloatingForegroundEvents } from "./round-twenty-seven-floating.mjs";
 import { verifyCardDecisionFlow } from "./round-twenty-seven-cards.mjs";
@@ -165,8 +187,15 @@ try {
       } finally { await context.close(); }
     } finally { await fixture.close(); }
   };
+  for (const action of ["create", "reopen", "ignore"]) {
+    await run("ScopeProposal-" + action, scopeFixture, (...args) => verifyScopeProposal(...args, action));
+  }
+  await run("ScopeProposal-queue", queueFixture, verifyScopeQueue);
+  await run("MovedReview", pendingVerificationCase, verifyMovedReview);
+  await run("RecoveryIsolation", { extraTasks: 0, prepareState(state) { state.recoveryRequired = "partial"; } }, verifyRecoveryIsolation);
+  await run("SourceRecoveryIsolation", { extraTasks: 0, prepareState(state) { state.recoveryRequired = "sources"; } }, verifySourceIsolation);
   await run("InstallGuide", { empty: true }, verifyInstallGuide);
-  await run("Board", { linkedContinuation: true }, async (page, url) => {
+  await run("Board", { linkedContinuation: true, prepareState(state) { state.settings.aiEnabled = true; } }, async (page, url) => {
     await page.goto(url);
     await verifyBoard(page);
     report("Passed navigation, idea promotion, continuation review, delivery acceptance, session linking and backup recovery.");
@@ -186,7 +215,31 @@ try {
       await run("SessionInbox", { extraTasks: 0, linkedContinuation: true }, (page, url, fixture) => verifySessionInbox(page, url, fixture, language));
       await run("TaskTags", { extraTasks: 2 }, (page, url, fixture) => verifyTaskTags(page, url, fixture, language));
       await run("DeadlineShortcut", { extraTasks: 2, overdueTasks: true }, (page, _url, fixture) => verifyDeadlineShortcut(page, fixture, language));
+      await run("ProjectFocus", { prepareState: seedWorkbenchNavigation }, (page, url, fixture) => verifyProjectFocus(page, url, fixture, language));
+      await run("ProjectNext-" + language, { empty: true }, (page, url) => verifyProjectNext(page, url, language));
+      await run("HandoffWait-" + language, { extraTasks: 0 }, (page, url) => handoffWait(page, url, language));
+      await run("HandoffMemory-" + language, { empty: true }, (page, url) => handoffMemory(page, url, language));
+      await run("CardFlow-ReplyEvidence-" + language, { empty: true }, (page, url) => replyEvidence(page, url, language));
+      await run("CardFlow-ReplyPlacement-" + language, { extraTasks: 0, linkedContinuation: true, alternateContinuation: true,
+        prepareState(state) { state.tasks[0].createdAt = state.projects[0].updatedAt = state.tasks[0].updatedAt; } },
+        (page, url) => replyPlacement(page, url, language));
+      await run("CardFlow-ProjectAction-" + language, { empty: true }, (page, url) => projectAction(page, url, language));
+      await run("ProgressReconcile-" + language, { empty: true }, (page, url, fixture) => progressReconcile(page, url, language, false, fixture));
+      await run("PhaseResults-" + language, { empty: true }, (page, url, fixture) => phaseResults(page, url, language, false, fixture));
+      await run("Commitments-" + language, { empty: true }, (page, url, fixture) => commitments(page, url, language, false, fixture));
+      await run("AcceptanceProof-" + language, { empty: true }, (page, url, fixture) => acceptanceProof(page, url, language, false, fixture));
+      await run("WaitReconcile-" + language, { empty: true }, (page, url, fixture) => waitReconcile(page, url, language, false, fixture));
+      await run("ProjectDigest-" + language, { empty: true }, (page, url, fixture) => projectDigest(page, url, language, false, fixture));
+      await run("ProofFollowup-" + language, { extraTasks: 0, linkedContinuation: true,
+        prepareState(state) { state.tasks[0].createdAt = state.projects[0].updatedAt = state.tasks[0].updatedAt; } },
+        (page, url, fixture) => proofFollowup(page, url, language, false, fixture));
+      await run("ProjectRisk-" + language, { empty: true }, (page, url) => projectRisk(page, url, language));
+      await run("LessonSuggestion-" + language, { empty: true }, (page, url) => lessonSuggestion(page, url, language));
+      await run("CardFlow-AcceptanceLesson-" + language, { empty: true }, (page, url) => acceptanceLesson(page, url, language));
+      await run("DependencyImpact-" + language, { empty: true }, (page, url) => caseDependencyImpact(page, url, language));
+      await run("ProjectIntake", { extraTasks: 0 }, (page, url, fixture) => verifyProjectIntake(page, url, fixture, language));
       await run("ProjectWorkspace", { extraTasks: 3, chatAnswer: "Offline project findings" }, (page, url, fixture) => verifyProjectWorkspace(page, url, fixture, language));
+      await run("ProjectCheck-" + language, { empty: true }, (page, url) => verifyProjectCheck(page, url, language));
       await run("PortfolioMock", { extraTasks: 2, chatAnswer: "T1: Confirm release timing\nT1: Duplicate\nT99: Unknown\n[Click](https://invalid.example)" },
         async (page, url, fixture) => {
           const command = async (op, payload) => {
@@ -245,6 +298,8 @@ try {
     for (const language of ["zh", "en"]) await run("TaskBrief", {extraTasks:0}, (page,url) => verifyTaskBrief(page,url,language));
     await run("ReviewedInputs", { extraTasks: 0, prepareState: translatedCard }, verifyReviewedInputs);
     for (const language of ["zh", "en"]) await run("ProgressUpdate", {extraTasks:0}, (page,url) => verifyProgressUpdate(page,url,language));
+    await run("SplitSession", { extraTasks: 2, prepareState: splitSessionCards }, verifySplitSession);
+    for (const language of ["zh", "en"]) await run("CardReply", {extraTasks:0}, (page,url) => verifyCardReply(page,url,language));
     for (const language of ["zh", "en"]) await run("ManualLog", {extraTasks:0}, (page,url) => verifyManualLog(page,url,language));
     for (const language of ["zh", "en"]) {
       await run("DraftTransfer", { empty: true }, (page, url) => verifyDraftTransfer(page, url, language));
@@ -303,7 +358,12 @@ try {
     await run("BulkDeleteConfirmation", { extraTasks: 2 }, (page, _url, fixture) => verifyBulkDeleteConfirmation(page, fixture));
     report("Passed archived-card status guards and cross-window bulk delete confirmation.");
     await run("ArchiveEmptyRecovery", { empty: true }, (page, _url, fixture) => verifyArchiveEmptyRecovery(page, fixture));
-    await run("ContinuationDraftExit", {}, (page, _url, fixture) => verifyContinuationDraftExit(page, fixture));
+    await run("ContinuationDraftExit", { gatedPolish: true }, (page, _url, fixture) => verifyContinuationDraftExit(page, fixture));
+    for (const lang of ["zh", "en"]) await run("DetachedDraft-" + lang, {
+      linkedContinuation: true, extraTasks: 0, chatAnswer: "Unused", prepareState(state) {
+        state.tasks[0].createdAt = state.tasks[0].updatedAt;
+      },
+    }, (page, url, fixture) => verifyDetachedDraft(page, url, fixture, lang));
     await run("HiddenSideSync", { extraTasks: 0 }, verifyHiddenSideSync);
     await run("HiddenSideSyncCache", { extraTasks: 0 }, verifyHiddenSideSyncCache);
     await run("HiddenSideSyncFailures", {}, verifyHiddenSideSyncFailures);
@@ -324,7 +384,7 @@ try {
     report("Passed scoped drawer keyboard navigation and unsaved settings exit.");
     await run("ColumnPagerFocus", {}, (page, _url, fixture) => verifyColumnPagerFocus(page, fixture));
     await run("ProjectCreateRetry", {}, (page, _url, fixture) => verifyProjectCreateRetry(page, fixture));
-    await run("MergeReviewVersions", { extraTasks: 0 }, (page, _url, fixture) => verifyMergeReviewVersions(page, fixture));
+    await run("MergeReviewVersions", scopeFixture, (page, _url, fixture) => verifyMergeReviewVersions(page, fixture));
     await run("IgnoredSessionPages", { extraTasks: 0 }, (page, _url, fixture) => verifyIgnoredSessionPages(page, fixture));
     report("Passed column pager focus, project retry, merge review and paginated ignored sessions.");
     await run("ChangedAcceptance", {}, (page, _url, fixture) => verifyChangedAcceptance(page, fixture));
@@ -337,6 +397,7 @@ try {
     report("Passed guarded bulk updates, source folder choice and paginated artifacts.");
     await run("RecoveryRelationshipOrder", { empty: true }, (page, _url, fixture) => verifyRecoveryRelationshipOrder(page, fixture));
     await run("DiscardCancelsPolish", { gatedPolish: true, extraTasks: 0 }, (page, _url, fixture) => verifyDiscardCancelsPolish(page, fixture));
+    await run("DetachedPolish", { gatedPolish: true, extraTasks: 0 }, (page, _url, fixture) => verifyDiscardCancelsPolish(page, fixture, true));
     await run("IdeaDeleteReview", { empty: true }, (page, _url, fixture) => verifyIdeaDeleteReview(page, fixture));
     await run("ImportTargetOwnership", {}, (page, _url, fixture) => verifyImportTargetOwnership(page, fixture));
     await run("ImportTargetOwnership", {}, async (page, _url, fixture) => {

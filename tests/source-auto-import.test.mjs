@@ -51,6 +51,44 @@ function board(t, connections, read, prep) {
   return { ...f, command, rawCommand: f.command, manual };
 }
 
+for (const archived of ["true", null, true, false, undefined]) {
+  test("source polling requires an intact project archive flag: " + JSON.stringify(archived), async t => {
+    const key = src(), calls = [];
+    const f = board(t, [key], input => { calls.push(input.tool); return { rows: [row(key, "poster")] }; });
+    await f.command("source.autoImport", { ...key, enabled: true });
+    await f.command("project.update", { id: p1, patch: { archived: true } });
+    const raw = f.disk();
+    assert.equal(raw.settings.autoScan, false);
+    assert.equal(raw.projects[0].archived, true);
+    raw.projects[0].archived = archived;
+    const bytes = Buffer.from(JSON.stringify(raw));
+    fs.writeFileSync(f.stateFile, bytes);
+    f.restart();
+    t.mock.timers.tick(5000);
+    await tick();
+    // This project was just archived by the service. Removing the field
+    // from this complete record cannot authorize the reader to run again.
+    const damaged = typeof archived !== "boolean";
+    const read = () => createStore({ dshHome: f.home }).readBackup(JSON.parse(bytes), { native: true });
+    if (!damaged && !archived) {
+      await eventually(async () => (await f.board()).data.tasks.length === 1);
+      assert.deepEqual(calls, [key.tool]);
+    } else {
+      assert.deepEqual(calls, []);
+      assert.equal((await f.board()).data.tasks.length, 0);
+    }
+    if (!damaged) return assert.doesNotThrow(read);
+    assert.throws(read);
+    assert.equal((await f.board()).data.storage.recoveryRequired, "partial");
+    const dir = path.join(path.dirname(f.stateFile), "backups");
+    assert.ok(fs.readdirSync(dir).some(name => fs.readFileSync(path.join(dir, name)).equals(bytes)));
+    f.restart();
+    t.mock.timers.tick(5000);
+    await tick();
+    assert.deepEqual(calls, []);
+  });
+}
+
 test("one explicit grant survives restart; separate refresh never admits a new ID; created cards have truthful provenance and scan counts", async t => {
   const a = src(), calls = [];
   const f = board(t, [a, src("claude", { autoRefresh: true })], input => {
@@ -144,6 +182,48 @@ test("archive, delete, unlink and backup cannot recreate source refs without a m
   assert.equal(revived.externalRefs[0].nativeId,"deleted");
   assert.equal((await f.manual()).scan.newTasks,0);
 });
+
+for (const epoch of [false, true]) {
+  test("a lost global list cannot recreate a real unlinked session, syncEpoch=" + epoch, async t => {
+    const a = src("opencode", grant()), calls = [];
+    const f = board(t, [a], input => {
+      calls.push(input.tool);
+      return { rows: [row(a, "unlinked", Date.now())] };
+    });
+    const [card] = (await f.manual()).tasks;
+    await f.command("source.unlink", { id: card.id, tool: a.tool, nativeId: "unlinked" });
+    const restart = async () => {
+      calls.length = 0;
+      f.restart();
+      t.mock.timers.tick(5000);
+      await tick();
+      return eventually(async () => {
+        const { data } = await f.board();
+        return data.scan.state !== "running" && data;
+      });
+    };
+    assert.deepEqual((await restart()).tasks.map(t => t.id), [card.id]);
+    assert.deepEqual(calls, [a.tool]);
+    const raw = f.disk();
+    assert.deepEqual(raw.localSources[0].ignored, []);
+    assert.deepEqual(raw.externalImportExclusions, ["opencode:unlinked"]);
+    delete raw.externalImportExclusions;
+    delete raw.pairEpoch;
+    delete raw.syncEpoch;
+    if (epoch) raw.syncEpoch = crypto.randomUUID();
+    const review = await f.command("backup.preview", { backup: { state: raw } });
+    const bytes = Buffer.from(JSON.stringify(raw));
+    fs.writeFileSync(f.stateFile, bytes);
+    for (let i = 0; i < 2; i++) {
+      const view = await restart();
+      assert.deepEqual({ calls, ids: view.tasks.map(t => t.id), grants: review.consent.autoImports },
+        { calls: [], ids: [card.id], grants: 0 });
+      assert.equal(view.storage.recoveryRequired, "partial");
+      assert.equal(importStart(view.localSources[0]), 0);
+      assert.deepEqual(fs.readFileSync(f.stateFile), bytes);
+    }
+  });
+}
 
 for (const field of ["ignored", "paused", "externalImportExclusions"]) {
   test("damaged source consent cannot import excluded sessions: " + field, async t => {
@@ -347,3 +427,76 @@ test("a full ignore list refuses a new exclusion instead of reactivating the old
   assert.equal(final.length, 500);
   assert.ok(final.includes("old-1") && final.includes("next"));
 });
+
+for (const fromBackup of [false, true]) {
+  test("a grant in a sibling project proves an ignored list is missing even without board markers, backup=" + fromBackup, async t => {
+    const a = src("opencode", grant()), b = src("opencode", { scope: scope2 });
+    const other = src("claude", { ...grant(), autoRefresh: true });
+    const separate = src("opencode", { ...grant(), directory: path.join(directory, "other") });
+    const calls = [];
+    const f = board(t, [b, a, other, separate], input => {
+      calls.push([input.tool, input.directory]);
+      return { rows: [row(input, input.directory === directory ? "hidden" : "elsewhere", Date.now())] };
+    });
+    const { token } = await f.command("source.preview", b);
+    await f.command("source.apply", { token, nativeId: "hidden", action: "ignore" });
+    const raw = f.disk();
+    const lost = raw.localSources.find(c => c.scope === scope2);
+    assert.deepEqual(lost.ignored, ["hidden"]);
+    assert.equal(importStart(lost), 0);
+    delete lost.ignored;
+    delete raw.externalImportExclusions;
+    delete raw.pairEpoch;
+    delete raw.syncEpoch;
+    calls.length = 0;
+    if (fromBackup) {
+      const backup = { state: raw };
+      const review = await f.command("backup.preview", { backup });
+      assert.deepEqual([review.consent.paused, review.consent.autoImports], [2, 0]);
+      assert.equal((await f.rawCommand("backup.restore", { backup, ...review, backupHash: "expired" })).status, 409);
+      await f.command("backup.restore", { backup, ...review });
+    } else {
+      fs.writeFileSync(f.stateFile, JSON.stringify(raw));
+    }
+    f.restart();
+    t.mock.timers.tick(5000);
+    await tick();
+    const state = await eventually(async () => {
+      const { data } = await f.board();
+      return data.scan.state !== "running" && data;
+    });
+    assert.deepEqual({ calls, tasks: state.tasks.map(t => t.title) }, { calls: [], tasks: [] });
+    assert.equal(state.storage.recoveryRequired, fromBackup ? undefined : "partial");
+    assert.deepEqual(state.localSources.filter(c => c.tool === a.tool && c.directory === directory)
+      .map(c => [!!c.paused, importStart(c)]), [[true, 0], [true, 0]]);
+    assert.equal(state.localSources.filter(c => importStart(c)).length, 0);
+    assert.equal(state.localSources.filter(c => !c.paused).length, 2);
+    assert.equal(state.localSources.find(c => c.tool === "claude").autoRefresh, true);
+    if (fromBackup) assert.deepEqual(state.localSources.find(c => c.scope === scope2).ignored, ["hidden"]);
+    const scanned = await f.manual();
+    assert.deepEqual(scanned.tasks, []);
+    assert.deepEqual(calls, []);
+    f.restart();
+    assert.equal((await f.board()).data.storage.recoveryRequired, fromBackup ? undefined : "partial");
+  });
+}
+
+for (const competing of [false, true]) {
+  test("restore keeps cross-project ignores and never resolves a contested intake by dropping a grant: " + competing, async t => {
+    const a = src("opencode", grant()), other = src("claude", grant());
+    const b = src("opencode", { scope: scope2, ignored: ["private"], ...(competing && grant()) });
+    const f = board(t, [a, b, other], key => ({ rows: ["private", "normal"].map(id => row(key, id, now)) }));
+    const backup = (await f.get("/export")).data;
+    backup.state.localSources = [a, other];
+    const preview = await f.command("backup.preview", { backup });
+    await f.command("backup.restore", { backup, ...preview });
+    f.restart();
+    const cards = (await f.manual()).tasks;
+    const titles = tool => cards.filter(c => c.externalRefs[0].tool === tool).map(c => c.title).sort();
+    assert.deepEqual(titles("opencode"), competing ? [] : ["normal"]);
+    assert.deepEqual(titles("claude"), ["normal", "private"]);
+    assert.deepEqual(f.disk().localSources[0].ignored, ["private"]);
+    assert.equal(preview.consent.sourceIgnores, 1);
+    assert.equal(preview.consent.autoImports, competing ? 1 : 2);
+  });
+}

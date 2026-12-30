@@ -6,6 +6,90 @@ import { randomBytes } from "node:crypto";
 import { board, seed } from "./helpers/package-fixture.mjs";
 import { createStore } from "../server/store.mjs";
 import { createBackupSchedule, hasBackupSchedule } from "../server/backup-schedule.mjs";
+import { proposalKey } from "../server/acceptance.mjs";
+import { decryptPackage } from "../server/package-lock.mjs";
+
+test("live and independent DSH schedules preserve only genuine locks through proposal review", async t => {
+  const { runDueBackup } = await import("../server/backup-once.mjs");
+  const src = board(t, "dsh");
+  const controls = { password: randomBytes(18).toString("base64") };
+  const locks = [["status"], ["goal", "priority", "status"], ["priority"]];
+  for (const [i] of locks.entries()) {
+    const row = await src.cmd("task.create", { title: "Accepted " + i, goal: "Deliver proof" });
+    await src.cmd("task.accept", { id: row.id });
+  }
+  const dir = dirname(src.disk);
+  const store = createStore({ dshHome: dirname(dirname(dir)) });
+  const { state } = store.load();
+  for (const [i, task] of state.tasks.entries()) {
+    const proposal = { title: "New request", goal: "Deliver new work", nextSteps: ["Book"], subtasks: [],
+      sessionId: "synthetic-" + i, seq: 12, engine: "rules" };
+    task.scopeProposal = { ...proposal, id: proposalKey(proposal) };
+    task.lockedFields = locks[i];
+    if (!locks[i].includes("status")) task.acceptedStatusReleased = true;
+  }
+  store.saveState(state);
+  const original = fs.readFileSync(src.disk);
+  assert.ok(JSON.parse(original).tasks.every(task => task.scopeProposal.legacyGuard));
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const clock = createBackupSchedule({ store, standalone: false, current: () => state }, () => yesterday.getTime());
+  try {
+    await clock.command({ op: "set", enabled: true, time: "00:00", expectedRevision: "initial", ...controls });
+  } finally { clock.stop(); }
+  assert.equal(await runDueBackup(dir), "generated");
+  assert.deepEqual(fs.readFileSync(src.disk), original);
+  const files = fs.readdirSync(join(dir, "scheduled")).sort();
+  assert.equal(files.length, 2);
+  for (const [index, file] of files.entries()) {
+    const dst = board(t, "dsh"), label = index === 0 ? "live" : "one-shot";
+    const bytes = fs.readFileSync(join(dir, "scheduled", file));
+    const clear = [];
+    await decryptPackage({ ...controls, size: bytes.length, put: chunk => clear.push(chunk),
+      read: (start, size) => bytes.subarray(start, start + size) });
+    assert.equal(Buffer.concat(clear).includes("legacyGuard"), false, label);
+    const preview = await dst.preview(bytes, 200, controls);
+    await dst.restore(bytes, preview, 200, controls);
+    dst.restart();
+    const restored = (await dst.call("/state")).tasks;
+    for (const row of restored) {
+      assert.ok(row.scopeProposal?.id, label);
+      await dst.cmd("task.resolveScope", { id: row.id, proposalId: row.scopeProposal.id, action: "ignore",
+        expectedCreatedAt: row.createdAt, expectedUpdatedAt: row.updatedAt });
+    }
+    dst.restart();
+    for (const [i, row] of (await dst.call("/state")).tasks.entries()) {
+      assert.deepEqual(row.lockedFields, locks[i], label);
+      assert.equal(row.acceptedStatusReleased, state.tasks[i].acceptedStatusReleased, label);
+      assert.equal(row.scopeProposal, undefined, label);
+    }
+  }
+});
+
+test("existing DSH backups peel only the original guard for the same revision", async t => {
+  const f = board(t, "dsh");
+  const { id } = await f.cmd("task.create", { title: "Proof" });
+  await f.cmd("task.accept", { id });
+  const store = createStore({ dshHome: dirname(dirname(dirname(f.disk))) });
+  const { state } = store.load();
+  const proposal = { title: "New request", goal: "Another draft", nextSteps: [], subtasks: [],
+    engine: "rules", sessionId: "synthetic", seq: 9 };
+  state.tasks[0].scopeProposal = { ...proposal, id: proposalKey(proposal) };
+  store.saveState(state);
+  const saved = JSON.parse(fs.readFileSync(f.disk));
+  assert.deepEqual(store.readBackup(structuredClone(saved)).tasks[0].lockedFields, ["status"]);
+  for (const change of [
+    task => { task.updatedAt = "2001-01-01T00:00:00.000Z"; },
+    task => { delete task.scopeProposal.id; },
+    task => { task.lockedFields.push("priority"); },
+    task => { task.lockedFields.reverse(); },
+  ]) {
+    const copy = structuredClone(saved);
+    change(copy.tasks[0]);
+    const keep = copy.tasks[0].lockedFields.slice();
+    assert.deepEqual(store.readBackup(copy).tasks[0].lockedFields, keep);
+  }
+});
 
 test("password protects the entire transfer and fails closed before a single write", async t => {
   const src = board(t), dst = board(t, "dsh");

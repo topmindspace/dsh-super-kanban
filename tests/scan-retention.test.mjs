@@ -12,7 +12,8 @@ import { request } from "./helpers/card-write-fixture.mjs";
 const quote = "A unique phrase available only in the middle of the session.";
 const next = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms));
 
-function seed(t, { count = 1, onAsk, answer, settings = {}, filler = 0, workspaces = null } = {}) {
+function seed(t, { count = 1, onAsk, answer, settings = {}, filler = 0, workspaces = null, truncateFirst = false,
+  title, todo = "Inspect the fixture", prompt = "Prepare detailed migration deliverables and validation tests" } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "board-scan-queue-"));
   const oldHome = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
@@ -23,12 +24,12 @@ function seed(t, { count = 1, onAsk, answer, settings = {}, filler = 0, workspac
     const ev = (type, seq, data) => ({ type, seq, time: now + seq, data });
     const events = [
       ev("session", 1, { id, createdAt: now, cwd: home }),
-      ev("session/title", 2, { title: "Audit " + id }),
-      ev("user/message", 3, { content: [{ type: "text", text: "Prepare detailed migration deliverables and validation tests" }] }),
+      ev("session/title", 2, { title: title ?? "Audit " + id }),
+      ev("user/message", 3, { content: [{ type: "text", text: prompt }] }),
       ev("turn/start", 4, { turn: 1 }),
       ev("assistant/message", 5, { message: { content: [{ type: "text", text: quote }] } }),
       ev("tool/call", 6, { name: "write", callId: "example", arguments: JSON.stringify({ path: "notes.md" }) }),
-      ev("todo/write", 7, { todos: [{ content: "Inspect the fixture", status: "pending" }] }),
+      ev("todo/write", 7, { todos: todo ? [{ content: todo, status: "pending" }] : [] }),
       ...Array.from({ length: filler }, (_, i) => ev("assistant/message", 8 + i, { message: {
         content: [{ type: "text", text: id + ":" + i + ":" + "0123456789abcdef".repeat(375) }],
       } })),
@@ -51,6 +52,10 @@ function seed(t, { count = 1, onAsk, answer, settings = {}, filler = 0, workspac
     async *stream() {
       calls++;
       if (onAsk) await onAsk(calls, { ids, write });
+      if (truncateFirst && calls === 1) {
+        yield { type: "finish", reason: { kind: "max-tokens" } };
+        return;
+      }
       const tasks = ["Migration", "Verification"].map(title => ({
         title, goal: title + " for the sample project", status: "in_progress", priority: "P1", progress: 30,
         keyFacts: [], issues: [], milestones: [], subtasks: [], nextSteps: [], tags: [], reason: title, confidence: 0.8,
@@ -158,7 +163,7 @@ test("budgeted jobs recover citations after the read phase; deferred jobs retain
   assert.equal(b.scan.aiCalls, 5); assert.equal(b.scan.aiPending, 4);
   assert.equal(b.tasks.length, 14);
   for (const task of b.tasks) {
-    assert.ok(task.subtasks.some(x => x.text === "Inspect the fixture"));
+    assert.equal(task.subtasks.some(x => x.text === "Inspect the fixture"), task.ai.engine === "rules");
     if (task.ai.engine === "llm") {
       const ref = task.evidence.find(e => e.quote === quote);
       assert.deepEqual([ref?.seq, ref?.time, ref?.kind, ref?.text], [5, f.now + 5, "assistant", quote]);
@@ -173,6 +178,24 @@ test("a newer log is not judged using an older digest; next incremental scan pic
   assert.equal(b.tasks.some(t => t.primarySessionId === f.ids[3]), false);
   const again = await f.scan("incremental");
   assert.equal(again.tasks.some(t => t.primarySessionId === f.ids[3] && t.sessions[0].seqEnd === 11), true);
+});
+
+test("scan notice keeps genuine budget deferrals separate from a changed version and a broken log", async t => {
+  const f = seed(t, { count: 9, settings: { aiBudgetMode: "fixed", maxAiCallsPerScan: 5 },
+    // Wait for the first two calls to finish. Their results still await writeback.
+    onAsk(n, { ids, write }) { if (n === 3) write(ids[0], true); } });
+  fs.writeFileSync(f.file(f.ids[8]), "invalid synthetic session");
+  const { scan, usage } = await f.scan();
+  assert.deepEqual([scan.resultKind, scan.sessionReadFailures, scan.applyFailures, scan.aiDeferredReason],
+    ["partial", 1, 1, "budget"]);
+  assert.deepEqual([scan.aiCalls, scan.tokens, scan.aiPending, usage.budgetUsed], [5, 500, 4, 5]);
+  assert.match(scan.message, /已处理 7 个会话 · 1 个会话读取失败 · 1 个会话的结果未应用/);
+  assert.match(scan.message, /AI 5 次\/500 tokens/);
+  assert.match(scan.message, /核对后重新扫描/);
+  assert.match(scan.message, /剩余 3 个会话下次扫描继续/);
+  const again = await f.scan("incremental");
+  assert.equal(again.scan.aiCalls, 4, "a changed but still eligible session can be analyzed along with the three deferred ones");
+  assert.equal(again.scan.aiPending, 0);
 });
 
 function allowNewAnalysis(f) {
@@ -204,6 +227,153 @@ test("background review matches existing split subjects independent of order, an
   assert.ok(result.tasks.find(c=>c.title==="Docs" && c.goal.text==="New reference"));
 });
 
+async function firstModelPass(t, { limit = 2, todo = true, files = false, wait = "guide",
+  truncateFirst = false, dependency = false, titles = ["Check diagrams", "Prepare guide"] } = {}) {
+  const f = seed(t, { truncateFirst, settings: { aiEnabled: false, maxTasksPerSession: limit },
+    title: "Prepare guide", todo: todo ? "Guide preface" : null, prompt: "Prepare the guide and check all the diagrams.",
+    answer(_n, tasks) {
+      return { tasks: titles.map((title, index) => ({ ...tasks[index], title, goal: title + " for review" })) };
+    },
+  });
+  if (files) fs.writeFileSync(path.join(f.home, "notes.md"), "Guide draft");
+  const initial = await f.scan();
+  const [card] = initial.tasks;
+  assert.deepEqual([initial.tasks.length, f.calls(), card.title, card.origin, card.ai.engine],
+    [1, 0, "Prepare guide", "auto", "rules"]);
+  assert.deepEqual(card.subtasks.map(item => [item.text, item.source]), todo ? [["Guide preface", "todo"]] : []);
+  assert.equal(card.artifacts.length > 0, files);
+  if (dependency) {
+    const dependent = (await f.command("task.create", { title: "Publish guide" })).data.data;
+    assert.equal((await f.command("task.relate", { id: dependent.id, taskId: card.id, type: "depends_on" })).status, 200);
+  }
+  if (wait) {
+    const owner = wait === "other" ? (await f.command("task.create", { title: "Another draft" })).data.data : card;
+    const saved = await f.command("handoff.wait", { boardId: initial.storage.boardId, id: owner.id,
+      expectedCreatedAt: owner.createdAt, expectedUpdatedAt: owner.updatedAt, expectedRevision: null,
+      wait: { who: "Fixture editor", what: "Private draft feedback", followUpDate: "2030-02-28" } });
+    assert.equal(saved.status, 200);
+  }
+  assert.equal((await f.command("settings.update", { patch: { aiEnabled: true } })).status, 200);
+  const before = await f.board();
+  assert.deepEqual(before.tasks.find(row => row.id === card.id), card);
+  assert.equal(before.handoffWaits.length, wait ? 1 : 0);
+  if (wait === "unreadable") fs.writeFileSync(path.join(f.home, "storages", "super-kanban", "handoff-waits.json"), "{");
+  const result = await f.scan();
+  assert.equal(f.calls(), truncateFirst ? 2 : 1);
+  if (truncateFirst) assertCompactUsage(result);
+  if (wait === "unreadable") assert.equal(result.handoffWaitUnavailable, true);
+  else assert.deepEqual(result.handoffWaits, before.handoffWaits);
+  return { f, card, before, result };
+}
+
+function assertCompactUsage({ scan, usage }) {
+  assert.deepEqual([scan.aiCalls, scan.tokens, usage.budgetUsed, usage.attempts, usage.tokens], [1, 100, 1, 2, 100]);
+}
+
+for (const limit of [1, 3]) {
+  test("compact retry matches the original subject before keeping one result at limit " + limit, async t => {
+    const { card, result } = await firstModelPass(t, { truncateFirst: true, limit });
+    assert.equal(result.scan.resultKind, "complete");
+    assert.deepEqual(result.tasks.map(row => [row.id, row.title, row.goal.text, row.ai.engine, row.subtasks]),
+      [[card.id, "Prepare guide", "Prepare guide for review", "llm", card.subtasks]]);
+    assert.equal(result.tasks[0].sessions[0].splitSubject, true);
+    assert.equal(result.handoffWaits[0].id, card.id);
+  });
+}
+
+for (const [reason, titles] of [
+  ["no matching subject", ["Check diagrams", "Publish release"]],
+  ["two matching subjects", ["Prepare guide", " Prepare   GUIDE. "]],
+]) {
+  test("compact retry with " + reason + " preserves the protected card without a second charge", async t => {
+    const { f, card, result } = await firstModelPass(t, { truncateFirst: true, titles });
+    assert.equal(result.scan.resultKind, "partial");
+    assert.deepEqual(result.tasks, [card]);
+    const details = await f.command("scan.details", { startedAt: result.scan.startedAt });
+    assert.equal(details.data.data.failures[0].reason, "split-subject-unmatched");
+    assert.equal((await f.scan("incremental")).scan.resultKind, "partial");
+    assert.equal(f.calls(), 2);
+  });
+}
+
+test("compact retry without a bound card still creates at most one task", async t => {
+  const f = seed(t, { truncateFirst: true, settings: { maxTasksPerSession: 3 } });
+  const result = await f.scan();
+  assertCompactUsage(result);
+  assert.deepEqual(result.tasks.map(row => [row.title, row.ai.engine]), [["Migration", "llm"]]);
+});
+
+test("first AI split preserves a rules card referenced only by an incoming dependency", async t => {
+  const { before, card, result } = await firstModelPass(t, { todo: false, wait: null, dependency: true,
+    titles: ["Check diagrams", "Publish release"] });
+  assert.deepEqual(card.relations || [], []);
+  assert.deepEqual(before.tasks.find(row => row.id !== card.id).relations, [{ type: "depends_on", taskId: card.id }]);
+  assert.equal(result.scan.resultKind, "partial");
+  assert.deepEqual(result.tasks, before.tasks);
+});
+
+for (const limit of [1, 2]) {
+  test("first AI split matches the rules card before applying the cap of " + limit, async t => {
+    const { card, result } = await firstModelPass(t, { limit, files: true });
+    assert.equal(result.scan.resultKind, "complete");
+    assert.equal(result.tasks.length, limit);
+    const guide = result.tasks.find(row => row.id === card.id);
+    assert.deepEqual([guide.title, guide.goal.text, guide.ai.engine, guide.sessions[0].splitSubject],
+      ["Prepare guide", "Prepare guide for review", "llm", true]);
+    assert.deepEqual(guide.subtasks, card.subtasks);
+    assert.deepEqual(guide.artifacts, card.artifacts);
+    assert.equal(result.handoffWaits[0].id, guide.id);
+    if (limit > 1) {
+      const diagrams = result.tasks.find(row => row.id !== card.id);
+      assert.deepEqual([diagrams.title, diagrams.goal.text, diagrams.subtasks, diagrams.artifacts],
+        ["Check diagrams", "Check diagrams for review", [], []]);
+    }
+  });
+}
+
+for (const [protection, options] of [
+  ["checklist", { wait: null }],
+  ["deliverable", { todo: false, wait: null, files: true }],
+  ["private wait", { todo: false }],
+  ["unreadable private wait", { todo: false, wait: "unreadable" }],
+]) {
+  test("first AI split without a matching subject preserves the rules card and its " + protection, async t => {
+    const { f, card, result } = await firstModelPass(t, { ...options,
+      titles: ["Check diagrams", "Publish release"] });
+    assert.equal(result.scan.resultKind, "partial");
+    assert.deepEqual(result.tasks, [card]);
+    const details = await f.command("scan.details", { startedAt: result.scan.startedAt });
+    assert.equal(details.data.data.failures[0].reason, "split-subject-unmatched");
+    assert.equal((await f.scan("incremental")).scan.resultKind, "partial");
+    assert.equal(f.calls(), 1);
+  });
+}
+
+test("first AI split rejects two matches for the original rules card before capping", async t => {
+  const { card, result } = await firstModelPass(t, { limit: 1, titles: ["Prepare guide", " Prepare   GUIDE. "] });
+  assert.equal(result.scan.aiFailures, 1);
+  assert.deepEqual(result.tasks, [card]);
+});
+
+test("first AI split can refine an unprotected rules title without changing another card's wait", async t => {
+  const { card, result } = await firstModelPass(t, { todo: false, wait: "other",
+    titles: ["Prepare illustrated guide", "Check diagrams"] });
+  assert.equal(result.scan.resultKind, "complete");
+  assert.equal(result.tasks.find(row => row.id === card.id).title, "Prepare illustrated guide");
+  assert.ok(result.tasks.some(row => row.title === "Check diagrams"));
+  assert.equal(result.tasks.find(row => row.id === result.handoffWaits[0].id).title, "Another draft");
+});
+
+for (const truncateFirst of [false, true]) {
+  test((truncateFirst ? "compact retry" : "first response") +
+      " with a single AI subject can refine a rules title with a checklist and private wait", async t => {
+    const { card, result } = await firstModelPass(t, { truncateFirst, titles: ["Prepare illustrated guide"] });
+    assert.equal(result.scan.resultKind, "complete");
+    assert.deepEqual(result.tasks.map(row => [row.id, row.title, row.subtasks]),
+      [[card.id, "Prepare illustrated guide", card.subtasks]]);
+  });
+}
+
 test("the one-card creation limit does not select an unrelated first result on later scans", async t => {
   const f = seed(t, { settings: { maxTasksPerSession: 1 }, answer(n, tasks) {
     return { tasks: n === 1 ? tasks : [
@@ -221,6 +391,51 @@ test("the one-card creation limit does not select an unrelated first result on l
     [[original[0].id, "Migration", "Updated plan"]]);
   assert.equal(f.calls(), 2);
 });
+
+for (const mode of ["rules", "scan", "explicit", "matching", "raised limit"]) {
+  test("one retained split subject stays isolated across restart: " + mode, async t => {
+    const f = seed(t, { settings: { maxTasksPerSession: 1 }, answer(n, tasks) {
+      if (n === 1) return { tasks };
+      if (mode === "raised limit") return { tasks: tasks.reverse() };
+      const part = mode === "matching" ? tasks[0] : tasks[1];
+      return { tasks: [{ ...part, goal: "Revised " + part.title }] };
+    } });
+    const first = await f.scan();
+    assert.deepEqual(first.tasks.map(row => row.title), ["Migration"]);
+    const { id } = first.tasks[0];
+    const events = [
+      ["user/message", { content: [{ type: "text", text: "Only work on Verification." }] }],
+      ["turn/start", { turn: 2 }],
+      ["todo/write", { todos: [{ content: "Adjust diagram contrast", status: "pending" }] }],
+      ["deliverables/presented", { files: [{ path: "diagram.svg", description: "Diagram proof" }] }],
+      ["turn/end", { turn: 2, reason: { kind: "completed" } }],
+    ].map(([type, data], i) => JSON.stringify({ type, seq: 11 + i, time: f.now + 60_000 + i, data }));
+    fs.writeFileSync(path.join(f.home, "diagram.svg"), "fixture");
+    fs.appendFileSync(f.file(f.ids[0]), zlib.zstdCompressSync(Buffer.from(events.join("\n") + "\n")));
+    f.restart();
+    const clock = Date.now;
+    t.mock.method(Date, "now", () => clock() + 240_000);
+    if (mode === "rules" || mode === "raised limit") {
+      const patch = mode === "rules" ? { aiEnabled: false } : { maxTasksPerSession: 2 };
+      assert.equal((await f.command("settings.update", { patch })).status, 200);
+    }
+    const before = (await f.board()).tasks;
+    if (mode === "explicit") {
+      const result = await f.command("task.analyze", { id });
+      assert.equal(result.status, 200);
+      assert.equal(result.data.data.unchanged, true);
+    } else await f.scan("incremental");
+    const { tasks } = await f.board();
+    assert.equal(f.calls(), mode === "rules" ? 1 : 2);
+    assert.equal(tasks.length, mode === "raised limit" ? 2 : 1);
+    const original = tasks.find(row => row.id === id);
+    assert.equal(original.title, "Migration");
+    assert.deepEqual([original.subtasks, original.artifacts], [[], []]);
+    if (mode === "matching") assert.equal(original.goal.text, "Revised Migration");
+    else if (mode === "raised limit") assert.equal(tasks.find(row => row.id !== id).title, "Verification");
+    else assert.deepEqual(tasks, before);
+  });
+}
 
 test("an explicitly bound card keeps the owner's progress and only the matching subject's next steps", async t => {
   const f = seed(t, { settings: { maxTasksPerSession: 1 }, answer(_n, tasks) {
@@ -264,6 +479,8 @@ test("ambiguous split review keeps cards and their successful checkpoint; only e
   const meta=()=>JSON.parse(fs.readFileSync(path.join(f.home,"storages","super-kanban","sessions-cache.json"))).sessions[f.ids[0]].meta;
   const checkpoint=meta().aiLastSeq, partial=await f.scan("incremental");
   assert.equal(partial.scan.resultKind,"partial"); assert.equal(partial.scan.aiCalls,1);
+  assert.match(partial.scan.message,/扫描未完成 · 1 个会话的结果未应用 · AI 1 次\/100 tokens/);
+  assert.doesNotMatch(partial.scan.message,/扫描范围|下次扫描继续/);
   const visible=task=>[task.id,task.title,task.goal.text,task.ai,task.issues,task.tags];
   assert.deepEqual(partial.tasks.map(visible),initial.tasks.map(visible));
   assert.equal(meta().aiLastSeq,checkpoint); assert.notEqual(meta().aiIgnored,true);

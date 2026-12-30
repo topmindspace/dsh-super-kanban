@@ -101,6 +101,23 @@ test("disabled clocks are idle; a running service snapshots without a page or a 
   assert.throws(() => set(scheduler), { code: "storage-unavailable" });
 });
 
+test("a current brief retains manual issues after acceptance and verification after a move to Done", t => {
+  const f = fixture(t);
+  const done = { status: "done", completionBasis: "user", sessionContext: { verificationPending: true } };
+  f.persist([
+    card("review", done),
+    card("accepted", { ...done, acceptedAt: iso(tickAt(7)), issues: [{ source: "manual", text: "Private issue" }] }),
+    card("old", { status: "done", issues: [{ source: "ai", text: "Old issue" }] }),
+  ]);
+  const scheduler = f.open();
+  set(scheduler);
+  f.setTime(tickAt(9, 9));
+  f.fire();
+  const [row] = scheduler.read().history;
+  assert.deepEqual([row.review, row.blocked], [1, 1]);
+  assert.doesNotMatch(f.onDisk(), /Private|Old issue/);
+});
+
 test("the scheduled review queue keeps unresolved versions on accepted tasks and excludes retired references", t => {
   const f = fixture(t);
   const versions = [{ id: randomUUID(), at: iso(tickAt(7)), reviewedAt: iso(tickAt(7)), decision: "revise",

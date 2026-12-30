@@ -15,7 +15,7 @@ export function readSidecar(file, limit) {
   try {
     const info = fs.fstatSync(fd);
     if (!info.isFile() || info.nlink !== 1 || info.size > limit) throw unavailable();
-    return JSON.parse(fs.readFileSync(fd, "utf8"));
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(fd)));
   } catch { throw unavailable(); }
   finally { fs.closeSync(fd); }
 }

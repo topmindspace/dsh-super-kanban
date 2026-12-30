@@ -57,7 +57,7 @@ function AiModelBlock({ draft, set, catalog, saving }) {
         "div",
         { className: "label" },
         h("label", { className: "sk-sr-only", htmlFor: selectId }, t("模型")),
-        h("span", null, t("用于之后的扫描、重新分析、润色和快聊。")),
+        h("span", null, t("快聊使用此模型。开启「使用 AI 分析会话」后，扫描、重新分析和续做草稿润色也可使用。")),
       ),
       catalog.status === "unavailable"
         ? null
@@ -529,8 +529,10 @@ function SettingsModal({ standalone, settings, writeBlock, onRetryWrite, route, 
           h("div", { className: "sk-setting-line" },
             h("div", null, h("b", null, t("使用 AI 分析会话")), h("p", { id: titleId + "-privacy" },
               t("开启后，所选模型会收到会话摘要，以及当前关联卡片的标题和状态（如有）。"),
-              draft.aiEnabled ? " " + (draft.autoScan ? t("自动扫描也可调用模型；验收由你确认。") :
-                t("仅在你发起扫描或重新分析时可调用；验收由你确认。")) : " " + t("关闭后，扫描只在运行 DSH 的设备上整理，不调用模型。快聊和润色仍会使用模型。"))),
+              " ", draft.aiEnabled
+                ? (draft.autoScan ? t("自动扫描也可调用模型；验收由你确认。") : t("仅手动扫描和重新分析会发送会话摘要。验收由你确认。")) +
+                  " " + t("只有点击「AI 润色」才会发送续做草稿。")
+                : t("关闭后，扫描和重新分析只用本地规则，续做草稿的「AI 润色」不可用。快聊（含「润色」模式）仍可单独调用模型。"))),
             h("button", { type: "button", className: cx("sk-switch", draft.aiEnabled && "on"), role: "switch",
               "aria-checked": draft.aiEnabled, "aria-label": t("使用 AI 分析会话"), "aria-describedby": titleId + "-privacy",
               onClick: () => set({ aiEnabled: !draft.aiEnabled }) }, h("i"))),
@@ -538,8 +540,8 @@ function SettingsModal({ standalone, settings, writeBlock, onRetryWrite, route, 
             h("div", null, h("b", null, t("模型")), h("p", { className: route?.ok === false && draft.aiEnabled ? "sk-setting-warn" : undefined }, settingsModelState(route)),
               h("p", null, t("在模型窗口中确认后立即生效。"))),
             h("button", { className: "sk-btn", type: "button", onClick: event => { if (!frozen()) onModel(event); } }, t("切换模型"))),
-          settingsHelp(t("数据与隐私"), t("关闭 AI 分析时，扫描只使用本地规则。看板数据留在本机，模型和凭证由 DSH 管理。"),
-            t("点击「AI 润色」会把当前草稿发给所选模型。")),
+          settingsHelp(t("数据与隐私"), t("关闭 AI 分析时，扫描和重新分析只使用本地规则。看板数据保存在本机，模型和凭证由 DSH 管理。"),
+            t("开启 AI 分析后，点击「AI 润色」会把当前续做草稿发给所选模型。快聊不受此开关影响。")),
           draft.aiEnabled ? h("details", { className: "sk-settings-group" },
             h("summary", null,
               h("span", null, usage && dailyRemaining === 0 ? t("今日分析额度已用完") : t("分析额度和用量")),
@@ -575,7 +577,7 @@ function SettingsModal({ standalone, settings, writeBlock, onRetryWrite, route, 
                     (usage.lastScan.calls === 1 ? t("上次扫描 1 次调用") : t("上次扫描 {0} 次调用", [usage.lastScan.calls])) + " · " + fmtTokens(usage.lastScan.tokens) + " tokens · " + fmtDuration(usage.lastScan.durationMs)),
                 )
               : null,
-              settingsHelp(t("额度说明"), t("每次分析占 1 个额度，失败也计入。模型重试可能产生多个请求，快聊由提供方另行计量。"),
+              settingsHelp(t("额度说明"), t("会话分析和续做草稿润色共用每日额度。每次分析或润色计 1 次，失败也计入。模型重试可能产生多个请求，快聊由提供方另行计量。"),
                 isAutoBudgetMode(draft.aiBudgetMode)
                   ? t("自动使用当日剩余额度，单次最多约 10 分钟；超出后剩余会话下次扫描继续")
                   : t("超出后本次其余会话用规则卡，下次扫描继续分析"),

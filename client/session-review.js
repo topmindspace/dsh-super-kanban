@@ -51,15 +51,25 @@ function sessionTargets(tasks, row, standalone, projectId) {
 // A title supplied by the user, earlier context or AI can differ from the
 // chat title. Only surface a single eligible, visible card in the chosen
 // project. Keep ambiguous matches in the explicit destination picker.
-function suggestedSessionTarget(choices, visible, title, projectId) {
+function suggestedSessionTarget(choices, visible, title, projectId, goal = "", sourceGoal = "", summary = "", tasks = []) {
   const source = sessionTitleKey(title);
+  const requested = stepKey(goal || "");
+  // Refined wording cannot redirect a source that named a different goal.
+  if (sourceGoal && requested !== stepKey(sourceGoal)) return null;
   if (!source || !visible?.size) return null;
+  // A long result already recorded in this scope outweighs a matching
+  // title, including when the original card is closed or absent from view.
+  const matches = summary.trim().length >= 16 ? tasks.filter(card =>
+    (card.projectId || "") === (projectId || "") && !reviewAdditions(card.editText ? { ...card, ...card.editText } : card, summary, []).additions.length) : [];
+  if (matches.length > 1) return null;
   let found = null;
   for (const option of choices) {
     const current = visible.get(option.task.id);
+    const taskGoal = option.task.editText?.goal ?? option.task.goal?.text ?? option.task.goal;
     if (!current || current.createdAt !== option.task.createdAt || current.updatedAt !== option.task.updatedAt ||
-        (projectId && option.task.projectId !== projectId) ||
-        !similarSessionTitles(source, option.title)) continue;
+        (option.task.projectId || "") !== (projectId || "") ||
+        (requested && (typeof taskGoal !== "string" || requested !== stepKey(taskGoal))) ||
+        (matches.length ? !sameTaskChoice(matches[0], option.task) : !similarSessionTitles(source, option.title))) continue;
     if (found) return null;
     found = option.task;
   }
@@ -102,7 +112,7 @@ function sessionChange(draft, stepLimit) {
     if (row.stamp) patch.inboxStamp = row.stamp;
     if (row.version) patch.inboxVersion = row.version;
   }
-  const choices = stepLimit > 0 ? sessionStepChoices(steps.split("\n"), task?.subtasks || []) : [];
+  const choices = stepLimit > 0 && !task?.lockedFields?.includes("subtasks") ? sessionStepChoices(steps.split("\n"), task?.subtasks || []) : [];
   const occupied = (task?.subtasks || []).filter(item => item.source === "manual" || item.doneByUser).length;
   const available = Math.min(5, Math.max(0, (stepLimit || 0) - occupied));
   const approved = choices.filter(choice => !choice.reason && draft.selectedSteps.includes(choice.text)).map(item => item.text);
@@ -112,7 +122,7 @@ function sessionChange(draft, stepLimit) {
   }
   if (draft.applyDate && insight.dueDate && task?.dueDate !== insight.dueDate) patch.dueDate = insight.dueDate;
   const op = !task ? "task.create" : linking && !row.key ? "task.captureSession" : "task.update";
-  const payload = task ? { id: task.id, expectedUpdatedAt: task.updatedAt, patch,
+  const payload = task ? { id: task.id, expectedUpdatedAt: task.updatedAt, expectedCreatedAt: task.createdAt ?? null, patch,
     ...(op === "task.captureSession" ? { sessionId: row.id } : {}) } : {
     ...patch, requestId: draft.requestId, title: draft.title, priority: draft.priority, goal: draft.goal,
     acceptanceCriteria: draft.criteria, projectId: draft.projectId, ...(!row.key ? { sessionId: row.id } : {}),
@@ -124,7 +134,7 @@ function sessionChange(draft, stepLimit) {
     !approved.length && !patch.dueDate && (!row.key || patch.captureReview === (task.attention === "acceptance"));
   const checkAgain = confirm.length > 0 || confirmReview || (revisit && insight.artifacts.some(file => !task.reportedFiles?.includes(file.ref)));
   const noWrite = unchanged && (!row.stamp || revisit);
-  return { op, payload, pendingReview, additions, choices, available, approved, newFiles, patch, confirm, confirmReview, checkAgain,
+  return { op, payload, skipped: extra.skipped, pendingReview, additions, choices, available, approved, newFiles, patch, confirm, confirmReview, checkAgain,
     noWrite, duplicate: noWrite && !checkAgain, reviewOnly: unchanged && !noWrite,
     tooLong: notes.length > 4000 || reportedFiles.length > 24 || approved.length > available };
 }
@@ -142,7 +152,7 @@ function refreshSessionDraft(draft, result, latest = draft.task) {
     if (!sameTaskChoice(task, draft.task) || task.archived || task.status === "done") return null;
     // An explicit recheck may advance the same task. Keep written text,
     // but require a fresh decision for status, date and checklist changes.
-    if (task.updatedAt !== draft.task.updatedAt) draft = { ...draft, task, status: task.status,
+    if (task.updatedAt !== draft.task.updatedAt) draft = { ...draft, task, status: task.status, conflictsReviewed: false,
       selectedSteps: [], applyDate: false, dismissReview: false, includeSummary: false, includeSteps: false, includeReview: false,
       files: sameReviewTime(task, row) ? [] : draft.files };
   }
@@ -156,7 +166,7 @@ function refreshSessionDraft(draft, result, latest = draft.task) {
   return { ...draft, ...sessionWording(draft, draft.insight, insight),
     row, insight, input: result.input, excerpt: result.excerpt, prior: previous,
     priorFromHost: false, requestId: result.requestId, recheck: false,
-    model: null, modelKeys: null, dismissReview: false,
+    model: null, modelKeys: null, dismissReview: false, conflictsReviewed: false,
     includeSummary: false, includeSteps: false, includeReview: false,
     applyDate: draft.applyDate && draft.insight.dueDate === insight.dueDate,
     files: sameReviewTime(draft.task, row) ? [] : draft.files.filter(ref => insight.artifacts.some(file => file.ref === ref)),

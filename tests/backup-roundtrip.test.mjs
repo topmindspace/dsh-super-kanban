@@ -45,6 +45,32 @@ function fixture(t, state = createEmptyState()) {
 const confirm = (preview) => ({
   "x-super-kanban-expected-saved-at": preview.expectedSavedAt,
   "x-super-kanban-backup-hash": preview.backupHash,
+  ...(preview.consentHash && { "x-super-kanban-consent-hash": preview.consentHash }),
+});
+
+test("raw JSON keeps the byte digest and binds workspace grants even when counts do not change", async t => {
+  const state = createEmptyState();
+  state.settings.autoScan = false;
+  const directory = path.resolve("synthetic");
+  state.localSources = ["a", "b"].map(id => ({ scope: "ws:" + id, directory,
+    tool: "opencode", autoImport: true, autoImportSince: 1, ignored: [] }));
+  const { send, store } = fixture(t, state);
+  const write = id => fs.writeFileSync(path.join(store.dir, "..", "workspace.json"), JSON.stringify({
+    global: { workspaceIds: [id] }, tables: { workspaces: { [id]: { path: directory, sessionIds: [] } } },
+  }));
+  const file = (await send("/export")).text + "\n ";
+  const preview = async () => JSON.parse((await send("/backup/preview", file)).text).data;
+  write("a");
+  const first = await preview();
+  assert.equal(first.backupHash, sha256(file));
+  assert.equal(first.consent.autoImports, 1);
+  write("b");
+  const next = await preview();
+  assert.deepEqual(next.consent, first.consent);
+  assert.notEqual(first.consentHash, next.consentHash);
+  assert.equal((await send("/backup/restore", file, confirm(first))).status, 409);
+  assert.equal((await send("/backup/restore", file, confirm({ ...next, consentHash: undefined }))).status, 409);
+  assert.equal((await send("/backup/restore", file, confirm(next))).status, 200);
 });
 
 test("a reviewed restore cannot silently discard a manual checklist, field locks or recovery entries", async t => {

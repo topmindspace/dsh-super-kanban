@@ -5,7 +5,12 @@ function pairingInput(value) {
   return !text ? "empty" : /^[\w-]{43}$/.test(text) ? "ready" : "incomplete";
 }
 
-function PairedSync({ busy, run, standalone, clearPreview, pushToast, syncAttention, onOpen, onReviewed, panelActive = true }) {
+function pairedReviewComplete(status, packet, sequence) {
+  return status?.state === "active" && !status.issue && status.pending?.packet !== packet &&
+    Number.isSafeInteger(sequence) && sequence > 0 && status.received?.sequence === sequence;
+}
+
+function PairedSync({ busy, run, standalone, clearPreview, pushToast, syncAttention, onOpen, onReviewed, recovery, panelActive = true }) {
   // This component is only mounted after choosing sync or following its alert.
   const [open, setOpen] = React.useState(true);
   const [status, setStatus] = React.useState(null);
@@ -26,7 +31,9 @@ function PairedSync({ busy, run, standalone, clearPreview, pushToast, syncAttent
   const agree = React.useRef(null);
   const reviewPanel = React.useRef(null);
   const summary = React.useRef(null);
-  const showingReview = Boolean(preview && !status?.paused && !status?.peerPaused);
+  const blocked = recovery || status?.issue === "recovery" || status?.issue === "reset";
+  const showingReview = Boolean(!blocked && preview && status?.pending?.packet && !status.paused && !status.peerPaused);
+  const selection = showingReview && syncSelection(preview, choices);
   React.useEffect(() => {
     if (!showingReview || !panelActive) return;
     const panel = reviewPanel.current;
@@ -62,27 +69,33 @@ function PairedSync({ busy, run, standalone, clearPreview, pushToast, syncAttent
       if (!polling) setError("");
       const { code: secret, preview: details, ...next } = data;
       if (op === "resolve" && preview) {
-        onReviewed();
-        summary.current?.focus();
-        pushToast(syncActionLabel(preview, choices, true), "info");
+        if (pairedReviewComplete(next, extra.packet, preview.sequence)) {
+          onReviewed();
+          summary.current?.focus();
+          pushToast(syncResultLabel(), "info");
+        } else if (!next.issue || (next.issue === "busy" && !next.pending)) {
+          setError(t("本次核对尚未完成，请稍后重试。"));
+          if (next.issue === "busy") return;
+        }
       }
       if (next.state !== "invited") { setCode(""); setVisible(false); }
       if (next.state !== "off" || next.exchangeEnabled === false) { clearInput(); setJoining(false); }
       if (secret) setCode(secret);
-      if (op !== "read" || next.exchangeEnabled !== status?.exchangeEnabled ||
+      if (op !== "read" || next.issue !== status?.issue || next.exchangeEnabled !== status?.exchangeEnabled ||
           next.pending?.packet !== status?.pending?.packet || status?.revision !== next.revision) {
         // Pausing does not resolve a packet. Keep the draft choices only
         // for this exact packet; the server rechecks the board on confirm.
-        if (!(preview && next.state === "active" && next.pending?.packet === status?.pending?.packet &&
-            ["read", "pause", "resume"].includes(op))) reset();
+        if (!(preview && next.state === "active" && next.issue !== "recovery" && next.issue !== "reset" &&
+            next.pending?.packet && next.pending.packet === status?.pending?.packet &&
+            ["read", "pause", "resume", "resolve"].includes(op))) reset();
         setConfirm(false);
         setConsent(false);
       }
-      if (details) setPreview(details);
+      if (op === "review" && details) setPreview(details);
       setStatus(next);
     } catch (cause) {
       if (id !== generation.current || controller?.signal.aborted) return;
-      if (op === "resolve") reset();
+      if (op === "resolve" && !["busy", "storage-busy"].includes(cause.code)) reset();
       if (polling) setPollError(cause.message);
       else setError(cause.message);
     } finally { if (reading.current === controller) reading.current = null; }
@@ -125,11 +138,12 @@ function PairedSync({ busy, run, standalone, clearPreview, pushToast, syncAttent
   const button = (label, click, primary, disabled) => h("button", { type: "button",
     className: "sk-btn" + (primary ? " primary" : ""), disabled: busy || !!disabled, onClick: click }, label);
   const problem = {
+    recovery: t("看板恢复不完整，请先在「维护与备份」恢复正常备份或核对并确认当前看板。"),
     reset: t("看板已回退或同步记录丢失。请两端断开，核对看板后重新配对。"),
-    busy: t("当前正忙。后台将自动重试。"),
+    busy: preview ? t("本次核对尚未完成，请稍后重试。") : t("当前正忙。后台将自动重试。"),
     file: t("目标已有不同内容的同版副本。请先下载并核对，未覆盖任何文件。"),
     failed: t("同步未完成。请检查剩余空间和两边的应用版本，再点「现在同步」。"),
-  }[status?.issue];
+  }[recovery ? "recovery" : status?.issue];
   const label = state === "off" ? (standalone && allowed ? t("尚未连接") : t("未开启")) : state === "closed" ? t("另一端已断开")
     : state === "expired" ? t("配对码已过期") : state === "invited" ? t("等待另一端连接")
     : state === "error" ? t("无法打开同步文件夹") : status?.paused && status.peerPaused ? t("两个应用均已暂停")
@@ -162,7 +176,7 @@ function PairedSync({ busy, run, standalone, clearPreview, pushToast, syncAttent
         h("button", { type: "button", role: "switch", className: cx("sk-switch", allowed && "on"),
           "aria-label": t("允许同机配对"), "aria-checked": allowed, "aria-description": exchangeHint,
           disabled: busy, onClick: () => call("setExchange", { enabled: !allowed }) }, h("i"))),
-      allowed && state === "off" && h(React.Fragment, null,
+      !blocked && allowed && state === "off" && h(React.Fragment, null,
         h("p", { className: "sk-pair-guide" }, joining
           ? t("粘贴 {0} 在这台电脑同一用户下生成的配对码。", [peer])
           : t("在这里生成配对码，再到这台电脑同一用户下的 {0} 输入。", [peer])),
@@ -185,7 +199,7 @@ function PairedSync({ busy, run, standalone, clearPreview, pushToast, syncAttent
             button(t("生成配对码"), () => call("invite", { consent }), true, !consent),
           h("button", { type: "button", className: "sk-text sk-link-text", disabled: busy, onClick: () => chooseJoin(!joining) },
             joining ? t("改为生成配对码") : t("已有配对码")))),
-      state === "invited" && (code ? h(React.Fragment, null,
+      !blocked && state === "invited" && (code ? h(React.Fragment, null,
         h("p", null, t("在 {0} 打开「维护与备份 → 保持两边更新 → 已有配对码」。配对码 10 分钟有效，只显示这一次，请勿分享。", [peer])),
         h("input", { type: visible ? "text" : "password", autoComplete: "off", readOnly: true, value: code, "aria-label": t("配对码"), onFocus: e => e.target.select() }),
         h("div", { className: "sk-inline-actions" },
@@ -198,16 +212,16 @@ function PairedSync({ busy, run, standalone, clearPreview, pushToast, syncAttent
             t("本机已处理 {0} 的修改 · {1}", [peer, boardTime(status.received.at)]))),
         problem && h("p", { role: "alert" }, problem),
         h("div", { className: "sk-inline-actions" },
-          !paused && !preview && !!pending?.count && !waiting && button(t("查看待处理"), () => call("review", { packet: pending.packet }), true),
-          !paused && !waiting && !pending?.count && button(t("现在同步"), () => call("run")),
-          status.paused ? button(t("继续同步"), () => call("resume"))
+          !blocked && !paused && !preview && !!pending?.count && !waiting && button(t("查看待处理"), () => call("review", { packet: pending.packet }), true),
+          !blocked && !paused && !waiting && !pending?.count && button(t("现在同步"), () => call("run")),
+          status.paused ? !blocked && button(t("继续同步"), () => call("resume"))
             : button(status.peerPaused ? t("暂停 {0} 的同步", [app]) : t("暂停同步"), () => call("pause"))),
         showingReview && h("div", { ref: reviewPanel, className: "sk-pair-review", tabIndex: -1, role: "region", "aria-label": t("查看待处理") },
           h(PackageDetails, { preview, choices, setChoices, busy, onOpen, apps: { local: app, incoming: peer } }),
           h("div", { className: "sk-inline-actions" },
-            button(syncActionLabel(preview, choices), () => call("resolve", { packet: pending.packet, choices,
+            button(syncActionLabel(preview, choices), () => call("resolve", { packet: pending.packet, choices: selection.choices,
               expectedSavedAt: preview.expectedSavedAt, backupHash: preview.backupHash }), true,
-              preview.conflicts.length !== Object.keys(choices).length),
+              selection.remaining > 0),
             button(t("取消"), () => { reset(); summary.current?.focus(); }))),
         h("details", { className: "sk-pair-history sk-sync-receipts" },
           h("summary", null, t("收发记录")),

@@ -346,6 +346,31 @@ for (const revoke of ["ignore", "exclude"]) {
   });
 }
 
+test("restoring a real JSON export keeps a fifteen-day-old session outside the three-day AI window", async t => {
+  const clock = Date.now;
+  t.mock.method(Date, "now", () => clock() + 15 * 86_400_000);
+  const { service, host } = await setup(t, { sessionIds: ["older"], host: makeHost({ scripts: [okScript()] }),
+    state: { settings: { autoScan: true, initialDays: 30, scanIntervalSeconds: 60 } } });
+  const apply = async (op, payload) => {
+    const r = await command(service, op, payload);
+    assert.equal(r.status, 200);
+    return r.json.data;
+  };
+  await apply("settings.update", { patch: { autoScan: true } });
+  const backup = (await call(service, { route: "/export" })).json;
+  await apply("settings.update", { patch: { initialDays: 3, scanIntervalSeconds: 300 } });
+  await runScan(service, "incremental");
+  assert.equal(host.streams.length, 0);
+  const preview = await apply("backup.preview", { backup });
+  await apply("backup.restore", { backup, ...preview });
+  const after = await runScan(service, "incremental");
+  assert.deepEqual([host.streams.length, after.settings.initialDays, after.settings.scanIntervalSeconds], [0, 3, 300]);
+  assert.equal(after.settings.aiEnabled, true);
+  assert.equal(preview.consent.initialDays, 3);
+  assert.equal(preview.consent.scanIntervalSeconds, 300);
+  assert.equal((await runScan(service, "full")).scan.aiCalls, 1);
+});
+
 test("shortening the active window during incremental scan stops retries but full history remains explicit", async t => {
   // Advance the cutoff while keeping polling deadlines on a running clock.
   const now = Date.now;
@@ -362,6 +387,48 @@ test("shortening the active window during incremental scan stops retries but ful
   assert.equal(host.streams.length, 1);
   assert.equal((await runScan(service, "full")).scan.aiCalls, 1);
 });
+
+for (const stage of ["prepare", "correction", "response", "unchanged"]) {
+  test(`explicit analysis checks current workspace ownership during ${stage}`, async t => {
+    const gate = deferredScript(stage === "correction" ? okScript("bad") : okScript());
+    const host = makeHost({ scripts: [gate.script, okScript()] });
+    let preparing = false;
+    const prepared = Promise.withResolvers();
+    host.llm.prepareCall = async config => {
+      preparing = true;
+      if (stage === "prepare") await prepared.promise;
+      return { config, stream: host.llm.stream };
+    };
+    const { service, home } = await setup(t, { sessionIds: ["source", "outside"], host,
+      state: { settings: { excludeWorkspaces: ["ws-1"] } } });
+    const { id, updatedAt } = (await command(service, "task.create", { title: "Keep this title", sessionId: "source" })).json.data;
+    const pending = command(service, "task.analyze", { id, expectedUpdatedAt: updatedAt });
+    try {
+      await waitFor(() => stage === "prepare" ? preparing : host.streams.length === 1);
+      if (stage !== "unchanged") {
+        const file = path.join(home, "storages", "workspace.json");
+        const registry = JSON.parse(fs.readFileSync(file));
+        registry.tables.workspaces["ws-0"].sessionIds = [];
+        registry.tables.workspaces["ws-1"].sessionIds.push("source");
+        fs.writeFileSync(file + ".next", JSON.stringify(registry));
+        fs.renameSync(file + ".next", file);
+      }
+    } finally { prepared.resolve(); gate.resolve(); }
+    const reply = await pending;
+    const board = await getState(service);
+    assert.equal(host.streams.length, stage === "prepare" ? 0 : 1);
+    assert.equal(board.usage.budgetUsed, 1);
+    if (stage === "unchanged") {
+      assert.equal(reply.status, 200);
+      assert.equal(reply.json.data.engine, "llm");
+    } else {
+      assert.equal(reply.status, 409);
+      assert.equal(reply.json.error, "revision-conflict");
+      assert.equal(board.tasks[0].updatedAt, updatedAt);
+      assert.equal(board.tasks[0].title, "Keep this title");
+    }
+  });
+}
 
 test("an edited card stops explicit format retries and still reports a revision conflict", async t => {
   const gate = deferredScript(okScript("invalid"));
@@ -960,13 +1027,175 @@ test("AI wall-clock guard defers the remaining sessions", async (t) => {
   assert.equal(host.streams.length, 0);
 });
 
-function observeScanWork() {
+function observeScanWork(beforeRead) {
   const jobs = [];
   return { jobs, makeScanReadLane(home, options) {
     const lane = createSessionReadLane(home, options);
-    return { ...lane, read(job, signal) { jobs.push(job.kind); return lane.read(job, signal); } };
+    return { ...lane, async read(job, signal) {
+      jobs.push(job.kind);
+      if (beforeRead) await beforeRead(job);
+      return lane.read(job, signal);
+    } };
   } };
 }
+
+for (const stage of ["discover", "scanRules"]) {
+  for (const change of ["enabled", "available", "provider", "model", "daily"]) {
+    test(`manual scan keeps its original permission during ${stage}: ${change}`, async t => {
+      const gate = Promise.withResolvers();
+      const meter = observeScanWork(job => job.kind === stage ? gate.promise : undefined);
+      const defaultSelection = { provider: "alpha", model: "original" };
+      const providers = [{ id: "beta" }];
+      if (change !== "available") providers.push({ id: "alpha" });
+      const host = makeHost({ scripts: [okScript()], providers, defaultSelection });
+      const { service } = await setup(t, { sessionIds: ["scope-pin"], host, serviceOptions: meter,
+        state: { settings: { aiEnabled: change !== "enabled", dailyAiCallLimit: 10 },
+          usage: { budgetUsed: change === "daily" ? 10 : 0 } } });
+      // Legacy clients have no expectedRoute. They still cannot gain a
+      // recipient, scope or budget between acceptance and the AI phase.
+      assert.equal((await command(service, "scan.start")).status, 200);
+      try {
+        await waitFor(() => meter.jobs.includes(stage));
+        if (change === "enabled" || change === "daily") {
+          const patch = change === "enabled" ? { aiEnabled: true } : { dailyAiCallLimit: 50 };
+          assert.equal((await command(service, "settings.update", { patch })).status, 200);
+        } else if (change === "available") providers.push({ id: "alpha" });
+        else defaultSelection[change] = change === "provider" ? "beta" : "new";
+      } finally { gate.resolve(); }
+      const board = await waitForScan(service);
+      assert.equal(host.streams.length, 0);
+      assert.equal(board.scan.aiBudgetUsed, 0);
+      assert.equal(aiTasks(board, "rules").length, 1);
+      assert.equal((await runScan(service, "incremental")).scan.aiCalls, 1);
+    });
+  }
+}
+
+for (const stage of ["scanDigest", "prepare", "correction", "taskCitations"]) {
+  test(`a live default change during ${stage} invalidates the old manual scan`, async t => {
+    let paused = false;
+    const gate = Promise.withResolvers();
+    const pause = () => { paused = true; return gate.promise; };
+    const meter = observeScanWork(job => job.kind === stage ? pause() : undefined);
+    const defaultSelection = { provider: "deepseek-account", model: "first" };
+    const host = makeHost({ defaultSelection, scripts: [
+      stage === "correction" ? async () => { await pause(); return okScript("bad"); } : okScript(),
+      okScript(),
+    ] });
+    if (stage === "prepare") host.llm.prepareCall = async config => {
+      await pause();
+      return { config, stream: host.llm.stream };
+    };
+    const { service } = await setup(t, { sessionIds: ["changing-route"], host, serviceOptions: meter });
+    const { scanScope } = await getState(service);
+    assert.equal((await command(service, "scan.start", { expectedRoute: defaultSelection, expectedScope: scanScope })).status, 200);
+    try {
+      await waitFor(() => paused);
+      defaultSelection.model = "second";
+    } finally { gate.resolve(); }
+    const board = await waitForScan(service);
+    const sent = ["correction", "taskCitations"].includes(stage);
+    assert.deepEqual(host.streams.map(call => call.model), sent ? ["first"] : []);
+    assert.equal(board.scan.aiBudgetUsed, stage === "scanDigest" ? 0 : 1);
+    assert.equal(board.scan.aiFailures, 0);
+    assert.equal(aiTasks(board, "rules").length, 1);
+    assert.equal(board.scan.aiDeferredReason, "settings");
+  });
+}
+
+for (const retry of [false, true]) {
+  test(`${retry ? "scan.retry" : "scan.start"} honors local-only or stale recipients from a click`, async t => {
+    const host = makeHost({ scripts: [okScript()] });
+    const { service, home } = await setup(t, { sessionIds: ["click"], host });
+    const file = path.join(home, "sessions", "escaped-demo", "click", SESSION_FILE_NAME);
+    const bytes = fs.readFileSync(file);
+    for (const expectedRoute of [null, {}, { provider: "other", model: "deepseek-flash" },
+      { provider: "deepseek-account", model: "other" }]) {
+      const payload = { expectedRoute };
+      if (retry) {
+        fs.writeFileSync(file, "fixture incomplete");
+        const { scan } = await runScan(service, "incremental");
+        assert.equal(scan.sessionReadFailures, 1);
+        fs.writeFileSync(file, bytes);
+        Object.assign(payload, { startedAt: scan.startedAt, id: "click" });
+      }
+      payload.expectedScope = (await getState(service)).scanScope;
+      assert.equal((await command(service, retry ? "scan.retry" : "scan.start", payload)).status, 200);
+      const board = await waitForScan(service);
+      assert.equal(host.streams.length, 0);
+      assert.equal(board.scan.aiBudgetUsed, 0);
+      assert.equal(board.scan.mode, "incremental");
+      assert.equal(aiTasks(board, "rules").length, 1);
+    }
+    const { scanScope, aiRoute: { provider, model } } = await getState(service);
+    assert.equal((await command(service, "scan.start", { expectedScope: scanScope, expectedRoute: { provider, model } })).status, 200);
+    assert.equal((await waitForScan(service)).scan.aiCalls, 1);
+  });
+}
+
+test("manual scan rejects a stale scope before discovery, and never widens exclusions while waiting", async t => {
+  const gate = Promise.withResolvers();
+  const meter = observeScanWork(job => job.kind === "discover" ? gate.promise : undefined);
+  const host = makeHost({ scripts: [okScript(), okScript()] });
+  const { service } = await setup(t, { sessionIds: ["allowed", "excluded", "revoked", "ignored"], host, serviceOptions: meter,
+    state: { settings: { excludeWorkspaces: ["ws-1"] } } });
+  const change = patch => command(service, "settings.update", { patch });
+  for (const patch of [{ initialDays: 20 }, { aiBudgetMode: "fixed" }, { maxAiCallsPerScan: 10 },
+    { dailyAiCallLimit: 50 }, { excludeWorkspaces: [] }]) {
+    const expectedScope = (await getState(service)).scanScope;
+    assert.equal((await change(patch)).status, 200);
+    const stale = await command(service, "scan.start", { expectedScope });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.json.error, "revision-conflict");
+  }
+  assert.equal(meter.jobs.length, 0);
+  assert.equal((await change({ excludeWorkspaces: ["ws-1"] })).status, 200);
+  assert.equal((await command(service, "scan.start")).status, 200);
+  try {
+    await waitFor(() => meter.jobs.includes("discover"));
+    assert.equal((await change({ excludeWorkspaces: ["ws-2"] })).status, 200);
+    assert.equal((await change({ excludeWorkspaces: [] })).status, 200);
+    assert.equal((await command(service, "session.ignore", { sessionId: "ignored" })).status, 200);
+    assert.equal((await command(service, "session.unignore", { sessionId: "ignored" })).status, 200);
+  } finally { gate.resolve(); }
+  const board = await waitForScan(service);
+  assert.equal(host.streams.length, 1);
+  assert.deepEqual(board.tasks.map(task => task.primarySessionId), ["allowed"]);
+});
+
+test("an explicitly local-only click with an exhausted daily allowance reports that limit", async t => {
+  const { service, host } = await setup(t, { sessionIds: ["spent"],
+    state: { settings: { dailyAiCallLimit: 10 }, usage: { budgetUsed: 10 } } });
+  const { scanScope } = await getState(service);
+  assert.equal((await command(service, "scan.start", { expectedRoute: null, expectedScope: scanScope })).status, 200);
+  const board = await waitForScan(service);
+  assert.equal(host.streams.length, 0);
+  assert.equal(board.scan.aiDeferredReason, "daily");
+  assert.equal(aiTasks(board, "rules").length, 1);
+});
+
+test("turning off automatic scans during discovery stops the pending background scan only", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const entered = Promise.withResolvers(), gate = Promise.withResolvers();
+  const meter = observeScanWork(job => {
+    if (job.kind === "discover") { entered.resolve(); return gate.promise; }
+  });
+  const host = makeHost({ scripts: [okScript()] });
+  const { service } = await setup(t, { sessionIds: ["background"], host, serviceOptions: meter });
+  assert.equal((await command(service, "settings.update", { patch: { autoScan: true } })).status, 200);
+  t.mock.timers.tick(3000);
+  await entered.promise;
+  t.mock.timers.reset();
+  try {
+    assert.equal((await command(service, "settings.update", { patch: { autoScan: false } })).status, 200);
+  } finally { gate.resolve(); }
+  const board = await waitForScan(service);
+  assert.equal(board.scan.manual, false);
+  assert.equal(board.scan.cancelled, true);
+  assert.equal(host.streams.length, 0);
+  assert.equal(board.tasks.length, 0);
+  assert.equal((await runScan(service, "incremental")).scan.aiCalls, 1);
+});
 
 for (const [code, reason] of [["MISSING_CREDENTIAL", "credential"], ["ACCOUNT_SIGN_IN_REQUIRED", "sign-in"], ["QUOTA", "quota"]]) {
   test(`a ${reason} failure stops queued dispatch without consuming the remaining board allowance`, async t => {
@@ -1907,6 +2136,70 @@ test("scan batches spanning midnight keep dispatch-day reservations separate fro
   assert.equal(board.usage.calls, 3); assert.equal(board.usage.attempts, 3); assert.equal(board.usage.tokens, 4500);
 });
 
+for (const mode of ["released", "accepted", "open", "archived sibling", "deleted sibling", "matching model", "same title"]) {
+  test("split subjects never inherit session-wide work: " + mode, async t => {
+    const id = "shared-source", first = mode === "same title" ? "会话 0" : "Prepare guide", second = "Check diagrams";
+    const part = title => ({ ...TASK_PAYLOAD(title).tasks[0], goal: title,
+      subtasks: [{ text: title + " draft", done: false }] });
+    const matched = mode === "matching model";
+    const host = makeHost({ scripts: [okScript({ tasks: [part(first), part(second)] }),
+      okScript({ tasks: [{ ...part(second), nextSteps: ["Adjust diagram contrast"] }] })] });
+    const { home, service } = await setup(t, { sessionIds: [id], host });
+    const op = async (name, payload) => {
+      const result = await command(service, name, payload);
+      assert.equal(result.status, 200, name + " " + result.json.message);
+      return result.json.data;
+    };
+    const cards = async () => (await call(service, { route: "/export" })).json.state.tasks;
+    await runScan(service);
+    const [a, b] = await cards();
+    assert.deepEqual([a.title, b.title], [first, second]);
+    for (const card of [a, b]) {
+      assert.deepEqual(card.subtasks.map(row => row.text), [card.title + " draft"]);
+      assert.deepEqual([card.artifacts, card.evidence, card.keyFacts], [[], [], []]);
+    }
+    if (mode !== "open") {
+      for (const item of a.subtasks.filter(row => !row.done))
+        await op("task.toggleSubtask", { id: a.id, subtaskId: item.id, done: true });
+      assert.ok((await op("task.accept", { id: a.id })).acceptedAt);
+      if (mode !== "accepted") await op("task.unlock", { id: a.id, fields: ["status"] });
+    }
+    if (mode === "archived sibling") await op("task.archive", { id: b.id, archived: true });
+    if (mode === "deleted sibling") await op("task.delete", { id: b.id });
+    if (!matched) await op("settings.update", { patch: { aiEnabled: false } });
+    const before = await cards();
+    const events = [
+      ["user/message", { content: [{ type: "text", text: "Only work on Check diagrams in this turn." }] }],
+      ["turn/start", { turn: 2 }],
+      ["todo/write", { todos: [{ content: "Adjust diagram contrast", status: "pending" }] }],
+      ["deliverables/presented", { files: [{ path: "diagram.svg", description: "Diagram proof" }] }],
+      ["assistant/message", { message: { content: [{ type: "text", text: "Diagram draft only." }] } }],
+      ["turn/end", { turn: 2, reason: { kind: "completed" } }],
+    ].map(([type, data], i) => event(type, 11 + i, T0 + 60_000 + i, data));
+    fs.writeFileSync(path.join(home, "workspace-0", "diagram.svg"), "fixture");
+    fs.appendFileSync(path.join(home, "sessions", "escaped-demo", id, SESSION_FILE_NAME),
+      zlib.zstdCompressSync(Buffer.from(events.map(row => JSON.stringify(row)).join("\n") + "\n")));
+    const clock = Date.now;
+    t.mock.method(Date, "now", () => clock() + 240_000);
+    const scanned = await runScan(service);
+    assert.equal(scanned.scan.state, "done");
+    if (mode === "same title") {
+      const local = await op("task.analyze", { id: a.id });
+      assert.equal(local.unchanged, true);
+      assert.equal(local.aiCalls, 0);
+    }
+    const after = await cards();
+    assert.equal(host.streams.length, matched ? 2 : 1);
+    assert.equal(after[0].status, before[0].status);
+    assert.deepEqual(after[0].scopeProposal, before[0].scopeProposal);
+    assert.deepEqual(after[0], before[0]);
+    if (matched) {
+      assert.deepEqual(after[1].nextSteps, ["Adjust diagram contrast"]);
+      for (const name of ["subtasks", "artifacts", "evidence", "keyFacts"]) assert.deepEqual(after[1][name], before[1][name], name);
+    } else assert.deepEqual(after, before);
+  });
+}
+
 test("model requests do not disclose neighbouring cards; an explicit split review updates only a unique matching subject", async t => {
   const sid = "scope-case", one = "Prepare guide", two = "Check diagrams";
   const parts = (items) => ({ignore:false,tasks:items.map(([title,goal])=>({...TASK_PAYLOAD(title).tasks[0],goal}))});
@@ -1981,6 +2274,34 @@ test("creation provenance survives history rollover and export without attribute
   const all=snapshot.state.tasks, saved=all.find(c=>c.id===human.id), old=all.find(c=>c.id===legacy.id);
   assert.equal(saved.creationSource,"manual"); assert.ok(!saved.history.some(h=>h.kind==="create"));
   assert.equal(old.creationSource,undefined);assert.ok(old.history.every(h=>!h.engine));
+});
+
+test("explicit compact reanalysis selects the bound subject and leaves an unmatched retry unchanged", async t => {
+  const title = "Prepare guide";
+  const truncated = [{ type: "usage", usage: { totalTokens: 40 } }, { type: "finish", reason: { kind: "max-tokens" } }];
+  const other = { title: "Check diagrams", goal: "Unrelated review", status: "in_progress" };
+  const guide = { title, goal: "Revise preface", status: "in_progress" };
+  const host = makeHost({ scripts: [
+    okScript(TASK_PAYLOAD(title)), truncated, okScript({ tasks: [other, { ...other, title: "Print proofs" }] }),
+    truncated, okScript({ tasks: [other, guide] }),
+  ] });
+  const { service } = await setup(t, { sessionIds: ["compact-review"], host });
+  const [card] = (await runScan(service)).tasks;
+  const analyze = async () => {
+    const response = await command(service, "task.analyze", { id: card.id });
+    assert.equal(response.status, 200);
+    const { data } = response.json;
+    assert.deepEqual([data.aiCalls, data.tokens], [1, 1540]);
+    return data;
+  };
+  const skipped = await analyze();
+  assert.equal(skipped.unchanged, true);
+  assert.deepEqual(skipped.task, card);
+  const matched = await analyze();
+  assert.equal(matched.task.title, title);
+  assert.equal(matched.task.goal.text, guide.goal);
+  assert.deepEqual(matched.task.subtasks, card.subtasks);
+  assert.equal(host.streams.length, 5);
 });
 
 test("compact retry after a length limit does not erase unrequested fields; explicit empty arrays can clear model-owned data",async t=>{
@@ -2212,3 +2533,104 @@ test("a planning-only conversation consumes no model allowance or card until wor
   assert.equal(updated.tasks[0].progress, 50);
   assert.equal(host.streams.length, 1);
 });
+
+for (const action of ["create", "reopen", "ignore", "same", "steps", "checklist", "repeat-todo", "native-goal", "rule-todo"]) {
+  test("accepted session scope keeps the signed work and reviews a later request: " + action, async t => {
+    const id = "approved-scope", initial = TASK_PAYLOAD(), next = TASK_PAYLOAD();
+    const changedGoal = ["create", "reopen", "ignore"].includes(action);
+    if (changedGoal) Object.assign(next.tasks[0], { title: "申请展位", goal: "完成展位申请", nextSteps: ["邮寄资料"] });
+    if (action === "same") next.tasks[0].evidence = [{ kind: "assistant", seq: 13, quote: "记录了新进展" }];
+    if (action === "steps") next.tasks[0].nextSteps = ["检查移动端"];
+    if (action === "checklist") next.tasks[0].subtasks = [{ text: "检查移动端", done: false }];
+    const host = makeHost({ scripts: [okScript(initial), okScript(next), okScript(next)] });
+    const { home, service } = await setup(t, { sessionIds: [id], host });
+    const op = async (name, args) => {
+      const result = await command(service, name, args);
+      assert.equal(result.status, 200, name + " " + result.json.message);
+      return result.json.data;
+    };
+    const original = (await runScan(service)).tasks[0];
+    const ref = { id: original.id };
+    for (const item of original.subtasks.filter(row => !row.done)) {
+      await op("task.toggleSubtask", { ...ref, subtaskId: item.id, done: true });
+    }
+    const accepted = await op("task.accept", ref);
+    assert.ok(accepted.acceptedAt);
+    const rulesOnly = action === "rule-todo" || action === "repeat-todo";
+    if (rulesOnly) await op("settings.update", { patch: { aiEnabled: false } });
+    const request = action === "native-goal" ? "放弃修复登录流程并补测试，改为完成展位申请。" : changedGoal ? "帮我申请展位并邮寄资料" : action === "same" ? "补充登录验证截图" : "还需检查移动端";
+    const rows = [
+      event("user/message", 11, T0 + 60_000, { content: [{ type: "text", text: request }] }),
+      event("turn/start", 12, T0 + 61_000, { turn: 2 }),
+      event("assistant/message", 13, T0 + 62_000, { message: { content: [{ type: "text", text: "记录了新进展" }] } }),
+      ...(rulesOnly ? [event("todo/write", 14, T0 + 62_500, { todos: [
+        { content: action === "repeat-todo" ? "补充测试" : "检查移动端", status: "pending" },
+      ] })] : []),
+      event("turn/end", 15, T0 + 63_000, { turn: 2, reason: { kind: "completed" } }),
+    ];
+    fs.appendFileSync(path.join(home, "sessions", "escaped-demo", id, SESSION_FILE_NAME),
+      zlib.zstdCompressSync(Buffer.from(rows.map(row => JSON.stringify(row)).join("\n") + "\n")));
+    const clock = Date.now;
+    t.mock.method(Date, "now", () => clock() + 200_000);
+    if (["steps", "ignore"].includes(action)) await op("task.analyze", ref);
+    else await runScan(service);
+    assert.equal(host.streams.length, rulesOnly ? 1 : 2);
+    const exported = (await call(service, { route: "/export" })).json;
+    const [card] = exported.state.tasks;
+    for (const key of ["goal", "title", "subtasks", "nextSteps", "acceptedAt", "status", "completionBasis", "keyFacts"]) {
+      assert.deepEqual(card[key], accepted[key], key);
+    }
+    assert.ok(accepted.evidence.every(e => card.evidence.some(row => row.id === e.id && row.quote === e.quote)));
+    if (action === "same") {
+      assert.ok(card.evidence.some(row => row.seq === 13 && row.quote === "记录了新进展"));
+      return assert.equal(card.scopeProposal, undefined);
+    }
+    const proposal = card.scopeProposal;
+    assert.equal(proposal.sessionId, id);
+    if (action === "native-goal") return assert.equal(proposal.goal, "完成展位申请");
+    if (action === "repeat-todo") {
+      assert.deepEqual(proposal.subtasks, ["补充测试"]);
+      const { task } = await op("task.resolveScope", { ...ref, expectedCreatedAt: card.createdAt,
+        expectedUpdatedAt: card.updatedAt, proposalId: proposal.id, action: "reopen" });
+      assert.deepEqual(task.subtasks.filter(item => item.text === "补充测试").map(item => item.done), [false]);
+      return assert.equal(task.acceptedAt, undefined);
+    }
+    if (!changedGoal) return assert.deepEqual(proposal[action === "steps" ? "nextSteps" : "subtasks"], ["检查移动端"]);
+    assert.equal(proposal.goal, "完成展位申请");
+    assert.deepEqual(proposal.nextSteps, ["邮寄资料"]);
+    for (const purpose of ["continue", "portable"]) {
+      const { prompt } = await op("task.continuePrompt", { ...ref, purpose });
+      assert.doesNotMatch(prompt, /展位|邮寄资料/);
+      assert.match(prompt, /提案/);
+    }
+    const preview = await op("backup.preview", { backup: exported });
+    await op("backup.restore", { backup: exported, ...preview });
+    const current = (await getState(service)).tasks[0];
+    assert.deepEqual(current.scopeProposal, proposal);
+    const choose = { ...ref, expectedUpdatedAt: current.updatedAt, expectedCreatedAt: current.createdAt, action, proposalId: proposal.id };
+    for (const stale of [{ expectedUpdatedAt: card.updatedAt }, { proposalId: "other" }, { expectedCreatedAt: null }]) {
+      assert.equal((await command(service, "task.resolveScope", { ...choose, ...stale })).status, 409);
+    }
+    const { task, created } = await op("task.resolveScope", choose);
+    assert.equal(task.scopeProposal, undefined);
+    assert.equal((await command(service, "task.resolveScope", choose)).status, 409);
+    if (action !== "reopen") assert.equal(task.acceptedAt, accepted.acceptedAt);
+    if (action === "ignore") {
+      const repeated = await op("task.analyze", ref);
+      assert.equal(repeated.task.scopeProposal, undefined);
+      assert.equal(repeated.task.acceptedAt, accepted.acceptedAt);
+      return;
+    }
+    const adopted = action === "create" ? created : task;
+    assert.equal(adopted.goal.text, proposal.goal);
+    assert.equal(adopted.goal.status, "active");
+    assert.deepEqual(adopted.nextSteps, proposal.nextSteps);
+    assert.equal(adopted.acceptedAt, undefined);
+    assert.notEqual(adopted.status, "done");
+    if (created) {
+      assert.notEqual(created.id, task.id);
+      assert.equal(created.primarySessionId, null);
+      assert.deepEqual(created.evidence, []);
+    }
+  });
+}

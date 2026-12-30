@@ -94,6 +94,79 @@ test("planned and missing files never become delivered merely because they have 
   assert.notEqual(propose({ text: "用户已验收整项任务。\n- [ ] \x60npm test\x60" }).status, "done");
 });
 
+test("explicit examples cannot supply facts, progress, pending work or files to a real answer", () => {
+  const { turnInsight } = createSessionInsights(x => x);
+  for (const header of ["## 示例", "**Examples**", "例如："]) {
+    const reply = "已完成。\n" + header + "\n- 进度：80%\n- 交付物：`example.pdf`\n- [ ] sample task\n### Details\nPriority: P0";
+    const result = turnInsight({ request: "做简报", reply });
+    assert.equal(result.progress, null, header);
+    assert.deepEqual(result.artifacts, []);
+    assert.deepEqual(result.nextSteps, []);
+    assert.equal(excerpt(reply), "已完成。");
+    const real = turnInsight({ request: "做简报", reply: reply + "\n## Results\nProgress: 35%\nDeliverables: `actual.pdf`" });
+    assert.equal(real.progress, 35);
+    assert.deepEqual(real.artifacts.map(file => file.ref), ["actual.pdf"]);
+  }
+});
+
+test("planned and acceptance sections cover plain lines and lists until actual delivery", () => {
+  const { turnInsight } = createSessionInsights(x => x);
+  for (const plan of ["## 下一步\n请补充 `reports/appendix.pdf`", "**后续计划**\n- 输出 `new.pdf`",
+    "## Remaining work\n- Attach `proof.pdf`", "验收标准：\n请核对 `future.pdf`",
+    "**Definition of done**\nRead [the guide](future.md)", "Next steps:\n\nCheck https://docs.example.org/future"]) {
+    const reply = plan + "\n\n- Another [item](later.md)\n## 交付物\n- `done.pdf`\n- `../private.pdf`";
+    for (const result of [turnInsight({ request: "做简报", reply }), propose({ text: reply })]) {
+      assert.deepEqual(local(result.artifacts).map(item => item.ref), ["done.pdf"], plan);
+      assert.ok(result.nextSteps.length || result.criteria);
+    }
+  }
+});
+
+test("progress ends the goal field before file extraction and history keeps only the current goal", () => {
+  const { turnInsight, historyInsight } = createSessionInsights(key => key);
+  for (const [goal, progress, summary, next] of [
+    ["目标：", "进度：25%", "进展：", "下一步："],
+    ["Goal: ", "Progress: 25%", "Summary: ", "Next step: "],
+    ["**任务目标：** ", "Progress: 25%", "**摘要：** ", "Next: "],
+  ]) {
+    const earlier = { request: "Check offline access", reply: [
+      goal + "Check offline access", "`future.md`", progress, "Checked the cache.", "`reports/earlier.md`",
+      next + "Verify `planned.md`",
+    ].join("\n") };
+    const latest = { request: "Continue", reply: goal + "Check offline access\n" + summary + "Checked again.\n`current.pdf`" };
+    const old = { request: "Review fonts", reply: goal + "Review fonts\n" + progress + "\n`old.pdf`" };
+    assert.deepEqual(turnInsight(earlier).artifacts.map(file => file.ref), ["reports/earlier.md"]);
+    assert.deepEqual(propose({ text: latest.reply }).artifacts.map(file => file.ref), ["current.pdf"]);
+    const result = historyInsight([old, earlier, latest]);
+    assert.equal(result.start, 2);
+    assert.deepEqual(result.timeline.map(item => item.files), [["old.pdf"], ["reports/earlier.md"], ["current.pdf"]]);
+    assert.deepEqual(result.artifacts.map(item => [item.ref, item.round]), [["current.pdf", 3], ["reports/earlier.md", 2]]);
+  }
+});
+
+test("file evidence follows individual fields without breaking nested or unsafe sections", () => {
+  const { turnInsight } = createSessionInsights(key => key);
+  for (const reply of [
+    "目标：准备 `draft.md`。进展：已导出 `done.pdf`。下一步：核对 `planned.pdf`。",
+    "Deliverables: [Report](done.pdf). Acceptance criteria: Review `future.pdf`. Next: Read `planned.pdf`.",
+    "Next: Review `future.pdf`; **Deliverables:** `done.pdf`. Example: `sample.pdf`",
+    "进展：已生成 `done.pdf`，下一步：核对 `planned.pdf`。",
+    "Summary: See `text. Next: example`.\n`done.pdf`",
+    "## 计划\n### 预计进度\nProgress: 50%\n`future.pdf`\n## 结果\n`done.pdf`",
+    "## 结果\n`done.pdf`\n- 下一步：阅读 `future.pdf`",
+    "## 计划\n### 交付物\n`future.pdf`\n### 进度\n`planned.pdf`\n## 结果\n`done.pdf`",
+    "## Acceptance criteria\n### Next steps\n### Results\n`planned.pdf`\n## Results\n`done.pdf`",
+    "## 示例\n### 进展\n`example.pdf`\n## 结果\n`done.pdf`",
+    "Example: Draft. Deliverables: `sample.pdf`\n`done.pdf`",
+    "Summary: Check. Deliverables: `private.pdf`. API key: DEMO_PLACEHOLDER\n`done.pdf`",
+  ]) {
+    for (const result of [turnInsight({ reply }), propose({ text: reply })]) {
+      assert.deepEqual(result.artifacts.map(file => file.ref), ["done.pdf"], reply);
+    }
+  }
+  assert.deepEqual(turnInsight({ reply: "[Title. Next: example](done.pdf)" }).artifacts.map(item => item.ref), ["done.pdf"]);
+});
+
 test("an unsuccessful export cannot offer its destination as a delivered file, while an unsent export still exists", () => {
   const { turnInsight } = createSessionInsights(key => key);
   for (const reply of ["海报导出失败：print.pdf。", "尚未导出 print.pdf。", "I couldn't export print.pdf.",
@@ -148,6 +221,21 @@ test("filters secrets and command snippets before projecting text, titles, label
   assert.equal(output.artifacts.length, 0);
   assert.equal(output.status, "backlog");
   assert.equal(excerpt("保留这段\n[报告](/sample/private/report.pdf)\nhttps://example.org/secret"), "保留这段\n报告");
+});
+
+test("Markdown credential labels hide their adjacent value and keep the next normal field", () => {
+  for (const label of ["**密码：**", "__API key:__", "`access_token:`", "- **令牌**：", "*Password:*", "~~密钥：~~"]) {
+    for (const value of ["\nDEMO_PLACEHOLDER", "\n\n`private.pdf`", " DEMO_PLACEHOLDER", ""]) {
+      const text = "进展：甲\n" + label + value + "\n下一步：乙";
+      assert.equal(excerpt(text), "进展：甲\n下一步：乙", label);
+      const draft = propose({ text });
+      assert.equal(draft.summary, "甲");
+      assert.deepEqual(draft.nextSteps, ["乙"]);
+      assert.deepEqual(draft.artifacts, []);
+    }
+  }
+  assert.equal(excerpt("**密码：**\n__Token:__\nDEMO_PLACEHOLDER\nNext: Check"), "Next: Check");
+  assert.equal(excerpt("**Password:**\n~~~\nDEMO_PLACEHOLDER\n~~~\nSummary: OK"), "Summary: OK");
 });
 
 test("dangerous links, file traversal, credentials and missing files stay out of deliverables", () => {

@@ -119,6 +119,7 @@ curl -s -b "<cookie>" http://127.0.0.1:56790/super-kanban/api/state | head -c 40
 7. **状态信任规则**：AI/规则 `done` 在存在未完成手动子任务或锁定子任务清单时会被降级为 `in_progress`（见 `service.mjs` 的 trust rule）；改这块要补 `tests/service.test.mjs`，并确保历史记录里能解释原因。
 8. **`seq` 语义**：引用序号用 `positiveSeqOrNull` 归一化——正整数或 `null`（永不为 0）；新增列表字段时同样处理，UI 只在有效时显示 `#N`。
 9. **每日用量按本地日**：`todayKey` 使用用户本地日历日；改预算/用量逻辑时不要退回 UTC 日。
+10. 使用 `discover({ trackParents: true })` 或 `parentClaimsCurrent()` 的调用方负责在退出、重启和删除临时目录前调用 `source.close()`。Windows 上 `persistent: false` 仍会持有目录句柄。读取线程在空闲回收和正常停止时先关闭监听，再退出。
 
 ### 存储与版本
 
@@ -203,6 +204,12 @@ await page.screenshot({ path: "board-light.png" });
 
 ### 7.1 版本、升级与文档一致性
 
+使用[隔离演练](RELEASE.md#隔离验证更新与文件同步)检查旧包读写、回退和重升。普通板保持 v2。MiniMax 将验收摘要分成两条带版本的固定项，仅用于本机存储和同端备份，不占用历史条目。读取时还原原始摘要并核对范围。超过 18 项固定字段的非标准卡片保留原生摘要，旧版可能拒绝导出。不要调用旧版内部接口清空所有固定项，这会一并删除兼容记录。
+
+两端发现损坏时用 `.board-recovery` 保留隔离状态，将原配对配置移到 `paired-recovery.json`。原始损坏文件尚未替换时，旧程序仍可能手工迁移或新建配对。仅在新版保存抢救结果后，本机主文件才采用旧版只读的专用格式。旧程序仍可能导出缺少隔离标记的 JSON。切勿在用户目录试验降版。
+
+开发版核验恢复与扫描时，使用独立 `DSH_HOME` 和 MiniMax 用户数据目录。切换 DSH 配置档仍会共享看板。先跑 `node --test tests/first-transfer.test.mjs tests/delivery-recovery.test.mjs tests/source-restore-workspace.test.mjs tests/scan-local-source-scope.test.mjs tests/scan-workspace-ownership.test.mjs tests/session-pending-user.test.mjs tests/backup-schedule.test.mjs`。用 `node tests/browser/run.mjs --filter=RecoveryIsolation` 和 `node platform/tests/browser.mjs` 核对抢救下载、归属不明副本的保护和确认流程。独立定时备份应使用解码后的 DSH 锁字段，与运行中的定时备份一致。
+
 - **页头布局**。扫描、模型、快聊、设置和形态切换常驻，更多菜单收纳扫描详情与导出。窄栏用下拉选择视图。
 - **核对未发布的宿主适配**。同版号的源码链接和 npm 包可能有不同的 `engines.dsh`。使用同一 `DSH_HOME` 和 `DSH_PROFILE` 运行 `./install.sh --check`，再对照[索引保证](MARKET.md#索引保证)核对实际目录和清单。这个命令只检查磁盘，宿主是否接受插件还需重启验证。
 - **验证运行时版本**：以 profile 的 `node_modules` 为准，而不是仓库 `package.json`：
@@ -229,6 +236,15 @@ node scripts/check-dsh-host.mjs "$DSH_CLI" --latest --smoke
 - `--latest` 才通过 `git ls-remote` 查询官方 `dsh-v*` 标签，按 SemVer 取最高版本，打印标签和对象号。CLI 版本不一致或查询失败时返回非零并跳过试装。版本相同仍需核对安装来源。
 - `--smoke` 在源码获准后检查 `client.js`，用临时 HOME 和 Web profile 离线安装。验证匿名拒绝、所有者建卡、导出及重启回读。默认测试不下载宿主，此命令不更新版本或市场，也不替代桌面验收。
 - 有新标签时对照[准入规则](MARKET.md#预发布版的准入)，用已核实的新宿主复查。审核加载、工作区、文件、模型和侧栏契约后再提交精确声明、源码标记和正反测试。运行 `npm run check:preview` 并复测试装，保留旧版负例。
+
+#### DSH 0.4.0-rc.2 与 0.4.1-alpha.1
+
+从 `dsh-v0.4.0-rc.1` 对照官方 [rc.2](https://github.com/deepseek-ai/deepseek-harness/tree/29eacede0b60be1d4943f53ab40854d55a207ffd) 和 [alpha.1](https://github.com/deepseek-ai/deepseek-harness/tree/c66d0951286d8351e85186dc50d660ae2703ba4c)。两版 CLI 均要求 Node.js `^24.22.3 || >=26.13.1`。仅源码精确追加，保留市场负例和相邻未核版本拒绝用例。
+
+- 加载器仍按包含预发布版本的规则核对 `engines.dsh`。保留宿主的配置解析、插件分组和令牌认证。使用上述两版官方 CLI 分别试装，复测匿名拒绝、所有者建卡、导出和重启。
+- 工作区控制器新增的安装目录许可不由看板代选。文件核对走现有 `workspaceFiles.stat`，按会话核对路径、版本和可选大小。文件变化后重新核对。无需调用新二进制读取接口。
+- 侧栏分栏、会话收件队列和模型重试生命周期调整均沿用现有宿主接口。只用已落地的助手回复时间推算承诺日期。保留原来的模型选择、取消与授权校验。
+- alpha.1 的 Web 预设改用 PTC。按官方 [事件定义](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.1-alpha.1/packages/core/tool-registry-ptc/src/types.ts) 和 [工作树样例](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.1-alpha.1/snapshots/session/ptc-worktree/session.v4.jsonl)，在同轮配对 `tool/ptc-dispatch-start` 与 `tool/ptc-dispatch`。只收录已知本机根目录内、参数匹配且子调用明确成功的 `write` 或 `edit`。路径绑定开始时的目录。仍优先使用显式交付，文件是否存在按原有规则检查。回归入口为 `tests/ptc-dispatch.test.mjs` 和 `tests/service.test.mjs`。
 
 本轮的取舍、复现条件和折叠简报基准见[质量复核](QUALITY-REVIEW.md)。
 

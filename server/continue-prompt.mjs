@@ -3,6 +3,7 @@ import { continuationWork, continuationCaution, portableHandoff } from "./portab
 import { badRequest, clipText, conflict } from "./http.mjs";
 import { positiveSeqOrNull } from "./store.mjs";
 import { createSessionInsights } from "./session-insights.mjs";
+import { boundedTodoProgress } from "./todo-progress.mjs";
 
 const STATUS_LABELS = {
   get backlog() { return t("待办"); },
@@ -20,6 +21,19 @@ export function buildContinuePrompt(task, payload, { metaForSessionId, sessionCo
   const selected = typeof payload.sessionId === "string" && payload.sessionId ? payload.sessionId : primaryId;
   if (selected && selected !== primaryId && !task.sessions?.some((item) => item.id === selected)) {
     throw badRequest(t("请从当前任务的关联会话中选择"));
+  }
+  if (Object.hasOwn(payload, "subtaskFocus")) {
+    // Only attest to the selected step. Never read the chat, generate a
+    // whole-card prompt or silently fall back to another unfinished item.
+    const focus = payload.subtaskFocus, expected = focus?.subtask;
+    const matches = expected && typeof expected.id === "string" && expected.id &&
+      typeof expected.text === "string" && expected.text.trim()
+      ? (task.subtasks || []).filter(item => item.id === expected.id) : [];
+    if (Object.hasOwn(payload, "issueFocus") || task.archived || task.status === "done" ||
+        !focus?.createdAt || !focus.updatedAt || task.createdAt !== focus.createdAt || task.updatedAt !== focus.updatedAt ||
+        matches.length !== 1 || matches[0].done !== false || matches[0].text !== expected.text ||
+        boundedTodoProgress(task)?.historical) throw conflict(t("子任务或任务已变化，请重新打开。"));
+    return { verifiedSubtask: expected.id, taskId: task.id, createdAt: task.createdAt, updatedAt: task.updatedAt, target, sessionId: selected };
   }
   if (Object.hasOwn(payload, "issueFocus")) {
     // A read receipt for the exact unresolved issue displayed to the user, not
@@ -121,7 +135,7 @@ export function buildContinuePrompt(task, payload, { metaForSessionId, sessionCo
     if (positiveSeqOrNull(seq)) since.set(id, Math.max(since.get(id) || 0, seq));
   };
   consider(primaryId, task.sessionContext?.pendingUserSeq);
-  consider(selected, meta?.lastOwnerIntentSeq);
+  if (!task.scopeProposal) consider(selected, meta?.lastOwnerIntentSeq);
   consider(selected, sessionContext?.pendingUserSeq);
   for (const item of sources) if (item.kind === "user") consider(item.sessionId || primaryId, item.seq);
   const evidence = sources.filter(item => item.seq >= (since.get(item.sessionId || primaryId) || 0)).slice(-3);

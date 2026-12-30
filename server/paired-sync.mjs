@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { randomUUID, randomBytes } from "node:crypto";
+import { createHash, randomUUID, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { t } from "./i18n.mjs";
 import { badRequest, conflict } from "./http.mjs";
+import { recoveryConflict } from "./store.mjs";
 import { regular, readSidecar, writeSidecar, unavailable } from "./private-sidecar.mjs";
 import { withRelay, validCode } from "./paired-relay.mjs";
 import { receivePairedPackage, sendPairedPackage } from "./board-package.mjs";
@@ -34,7 +35,7 @@ export function hasPairedSync(dataDir) {
 }
 
 export function createPairedSync(options) {
-  const { store, current, standalone } = options;
+  const { store, current, standalone, recovering = () => false } = options;
   const allowed = () => !standalone || exchangeEnabled(store.dir);
   const forbidden = () => denied(t("请先开启「允许同机配对」。"));
   function home() {
@@ -44,6 +45,8 @@ export function createPairedSync(options) {
   }
   const host = standalone ? "minimax" : "dsh", peer = standalone ? "dsh" : "minimax";
   const file = config(store.dir);
+  const parked = join(store.dir, "paired-recovery.json");
+  const isParked = () => !!fs.lstatSync(parked, { throwIfNoEntry: false });
   const ledger = join(store.dir, "paired-ledger.json");
   const archive = join(store.dir, "delivery-files.sqlite");
   let timer, checked, lastStamp, issue, attention, sending;
@@ -51,9 +54,19 @@ export function createPairedSync(options) {
   const off = { state: "off", revision: "initial" };
 
   function load() {
-    const local = readSidecar(file, limit);
-    if (local && (local.host !== host || !validCode(local.secret) || !local.id)) throw unavailable();
+    const saved = isParked();
+    if (saved && fs.lstatSync(file, { throwIfNoEntry: false })) throw unavailable();
+    const local = readSidecar(saved ? parked : file, limit);
+    if ((saved && !local) || (local && (local.host !== host || !validCode(local.secret) ||
+        typeof local.id !== "string" || !local.id))) throw unavailable();
     return local;
+  }
+
+  function damagedRevision() {
+    // Only an ordinary, isolated local file may be forgotten this way.
+    // An unreadable secret cannot authorize any access to the exchange.
+    if (fs.lstatSync(file, { throwIfNoEntry: false }) || !regular(parked, limit)) throw unavailable();
+    return createHash("sha256").update(stamp(parked)).digest("hex");
   }
   function enter(input) {
     const invite = input.op === "invite";
@@ -66,6 +79,12 @@ export function createPairedSync(options) {
         const { record } = relay;
         if (invite) record.expires = Date.now() + 600000;
         else if (!record.members[peer] || record.members[host] || record.closed || record.expires <= Date.now()) throw expired();
+        const state = current();
+        if (state.recoveryRequired) throw recoveryConflict();
+        // Pairing may be the first action on an empty installation. Persist
+        // that board before its ledger so a restart can distinguish an empty
+        // board from a previously paired board whose state went missing.
+        if (!fs.lstatSync(store.stateFile, { throwIfNoEntry: false })) store.saveState(state);
         store.withCurrentBoard(() => {
           if (load()) throw stale();
           openPairedLedger(store.dir, current(), relay.channel);
@@ -92,7 +111,7 @@ export function createPairedSync(options) {
     return { state, revision: me.revision, expires: record.expires, paused: me.paused,
       peerPaused: !!record.members[peer]?.paused, pending: record.pending, checked,
       received: record.received[host], sent: record.sent[host],
-      peerReceived: record.received[peer], issue };
+      peerReceived: record.received[peer], issue: recovering() ? "recovery" : isParked() ? "reset" : issue };
   }
 
   function exchange(relay, input, local) {
@@ -100,6 +119,7 @@ export function createPairedSync(options) {
     const pending = record.pending;
     const review = input.op === "review", resolve = input.op === "resolve";
     const state = current();
+    if (state.recoveryRequired) throw recoveryConflict();
     // A reader can pin a WAL snapshot across many attachment-only commits,
     // leaving the main file untouched. Remember the stamps from before the
     // scan so a later write cannot be mistaken for part of this packet.
@@ -111,7 +131,9 @@ export function createPairedSync(options) {
     let held = true;
     function guarded(work) {
       const run = target => {
-        if (stopped || load()?.id !== local.id || !isDeepStrictEqual(record, target.record)) throw stale();
+        if (stopped || isParked() || load()?.id !== local.id || !isDeepStrictEqual(record, target.record)) throw stale();
+        if (recovering() || current().savedAt !== state.savedAt) throw stale();
+        store.assertStateCurrent();
         return { record: target.record, preview: work(target) };
       };
       return held ? run(relay) : withRelay(home(), local.secret, false, run);
@@ -142,7 +164,7 @@ export function createPairedSync(options) {
         target.clear();
         lastStamp = null;
       });
-      if (applied) return finish();
+      if (applied) return store.withCurrentBoard(() => finish());
       const received = receivePairedPackage(options, channel, pending, relay.reader(),
         review ? { previewOnly: true } : resolve ? input : null, finish);
       held = false;
@@ -202,7 +224,22 @@ export function createPairedSync(options) {
       if (op === "read" || op === "tick") return off;
       throw forbidden();
     }
-    const local = load();
+    if (recovering() && ["invite", "join", "resume", "review", "resolve", "run", "tick"].includes(op)) {
+      throw recoveryConflict();
+    }
+    let local;
+    try { local = load(); }
+    catch (error) {
+      if (!isParked()) throw error;
+      if (op === "read") return { state: "error", revision: damagedRevision() };
+      if (op !== "forget") throw error;
+      store.withBoardLease(() => {
+        if (input.revision !== damagedRevision()) throw stale();
+        fs.unlinkSync(parked);
+      });
+      disarm();
+      return off;
+    }
     if (!local) {
       if (op === "read" || op === "tick") return off;
       if (op === "invite" || op === "join") return enter(input);
@@ -233,6 +270,12 @@ export function createPairedSync(options) {
         }
         if (describe(record).state !== "active") {
           if (op === "tick") return describe(record);
+          throw stale();
+        }
+        // Recovery parks the original local secret outside the path known
+        // by older automatic senders. Never reinstate its exchange cursor.
+        if (isParked() && op !== "pause") {
+          if (op === "run" || op === "tick") return describe(record);
           throw stale();
         }
         if (op === "pause" || op === "resume") {
@@ -278,14 +321,14 @@ export function createPairedSync(options) {
     store.withBoardLease(() => {
       if (load()?.id !== local.id) throw stale();
       if (regular(ledger, 64 * 1024 ** 2)) fs.unlinkSync(ledger);
-      fs.unlinkSync(file);
+      fs.unlinkSync(isParked() ? parked : file);
     });
     disarm();
     lastStamp = checked = issue = null;
     return off;
   }
   function tick() {
-    if (stopped || sending) return;
+    if (stopped || sending || recovering()) return;
     try {
       const status = command({ op: "tick" });
       if (status?.then) status.catch(reportFailure);
@@ -301,7 +344,8 @@ export function createPairedSync(options) {
   function disarm() { clearInterval(timer); timer = null; }
   function stop() { stopped = true; disarm(); }
   function start() {
-    if (stopped || timer || !allowed() || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
+    if (stopped || timer || recovering() || !allowed() || isParked() ||
+        !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
     const active = timer = setInterval(tick, 10000);
     active.unref();
     queueMicrotask(() => { if (active === timer) tick(); });

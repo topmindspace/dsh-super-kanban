@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { randomUUID } from "node:crypto";
 import { createSessionInsights } from "../server/session-insights.mjs";
 import { continuationCaution, portableHandoff } from "../server/portable-handoff.mjs";
 
-const source = ["session-feed", "continuation"].map(name =>
+const source = ["session-feed", "task-views", "task-create", "handoff-wait", "handoff-memory", "continuation"].map(name =>
   fs.readFileSync(new URL(`../client/${name}.js`, import.meta.url), "utf8")).join("\n");
 const tick = () => new Promise(setImmediate);
 const noop = () => {};
@@ -29,6 +30,7 @@ async function mount({ target = "session", placeDraft, prepareSession, onCommand
     }
   };
   const React = {
+    useMemo: calculate => calculate(),
     useState(seed) {
       const n = index++;
       if (!(n in cells)) cells[n] = typeof seed === "function" ? seed() : seed;
@@ -40,8 +42,10 @@ async function mount({ target = "session", placeDraft, prepareSession, onCommand
   const env = vm.createContext({ continuationCaution, React, h: (type, props, ...children) => ({ type, props: props || {}, children }),
     AbortController, setTimeout, clearTimeout, Icon: noop, OptionPills: noop, PROMPT_POLISH_LIMIT: 3000,
     t: (text, values = []) => text.replace(/\{(\d+)\}/g, (_, i) => values[i] ?? _), cx: (...parts) => parts.filter(Boolean).join(" "), inertProp: x => x ? "" : undefined,
-    isComposingKey: () => false, sessionContextOf: () => ({ sessionId: "old" }), useBodyScrollLock: noop,
+    displayLocale: () => "zh-CN", isComposingKey: () => false, sessionContextOf: () => ({ sessionId: "old" }), useBodyScrollLock: noop,
     useDialogFocus: (_dialog, callback) => { escape = callback; }, pendingHandoff: null,
+    newCreationIntentId: randomUUID,
+    apiRequest: async (path, options) => { state.cancellation = { path, ...JSON.parse(options.body), keepalive: options.keepalive }; },
     copyToClipboard: async text => { state.clipboard.push(text); return clipboard(text); },
     command: async (op, payload, signal) => {
       state.calls.push({ op, payload: structuredClone(payload), signal });
@@ -52,10 +56,11 @@ async function mount({ target = "session", placeDraft, prepareSession, onCommand
   const renderComponent = vm.runInContext(source + "\nContinueTaskModal", env);
   const paint = () => {
     index = 0; effects = []; layout = [];
-    root = renderComponent({ task, unavailable, issueFocus, initialTarget: target, ctxProps: { host: { placeDraft, prepareSession } },
+    root = renderComponent({ task, unavailable, itemFocus: issueFocus, initialTarget: target, ctxProps: { host: { placeDraft, prepareSession } },
       workspaces: [{ id: "ws", title: "Test" }], pushToast: (...args) => state.toasts.push(args), onClose: () => { state.closed++; }, onDone: () => { state.done++; } });
     for (const n of walk(root)) if (n.props.ref) {
-      n.props.ref.current = { focus() { state.focus = n.props["aria-label"] || n.children[0]; } };
+      n.props.ref.current = { value: n.props.value, select() { state.selected = n.props.value; },
+        focus() { state.focus = n.props["aria-label"] || n.children[0]; } };
     }
     for (const fn of [...layout, ...effects]) fn();
   };
@@ -114,6 +119,22 @@ test("a portable handoff has independent edits and never places, polishes, or co
   f.archive(); f.paint();
   assert.match(f.find(node => node.props.role === "status").children[0], /任务已变化/);
   assert.equal(handoff().props.value, "Reviewed transfer");
+});
+
+test("a late clipboard rejection cannot select the private host draft", async () => {
+  const pending = Promise.withResolvers(), f = await mount({ clipboard: () => pending.promise });
+  Object.assign(f.env, { portableHandoff, ...createSessionInsights(f.env.t) });
+  f.edit("Private host draft");
+  f.click("换工具续做"); f.paint();
+  const queued = f.button("返回原草稿").props.onClick;
+  const copying = f.click("复制交接稿");
+  queued(); f.paint();
+  assert.equal(f.draft(), undefined);
+  pending.resolve(false);
+  await copying; f.paint();
+  assert.notEqual(f.state.selected, "Private host draft");
+  f.click("返回原草稿"); f.paint();
+  assert.equal(f.draft().props.value, "Private host draft");
 });
 
 test("returning to the host draft cannot lose a handoff edit on placement, even through a queued action", async () => {
@@ -230,6 +251,8 @@ test("only confirmed discard aborts a polish for an edited prompt, and a late an
   const signal = f.state.calls.at(-1).signal;
   f.pressEscape(); assert.equal(signal.aborted, false); assert.equal(f.state.closed, 0);
   f.click("确认放弃草稿"); assert.equal(signal.aborted, true);
+  assert.deepEqual(f.state.cancellation, { path: "/command", op: "task.cancelPolish",
+    payload: { cancelToken: f.state.calls.at(-1).payload.cancelToken }, keepalive: true });
   result.resolve({ data: { polished: true, prompt: "late" } }); await waiting; f.paint();
   assert.equal(f.state.closed, 1); assert.equal(f.state.done, 0);
   assert.equal(f.draft().props.value, "manual");

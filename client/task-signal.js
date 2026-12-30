@@ -1,9 +1,21 @@
+// Membership is independent of the leading signal. A live session request
+// can take priority without removing pending work from its review queue.
+function hasScopeProposal(task) {
+  return Boolean(task?.scopeProposal?.id && !task.archived);
+}
+
+function scopeReviewSection(task, signal) {
+  return signal?.kind === "scope" && hasScopeProposal(task) ? "scope" : null;
+}
+
 // A file can be inspected while the result is still unverified. Keep the
 // explicit human decision available in the drawer, away from bulk acceptance.
 function pendingProgressReview(task) {
   const context = task.sessionContext;
-  if (!context || task.status === "done" || (task.primarySessionId && context.sessionId !== task.primarySessionId)) return null;
-  if (context.verificationPending) return { kind:"review", label:t("待验证"), text:t("补齐验证并核对结果"), rank:2 };
+  if (!context) return null;
+  if (taskVerificationPending(task)) return { kind:"review", label:t("待验证"), text:t("补齐验证并核对结果"), rank:2 };
+  const primary = task.primarySessionId || task.sessions?.[0]?.id;
+  if (task.status === "done" || (primary && context.sessionId !== primary)) return null;
   if (context.progressUnconfirmed) return { kind:"review", label:ATTENTION_LABELS.review, text:t("本轮已结束，任务完成情况待确认"), rank:2 };
   return null;
 }
@@ -35,26 +47,50 @@ function taskSignal(task, index, now) {
   };
 }
 
+// Resolve against the caller's scope. Unavailable links are one flag, not
+// a count, and never mask another prerequisite the user can actually open.
+function taskDependencies(task, index, included) {
+  if (!task.relations?.length) return null;
+  let unknown = false;
+  const open = new Set();
+  for (const link of task.relations) {
+    if (link?.type !== "depends_on") continue;
+    const target = index.get(link.taskId);
+    if (!target || target.archived || target.id === task.id || (included && !included(target))) unknown = true;
+    else if (target.status !== "done") open.add(target);
+  }
+  return unknown || open.size ? { unknown, open: [...open] } : null;
+}
+
 function taskFollowUp(task, index, now) {
   if (task.archived) return null;
   const pending = task.pendingSessions || [];
   if (pending.length === 1) return { label: pending[0].label, text: pending[0].title, rank: 0 };
   if (pending.length > 1) return { label: t("{0} 个会话待处理", [pending.length]), rank: 0 };
   if (task.writeOverlap) return { label: t("可能同时修改"), text: task.writeOverlap.path, rank: 1 };
+  // A proposal requires a choice in the drawer. It cannot be accepted
+  // through the card's delivery shortcut or supersede the earlier receipt.
+  if (hasScopeProposal(task)) return { kind: "scope", label: t("新范围待核对"),
+    text: isAccepted(task) ? t("原范围已验收") : "", rank: 2 };
   const running = task.runningSessions ?? Number(Boolean(task.sessionContext?.isLive));
   const revised = task.needsAcceptanceReview === true && !running && !taskRunningLabel(task)
     ? { kind: "acceptance", label: t("待重新验收"), text: t("验收条件已变更，需重新验收。"), rank: 2 } : null;
-  if (task.status === "done") return revised;
-  let missingDependency = false;
-  for (const link of task.relations || []) {
-    if (link.type !== "depends_on") continue;
-    const target = index.get(link.taskId);
-    if (!target || target.id === task.id) { missingDependency = true; continue; }
-    if (target.status !== "done") return { kind: "dependency", label: t("等待依赖"), text: target.title,
-      taskId: target.id, rank: 1 };
+  if (task.status === "done") {
+    // Acceptance does not resolve issues the owner recorded. Automatic
+    // findings on completed work are historical and must stay quiet.
+    const issue = task.issues?.find(item => item?.source === "manual");
+    if (issue) return { kind: "issue", label: t("待处理问题"), text: issue.text, rank: 1 };
+    return running ? null : pendingProgressReview(task) || revised;
   }
-  // A stale reference is worth showing, but never hides a prerequisite we can open.
-  if (missingDependency) return { kind: "dependency", label: t("等待依赖"), text: t("关联任务不可用"), rank: 1 };
+  // A reply can itself move work forward. Keep it in the reply queue
+  // while the drawer independently lists all of its prerequisites.
+  const waiting = !running && task.attention === "waiting_user";
+  const dependencies = !waiting && taskDependencies(task, index);
+  if (dependencies) {
+    const target = dependencies.open[0];
+    return { kind: "dependency", label: t("等待依赖"), text: target ? target.title : t("关联任务不可用"),
+      taskId: target?.id, rank: 1 };
+  }
   const issue = task.issues?.find((item) => item.severity === "high") || task.issues?.[0];
   if (!hasPendingSessionTurn(task) && !task.sessionContext?.isLive) {
     // A merged card can still have an open issue from a supporting session.
@@ -72,14 +108,13 @@ function taskFollowUp(task, index, now) {
   }
   // A routine blocker must not turn a request for a reply into a
   // deferrable suggestion. Keep critical issues and live work visible.
-  const waiting = !running && task.attention === "waiting_user";
   if ((task.status === "blocked" || issue) && (!waiting || issue?.severity === "high")) {
     return { kind: issue ? "issue" : "blocked", label: t("待处理问题"), text: issue?.text || task.nextSteps?.[0], rank: 1 };
   }
   // Moving a card clears attention but does not complete its verification.
   // Avoid offering one-click re-acceptance before the checks are finished.
   if (!running && (revised || task.attention === "review" || task.attention === "acceptance" ||
-      (!task.attention && task.status === "in_progress" && task.sessionContext?.verificationPending))) {
+      (!task.attention && task.sessionContext?.verificationPending))) {
     const review = pendingProgressReview(task);
     if (review) return review;
   }
@@ -143,7 +178,7 @@ function taskOverviewProgress(task, items = subtasksOf(task)) {
 function manualCompletionInfo(task) {
   if (task.status !== "done" || task.completionBasis !== "user" || task.needsAcceptanceReview === true) return null;
   const verified = isAccepted(task);
-  return { verified, label: verified ? t("已人工验收") : t("手动标记完成") };
+  return { verified, label: verified ? (hasScopeProposal(task) ? t("原范围已验收") : t("已人工验收")) : t("手动标记完成") };
 }
 
 function reviewedBatchPayload(tasks, payload) {

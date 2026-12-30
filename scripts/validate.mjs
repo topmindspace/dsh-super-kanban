@@ -167,8 +167,11 @@ export const REQUIRED_SERVER_FILES = [
   "server/paired-relay.mjs",
   "server/paired-sync.mjs",
   "server/portfolio-actions.mjs",
+  "server/ptc-dispatch.mjs",
   "server/private-sidecar.mjs",
+  "server/handoff-wait.mjs",
   "server/package-lock.mjs",
+  "server/sync-baseline.mjs",
   "server/sync-plan.mjs",
   "server/sync-ledger.mjs",
   "server/brief-schedule.mjs",
@@ -256,6 +259,7 @@ export function isSemverRange(value) {
 const VERIFIED_DSH_PINS = [
   "0.3.0-rc.1", "0.3.0-rc.2", "0.3.0-rc.3", "0.3.0-rc.4", "0.3.0-rc.5",
   "0.4.0-alpha.1", "0.4.0-alpha.2", "0.4.0-alpha.3", "0.4.0-rc.1",
+  "0.4.0-rc.2", "0.4.1-alpha.1",
 ];
 
 // app-boot checks engines.dsh with includePrerelease:true. A plain <0.3.0

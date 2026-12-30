@@ -139,7 +139,7 @@ async function prepareCall({ llm, provider, model, signal, maxTokens = MAX_OUTPU
  * One provider attempt: accumulate text deltas, capture usage and the terminal
  * finish. Never throws for provider outcomes — they become `{ok:false, code}`.
  */
-async function collectStream({ llm, provider, model, system, messages, maxTokens = MAX_OUTPUT_TOKENS, onText, maxChars = 96_000, canDispatch }, controller, reportUsage) {
+async function collectStream({ llm, provider, model, system, messages, maxTokens = MAX_OUTPUT_TOKENS, onText, maxChars = 96_000, beforeDispatch, canDispatch }, controller, reportUsage) {
   let text = "";
   let finish = null;
   let failureStage = "prepare-failed";
@@ -149,8 +149,11 @@ async function collectStream({ llm, provider, model, system, messages, maxTokens
   try {
     const call = await prepareCall({ llm, provider, model, signal: controller.signal, maxTokens });
     if (controller.signal.aborted) return { ok: false, code: "aborted" };
+    if (beforeDispatch && !await beforeDispatch()) return { ok: false, code: "aborted", skipped: true };
+    if (controller.signal.aborted) return { ok: false, code: "aborted" };
     failureStage = "llm-failed";
     const config = call ? { ...call.config } : { provider, model, maxTokens };
+    if (config.provider !== provider || config.model !== model) throw invalidPreparedCall();
     const options = { ...config, messages, system, signal: controller.signal };
     // Adapter preparation can yield to a per-session scope or ownership change.
     // Keep the last check synchronous with handing the prompt to the provider.

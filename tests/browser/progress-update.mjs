@@ -1,6 +1,86 @@
 import assert from "node:assert/strict";
 import en from "../../locales/en.mjs";
 
+// One path in the actual drawer, with a local reply and a separate unsaved note.
+export async function verifyCardReply(page, url, language = "zh", mini = false) {
+  const t = key => language === "en" ? en[key] : key;
+  const command = async (op, payload) => {
+    const result = await page.request.post(url + "/super-kanban/api/command", { headers: { Origin: url }, data: { op, payload } });
+    assert.ok(result.ok(), await result.text());
+    return (await result.json()).data;
+  };
+  const project = await command("project.create", { name: "Spring exhibition" });
+  const initial = { title: "Venue route", projectId: project.id, notes: "Keep this", progress: 40, status: "blocked" };
+  const card = await command("task.create", initial);
+  const other = await command("task.create", initial);
+  const state = async () => (await (await page.request.get(url + "/super-kanban/api/state")).json()).tasks;
+  const before = await state();
+  await page.setViewportSize({ width: 1250, height: 850 });
+  await page.goto(url + (mini ? "" : "/?lang=" + language));
+  if (mini) await page.locator("[data-sk-view=board]").click();
+  await page.locator('.sk-card[data-task-id="' + card.id + '"] .sk-card-open').click();
+  await page.setViewportSize({ width: 320, height: 700 });
+  const dialog = page.locator(".sk-progress-dialog");
+  const button = key => dialog.getByRole("button", { name: t(key), exact: true });
+  const editor = key => dialog.getByRole("textbox", { name: t(key), exact: true });
+  const writes = [], reads = [];
+  const observe = request => {
+    if (!request.url().includes("/super-kanban/api/")) return;
+    if (request.method() === "POST") writes.push(request.postDataJSON());
+    else if (/\/api\/sessions?\b/.test(request.url())) reads.push(request.url());
+  };
+  page.on("request", observe);
+  try {
+    await page.locator(".sk-drawer .sk-add-progress").click();
+    await editor("进展内容").fill("Unsent personal note");
+    assert.equal(await button("粘贴 AI 回复").count(), 1, "review directly from the current card");
+    const start = async () => {
+      await button("粘贴 AI 回复").click();
+      await editor("最终回复").fill("Summary: Checked the exit\nProgress: 75%\nNext step: Print signs\nFiles: reports/exit.md");
+      await button("本地提取").click();
+      assert.equal(await editor("进度（%）").inputValue(), "40");
+      assert.equal(await dialog.locator(".sk-turn-status select").inputValue(), "blocked");
+      assert.equal(await dialog.getByRole("checkbox", { name: /reports\/exit.md/ }).isChecked(), false);
+      assert.equal(await button("改选任务或新建").count(), 0);
+      assert.equal(await button("创建任务").count(), 0);
+      assert.equal(await editor("下一步（每行一条）").inputValue(), "Print signs");
+      assert.ok(await dialog.locator(".sk-modal-body,.sk-modal-foot").evaluateAll(items =>
+        items.every(item => item.scrollWidth <= item.clientWidth + 1)));
+    };
+    await start();
+    assert.deepEqual(writes, [{ op: "transcript.preview", payload: { detached: true, manual: true } }]);
+    await button("保存进展").click();
+    await editor("进展内容").waitFor();
+    assert.equal(await editor("进展内容").inputValue(), "Unsent personal note");
+    const after = await state();
+    assert.equal(after.length, before.length);
+    const saved = after.find(item => item.id === card.id);
+    assert.equal(saved.notes, "Keep this\n\nChecked the exit");
+    assert.equal(saved.progress, 40);
+    assert.equal(saved.status, "blocked");
+    assert.deepEqual(saved.nextSteps, ["Print signs"]);
+    assert.ok(!saved.reportedFiles?.length && !saved.sessions?.length && !saved.captureKey && !saved.externalRefs?.length);
+    assert.deepEqual(after.find(item => item.id === other.id), before.find(item => item.id === other.id));
+    assert.deepEqual(writes.map(item => item.op), ["transcript.preview", "transcript.apply"]);
+    assert.equal(writes[1].payload.appendTo.id, card.id);
+    assert.doesNotMatch(JSON.stringify(writes), /Unsent personal|75%|reports\/exit/);
+    await button("粘贴 AI 回复").click();
+    await editor("最终回复").fill("Summary: Follow up");
+    await button("本地提取").click();
+    await editor("追加进展").fill("Keep my revision");
+    await command("project.update", { id: project.id, patch: { name: "Changed elsewhere" } });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await dialog.getByRole("alert").waitFor();
+    assert.ok(await button("保存进展").isDisabled());
+    assert.equal(await editor("追加进展").inputValue(), "Keep my revision");
+    await page.keyboard.press("Escape");
+    await button("放弃编辑").click();
+    assert.equal(await editor("进展内容").inputValue(), "Unsent personal note");
+    assert.deepEqual(reads, []);
+    assert.equal(writes.length, 3);
+  } finally { page.off("request", observe); }
+}
+
 export async function verifyProgressUpdate(page, url, language) {
   const t = key => language === "en" ? en[key] : key;
   const command = async (op, payload) => {

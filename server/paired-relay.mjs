@@ -2,7 +2,8 @@
 // ordering (exchange lock before board lock); neither opens the other's board.
 import fs from "node:fs";
 import { join } from "node:path";
-import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { channelId } from "./sync-baseline.mjs";
 import { createStore } from "./store.mjs";
 import { regular, atomicPrivate, unavailable } from "./private-sidecar.mjs";
 
@@ -66,7 +67,7 @@ export function readRelay({ file, key, packet }, put) {
 export function withRelay(home, secret, create, work) {
   if (!validCode(secret)) throw unavailable();
   const seed = Buffer.from(secret, "base64url");
-  const channel = createHash("sha256").update(seed).digest("hex");
+  const channel = channelId(seed);
   const parent = join(home, ".super-kanban-exchange");
   const dir = join(parent, channel);
   privateDir(parent, create);

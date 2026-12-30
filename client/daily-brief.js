@@ -109,14 +109,19 @@ function dailyBrief(tasks, signals, now) {
   return { days, actions, due, projectLabels };
 }
 
-function briefProjectLabels(groups) {
+function briefProjectLabels(groups, { forNavigation = false } = {}) {
   const seen = new Map();
   // Saved digests deliberately have no IDs. Their numbers only apply to
   // that snapshot. Live projections can use stable IDs without showing them.
   const ids = groups.map((group, i) => group.id ?? i);
+  const originals = [];
   const names = groups.map((group, i) => {
     const label = group.unassigned || group.id === null ? t("未归属项目") : group.name || group.rows?.[0]?.task.projectName || "";
-    const name = label.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ").trim() || t("项目组 {0}", [i + 1]);
+    const clean = label.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ");
+    const name = clean.trim() || t("项目组 {0}", [i + 1]);
+    // Compare trimmed names even in navigation. Only a unique, safe name
+    // can double as the full tooltip without numbering or sanitizing.
+    if (forNavigation && clean === label && label.trim()) originals[i] = label;
     if (!seen.has(name)) seen.set(name, new Map());
     seen.get(name).set(ids[i], 0);
     return name;
@@ -132,7 +137,7 @@ function briefProjectLabels(groups) {
       matches.set(id, label);
     }
   }
-  return names.map((name, i) => seen.get(name).get(ids[i]) || name);
+  return names.map((name, i) => seen.get(name).get(ids[i]) || originals[i] || name);
 }
 
 function briefTaskScope(brief, task) {

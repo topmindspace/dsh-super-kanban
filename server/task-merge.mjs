@@ -1,4 +1,5 @@
 import { analysisLabelKey } from "./analysis-text.mjs";
+import { rememberHandledScope } from "./acceptance.mjs";
 import { t } from "./i18n.mjs";
 import { captureLinks } from "./session-plan.mjs";
 import { setCaptureLinks } from "./session-capture.mjs";
@@ -474,6 +475,7 @@ export function setTaskAcceptanceCriteria(task, value) {
 }
 
 export function mergeTaskInto(target, source, { state, touchTask, keepNextSteps, repairDeliveryOwners }) {
+  if (source.scopeProposal) throw conflict(t("来源任务有待核对的新范围，请先在原卡处理提案再合并。"));
   let nextSteps = [...new Set([...(target.nextSteps || []), ...(source.nextSteps || [])])];
   if (nextSteps.length > NEXTSTEP_LIMIT || keepNextSteps !== undefined) {
     if (nextSteps.length <= NEXTSTEP_LIMIT || !Array.isArray(keepNextSteps) ||
@@ -561,6 +563,14 @@ export function mergeTaskInto(target, source, { state, touchTask, keepNextSteps,
     throw conflict(t("合并会使一个 DSH 会话同时属于多张卡。请先核对其他卡片的来源并解除重复关联。"));
   }
   target.sessions = nextSessions;
+  // Only the decisions about transferred inputs follow the source. The
+  // target retains its own proposal, acceptance receipt and undo snapshot.
+  for (const row of source.handledScopes || []) {
+    if (ownsNativeSession(source, row.sessionId)) rememberHandledScope(target, row);
+  }
+  if (target.handledScopes?.length > MAX_SESSIONS_PER_TASK) {
+    target.handledScopes = target.handledScopes.filter(row => sessions.has(row.sessionId));
+  }
   if (deliverySeries?.length) target.deliverySeries = deliverySeries;
   target.primarySessionId ||= source.primarySessionId;
   if (!target.review && source.review) target.review = { ...source.review };

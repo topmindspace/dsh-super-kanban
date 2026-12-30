@@ -14,8 +14,12 @@ import { createEmptyState, createStore } from "../server/store.mjs";
 import { cardFixture } from "./helpers/card-write-fixture.mjs";
 
 // Minimal projection of DSH v3. Store only the columns the board reads.
-function fixture(t) {
-  const f = cardFixture({ createEmptyState, createStore, createKanbanService }, 0);
+function fixture(t, llm) {
+  const f = cardFixture({ createEmptyState, createStore, createKanbanService: ({ ctx }) =>
+    createKanbanService({ ctx: { ...ctx, get: key => key === "llm" ? llm : undefined } }) }, 0,
+    state => {
+      if (llm) Object.assign(state.settings, { aiEnabled: true, aiProvider: "fixture", aiModel: "local" });
+    });
   const source = createSessionSource({ dshHome: f.home });
   const dir = path.join(source.sessionsRoot, ".segments");
   fs.mkdirSync(dir, { recursive: true });
@@ -100,6 +104,58 @@ test("SQLite scan uses the committed v4 head, never the old copy, and invalidate
   const updated = await scan();
   assert.equal(updated.tasks.find(row => row.primarySessionId === "main").sessionContext.lastEventSeq, 4);
   assert.equal(db.prepare("SELECT count(*) AS n FROM session_events").get().n, 9);
+});
+
+for (const change of ["source", "other"]) {
+  test(`SQLite scan rechecks the source after a WAL write for ${change} during model preparation`, async t => {
+    let streams = 0;
+    const llm = {
+      listProviders: () => [{ id: "fixture" }],
+      async prepareCall(config) {
+        if (change === "source") append("source", 5, "user/message", { content: "A new synthetic request" });
+        else example("other");
+        return { config, async *stream() {
+          streams++;
+          yield { type: "text-delta", index: 0, text: JSON.stringify({ tasks: [{ title: "Checked rollout" }] }) };
+          yield { type: "finish", reason: { kind: "stop" } };
+        } };
+      },
+    };
+    const { example, append, scan } = fixture(t, llm);
+    example("source");
+    append("source", 4, "deliverables/presented", { files: [{ path: "guide.md", description: "Guide" }] });
+    const board = await scan();
+    assert.equal(board.scan.aiBudgetUsed, 1);
+    assert.equal(streams, change === "source" ? 0 : 1);
+    assert.equal(board.tasks.length, streams);
+    assert.equal(board.scan.resultKind, change === "source" ? "partial" : "complete");
+  });
+}
+
+test("an explicit review cannot commit across a SQLite parent change during inference", async t => {
+  let streams = 0;
+  const llm = {
+    listProviders: () => [{ id: "fixture" }],
+    async *stream() {
+      streams++;
+      append("parent", 4, "user/message", { content: "Reconsider the deployment scope" });
+      yield { type: "text-delta", index: 0, text: JSON.stringify({ tasks: [{ title: "Stale result" }] }) };
+      yield { type: "finish", reason: { kind: "stop" } };
+    },
+  };
+  const { f, example, append, source } = fixture(t, llm);
+  example("parent");
+  example("child");
+  const projections = path.join(f.home, "storages", "session_projcache", "sessions");
+  fs.mkdirSync(projections, { recursive: true });
+  fs.writeFileSync(path.join(projections, "parent.json"), JSON.stringify({ record: { identity: { cwd: f.home },
+    rows: { subagentCatalog: { val: { head: { values: [{ childId: "child" }] } } } } } }));
+  assert.equal(source.discover().sessions.find(row => row.id === "child").parentSession, "parent");
+  const { id, updatedAt } = (await f.command("task.create", { title: "Keep", sessionId: "child" })).data.data;
+  const result = await f.command("task.analyze", { id });
+  assert.equal(streams, 1);
+  assert.equal(result.status, 409);
+  assert.equal((await f.board()).data.tasks[0].updatedAt, updatedAt);
 });
 
 test("SQLite fork cuts must match the last inherited marker, with no gaps, cold payloads or foreign headers", t => {

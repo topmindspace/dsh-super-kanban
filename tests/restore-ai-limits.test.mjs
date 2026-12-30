@@ -1,4 +1,5 @@
 import test from "node:test";
+import { board } from "./helpers/package-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createKanbanService } from "../server/service.mjs";
@@ -31,5 +32,27 @@ for (const [name, current, incoming, expected] of [
     assert.deepEqual([settings.aiBudgetMode, settings.maxAiCallsPerScan, settings.dailyAiCallLimit], expected);
     assert.equal(settings.aiEnabled, true, "the already approved route remains usable");
     assert.equal(usage.budgetUsed, current[2], "restoring never grants fresh daily units");
+  });
+}
+
+for (const [oldDays, days, oldInterval, interval] of [[30, 3, 60, 300], [3, 30, 300, 60]]) {
+  test("full packages and restore points use the narrower limits from either side: " + days, async t => {
+    const f = board(t, "dsh");
+    const configure = (initialDays, scanIntervalSeconds, maxTasksPerSession) =>
+      f.cmd("settings.update", { patch: { initialDays, scanIntervalSeconds, maxTasksPerSession } });
+    await configure(oldDays, oldInterval, 5);
+    const pack = await f.pack("full");
+    await f.restore(pack, await f.preview(pack));
+    const [point] = await f.cmd("backup.points", {});
+    for (const input of ["point", "full"]) {
+      await configure(days, interval, 1);
+      const payload = { restorePointId: point.id };
+      const preview = input === "point" ? await f.cmd("backup.preview", payload) : await f.preview(pack);
+      if (input === "point") await f.cmd("backup.restore", { ...payload, ...preview });
+      else await f.restore(pack, preview);
+      for (const policy of [(await f.call("/state")).settings, preview.consent]) {
+        assert.deepEqual([policy.initialDays, policy.scanIntervalSeconds, policy.maxTasksPerSession], [3, 300, 1]);
+      }
+    }
   });
 }

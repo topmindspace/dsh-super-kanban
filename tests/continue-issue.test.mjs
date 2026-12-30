@@ -26,6 +26,20 @@ test("focused read rejects stale task incarnations, archive, replaced/resolved/a
   assert.throws(() => read(task, focus, "other"), err => err.code === "invalid-input");
 });
 
+test("a checklist draft verifies one unfinished item without reading sessions or returning sibling work", () => {
+  const subtask = { id: "step", text: "Check one button", done: false };
+  const context = { metaForSessionId: () => assert.fail("unrelated session read"), allTasks: [] };
+  const verify = (patch = {}) => buildContinuePrompt({ ...task, subtasks: [subtask, { ...subtask, id: "other" }], ...patch },
+    { target: "session", sessionId: "second", subtaskFocus: { ...focus, subtask } }, context);
+  assert.deepEqual(verify(), { taskId: task.id, createdAt: "birth", updatedAt: "revision",
+    target: "session", sessionId: "second", verifiedSubtask: subtask.id });
+  for (const patch of [{ archived: true }, { status: "done" }, { updatedAt: "new" }, { createdAt: "reused" },
+    { subtasks: [{ ...subtask, done: true }] }, { subtasks: [{ ...subtask, text: "different" }] },
+    { subtasks: [] }, { subtasks: [subtask, subtask] }]) {
+    assert.throws(() => verify(patch), e => e.code === "busy");
+  }
+});
+
 test("editable drafts keep routing outside user text while API prompts still name the destination", () => {
   const render = destinationInEditor => buildContinuePrompt({ ...task, title: "Example", status: "backlog" },
     { target: "session", sessionId: "second", destinationInEditor },

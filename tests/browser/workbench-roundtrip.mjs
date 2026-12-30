@@ -110,6 +110,20 @@ export async function verifyProjectPlanning(page, url, language) {
   assert.equal((await state()).tasks.length, before.tasks.length);
   await rows.first().locator("input[type=text]").fill("Confirm seating plan");
   await rows.nth(1).locator("input[type=checkbox]").uncheck();
+  const details = rows.first().locator(".sk-planner-details");
+  assert.equal(await details.evaluate(el => el.open), false);
+  await details.locator("summary").press("Enter");
+  const goal = details.getByLabel(t("任务目标 {0}").replace("{0}", "1"), { exact: true });
+  const criteria = details.getByLabel(t("验收条件 {0}").replace("{0}", "1"), { exact: true });
+  const goalText = "Keep the front row accessible", testText = "Verify aisle clearance\nConfirm ramp access";
+  await goal.fill(goalText);
+  await criteria.fill("x".repeat(601));
+  assert.equal((await criteria.inputValue()).length, 601);
+  assert.ok(await planner.getByRole("button", { name: t("确认添加 {0} 项任务").replace("{0}", "1") }).isDisabled());
+  assert.match(await rows.first().getByRole("alert").innerText(), /600/);
+  await criteria.fill(testText);
+  await fits(details);
+  await fits(planner);
   await verifyIncompleteDate(page, rows.first().locator("input[type=date]"), () =>
     planner.getByRole("button", { name: t("确认添加 {0} 项任务").replace("{0}", "1") }).click());
   await planner.getByRole("button", { name: t("确认添加 {0} 项任务").replace("{0}", "1") }).click();
@@ -119,6 +133,8 @@ export async function verifyProjectPlanning(page, url, language) {
   assert.equal(after.tasks.length, before.tasks.length + 1);
   const task = after.tasks.find(item => item.title === "Confirm seating plan");
   assert.equal(task.projectId, before.projects[0].id);
+  assert.equal(task.goal.text, goalText);
+  assert.equal(task.acceptanceCriteria, testText);
   assert.deepEqual(task.subtasks.map(item => item.text), ["Confirm headcount", "Check booking"]);
   await page.keyboard.press("Escape");
   await view("board");
@@ -140,7 +156,8 @@ export async function verifyProjectPlanning(page, url, language) {
   await planner.locator(".sk-planner-source > summary").click();
   const selected = await planner.locator("pre").innerText();
   assert.ok(selected.includes(task.title));
-  for (const privatePart of [task.id, task.projectId, before.tasks[0].title, "Check booking", "Confirm headcount"])
+  for (const privatePart of [task.id, task.projectId, before.tasks[0].title, "Check booking", "Confirm headcount",
+    goalText, ...testText.split("\n")])
     assert.ok(!selected.includes(privatePart));
   await fits(planner);
   assert.equal((await state()).tasks.length, after.tasks.length);

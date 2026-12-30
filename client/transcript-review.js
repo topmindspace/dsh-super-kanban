@@ -36,7 +36,7 @@ function useTurnPicker() {
 // overwrite manual edits or silently bring back a deleted paragraph.
 function progressAddition(draft, item) {
   const { timeline, start } = draft.insight;
-  if (!item.summary || item.round < start || item.round >= timeline.length) return null;
+  if (!item.summary || item.ambiguousHandoff || item.round < start || item.round >= timeline.length) return null;
   const body = draft.summary, bounded = "\n" + body + "\n";
   const position = text => bounded.indexOf("\n" + text + "\n");
   if (position(item.summary) >= 0) return null;
@@ -101,7 +101,7 @@ function turnProgressMatch(summary) {
   const long = incoming.join(" ").length >= 16;
   return (task, sameGoal) => {
     if (!incoming.length || (!long && !sameGoal)) return false;
-    const notes = new Set(blocks(task.notes));
+    const notes = new Set(blocks(task.editText?.notes ?? task.notes));
     return incoming.every(item => notes.has(item));
   };
 }
@@ -124,14 +124,21 @@ function turnDestinations(tasks, draft, projectId, scope, activeProjects) {
   const { goal, title: handedOff, matches } = turnIdentity(draft);
   const title = stepKey(draft.title || "");
   const progressMatches = turnProgressMatch(draft.summary);
+  // A closed original still owns its progress. Removing it from the picker
+  // must not turn a same-title replacement into a recommendation.
+  const recordedElsewhere = tasks.some(task => {
+    if (!(task.archived || task.status === "done") || !turnInScope(task, projectId, scope, activeProjects)) return false;
+    const taskGoal = stepKey(task.editText?.goal ?? goalInfoOf(task)?.text ?? "");
+    return matches(taskGoal) && progressMatches(task, goal && goal === taskGoal);
+  });
   const choices = [];
   for (const task of tasks) {
     if (task.archived || task.status === "done" || !task.createdAt || !task.updatedAt ||
         !turnInScope(task, projectId, scope, activeProjects)) continue;
     // Keep every manual choice, but neither half of a contradictory handoff
     // can identify the destination, even if just one card is in scope.
-    const taskGoal = stepKey(goalInfoOf(task)?.text || "");
-    if (!matches(taskGoal)) {
+    const taskGoal = stepKey(task.editText?.goal ?? goalInfoOf(task)?.text ?? "");
+    if (recordedElsewhere || !matches(taskGoal)) {
       choices.push({ task, reason: "", rank: 0 });
       continue;
     }
@@ -153,7 +160,8 @@ function suggestedTurnDestination([first, second]) {
 }
 
 function turnChanges(draft, task) {
-  const { additions, steps } = reviewAdditions(task, draft.summary, draft.steps.split("\n"), draft.retire);
+  const { additions, steps } = reviewAdditions(task?.editText ? { ...task, ...task.editText } : task,
+    draft.summary, draft.steps.split("\n"), draft.retire);
   const files = draft.files.filter(ref => !task?.reportedFiles?.includes(ref));
   const progress = draft.progress === "" ? null : Number(draft.progress);
   const changed = !task || additions.length || files.length || steps.length || draft.retire.length ||
@@ -161,8 +169,11 @@ function turnChanges(draft, task) {
   return { additions, steps, files, progress, changed: !!changed };
 }
 
-function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone, projects = [], tasks = [] }) {
+function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone, host, projects = [], tasks = [], handoffBoard, onCommitment }) {
   const { choice, back, exit } = picker;
+  // A drawer review is bound from the first click. Never infer a replacement
+  // target from the current list, the pasted goal, or a refreshed board.
+  const target = choice.target;
   const [manual, setManual] = React.useState(!!choice.pasteOnly || !supportsTurnRead(choice.tool));
   const [history, setHistory] = React.useState(false);
   const detached = !!choice.key.detached;
@@ -171,6 +182,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const [search, setSearch] = React.useState("");
   const [limit, setLimit] = React.useState(50);
   const [pasted, paste] = React.useState("");
+  const [waitPin] = React.useState(() => target && waitTarget(handoffBoard, target));
   const [readingLog, setReadingLog] = React.useState(false);
   const logInput = React.useRef(null), returnToLog = React.useRef(false);
   const [preview, setPreview] = React.useState(null);
@@ -179,8 +191,11 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const [saving, setSaving] = React.useState(false);
   const [saved, setSaved] = React.useState(null);
   const [discard, setDiscard] = React.useState(false);
+  const [placing, setPlacing] = React.useState(false);
+  const placement = React.useRef(null);
+  const copiedQuestion = React.useRef(null);
   const pending = React.useRef(false), body = React.useRef(null);
-  const owner = preview?.owner || draft?.append;
+  const owner = target || preview?.owner || draft?.append;
   const latest = owner && tasks.find(task => sameTaskChoice(owner, task));
   const activeProjects = React.useMemo(() => {
     const names = reviewNameMap(projects);
@@ -190,20 +205,42 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const titles = React.useMemo(() => reviewNameMap(tasks, item => item.title), [tasks]);
   const scopeLabel = task => taskScopeLabel({ ...task, projectName: activeProjects.get(task.projectId) || task.projectName });
   const conflict = owner && !saved && (!latest || latest.updatedAt !== owner.updatedAt || latest.archived || latest.status === "done" ||
-    draft?.append && !turnInScope(latest, projectId, choice.scope, activeProjects));
+    (target || draft?.append) && !turnInScope(latest, projectId, choice.scope, activeProjects) ||
+    target && projectId && projects.find(item => item.id === projectId)?.updatedAt !== choice.projectUpdatedAt);
   const destinations = React.useMemo(() => draft && !owner && (!connecting || choice.scope)
     ? turnDestinations(tasks, draft, projectId, choice.scope, activeProjects) : [],
     [tasks, owner, draft?.title, draft?.goal, draft?.summary, draft?.insight, projectId, connecting, choice.scope, activeProjects]);
-  const change = draft && turnChanges(draft, draft.append || latest);
-  const disabled = saving || !!saved || expired;
+  const reviewedCard = target || draft?.append || latest;
+  const change = draft && turnChanges(draft, reviewedCard);
+  const locked = key => reviewedCard?.lockedFields?.includes(key);
+  const keepStatus = locked("status") || reviewedCard?.attention === "acceptance" || reviewedCard?.review;
+  const compared = React.useMemo(() => {
+    if (!draft || !reviewedCard || conflict) return [];
+    const label = manual ? t("粘贴的回复") : [TOOL_NAMES[choice.tool], choice.title].filter(Boolean).join(" · ");
+    return compareProgress(reviewedCard, transcriptProgressSources(draft.insight, label, !manual && choice.at));
+  }, [draft?.insight, reviewedCard, conflict, manual, choice]);
+  const needsReview = !draft?.comparison?.mismatch && compared.some(row => !row.source.earlier &&
+    (row.conflict === "goal" || row.conflict === "verification"));
+  const disabled = saving || !!saved || expired || placing;
   const update = patch => setDraft(current => ({ ...current, ...patch, dirty: true }));
-  function propose(insight, current) {
+  function propose(insight, current, lastReply) {
     if (!insight) return setError(t("未找到可提取的文字，请粘贴完整的最终回复。"));
-    const steps = insight.nextSteps.filter(step => !current?.nextSteps?.some(s => stepKey(s) === stepKey(step)));
+    const existing = current?.editText?.nextSteps || current?.nextSteps;
+    // A contradictory handoff stays visible in the evidence only.
+    if (insight.ambiguousHandoff) insight = { ...insight, nextSteps: [], artifacts: [], criteria: "",
+      summary: "", progress: null, status: "in_progress", review: false, reason: t("目标变化") };
+    const steps = (tasks.find(item => sameTaskChoice(current, item)) || current)?.lockedFields?.includes("nextSteps") ? [] :
+      insight.nextSteps.filter(step => !existing?.some(s => stepKey(s) === stepKey(step)));
     const handoff = turnHandoff(insight);
     const title = handoff && !insight.namedTitle && handoff.request.startsWith(insight.title) ?
       prefillTaskTitle(handoff.title) : insight.title;
-    setDraft({ insight, retire: [], title: choice.editedTitle || title || prefillTaskTitle(choice.title),
+    setDraft({ insight, retire: [], ...(target && { comparison: replyComparison(target, insight, lastReply) }),
+      ...(target && onCommitment && !insight.clipped && !insight.ambiguousHandoff && {
+        commitments: insight.timeline ? datedCommitments(insight.commitments || []) : replyCommitments(lastReply),
+        waitOutcome: waitPin && manual && !insight.excerpt &&
+          waitConclusion(pastedWaitEvidence(waitPin.review.record, target, pasted)),
+      }),
+      title: choice.editedTitle || title || prefillTaskTitle(choice.title),
       goal: turnGoal(insight, handoff, insight.goal), criteria: insight.criteria, summary: insight.summary, steps: steps.join("\n"),
       status: current?.status || insight.status, files: [], progress: (current ? current.progress : insight.progress) ?? "" });
     setError("");
@@ -227,6 +264,13 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   React.useLayoutEffect(() => {
     const node = body.current;
     if (node) node.scrollTop = 0;
+    const question = draft?.question !== undefined && node?.querySelector(".sk-match textarea");
+    if (question) {
+      // Returning from the discard prompt remounts both disclosures.
+      for (let parent = question.closest("details"); parent; parent = parent.parentElement?.closest("details")) parent.open = true;
+      question.focus();
+      return;
+    }
     if (returnToLog.current && logInput.current) {
       returnToLog.current = false;
       const details = logInput.current.closest("details");
@@ -237,7 +281,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     node?.querySelector("[data-sk-initial-focus]")?.focus({ preventScroll: true });
   }, [!!draft, !!preview, discard, !!saved]);
   const close = () => {
-    if (saving) return;
+    if (saving || placing || placement.current?.pending) return;
     if (discard) setDiscard(false);
     else if (!saved && (draft?.dirty || pasted.trim())) setDiscard(true);
     else back();
@@ -253,7 +297,8 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const sameTitle = titleKey && tasks.some(task =>
     turnInScope(task, projectId, choice.scope, activeProjects) && stepKey(task.title) === titleKey);
   const duplicate = sameTitle || (!owner && detached && draft && matchingLogTask(tasks, projectId, draft));
-  const invalid = conflict ? t("会话或任务已变化，请返回列表重新核对。") :
+  const invalid = target && (expired || conflict) ? t("原任务或项目已变化，无法追加。请先保留编辑，再返回原卡核对。") :
+    conflict ? t("会话或任务已变化，请返回列表重新核对。") :
     projectId && !preview?.owner && !projects.some(project => !project.archived && project.id === projectId)
     ? t("原项目已不可用。请选择其他项目，或选择“未归属”。") :
     pasted.length > 65536 ? t("粘贴内容过长，请精简到 65536 字以内。") :
@@ -261,16 +306,18 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     (change?.steps.length || 0) + (owner?.nextSteps?.length || 0) - (draft?.retire.length || 0) > 5 || steps.some(step => step.length > 160)
     ? t("下一步合计最多 5 条，每条最多 160 字。") :
     draft && draft.progress !== "" && draft.progress !== owner?.progress && !/^\d{1,2}$/.test(String(draft.progress)) ? t("进度请填 0 到 99，完成后请在任务中验收。") : "";
+  const scopeBlocked = (draft?.comparison?.mismatch && !draft.scopeConfirmed) || (needsReview && !draft.conflictsReviewed);
   async function save() {
-    if (pending.current || invalid || expired) return;
+    if (pending.current || invalid || expired || scopeBlocked || placing || placement.current?.pending) return;
     pending.current = true;
     setSaving(true);
     setError("");
     let receipt = saved;
     try {
       if (!receipt) {
-        const { title, goal, criteria, summary, status, append } = draft;
-        const fields = { ...(!owner && { title: title.trim(), goal, criteria }), summary, status,
+        const { title, goal, criteria, status } = draft;
+        const append = target || draft.append;
+        const fields = { ...(!owner && { title: title.trim(), goal, criteria }), summary: owner ? change.additions.join("\n\n") : draft.summary, status,
           progress: change.progress, files: change.files, steps: change.steps, ...(draft.retire.length && { retire: draft.retire }) };
         const result = await command("transcript.apply", { ticket: preview.ticket, fields,
           ...(append && { appendTo: turnTargetReceipt(append) }),
@@ -291,23 +338,41 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   }, name);
   const field = (label, key, maxLength, rows) => h("label", { className: "sk-field" }, label,
     h(rows ? "textarea" : "input", { className: "sk-input", value: draft[key], maxLength, rows,
-      disabled, "aria-label": label, onChange: e => update({ [key]: e.target.value }) }));
+      disabled: disabled || !!(key === "steps" && locked("nextSteps")), "aria-label": label,
+      onChange: e => update({ [key]: e.target.value, conflictsReviewed: false }) }));
   const note = text => h("p", { className: "sub" }, text);
   const heading = owner ? t("核对任务进展") : manual ? t("粘贴回复提取") : t("从正文提取");
   const insight = draft?.insight;
   const link = connecting && draft?.append;
   const unchanged = draft && owner && !change.changed && !link;
+  const finishBlocked = saving || placing || expired || !!invalid || !!scopeBlocked || (!owner && !draft?.title.trim());
+  const finish = () => {
+    if (finishBlocked || pending.current || placement.current?.pending) return;
+    // The follow-up is private, even when progress is saved. Ask before
+    // either exit unless this exact edit has already left the editor.
+    const value = draft.question, placed = placement.current;
+    if (discard !== "question" && !saved && value?.trim() && value !== copiedQuestion.current &&
+        !(placed?.value === value && !placed.unknown) && value !== replyQuestion(draft.comparison.rows)) {
+      setDiscard("question");
+      return;
+    }
+    setDiscard(false);
+    if (unchanged && !saved) {
+      if (latest) onOpen(latest);
+    } else return save();
+  };
   const choose = task => {
     setError("");
     setSearch("");
     setLimit(50);
-    update(task ? { append: task, newStatus: draft.status, newProgress: draft.progress,
+    update(task ? { append: task, newStatus: draft.status, newProgress: draft.progress, conflictsReviewed: false,
+      ...(task.lockedFields?.includes("nextSteps") && { newSteps: draft.steps, steps: "" }),
       status: task.status, progress: task.progress ?? "" } :
-      { append: null, status: draft.newStatus, progress: draft.newProgress, retire: [] });
+      { append: null, status: draft.newStatus, progress: draft.newProgress, retire: [], steps: draft.newSteps ?? draft.steps, newSteps: undefined });
   };
   const pickTask = () => {
     if (owner) {
-      const card = draft.append || latest;
+      const card = target || draft.append || latest;
       return h("div", { className: "sk-turn-pick" },
         h("strong", null, t("追加到「{0}」", [titles.get(owner.id) || owner.title])),
         card && note([scopeLabel(card), goalInfoOf(card)?.text, card.updatedAt && boardTime(card.updatedAt)].filter(Boolean).join(" · ")),
@@ -315,10 +380,10 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
           h("p", { role: "status" }, t("这条会话早于卡片的最近更新。请先对照原备注和下一步，以免恢复旧安排。")),
         card?.notes && h("details", null, h("summary", null, t("原备注")), h("p", null, card.notes)),
         !!card?.nextSteps?.length && note(t("已有下一步：{0}", [card.nextSteps.join(" · ")])),
-        draft.append && h(React.Fragment, null, note(link ?
+        (target || draft.append) && h(React.Fragment, null, note(link ?
           t("保存时关联这条来源会话。原任务的标题、目标和验收条件保持不变。") :
           t("只追加核对后的内容，不关联会话。原任务的标题、目标和验收条件保持不变。")),
-          button(t("改选任务或新建"), () => choose(null), false, disabled)));
+          !target && button(t("改选任务或新建"), () => choose(null), false, disabled)));
     }
     if (!destinations.length) return null;
     const term = stepKey(search);
@@ -402,15 +467,20 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     const input = log && detached ? parseLog(pasted) : parsePasted(pasted);
     if (!input) return setError(log ? invalidLog
       : t("请按“用户：… / 助手：…”分行粘贴完整问答，或只粘贴最终回复。"));
+    const lastReply = input.pairs?.at(-1).reply ?? input.reply;
+    if (target && isPortableEcho(lastReply)) return setError(t("粘贴的是交接指令，请换成实际回复后再提取。"));
     const result = input.pairs ? historyInsight(input.pairs, choice.title) :
       turnInsight({ reply: input.reply, title: choice.title });
-    propose(input.excerpt && result ? { ...result, excerpt: true, logSource: input.source } : result, owner);
+    if (result && input.speakers) result.speakers = input.speakers;
+    propose(input.excerpt && result ? { ...result, excerpt: true, logSource: input.source } : result, owner, lastReply);
   };
   const historyPanel = () => {
     const { timeline, start, earlierSteps, resolvedSteps } = insight;
     if (!timeline) return null;
     const addProgress = item => {
-      const patch = progressAddition(draft, item);
+      const candidates = compared.filter(row => row.source.round === item.round && row.kind === "summary");
+      const patch = progressAddition(draft, candidates.length ?
+        { ...item, summary: candidates.filter(progressSelectable).map(row => row.text).join("\n") } : item);
       if (!patch) return null;
       return patch.summary.length > 600 ? note(t("摘要放不下这条进展，请先精简至合计 600 字以内。")) :
         button(t("补入这条进展"), () => update(patch), false, disabled);
@@ -434,7 +504,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
           item.finished.length > 0 && note(t("已处理或取消") + " · " + item.finished.join(" · ")),
           item.clipped && note(t("仅显示部分内容。")),
           addProgress(item)))),
-      older.length > 0 && h("details", null, h("summary", null, t("早期可能未完成的事项（{0}）", [older.length])),
+      !locked("nextSteps") && older.length > 0 && h("details", null, h("summary", null, t("早期可能未完成的事项（{0}）", [older.length])),
         note(t("旧事项默认不加入，确认仍需处理再勾选。")),
         older.map(({ text, round }) => {
           const match = line => stepKey(line) === stepKey(text);
@@ -443,13 +513,20 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
               onChange: e => update({ steps: (e.target.checked ? [...steps, text] : steps.filter(s => !match(s))).join("\n") }) }),
             t("第 {0} 轮", [round]) + " · " + text);
         })),
-      retired.length > 0 && !manual && h("details", null,
+      !locked("nextSteps") && retired.length > 0 && !manual && h("details", null,
         h("summary", null, t("核对原卡上已处理的事项（{0}）", [retired.length])),
         note(t("只从原卡的下一步中移除勾选项。")),
         retired.map(step => h("label", { className: "sk-inbox-check", key: step },
           h("input", { type: "checkbox", checked: draft.retire.includes(step), disabled,
             onChange: e => update({ retire: e.target.checked ? [...draft.retire, step] : draft.retire.filter(x => x !== step) }) }), step))));
   };
+  // Enrich only a still-untouched draft. Handwritten changes and earlier
+  // explicit selections always stay in the user's control.
+  const collected = [...new Set(compared.map(row => row.source))].reverse()
+    .map(source => compared.filter(row => row.source === source && row.kind === "summary" && progressSelectable(row))
+      .map(row => row.text).join("\n")).filter(Boolean).join("\n\n");
+  const canCollect = insight?.timeline && collected && collected.length <= 600 &&
+    draft.summary === insight.summary && collected !== draft.summary;
   const edit = () => h(React.Fragment, null,
     !manual && !draft.dirty && button(history ? t("只看最近一轮") : t("梳理全部轮次"), toggleHistory, false, disabled),
     manual && !draft.dirty && button(insight.fromFile ? t("重新选择日志") : t("修改粘贴内容"), () => {
@@ -471,17 +548,33 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
       t("这个位置已有同名任务。请核对标题，继续创建会保留两张卡。") :
       t("这里已有相同进展的任务「{0}」。继续创建会保留两张卡。", [titles.get(duplicate.id) || duplicate.title])),
     pickTask(),
-    note(insight.reason),
+    owner && !conflict && h(ProgressComparison, { rows: compared },
+      canCollect && button(t("仅补入未记录的进展"), () => update({ summary: collected, conflictsReviewed: false }), false, disabled)),
+    target && !conflict && !invalid && !needsReview && !draft.comparison?.mismatch && draft.waitOutcome &&
+      h(WaitReconciliation, { board: handoffBoard, task: target, disabled, onPick: onCommitment,
+        match: { ...waitPin, outcome: draft.waitOutcome } }),
+    target && !conflict && !invalid && !needsReview && !draft.comparison?.mismatch && draft.commitments?.length > 0 &&
+      h(CommitmentList, { board: handoffBoard, task: target, disabled, onPick: onCommitment,
+        items: availableCommitments(draft.commitments, target).map(item => ({ ...item,
+          label: insight.timeline && t("第 {0} 轮", [item.round]) })) }),
+    needsReview && h("label", { className: "sk-inbox-check" },
+      h("input", { type: "checkbox", checked: !!draft.conflictsReviewed, disabled,
+        onChange: e => update({ conflictsReviewed: e.target.checked }) }), t("已核对冲突，仍要保存本次修改")),
+    target ? h(ReplyEvidence, { draft, update, disabled: disabled || !!conflict,
+      onCopied: value => { copiedQuestion.current = value; },
+      placement: host && ((value, _disabled, field) => h(ReplyPlacement, { host, choice, value, field,
+        blocked: !!(saved || saving || expired || conflict || scopeBlocked), busy: placing, setBusy: setPlacing, receipt: placement })),
+      onReturn: () => setDiscard("card") }) : note(insight.reason),
     h("div", { className: "sk-turn-status" },
       h("label", { className: "sk-field" }, t("状态"),
-        h("select", { className: "sk-select", value: draft.status, disabled, onChange: e => update({ status: e.target.value }) },
+        h("select", { className: "sk-select", value: draft.status, disabled: disabled || !!keepStatus, onChange: e => update({ status: e.target.value }) },
           ["backlog", "in_progress", "blocked"].map(key => h("option", { key, value: key }, STATUS_META[key].label)))),
       h("label", { className: "sk-field" }, t("进度（%）"),
         h("input", { className: "sk-input", inputMode: "numeric", placeholder: t("未设置"), value: draft.progress,
-          maxLength: 3, disabled, onChange: e => update({ progress: e.target.value }) }))),
+          maxLength: 3, disabled: disabled || !!locked("progress"), onChange: e => update({ progress: e.target.value }) }))),
     owner && note(t("已保留卡片原状态和已有进度。建议状态：{0}", [STATUS_META[insight.status].label +
       (insight.progress === null ? "" : " · " + insight.progress + "%")])),
-    owner && (insight.status !== draft.status || (insight.progress !== null && insight.progress !== draft.progress)) &&
+    owner && !keepStatus && !locked("progress") && !needsReview && (insight.status !== draft.status || (insight.progress !== null && insight.progress !== draft.progress)) &&
       button(t("采用建议状态和进度"), () => update({ status: insight.status, progress: insight.progress ?? draft.progress }), false, disabled),
     !owner && field(t("目标"), "goal", 280, 2),
     field(owner ? t("追加进展") : t("进展摘要"), "summary", 600, 3),
@@ -507,12 +600,14 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     h("h3", { id: headingId }, heading),
     h("div", { ref: body, className: "sk-modal-body sk-turn-body" },
       h("div", { tabIndex: -1, "data-sk-initial-focus": true, className: "sub" },
-        detached ? t("可新建任务或追加进展，不读取或关联任何会话。") : [TOOL_NAMES[choice.tool], choice.title, boardTime(choice.at)].filter(Boolean).join(" · ")),
+        target ? t("仅在本机整理回复，保存时只更新「{0}」。不读取或关联会话，不发送给模型。", [target.title]) :
+          detached ? t("可新建任务或追加进展，不读取或关联任何会话。") : [TOOL_NAMES[choice.tool], choice.title, boardTime(choice.at)].filter(Boolean).join(" · ")),
       !preview && error && choice.tool === "grok" && !manual && note(t("部分 Grok Build 版本无法确认回复是否结束，可改用粘贴。")),
+      discard === "question" ? (unchanged ? t("放弃手写的追问稿并打开任务？") : t("放弃手写的追问稿并保存进展？")) :
       discard ? t("放弃尚未保存的编辑？") : draft ? edit() : !preview ? (!error && note(t("读取中…"))) :
         h(React.Fragment, null, note(t("请粘贴最近一次最终回复。原文只在当前页面处理。")),
           note(t("也可粘贴多轮。每条消息另起一行，以“用户：”或“助手：”开头。")),
-          (detached || choice.tool === "antigravity") && h("details", { className: "sk-turn-log" },
+          !target && (detached || choice.tool === "antigravity") && h("details", { className: "sk-turn-log" },
             h("summary", null, detached ? t("导入日志（pi、Grok Build、Cursor、Antigravity）") : t("使用 Antigravity")),
             note(detached ? t("可选 pi v3 会话、Grok Build 的 updates.jsonl、旧版 Cursor 的 agent-transcripts 日志或 Antigravity 的 transcript.jsonl。") :
               t("可用 /copy 复制回复。也可粘贴 transcript.jsonl 中连续的纯文本问答行。请勿粘贴密钥或私密内容。")),
@@ -525,15 +620,16 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
             onChange: e => paste(e.target.value) }))),
     !discard && (error || invalid) && h("div", { role: "alert", className: "sk-inbox-note" }, error || invalid),
     h("div", { className: "sk-modal-foot" },
-      discard ? h(React.Fragment, null, button(t("继续编辑"), close), button(t("放弃编辑"), back)) :
-      h(React.Fragment, null, button(t("返回"), close, false, saving),
+      discard ? h(React.Fragment, null, button(t("继续编辑"), close),
+        discard === "question" ? button(t("放弃追问稿"), finish, false, finishBlocked) :
+          button(t("放弃编辑"), discard === "card" && !conflict && !expired ? () => onOpen(latest) : back)) :
+      h(React.Fragment, null, button(t("返回"), close, false, saving || placing),
         !preview && error && history && !manual && button(t("只看最近一轮"), toggleHistory, false, disabled),
         !preview && error && !manual && button(t("粘贴回复提取"), () => { setHistory(false); setManual(true); }, false, disabled),
         !draft && manual && preview && button(t("本地提取"), extractPaste,
           true, disabled || !pasted.trim() || pasted.length > 65536),
         draft && button(saved || unchanged ? t("打开任务") : saving ? t("保存中…") : link ? t("关联并保存进展") : owner ? t("保存进展") : duplicate ? t("仍要新建") : t("创建任务"),
-          unchanged && !saved ? () => { if (!invalid && latest) onOpen(latest); } : save, !duplicate || !!owner,
-          saving || expired || !!invalid || (!owner && !draft.title.trim())))));
+          finish, !duplicate || !!owner, finishBlocked))));
 }
 
 function matchingLogTask(tasks, projectId, draft) {

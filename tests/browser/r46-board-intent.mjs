@@ -48,6 +48,13 @@ export async function verifyAnchoredMenu(page, fixture, language) {
   await page.getByRole("menu").waitFor({state:"hidden"});
   assert.ok((await cardMenu.boundingBox()).y < y0, "moving the actual opener closes its menu");
   assert.ok(await cardMenu.evaluate(el=>el===document.activeElement), "keyboard focus returns to the original card");
+  // A real viewport change after opening still invalidates the placement.
+  await cardMenu.scrollIntoViewIfNeeded();
+  await cardMenu.press("Enter");
+  await page.getByRole("menu").waitFor();
+  await page.setViewportSize({ ...page.viewportSize(), height: 580 });
+  await page.getByRole("menu").waitFor({ state: "hidden" });
+  await cardMenu.and(page.locator(":focus")).waitFor();
 }
 
 // A second client removes the last source card, then restores the original state.

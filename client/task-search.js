@@ -37,8 +37,13 @@ function createTaskSearch() {
       text = taskSearchText(task);
       textByTaskId.set(task.id, text);
     }
+    // A decision can retire a proposal while the card keeps its ID. Never
+    // cache its text or index source identifiers, references or quotations.
+    const proposal = hasScopeProposal(task) && task.scopeProposal;
+    const suggestion = proposal ? [proposal.title, proposal.goal, proposal.nextSteps, proposal.subtasks]
+      .flat().filter(value => typeof value === "string").join(" ").toLowerCase() : "";
     const livePath = String(task.writeOverlap?.path || "").toLowerCase();
-    return terms.every(term => text.content.includes(term) || livePath.includes(term) ||
+    return terms.every(term => text.content.includes(term) || suggestion.includes(term) || livePath.includes(term) ||
       (text.ids.includes(term) && !/^[0-9]{1,5}$/.test(term)));
   };
 }

@@ -240,6 +240,8 @@ export async function verifyPairedSync({ page, pane, api, call, folder }) {
     return rect.top >= area.top && rect.bottom <= area.bottom;
   }), "conflict is visible before Playwright scrolls the choice into view");
   const choice = conflict.getByRole("radio", { name: new RegExp("^" + senderName) });
+  await button(details, "下一处未选").press("Enter");
+  await conflict.and(details.page().locator(":focus")).waitFor();
   assert.equal(await choice.isChecked(), false);
   assert.equal(await conflict.getByRole("radio", { name: new RegExp("^" + targetName) }).isChecked(), false);
   await choice.check();

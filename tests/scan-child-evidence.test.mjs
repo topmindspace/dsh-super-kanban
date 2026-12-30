@@ -12,7 +12,7 @@ import { request } from "./helpers/card-write-fixture.mjs";
 const parent = "fixture-parent", child = "child-a-123456", sibling = "child-b-123456";
 const text = s => ({ content: [{ type: "text", text: s }] });
 const rowsOf = (board, id) => board.tasks[0]?.evidence?.filter(row => row.sessionId === id) || [];
-function fixture(t) {
+function fixture(t, titles = ["Existing verdict"]) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "kanban-child-"));
   const old = process.env.DSH_HOME, ts = Date.now() - 5_000;
   process.env.DSH_HOME = home;
@@ -54,7 +54,8 @@ function fixture(t) {
   createStore({ dshHome: home }).saveState(state);
   const llm = { listProviders: () => [{ id: "fixture" }], async *stream() {
     calls++;
-    yield { type: "text-delta", index: 0, text: JSON.stringify({ tasks: [{ title: "Existing verdict", status: "in_progress", progress: 50 }] }) };
+    const tasks = titles.map(title => ({ title, status: "in_progress", progress: 50 }));
+    yield { type: "text-delta", index: 0, text: JSON.stringify({ tasks }) };
     yield { type: "usage", usage: { totalTokens: 17 } };
     yield { type: "finish", reason: { kind: "stop" } };
   } };
@@ -81,6 +82,17 @@ function fixture(t) {
     cache: () => JSON.parse(fs.readFileSync(path.join(home, "storages", "super-kanban", "sessions-cache.json"))).sessions,
   };
 }
+
+test("a shared parent's child evidence has no implicit owner before or after restart", async t => {
+  const f = fixture(t, ["Delivery", "Verification"]), first = await f.scan();
+  assert.equal(first.tasks.length, 2);
+  const summary = board => board.tasks.map(task => [task.evidence, task.artifacts, task.review ?? null]);
+  assert.deepEqual(summary(first), [[[], [], null], [[], [], null]]);
+  f.restart();
+  f.append(child, 5, "New report without a subject");
+  assert.deepEqual(summary(await f.scan()), summary(first));
+  assert.equal(f.calls(), 1);
+});
 
 test("child-only changes refresh one existing owner without another model call; colliding short IDs stay distinct", async t => {
   const f = fixture(t), first = await f.scan();
