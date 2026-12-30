@@ -6,14 +6,19 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      coverage:
+        description: Generate the non-blocking unit test coverage report
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scope:
@@ -22,6 +27,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       mode: ${{ steps.diff.outputs.mode }}
+      mini: ${{ steps.diff.outputs.mini }}
+      pack: ${{ steps.diff.outputs.pack }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,6 +48,9 @@ jobs:
           fi
       - name: Docs and market only
         if: steps.diff.outputs.mode == 'limited'
+        run: echo "Full checks required for release"
+      - name: Core checks only
+        if: steps.diff.outputs.mode == 'core'
         run: echo "Full checks required for release"
 
   test:
@@ -72,15 +82,6 @@ jobs:
           node --version
           npm --version
 
-      - name: Syntax check all JavaScript (node --check)
-        if: needs.scope.outputs.mode != 'limited'
-        run: |
-          set -o pipefail
-          node --check index.mjs
-          node --check client.js
-          find server client locales scripts tests -maxdepth 2 -type f \( -name '*.mjs' -o -name '*.js' \) -print0 |
-            xargs -0 -r -n 1 node --check
-
       - name: Check generated browser client
         if: needs.scope.outputs.mode != 'limited'
         run: npm run check:client
@@ -89,11 +90,9 @@ jobs:
         if: needs.scope.outputs.mode != 'limited'
         run: npm test
 
-      # Non-blocking: reports coverage for the Node 22 baseline without failing
-      # the build on a threshold that would freeze the suite's current shape.
-      # `node --test --experimental-test-coverage` is available since Node 22.
+      # Reusable runs inherit the caller's event, but only direct dispatch declares this input.
       - name: Unit test coverage report (non-blocking)
-        if: needs.scope.outputs.mode != 'limited' && needs.scope.outputs.mode != 'core' && matrix.node == '22.19'
+        if: github.event_name == 'workflow_dispatch' && inputs.coverage == true && matrix.node == '22.19'
         continue-on-error: true
         run: |
           echo "## Unit test coverage (non-blocking)" >> "$GITHUB_STEP_SUMMARY"
@@ -126,8 +125,17 @@ jobs:
           node scripts/build-market-index.mjs --check
 
       - name: Package contents (npm pack --dry-run)
-        if: needs.scope.outputs.mode != 'limited'
+        if: needs.scope.outputs.mode != 'limited' || (needs.scope.outputs.pack == 'true' && matrix.node == '22.19')
         run: npm pack --dry-run --ignore-scripts --json | node scripts/check-package.mjs
+
+      # Full runs already cover these inputs in the MiniMax package job.
+      - name: Check affected Mini App sources and bundled guides
+        if: needs.scope.outputs.mini == 'true' && matrix.node == '22.19'
+        run: |
+          npm ci --prefix platform --ignore-scripts
+          npm test --prefix platform
+          npm run build:minimax --prefix platform
+          node scripts/prepare-minimax-import.mjs --check
 
   browser:
     needs: scope

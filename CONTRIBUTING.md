@@ -12,7 +12,7 @@ Super Kanban has two host integrations. The [DSH](https://github.com/deepseek-ai
   — the plugin-page install path does not need them.
 - Install Git for checkout and release checks. The `gh` CLI is optional for local development.
 
-For both builds, install the isolated dependencies and verify a local preview.
+For a dual-host preview, install only the dependencies you need and select the checks relevant to the change. The following commands are options.
 
 ```sh
 npm ci --prefix platform --ignore-scripts
@@ -105,18 +105,24 @@ data. Automated tests use local fixtures and require no model credentials.
 
 ## Tests
 
-Run the root Node tests offline with
+Start with the affected offline tests, for example `node --test tests/titles.test.mjs`.
+Add regressions for behaviour changes. Check both hosts for shared features
+and use `node platform/tests/cross-host.mjs` for transfer or sync. Record
+negative cases for changes to permissions, storage, upgrades and recovery.
+For broader verification choose one command. `npm run check` includes the
+root tests, client, validation, privacy, docs and version checks.
+`npm run check:preview` includes that suite plus the platform tests and builds.
+Reuse valid results for the same commit and environment. Avoid running the
+aggregate and its individual checks in sequence.
 
-```bash
-npm test
-```
-
-Add or update tests for behaviour changes. On PRs and main pushes limited to
-[listed guides and market updates](scripts/ci-scope.mjs), both required Linux
-jobs check docs, privacy, versions and the market index. MiniMax skips packaging.
-For same-repository PRs confined to the core allowlist, both Linux jobs run
-the full Node tests and repository checks once per Node version. Before product
-merge, [verify both full workflows on the candidate](docs/RELEASE.md#产品合并前的全量核验).
+[CI scope](scripts/ci-scope.mjs) keeps the required Linux checks (`Node 22.19`
+and `Node 24`) for trusted same-repository PRs and ordinary main pushes.
+Product changes, including shared code, tests and accompanying changelog
+entries, run the root Node suite and repository checks. Guide and market
+updates keep privacy, Pages, version and market history checks. Linux also
+checks affected packages, including guides shipped in the Mini App. Only
+superseded PR runs are cancelled. New or changed candidate markers on main,
+external PRs, workflow or classifier changes and uncertain comparisons run in full.
 Manual and reusable runs always run in full. Full CI runs Node 22.19 and 24 on
 Linux and Windows, plus Node 22.19 on macOS. Browser jobs cover Chromium
 on Linux, WebKit on macOS and a Chromium first-use check on Windows.
@@ -124,11 +130,16 @@ The source-install protection test invokes Bash with relative paths
 and an isolated fixture inside the checkout so native Windows paths do not
 cross into Bash. On Windows it uses the Bash bundled with Git for Windows
 (also present on GitHub-hosted Windows runners), rather than a WSL launcher
-that may appear first on `PATH`. The fixture is removed after the test. These offline
-checks do not establish DSH desktop UI compatibility. Full CI also prints a
-**non-blocking** coverage report on the Linux Node 22.19 job via
-`node --test --experimental-test-coverage`; it is informational, not a
-threshold, so a coverage dip does not fail the pull request.
+that may appear first on `PATH`. The fixture is removed after the test. These
+offline checks do not establish DSH desktop UI compatibility.
+
+The full and core Linux jobs check JavaScript syntax once per Node version
+through `npm run validate`. Coverage is off by default. To generate a
+**non-blocking** report, select a branch under **Actions → CI → Run workflow**
+and enable `coverage`. The Linux Node 22.19 job in that manual run adds the
+report to the run summary. To generate a report locally, run
+`node --test --experimental-test-coverage "tests/**/*.test.mjs"` from the
+repository root.
 
 ## Documentation
 
@@ -173,19 +184,21 @@ change is not obvious.
 
 ## Pull requests
 
-1. Fork the repository and create a topic branch from `main`.
-2. Add tests, run focused checks and open one draft PR using the template on the first substantive push. Keep pushing to that branch. At handoff run `npm run check` once locally, or `npm run check:preview` (includes `check`) and affected host workflows for shared code, packaging or Mini App changes.
-3. Keep the public index on the verified npm release during previews. Follow the [release checklist](docs/RELEASE.md) for the candidate marker and the post-verification index update.
-4. At handoff, check the remote commit, draft and CI links once. Report pending checks and failures. Before merging product changes, verify full cross-platform CI and test both desktop hosts on the reviewed candidate.
+1. Use one branch per batch, forking from `main` if needed. The project team normally implements changes in the cloud. Local work can start or take over directly when it suits the task or available permissions, including real desktop checks. No cloud handoff or renewed consent is needed to change environments within scope. Only one side writes at a time. Hand off the branch, base and head SHAs, unpublished work, evidence, gaps, authorization and next writer. Check for concurrent changes before resuming.
+2. Push as needed during development. Open one PR when the batch is stable or needs review. A draft is optional. Keep trial fixes on the same branch and PR. Keep the summary to the latest scope, evidence, untested areas and open decisions. At handoff report the remote SHA and any PR, CI links, failures and pending checks once. Let CI continue in the background.
+3. Record user-visible changes under `Unreleased`. Identify trial builds by source SHA and package SHA-256. Choose each channel's version once at release preparation, based on its last public release. Keep public links and market pins on verified packages.
+4. For [ordinary merges](docs/RELEASE.md#按影响审核与合并), verify the current head, base, reviews, both required checks and evidence for affected risks. Reserve the full matrix and both real desktops for [formal release](docs/RELEASE.md#正式发布前). For this project only, the maintainer has given standing approval for normal merges of verified low-risk changes such as documentation, minor test fixes and reversible local fixes without sensitive side effects. No further approval request is needed once the checks above pass. A reduced CI run does not establish low risk.
 5. By contributing you agree that your contribution is licensed under the
    repository's [MIT License](./LICENSE).
 
+Permissions, privacy, data, sync, CI or release mechanisms, dependencies, publication, public entry points and uncertain risks require separate explicit authorization. One advance decision may specify the allowed actions, channels and fixes within that scope. Never bypass protection, force push, enable auto-merge or publish on your own.
+
 ### `main` branch protection
 
-`main` blocks force pushes and branch deletion. External pull requests require
-**one approving review** and the CI status checks (`Node 22.19` and `Node 24`).
-New pushes dismiss stale approvals. The owner can merge their own verified
-pull requests. Only the owner's push of a new version tag on a commit already
+`main` blocks force pushes and branch deletion. Use a PR and verify both
+required checks (`Node 22.19` and `Node 24`). Check the live review requirements
+on the latest commit. As a project policy, external contributions also need
+maintainer approval of that revision. Only the owner's push of a new version tag on a commit already
 on `main` starts automatic publication after CI. The tag must match the
 `package.json` version. See [docs/MARKET.md](./docs/MARKET.md).
 

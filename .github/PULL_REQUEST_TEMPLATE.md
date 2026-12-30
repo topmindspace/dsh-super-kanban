@@ -1,41 +1,26 @@
-<!--
-Thanks for contributing to Super Kanban! Please keep this pull request focused
-and use synthetic examples. Remove real chats, tokens, pairing codes and personal
-paths from screenshots, logs and fixtures. Never attach backups or sync packages.
--->
+<!-- Open one PR when the batch is stable or needs review. Keep trial fixes here.
+     Replace stale details. Use synthetic examples only. Never include real chats,
+     paths, credentials, pairing codes, backups or sync packages. -->
 
-## Summary
+## Current scope
 
-<!-- What changes for DSH, MiniMax Code or both? Why? -->
+<!-- Goal, affected hosts, risk and relevant issue. Include docs and Unreleased changes if applicable. -->
 
-## Related issue
+## Evidence
 
-<!-- e.g. Closes #123 -->
+<!-- Tested head and base SHAs, affected checks and results, relevant CI links.
+     Choose focused tests or one aggregate. check:preview includes check.
+     Include package SHA-256 for trials. Distinguish simulated and real desktop tests. -->
 
-## Changes
+## Untested areas
 
-<!-- Bullet list of the main changes. -->
+<!-- Gaps, failures and impact. CI can continue in the background. -->
 
--
+## Open decisions
 
-## Test plan
-
-<!-- Record the commands, results and hosts or builds tested. Explain any skipped checks. -->
-
-- [ ] `npm run check` (client, tests, manifest, privacy, docs and versions)
-- [ ] `npm run check:preview` for MiniMax Code, shared code or packaging changes (includes `npm run check`)
-- [ ] Tested the affected browser flows in each relevant host
-- [ ] `node platform/tests/cross-host.mjs` for transfer or sync changes
-- [ ] `node --check` passes for the JavaScript files I touched
-- [ ] `npm pack --dry-run --ignore-scripts --json | node scripts/check-package.mjs` for DSH packaging changes
-- [ ] Added or updated tests for the behaviour change
-- [ ] Kept DSH free of third-party runtime dependencies and explained any changes to isolated dependencies
-- [ ] Updated `CHANGELOG.md` / docs when user-visible behaviour changed
-
-## Screenshots / recordings
-
-<!-- Before/after for UI changes; use synthetic data only. -->
-
-## Notes for reviewers
-
-<!-- Anything reviewers should know: trade-offs, follow-ups, known limitations. -->
+<!-- State any remaining decisions or handoff. Only one writer at a time, cloud or local.
+     For this project, standing consent covers normal low-risk merges after review,
+     affected tests, Node 22.19 and Node 24 pass and the head and base are reconfirmed.
+     Reduced CI alone cannot establish low risk. Permissions, privacy, data, sync, CI, releases,
+     dependencies, public entry points and unclear risks need separate authorization.
+     Never bypass protection, force push, enable auto-merge or publish independently. -->

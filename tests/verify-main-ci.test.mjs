@@ -21,10 +21,12 @@ function fixture() {
       head_branch: "main", status: "completed", conclusion: "success" };
     const jobs = names[key].map(name => ({ name, run_id: id, run_attempt: 2,
       head_sha: sha, head_branch: "main", status: "completed", conclusion: "success" }));
+    const scope = { ...jobs[0], name: "Classify changes", steps: [] };
+    jobs.push(scope);
     const runs = [run];
     data.set("/workflows/" + key + ".yml/runs", { total_count: 1, workflow_runs: runs });
     data.set("/runs/" + id + "/jobs", { total_count: jobs.length, jobs });
-    return { runs, run, jobs };
+    return { runs, run, jobs, scope };
   }
   const ci = workflow("ci", 101), mini = workflow("minimax", 202);
   const get = path => {
@@ -92,7 +94,7 @@ test("success at workflow level cannot hide missing, skipped or mismatched jobs"
     { conclusion: "skipped" }, { conclusion: "failure" }, { run_id: 404 },
     { head_sha: "b".repeat(40) }, { head_branch: "other" }]) {
     const f = fixture();
-    Object.assign(f.ci.jobs.at(-1), bad);
+    Object.assign(f.ci.jobs.at(-2), bad);
     await assert.rejects(f.check());
   }
   const f = fixture();
@@ -102,18 +104,51 @@ test("success at workflow level cannot hide missing, skipped or mismatched jobs"
   await assert.rejects(f.check());
 });
 
-function limited(f, key) {
-  const suite = key === "ci" ? f.ci : f.mini;
-  const scope = { ...suite.jobs[0], name: "Classify changes",
-    steps: [{ name: "Docs and market only", status: "completed", conclusion: "success" }] };
+function limited(f, key, marker = "Docs and market only") {
+  const { scope, jobs } = key === "ci" ? f.ci : f.mini;
+  scope.steps.push({ name: marker, status: "completed", conclusion: "success" });
   // GitHub may report one skipped job per unexpanded matrix.
-  for (const job of suite.jobs) {
-    if (!job.name.startsWith("Node ")) job.conclusion = "skipped";
+  for (const job of jobs) {
+    if (job !== scope && !job.name.startsWith("Node ")) job.conclusion = "skipped";
   }
-  suite.jobs.push(scope);
-  f.data.get("/runs/" + suite.run.id + "/jobs").total_count++;
   return scope;
 }
+
+test("core main CI always requires full tag checks, independently for each workflow", async () => {
+  const f = fixture();
+  limited(f, "minimax", "Core checks only");
+  assert.deepEqual(await f.check(), { ci: "reuse", minimax: "run" });
+  limited(f, "ci", "Core checks only");
+  assert.deepEqual(await f.check(), { ci: "run", minimax: "run" });
+  // Even expanded success names cannot override an explicit reduction.
+  for (const job of f.ci.jobs) job.conclusion = "success";
+  assert.deepEqual(await f.check(), { ci: "run", minimax: "run" });
+});
+
+test("a failed suite, forged marker or missing classifier cannot authorize tag fallback or reuse", async () => {
+  for (const key of ["ci", "minimax"]) {
+    for (const change of [
+      suite => { suite.run.conclusion = "failure"; },
+      suite => { suite.jobs[0].conclusion = "failure"; },
+      suite => { suite.scope.steps[0].status = "in_progress"; },
+      suite => { suite.scope.steps[0].conclusion = "failure"; },
+      suite => { suite.scope.steps[0].name = "unrecognized"; },
+      suite => { suite.scope.run_id = 42; },
+      suite => { suite.jobs[0].steps = suite.scope.steps; suite.scope.steps = []; },
+    ]) {
+      const f = fixture();
+      limited(f, key, "Core checks only");
+      change(key === "ci" ? f.ci : f.mini);
+      await assert.rejects(f.check());
+    }
+    const f = fixture();
+    const suite = key === "ci" ? f.ci : f.mini;
+    suite.scope.steps.push({ name: "Core checks only", status: "completed", conclusion: "failure" });
+    await assert.rejects(f.check(), /classification step/);
+    suite.scope.name = "other";
+    await assert.rejects(f.check(), /classification/);
+  }
+});
 
 test("verified docs/market runs trigger full checks on the tag, per suite", async () => {
   const f = fixture();

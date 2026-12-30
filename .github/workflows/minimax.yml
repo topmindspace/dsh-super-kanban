@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: minimax-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   scope:
     name: Classify changes
@@ -37,6 +41,9 @@ jobs:
           fi
       - name: Docs and market only
         if: steps.diff.outputs.mode == 'limited'
+        run: echo "Full checks required for release"
+      - name: Core checks only
+        if: steps.diff.outputs.mode == 'core'
         run: echo "Full checks required for release"
 
   package:
