@@ -22,12 +22,25 @@ async function captureFingerprint(id) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-// Index lazily so an unopened inbox costs nothing. Preserve first-owner
-// ordering if a legacy import has the same session on more than one card.
+// MiniMax capture keys have a single owner. A DSH primary can represent
+// several subjects. Resolve it once for the list, catch-up and review.
 function sessionOwnerLookup(tasks, standalone) {
   let owners;
-  const add = (id, task) => { if (id && !owners.has(id)) owners.set(id, task); };
-  return row => {
+  const shared = new Map(), ambiguous = new Set();
+  const active = task => !task.archived && task.status !== "done";
+  const add = (id, task) => {
+    if (!id) return;
+    const prior = owners.get(id);
+    if (!prior) { owners.set(id, task); return; }
+    if (prior !== task) ambiguous.add(id);
+    if (standalone || prior === task || !active(task)) return;
+    if (!active(prior)) { owners.set(id, task); return; }
+    if (prior.id === task.id) return;
+    if (!shared.has(id)) shared.set(id, [prior]);
+    const choices = shared.get(id);
+    if (choices.at(-1) !== task) choices.push(task);
+  };
+  const lookup = row => {
     if (!owners) {
       owners = new Map();
       for (const task of tasks) {
@@ -38,8 +51,19 @@ function sessionOwnerLookup(tasks, standalone) {
         }
       }
     }
-    return owners.get(standalone ? row.key : row.id);
+    return shared.has(row.id) ? undefined : owners.get(standalone ? row.key : row.id);
   };
+  lookup.shared = row => {
+    if (!owners) lookup(row);
+    return shared.get(row.id);
+  };
+  // A closed card can still own this chat. Keep the single-chat picker
+  // unchanged, but never include ambiguous ownership in a group read.
+  lookup.unique = row => {
+    const owner = lookup(row);
+    return owner && !ambiguous.has(standalone ? row.key : row.id) ? owner : null;
+  };
+  return lookup;
 }
 
 // A lost source invalidates the entire proposal, including its destination.
@@ -58,12 +82,13 @@ function recoverSessionEdits(draft) {
 
 // Store metadata and bounded proposals in memory only. Serializing event
 // reduction keeps a slow digest from reordering a fast start / reply / finish.
-function useSessionFeed(host, tasks, active, expired = false) {
+function useSessionFeed(host, tasks, active, expired = false, boardId, handoffBoard) {
   const source = host.conversations;
   // Owned by this board instance, not by the transient dialog. Keep only one
   // reviewed source and destination. Never serialize replies or user edits.
   const [review, setReview] = React.useState(null);
   const [rows, setRows] = React.useState([]);
+  const [reconciliation, setReconciliation] = React.useState(null);
   const [watching, setWatching] = React.useState(null);
   const [notice, setNotice] = React.useState("");
   const [check, setCheck] = React.useState(null);
@@ -84,20 +109,22 @@ function useSessionFeed(host, tasks, active, expired = false) {
   const reset = (recover = false) => {
     pause();
     setReview(recover ? recoverSessionEdits : null);
+    setReconciliation(null);
     setRows([]);
     setListed(false);
     setCheck(null);
     setNotice("");
   };
   React.useLayoutEffect(() => {
-    if (expired || (state.source && state.source !== source)) reset(true);
+    if (expired || (state.source && state.source !== source) || state.boardId && state.boardId !== boardId) reset(true);
     else if (!active) {
       pause();
       setReview(current => current && { ...current, recheck: true });
     }
     state.source = source;
+    state.boardId = boardId;
     return () => { state.epoch++; state.stop?.(); state.stop = null; };
-  }, [active, source, expired]);
+  }, [active, source, expired, boardId]);
   const denied = err => {
     if (err?.code !== "PERMISSION_DENIED" && err?.status !== 401 && err?.status !== 403) return false;
     if (state.source === source) {
@@ -134,7 +161,7 @@ function useSessionFeed(host, tasks, active, expired = false) {
       const report = linkedOnly && catchupReport(values, state.tasks, host.standalone, state.owner);
       const batch = linkedOnly ? report.matches : values;
       if (linkedOnly) {
-        setCheck({ at: Date.now(), seen: batch.length, ids: report.ids, newer: report.newer,
+        setCheck({ at: Date.now(), order, seen: batch.length, ids: report.ids, newer: report.newer,
           uncertain: report.uncertain, missing: report.missing });
       }
       merge(batch.map(item => ({ ...item, order })), !linkedOnly && !state.stop ? order : 0);
@@ -142,7 +169,7 @@ function useSessionFeed(host, tasks, active, expired = false) {
       return true;
     } catch (err) { if (state.epoch === epoch) fail(err); }
   };
-  const read = async (id, signal) => {
+  const read = async (id, signal, collectOnly = false) => {
     const epoch = state.epoch, order = ++state.order;
     setNotice("");
     try {
@@ -163,9 +190,20 @@ function useSessionFeed(host, tasks, active, expired = false) {
       const last = !pending && value.text ? replySnapshot(insight, row.stamp) : null;
       const previous = value.previous?.text ? replySnapshot(sessionInsight(value.previous), value.previous.updatedAt) : null;
       const prior = last && (previous || priorReply({ last }, old));
-      merge([{ ...row, selected: true, proposal: insight, last, prior }]);
+      const extractedFor = task && { ...taskChoice(task), projectId: task.projectId, workspaceId: task.workspaceId };
+      const utterance = host.standalone ? { text: value.text } : value.utterance;
+      const commitments = last && utterance && (row.status === "idle" || row.status === "completed") ?
+        replyCommitments(utterance.text, utterance) : [];
+      // Resolve against the board from the original click, not a new wait
+      // that appeared while the host was still returning this reply.
+      const pinned = task && owner.unique(row);
+      const waitReply = last && pinned && sameTaskChoice(task, pinned) &&
+        nativeWaitEvidence(waitTarget(handoffBoard, pinned), row, utterance);
+      const entry = { ...row, selected: true, proposal: insight, last, prior, extractedFor, commitments, waitReply };
+      if (collectOnly) return entry;
+      merge([entry]);
       const excerpt = sessionInsightText(value.text);
-      return { row, insight, excerpt, input: JSON.stringify({ title: insight.title, reply: excerpt }),
+      return { row, insight, excerpt, input: JSON.stringify({ title: insight.title, reply: excerpt }), shared: state.owner.shared(row),
         task, prior, priorFromHost: !!previous, requestId: newCreationIntentId() };
     } catch (err) { if (state.epoch === epoch) fail(err, id === undefined); }
   };
@@ -213,18 +251,73 @@ function useSessionFeed(host, tasks, active, expired = false) {
       setWatching(id || "*");
     } catch (err) { end(err); }
   }
-  function mark(row, hidden = false) {
+  function mark(row, hidden = false, receipt) {
+    if (hidden) setReconciliation(current => current?.group.sources.some(source => source.item.id === row.id) ? null : current);
     setRows(all => all.map(item => item.id === row.id && item.order <= row.order ?
-      { ...item, hidden, seen: true } : item));
+      { ...item, hidden, seen: true, ...(receipt && { extractedFor: {
+        ...taskChoice(receipt), projectId: receipt.projectId, workspaceId: receipt.workspaceId } }) } : item));
   }
   const items = rows.map(row => {
-    const task = owner(row);
+    const task = owner(row), shared = owner.shared(row);
     const eligible = task && !task.archived && task.status !== "done";
-    const unread = !row.seen && !row.hidden && (!task || (eligible && (row.event || row.stamp > sessionWatermark(task, row))));
-    return { ...row, task, unread, catchup: eligible && !row.seen && (check?.ids.has(row.id) || (check && unread)) };
+    const unread = !row.seen && !row.hidden && (shared ? shared.some(item => row.stamp > sessionWatermark(item, row)) :
+      !task || (eligible && (row.event || row.stamp > sessionWatermark(task, row))));
+    return { ...row, task, shared, unread, catchup: !!(eligible || shared) && !row.seen && (check?.ids.has(row.id) || (check && unread)) };
   });
   const tracking = watching === "*" ? t("正在自动发现") : watching ?
     t("跟踪中 · {0}", [items.find(item => item.id === watching)?.title || t("未命名会话")]) : "";
-  return { items, tracking, check, linked, count: items.filter(item => item.unread).length, listed, watching, notice,
-    pause, watch, list, read, mark, reset, denied, review, setReview };
+  // A host listener can revoke a grant before React rerenders the list.
+  // Check the current generation, owner and exact extracted reply at send time.
+  const epoch = state.epoch;
+  // The button describes a frozen list. Stop at the first invalidation.
+  // Never replace a missing row with a different chat or publish a partial read.
+  const readLinked = async (items, signal) => {
+    if (!check || items.length < 2 || items.length > 10 || new Set(items.map(item => item.id)).size !== items.length ||
+        items.some(item => item.task !== items[0].task || !item.catchup || !check.ids.has(item.id) || item.order !== check.order)) return;
+    const allowed = () => !signal.aborted && active && !expired && state.source === source &&
+      state.epoch === epoch && boardId && state.boardId === boardId && items.every(item => {
+        const current = state.rows.find(row => row.id === item.id);
+        const task = current && state.owner.unique(current);
+        return current && !current.hidden && !current.event && !current.seen && current.order === item.order && current.stamp === item.stamp &&
+          current.key === item.key && sameTaskChoice(item.task, task) && item.task.updatedAt === task.updatedAt &&
+          task.projectId === item.task.projectId && task.workspaceId === item.task.workspaceId;
+      });
+    const entries = [];
+    for (const item of items) {
+      if (!allowed()) break;
+      const fresh = await read(item.id, signal, true);
+      if (!fresh) return;
+      if (fresh.stamp !== item.stamp || fresh.key !== item.key || !fresh.last || fresh.title !== item.title ||
+          fresh.workspaceTitle !== item.workspaceTitle || (item.version && item.version !== fresh.version) ||
+          (fresh.status !== "idle" && fresh.status !== "completed") || (!fresh.key && !fresh.version)) break;
+      entries.push(fresh);
+    }
+    if (entries.length !== items.length || !allowed()) {
+      if (!signal.aborted && state.epoch === epoch) {
+        setCheck(null);
+        setNotice(t("会话已变化，请重新补查。"));
+      }
+      return;
+    }
+    merge(entries);
+    return entries.map(entry => ({ ...entry, task: items[0].task }));
+  };
+  const canReconcile = sources => active && !expired && state.source === source && state.epoch === epoch &&
+    sources.every(({ item }) => {
+      const current = state.rows.find(row => row.id === item.id);
+      return current && !current.hidden && current.order === item.order && current.key === item.key &&
+        current.stamp === item.stamp && current.version === item.version && current.proposal === item.proposal &&
+        sameTaskChoice(item.task, state.owner(current)) && item.task.updatedAt === state.owner(current).updatedAt;
+    });
+  const canUseWait = sources => state.boardId === boardId && canReconcile(sources) &&
+    sources.every(({ item }) => !item.waitReply || sameTaskChoice(item.task, state.owner.unique(item)));
+  const canUseReply = (item, selected) => {
+    if (!active || expired || state.source !== source || state.boardId !== boardId || state.epoch !== epoch) return false;
+    const row = state.rows.find(row => row.id === item.id);
+    if (!row || row.hidden || row.event || row.order !== item.order || !row.selected || row.proposal !== item.proposal) return false;
+    const owner = state.owner(row);
+    return item.task ? sameTaskChoice(owner, selected) : !owner && !state.owner.shared(row);
+  };
+  return { items, tracking, check, linked, reconciliation, setReconciliation, canReconcile, canUseReply, canUseWait, count: items.filter(item => item.unread).length, listed, watching, notice,
+    pause, watch, list, read, readLinked, uniqueOwner: owner.unique, mark, reset, denied, review, setReview };
 }

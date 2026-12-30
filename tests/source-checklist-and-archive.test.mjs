@@ -195,16 +195,18 @@ test("an archived first slot never consumes an active sibling's model verdict or
   });
   append("user/message", { content: [{ type: "text", text: "Check the second deliverable before accepting either card." }] });
   snapshot([["Still active", false]]); end();
-  const archived = f.disk().tasks[0]; await scan();
-  assert.deepEqual(f.disk().tasks[0], archived);
-  assert.deepEqual(rows(f.disk().tasks[1]), ["Still active"], "rules-only deterministic refresh belongs to the active sibling");
+  const [archived, active] = f.disk().tasks;
+  await scan();
+  assert.deepEqual(f.disk().tasks, [archived, active],
+    "archiving a sibling does not assign the shared session checklist to the remaining card");
 
   const state = f.disk(); state.settings.aiEnabled = true; createStore({ dshHome: f.home }).saveState(state);
   let calls = 0;
   const llm = { listProviders: () => [{ id: "mock" }], async *stream() {
     calls++;
     yield { type: "text-delta", index: 0, text: JSON.stringify({ tasks: [
-      { title: "Active second slot", tags: ["active-slot"], status: "in_progress" },
+      { title: "Active second slot", tags: ["active-slot"], status: "in_progress",
+        subtasks: [{ text: "Check this subject", done: false }] },
       { title: "Archived first slot", tags: ["retired-slot"], status: "in_progress" },
     ] }) };
     yield { type: "finish", reason: { kind: "stop" } };
@@ -223,6 +225,7 @@ test("an archived first slot never consumes an active sibling's model verdict or
   const cards = f.disk().tasks;
   assert.equal(cards.length, 2); assert.deepEqual(cards.find(c => c.id === archivedId), archived);
   assert.deepEqual(cards.find(c => c.id === activeId).tags, ["active-slot"]);
+  assert.deepEqual(rows(cards.find(c => c.id === activeId)), ["Check this subject"]);
 });
 
 test("archive/restore races cancel analysis reads and model writeback, releasing the lane", { timeout: 15000 }, async t => {

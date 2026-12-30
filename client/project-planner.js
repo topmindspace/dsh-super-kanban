@@ -110,7 +110,10 @@ function reviewProjectPlan(rows, tasks, projectId) {
     const steps = row.steps.trim() ? personalPlanLines(row.steps) : [];
     if (!steps) return t("请保留最多 5 个不同的步骤，每步不超过 60 个字符。");
     if (row.dueDate && !reviewDate(row.dueDate)) return t("请选择有效的到期日");
-    items.push({ title, ...(steps.length && { plannedSteps: steps }), ...(row.dueDate && { dueDate: row.dueDate }) });
+    const details = projectPlanDetails(row, TEXT_LIMITS);
+    if (details.error) return details.error;
+    items.push({ title, ...(steps.length && { plannedSteps: steps }), ...(row.dueDate && { dueDate: row.dueDate }),
+      ...details.fields });
     return "";
   });
   const count = rows.filter(row => row.checked).length;
@@ -358,6 +361,8 @@ function ProjectPlanner({ project: destination, board, tasks = [], route, host, 
   const button = (label, click, primary = false, disabled = false) =>
     h("button", { type: "button", className: cx("sk-btn", primary && "primary"), onClick: click, disabled }, label);
   const title = t("拆分项目");
+  // The opening card carries the board label. A revision recheck reloads the raw project.
+  const heading = title + " · " + (destination.displayName || project.name);
   const frozen = saving || !!retry;
   const start = () => h(React.Fragment, null,
     h("label", null, t("项目目标或任务清单"),
@@ -384,8 +389,16 @@ function ProjectPlanner({ project: destination, board, tasks = [], route, host, 
       h("summary", null, t("查看本次发送的目标和背景")),
       h("pre", { className: "sk-retro-prompt" }, plan.input)),
     plan.rows.map((row, i) => {
-      const bind = key => ({ value: row[key], disabled: frozen || !row.checked,
+      const bind = key => ({ value: row[key] ?? "", disabled: frozen || !row.checked,
         onChange: event => edit(i, { [key]: event.target.value }) });
+      const detail = (key, label, placeholder) => {
+        const size = row[key]?.length || 0;
+        return h("label", null,
+          h("span", null, label, " ", h("small", { className: "sk-note-tiny" }, size, " / ", TEXT_LIMITS[key])),
+          h("textarea", { className: "sk-textarea", rows: 2, ...bind(key), placeholder,
+            "aria-label": label, "aria-invalid": size > TEXT_LIMITS[key] }));
+      };
+      const filled = [row.goal, row.acceptanceCriteria].filter(value => value?.trim()).length;
       return h("section", { className: cx("sk-planner-row", !row.checked && "is-skipped"), key: i },
         h("div", { className: "sk-planner-line" },
           h("label", null, h("input", { type: "checkbox", checked: row.checked, disabled: frozen,
@@ -398,6 +411,11 @@ function ProjectPlanner({ project: destination, board, tasks = [], route, host, 
             placeholder: t("每行一个步骤，最多 5 步。保存后可逐项勾选。") }),
           h("label", null, t("截止日期"), h("input", { className: "sk-input", type: "date", ...bind("dueDate"),
             "aria-label": t("截止日期 {0}", [i + 1]) }))),
+        row.checked && h("details", { className: "sk-new-planning sk-planner-details" },
+          h("summary", null, t("目标与验收条件"),
+            filled > 0 && h("small", { className: "sk-note-tiny" }, " · ", filled, " / 2")),
+          detail("goal", t("任务目标 {0}", [i + 1]), t("这项任务要实现什么？")),
+          detail("acceptanceCriteria", t("验收条件 {0}", [i + 1]), t("写下可检查的结果或验证步骤"))),
         row.skipped && h("small", { className: "sub" }, t("已跳过同名任务。勾选后可改名。")),
         !frozen && review.errors[i] && h("small", { role: "alert" }, review.errors[i]));
     }),
@@ -435,8 +453,8 @@ function ProjectPlanner({ project: destination, board, tasks = [], route, host, 
     }, true, !available || !input)];
   };
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "" },
-    h("section", { className: "sk-modal sk-retro sk-planner", role: "dialog", "aria-label": title, "aria-modal": "true", ref: panel },
-      h("h3", null, title, " · ", project.name),
+    h("section", { className: "sk-modal sk-retro sk-planner", role: "dialog", "aria-label": destination.displayName ? heading : title, "aria-modal": "true", ref: panel },
+      h("h3", { title: heading }, destination.displayName ? scopeHeadingText(heading) : heading),
       h("div", { className: "sk-modal-body", tabIndex: -1 },
         saved ? receipt() : discard ? h("p", null, retry ? t("原请求可能已保存，关闭后请到项目中核对。") :
           t("关闭后会丢失这次计划的草稿。")) : consent ? h(React.Fragment, null,

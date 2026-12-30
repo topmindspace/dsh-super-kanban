@@ -30,6 +30,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { compareSemver } from "./check-version.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -459,6 +460,19 @@ function checkStaleLayout(root, failures, docs) {
   }
 }
 
+// MiniMax ships independently of DSH. Only an explicit, matching preview
+// can point public links at the previous stable ZIP.
+export function miniMaxPublicVersion(root, version) {
+  const file = path.join(root, ".github/minimax-preview.json");
+  if (!fs.existsSync(file)) return version;
+  const { candidate, latest } = JSON.parse(readText(file)) ?? {};
+  if (candidate !== version || typeof latest !== "string" || !/^\d+\.\d+\.\d+$/.test(latest) ||
+      compareSemver(candidate, latest) <= 0) {
+    throw new Error("minimax-preview.json must match the Mini App manifest and name an earlier stable release");
+  }
+  return latest;
+}
+
 /** The GitHub Pages landing page must point at the market index and stay version-free. */
 function checkLandingPage(root, failures) {
   const file = path.join(root, "docs/index.html");
@@ -502,7 +516,7 @@ function checkLandingPage(root, failures) {
   let body = visibleHtml.replace(/<[^>]*data-latest-version[^>]*>[^<]*<\/[^>]+>/giu, "");
   if (fs.existsSync(manifest)) {
     try {
-      const { version } = JSON.parse(readText(manifest));
+      const version = miniMaxPublicVersion(root, JSON.parse(readText(manifest)).version);
       body = body.replaceAll('href="https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v' + version + '/super-kanban.zip"', "");
     } catch { /* checkHostDocs reports an invalid manifest. */ }
   }
@@ -584,10 +598,19 @@ function checkHostDocs(root, failures) {
   }
   const manifest = optional("platform/minimax/.minimax-plugin/plugin.json");
   if (manifest) {
-    let version;
-    try { version = JSON.parse(manifest).version; } catch { /* fail below */ }
+    let version, published;
+    try {
+      version = JSON.parse(manifest).version;
+      published = miniMaxPublicVersion(root, version);
+    } catch (error) { fail(failures, "Mini App manifest or minimax-preview.json: " + error.message); }
     for (const file of ["README.md", "README.en.md", "platform/minimax/README.md", "platform/minimax/README.zh-CN.md"]) {
-      if (!version || !optional(file).includes("\x60" + version + "\x60")) fail(failures,file + ": Mini App version differs from its manifest");
+      const guide = optional(file);
+      if (!version || !guide.includes("\x60" + version + "\x60")) fail(failures,file + ": Mini App version differs from its manifest");
+      if (published && published !== version && !guide.includes("\x60" + published + "\x60"))
+        fail(failures, file + ": missing published Mini App version " + published);
+      for (const [, tag] of guide.matchAll(/\/releases\/download\/minimax-v([^/]+)\//g)) {
+        if (tag !== published) fail(failures, file + ": Mini App download must use the published release " + published);
+      }
     }
   }
   if (/\p{Script=Han}/u.test(optional("SECURITY.md"))) fail(failures,"SECURITY.md: use English for all button names and descriptions");

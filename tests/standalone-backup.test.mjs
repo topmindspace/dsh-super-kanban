@@ -7,7 +7,9 @@ import { Readable } from "node:stream";
 import test from "node:test";
 import { createKanbanService } from "../server/service.mjs";
 import { BACKUP_FILE_LIMIT } from "../server/backup-file.mjs";
-import { createEmptyState, rolloverUsage } from "../server/store.mjs";
+import { createEmptyState, HISTORY_LIMIT, rolloverUsage } from "../server/store.mjs";
+import { currentAcceptanceReceipt } from "../server/acceptance.mjs";
+import { board } from "./helpers/package-fixture.mjs";
 
 function fixture(t) {
   const dataDir = fs.mkdtempSync(join(tmpdir(), "kanban-local-backup-"));
@@ -81,6 +83,154 @@ async function populate(f, capture = {}) {
   await f.run("task.delete", { id: card.id });
   return id;
 }
+
+// 0.2.1 and 0.2.2 only accept the original manual task shape, including
+// recovery snapshots. Check the actual disk and file representations.
+function checkCompatibleReceipt(row) {
+  assert.ok(row.acceptedAt);
+  for (const name of ["acceptedScope", "acceptedStatusReleased", "ignoredScope", "scopeProposal"])
+    assert.equal(Object.hasOwn(row, name), false, name);
+  assert.ok(row.lockedFields.length <= 20 && row.lockedFields.every(field => field.length <= 32));
+  assert.equal(row.lockedFields.filter(field => field.startsWith("accept:")).length, 2);
+}
+
+test("MiniMax JSON, disk and restore points preserve scope through rollback, merge and deletion", async t => {
+  const f = fixture(t);
+  const id = await populate(f);
+  const source = await f.run("task.create", { title: "Second" });
+  await f.run("task.accept", { id: source.id });
+  await f.run("task.delete", { id: source.id });
+  const check = state => {
+    checkCompatibleReceipt(state.tasks.find(row => row.id === id));
+    checkCompatibleReceipt(state.recovery.find(row => row.kind === "merge").beforeTarget);
+    checkCompatibleReceipt(state.recovery.find(row => row.task.id === source.id).task);
+  };
+  check(JSON.parse(f.disk()));
+  const file = (await f.download()).body;
+  check(file.state);
+  await replace(f, file);
+  const [point] = await f.run("backup.points");
+  check(JSON.parse(fs.readFileSync(join(f.pointsDir, point.id))).state);
+  const input = { restorePointId: point.id };
+  const { expectedSavedAt, backupHash } = await f.run("backup.preview", input);
+  await f.run("backup.restore", { ...input, expectedSavedAt, backupHash });
+  f.restart();
+  const task = (await f.send("/state")).body.tasks.find(row => row.id === id);
+  assert.ok(currentAcceptanceReceipt(task));
+  assert.deepEqual(task.lockedFields.sort(), ["status", "tags"]);
+  await recover(f, source.id);
+  assert.ok(currentAcceptanceReceipt((await f.send("/state")).body.tasks.find(row => row.id === source.id)));
+});
+
+test("MiniMax full packages keep the local receipt while migration and sync rebuild it from portable work", async t => {
+  const src = board(t), dst = board(t);
+  const { id } = await src.cmd("task.create", { title: "Approved", goal: "Ship a print" });
+  const original = await src.cmd("task.accept", { id });
+  const pack = await src.pack("full");
+  const start = 16 + pack.readUInt32BE(8);
+  checkCompatibleReceipt(JSON.parse(pack.subarray(start, start + pack.readUInt32BE(12))).state.tasks[0]);
+  await dst.restore(pack, await dst.preview(pack));
+  dst.restart();
+  assert.equal(currentAcceptanceReceipt((await dst.call("/state")).tasks[0])?.at, original.acceptedAt);
+  for (const mode of ["migrate", "sync"]) {
+    const transfer = await src.pack(mode);
+    assert.equal(transfer.includes("accept:"), false);
+    assert.equal(transfer.includes("acceptedScope"), false);
+    const peer = board(t, "dsh");
+    await peer.restore(transfer, await peer.preview(transfer));
+    const task = JSON.parse(fs.readFileSync(peer.disk)).tasks[0];
+    assert.equal(task.acceptedScope, original.acceptedScope);
+    assert.equal(task.acceptedAt, original.acceptedAt);
+  }
+});
+
+for (const field of ["goal", "title", "acceptanceCriteria", "nextSteps", "subtasks"]) {
+  test("MiniMax rechecks a legacy rewrite after history rotation for " + field, async t => {
+    const f = fixture(t);
+    const { id } = await f.run("task.create", { title: "Original", goal: field === "title" ? "" : "Report" });
+    const accepted = await f.run("task.accept", { id });
+    for (let i = 0; i <= HISTORY_LIMIT; i++) await f.run("task.update", { id, patch: { notes: "Round " + i } });
+    f.restart();
+    assert.equal(currentAcceptanceReceipt((await f.send("/state")).body.tasks[0])?.at, accepted.acceptedAt);
+    const state = JSON.parse(f.disk()), row = state.tasks[0];
+    assert.equal(row.history.some(e => e.action === "accept"), false);
+    // Simulate a previous release round-tripping only known fields, then
+    // changing work without noticing the obsolete confirmation.
+    delete row.acceptedScope;
+    if (field === "goal") row.goal.text = "Edited";
+    else if (field === "subtasks") row.subtasks.push({ id: "new", text: "Check", source: "manual", done: false });
+    else row[field] = field === "nextSteps" ? ["More work"] : "Edited";
+    fs.writeFileSync(f.state, JSON.stringify(state));
+    f.restart();
+    const changed = (await f.send("/state")).body.tasks[0];
+    assert.equal(currentAcceptanceReceipt(changed), null);
+    assert.equal(changed.needsAcceptanceReview, true);
+    assert.equal(changed.acceptedAt, undefined);
+    assert.deepEqual(changed.lockedFields, ["status"]);
+  });
+}
+
+test("a partial, duplicated or malformed scope is never rebound as an unversioned acceptance", async t => {
+  const f = fixture(t);
+  const { id } = await f.run("task.create", { title: "Original", tags: ["kept"] });
+  const original = await f.run("task.accept", { id });
+  const file = (await f.download()).body, disk = JSON.parse(f.disk());
+  const mutations = [
+    row => row.lockedFields.pop(),
+    row => row.lockedFields.push(row.lockedFields.at(-1)),
+    row => { row.lockedFields[row.lockedFields.length - 1] = "accept:1b:!"; },
+    row => { row.lockedFields[row.lockedFields.length - 1] = "accept:1b:" + "x".repeat(21); },
+    row => { row.acceptedScope = original.acceptedScope; },
+  ];
+  for (const edit of mutations) {
+    const malformed = structuredClone(file);
+    edit(malformed.state.tasks[0]);
+    assert.equal((await f.send("/backup/preview", malformed)).status, 400);
+    const state = structuredClone(disk);
+    edit(state.tasks[0]);
+    fs.writeFileSync(f.state, JSON.stringify(state));
+    f.restart();
+    const row = (await f.send("/state")).body.tasks[0];
+    assert.equal(currentAcceptanceReceipt(row), null);
+    assert.equal(row.needsAcceptanceReview, true);
+    assert.deepEqual(row.lockedFields, ["tags", "status"]);
+  }
+});
+
+test("pre-release scope digests migrate on the next save without discarding legacy locks", async t => {
+  const f = fixture(t);
+  const { id } = await f.run("task.create", { title: "Original" });
+  const accepted = await f.run("task.accept", { id });
+  const file = (await f.download()).body, task = file.state.tasks[0];
+  task.acceptedScope = accepted.acceptedScope;
+  task.lockedFields = ["status", ...Array.from({ length: 19 }, (_, i) => "legacy-" + i)];
+  await replace(f, file);
+  f.restart();
+  const row = (await f.download()).body.state.tasks[0];
+  assert.deepEqual(row.lockedFields, task.lockedFields);
+  assert.equal(row.acceptedScope, accepted.acceptedScope);
+  assert.equal(row.acceptedAt, accepted.acceptedAt);
+  task.lockedFields = ["status"];
+  await replace(f, file);
+  checkCompatibleReceipt(JSON.parse(f.disk()).tasks[0]);
+  assert.equal((await f.send("/state")).body.tasks[0].acceptedScope, accepted.acceptedScope);
+});
+
+test("explicitly unlocking a MiniMax card leaves the scope bound without exposing native unlock state", async t => {
+  const f = fixture(t);
+  const { id } = await f.run("task.create", { title: "Draft" });
+  const original = await f.run("task.accept", { id });
+  f.restart();
+  const unlocked = await f.run("task.unlock", { id });
+  assert.deepEqual(unlocked.lockedFields, []);
+  assert.equal(unlocked.acceptedAt, original.acceptedAt);
+  const file = (await f.download()).body;
+  checkCompatibleReceipt(file.state.tasks[0]);
+  await replace(f, file);
+  const edited = await f.run("task.update", { id, patch: { title: "Booklet" } });
+  assert.equal(edited.needsAcceptanceReview, true);
+  assert.deepEqual((await f.download()).body.state.tasks[0].lockedFields, []);
+});
 
 test("portable MiniMax files round-trip manual content and inert capture receipts with byte and revision checks", async t => {
   const f = fixture(t);

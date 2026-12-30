@@ -322,6 +322,7 @@ test("accepting a card does not freeze a placeholder title; a later session titl
   ]);
   const second = await scanBoard(service);
   assert.equal(autoTask(second).title, REAL_TITLE);
+  assert.equal(autoTask(second).acceptedAt, accepted.json.data.acceptedAt);
   assert.equal(autoTask(second).status, "done");
 });
 
@@ -405,6 +406,7 @@ test("an existing cache that preferred the placeholder is re-parsed and refreshe
         path.join(home, "storages", "super-kanban", "state.json"),
         JSON.stringify({
           version: 2,
+          settings: { autoScan: false, aiEnabled: false },
           tasks: [
             {
               id: taskId,
@@ -551,6 +553,7 @@ test("an unchanged file with a cached parseError is not retried on every increme
         path.join(home, "storages", "super-kanban", "state.json"),
         JSON.stringify({
           version: 2,
+          settings: { autoScan: false, aiEnabled: false },
           tasks: [
             {
               id: taskId,

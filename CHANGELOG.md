@@ -5,10 +5,149 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+**正式版本**　DSH 插件 `0.13.2`，MiniMax Code 轻应用 `0.2.3`。
+
+**Public releases.** DSH plugin `0.13.2` and MiniMax Code Mini App `0.2.3`.
+
 ## [Unreleased]
+
+## [0.13.2] - 2026-12-30
+
+DSH 插件与 MiniMax Code 轻应用独立发布。升级前请暂停同步并导出完整备份。回退时，在独立数据目录恢复升级前的正常备份。仅切换 DSH 配置仍会共用看板数据，详见[回滚指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#4-回滚到旧版本)。
+
+**English.** The DSH plugin and MiniMax Code app ship separately. Before upgrading, pause sync and export a full backup. To roll back, restore a healthy pre-upgrade backup in a [separate data directory](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#export-restore-points-and-recovery). DSH profiles share board storage.
+
+### 改进
+
+- 「承诺对账」把已选回复与本机交接等待逐条核对。可按原话确认结束、改期或保留等待。只完成一部分或说法矛盾时保留原记录。
+- 项目概览和复盘的「项目简报」按卡片汇总近期进展、优先事项、待决定事项、到期跟进和风险。可回原卡核对，预览后复制。交接只显示跟进提示，保留本机私密详情。
+- 从原卡的验收缺口起草补验请求。默认按编号提问，可从本地对照选入单条要求，编辑后复制或放入对话草稿。收到回复可回原卡补记。
+
+**English.** Compare a selected reply with a local handoff and confirm whether to stop waiting, reschedule or keep waiting. The project brief brings progress, priorities, pending decisions, due follow-ups and risks together by task. Handoff details stay private. Draft a verification request for remaining gaps, optionally include one requirement, then copy it or place it in a chat draft. Record the reply on the original task.
+
+- 在项目概览和复盘查看近七天的阶段成果。按原卡核对验收、交付、已解决问题和待补项，预览后可复制阶段汇报。
+- 从选定的回复、进展对账或原卡更新中识别可能未兑现的承诺。核对人、事项和日期后可保存为本机交接等待，原卡进度和手写稿保留。
+- 验收前可在原卡逐项对照要求、验证记录、交付版本和问题。按需核对原文件或版本副本，复制只含编号与状态的核对摘要。
+- DSH 插件 `0.13.2` 新增对宿主 `0.4.0-rc.2` 和 `0.4.1-alpha.1` 两个精确版本的支持。可识别 PTC 中已确认成功的本机嵌套写入，按调用标识核对待批详情。
+
+**English.** Review the last seven days of project results, trace each item to its task and copy a progress report. Turn a specific promise in a selected reply into a local follow-up after checking the person, action and date. Compare acceptance requirements with reported tests, versions and issues. Check an original or a saved copy on demand and copy a checklist of item numbers and statuses. DSH plugin `0.13.2` adds support for two exact host versions, `0.4.0-rc.2` and `0.4.1-alpha.1`. It recognizes confirmed local writes inside PTC programs and matches pending approval details by call ID.
+
+- 检查关联会话更新后，可一次提取列出的同卡会话并对账。可单独选取或一起勾选明确新增的进展。只追加到原备注，不改已读时间。
+- 项目可提前发现前置或跟进日期晚于交付、临近交付仍受阻等风险，点建议可直达需要核对的位置。正常推进的任务使用中性图标，警告三角形只标记有风险的任务。
+- 换工具续做时可选用同项目已验收任务的一条相关经验，先看依据和出处，手写稿保持原样。
+
+**English.** Check linked chats, then extract and compare the listed chats for one task in a single action. Select new updates together or individually and append them without marking chats as read. Projects flag late prerequisites, follow-ups scheduled after delivery and blockers near a deadline. Warning triangles identify tasks at risk. When switching tools, you can include one relevant lesson from another accepted task in the project without changing your draft.
+
+- 粘贴回复后可按原卡目标、验收条件和未完成项查看原句、失败与缺项。范围有出入时须先核对。可改写追问稿，复制或放进宿主输入框，自行决定是否发送。
+- 项目卡、概览和复盘会说明当前先看哪项、为什么，点开可直达回复、问题、依赖或待核对的结果。安排在以后的跟进会显示等待原因。
+- 在自建项目中，整项人工验收后可编辑并确认保存一条有来源的项目经验，换工具时可选用。修复混合测试结果误判、验证结果被吞入验收条件及交接稿泄露短会话标识的问题。
+
+**English.** Compare a pasted reply with the original goal, checks and open steps. Review quoted claims, failures and gaps, then edit a follow-up to copy or place in the host input. Nothing is sent. Projects and reviews explain which task to open or why to wait. After accepting a whole task, you can save an edited lesson to project memory and select it for a later handoff. Verification reports stay separate from criteria, partial test runs retain their exceptions, and handoffs filter short session identifiers.
+
+- 两端都可在「换工具续做」中预览并附上最多 3 条当前项目记忆。需要等回复时，在原卡「记下交接」，可单独改期或结束。复制不会发送消息或设置提醒。交接跟进只保存在本机，普通提醒保持不变。
+- 「今日」、项目和任务详情可查看直接依赖的影响。区分只差这一步的任务、仍有其他前置或问题的任务。只统计当前可见范围，保留手排优先级和今日重点。
+- 两端在「补充进展」里可直接粘贴 AI 回复，核对新增备注、下一步和文件引用后只更新原卡。保留手写草稿、原状态和进度。拆分项目时，每张卡可单独补填目标和验收条件。
+- 在项目页逐项查看风险和待核对任务，从「今日」直达问题、剩余步骤或交付详情。项目复盘可分页查看全部任务，区分完成未验收、整项验收和单个版本的决定。处理后可回到原页。
+
+**English.** Preview up to three project memories in a handoff. Track a reply locally on the original card and reschedule or stop waiting independently of regular reminders. Copying sends nothing and sets no reminder. See which visible tasks could move ahead after a prerequisite is complete. Your priorities and Today focus stay in place.
+
+Paste an AI reply from **Add update** on the original task. Review additions locally while keeping your draft note, status and progress. Add an optional goal and acceptance criteria to each task when planning a project. Work through risks and pending reviews from Projects. Open the relevant details from Today, or check all tasks in Project review and return to the same page.
+
+- DSH 保留明确改向，在原摘要预算内优先保留末句限制和失败报告。减少引用、否定和零失败统计触发的误报，避免把尚待执行的计划标成完成。去掉重复的模型建议。对“先不合并不发版”等明确要求，下一步和子任务会逐项过滤模型建议。
+- 两端提取会话时，示例不再提供进度，计划和验收标准中的文件不计为交付。Codex 排除过程消息回显，Claude Code 核对分行返回的并行工具结果，旧版 Grok Build 排除子代理记录。
+- 项目页可按风险、到期、待处理和高优先级跨项目定位任务。可按同名编号搜索，只有历史任务的项目会直接打开历史范围。
+- 两端都可从自建项目打开会话收件箱，核对归属后建卡。未完成的子任务可单独起草续办内容，放入前重新核对任务版本。
+
+**English.** DSH keeps explicit goal changes and fits final constraints and failed checks into the existing digest budget. It filters misleading quotes, negated failures and duplicate suggestions, and keeps planned work open. For instructions like “don't merge or release,” it filters each prohibited action from AI suggestions for next steps and subtasks. Both apps exclude examples and planned files from delivery evidence. Codex commentary echoes, Claude Code parallel tool results and legacy Grok Build subagent records now get separate checks.
+
+Filter projects by risk, deadline, attention or high priority. Search by the number shown beside identical names and open history directly for older projects. Open the inbox from a custom project or draft a continuation for one open checklist item. The board checks the task again before placing the draft.
+
+- DSH 可在当前列表内查找和筛选待核对的新范围，对照原验收后自行打开另建的任务或继续核对下一条。
+- 两端同步可定位下一处未选，只为剩余项保留本机内容。核对结果按确认后实际返回的数据展示。手动导出后可核实包序号和类型，并为下次导出选好全量重发。
+- 两端恢复页可直达抢救副本导出、正常备份预览和本机恢复点。核对期间保留收发记录和断开配对入口。
+
+**English.** In DSH, search or filter pending proposals, compare them with accepted work and choose when to open a separate task or review the next proposal. Both apps can focus the next unresolved conflict and keep local values for the remaining choices. Review results use confirmed data. Manual exports show the available package number and type and offer a full sync for the next export. Recovery links lead to rescue export, backup preview and local restore points. Pairing history and disconnect remain available.
 
 ### 修复
 
+- DSH 和 MiniMax Code 的配对看板如有任务或项目丢失截止日期字段，且同步记录能确认原来有日期，会保留原件并暂停同步，避免误清另一端的日期。手动清空仍可同步。
+- DSH 首次把规则生成的卡拆成多个主题时，先匹配原卡，再应用建卡上限。输出过长后重试也会先核对所有候选主题。原卡有清单、交付物、私密交接等待或被其他卡引用时，无法唯一匹配就保留原卡并提示核对。
+- 两端随包指南说明如何核对正式版和已装版本。轻应用的 ZIP、校验文件和源码按同一发布标签核对。
+
+**English.** If a task or project loses its deadline field and the pairing history confirms a previous date, both apps preserve the original file and pause sync to protect the other board. Deliberate clears still sync. When DSH first splits a rule-generated task into topics, it matches the original task before applying the creation limit. Retries after truncated output also check all proposed topics. If the match is unclear, DSH keeps the original task and flags it for review when it has a checklist, a deliverable, a private follow-up or a link from another task. Both installation guides explain how to compare installed and published versions. Use the same Mini App release tag for the ZIP, checksum and source.
+
+- 在 DSH 和 MiniMax Code 中拆分同名项目时，输入和预览弹窗沿用看板上的项目编号。窄屏截短长名称时仍能看到编号。
+- DSH 扫描按会话分别显示已处理、读取失败和结果未应用的数量。会话内容或扫描范围变化时，提示核对后重扫，保留已用 AI 次数和 tokens，仅将其他待研判会话列为下次继续。
+
+**English.** In DSH and MiniMax Code, the Plan tasks dialog shows the same project number as the board when names match. The number stays visible on narrow screens while you enter and review tasks. DSH scan results distinguish processed chats, read failures and results that could not be applied. If a chat or the scan scope may have changed, check both before scanning again. The summary keeps the AI call and token counts and lists only the other pending chats for the next scan.
+
+- DSH 识别出多个主题但限建一张卡时，重启后仍按主题更新。其他主题的待办、目标和交付物不会写入原卡。
+- DSH 恢复项目时，若已连接的项目丢失归档或工作区信息，暂停相关来源读取。其他窗口撤销权限后，旧窗口停止返回工具匹配和连接建议。
+- 新版 DSH 恢复会话后，PTC 审批和交付物按当前工作区根目录核对。写入回执与文件路径不一致时，跳过该文件。
+
+**English.** DSH keeps topics separate after a restart even when the creation limit allows only one task. Checklists, goals and deliverables for other topics stay off that task. When a restored DSH project lacks archive or workspace information, DSH pauses the affected sources. If another window revokes access, the original window stops suggesting tools and connections. After DSH resumes a chat, PTC approvals and deliveries use the current workspace root. DSH skips files when the write receipt and file path disagree.
+
+- DSH 全局看板切到关联会话后，若输入框已有草稿或未确认放入，回原卡点「继续此任务」可取回本窗口保留的续做稿。关闭「使用 AI 分析会话」也会禁用续做草稿润色。放弃正在润色的草稿时，看板单独请求停止本次调用。
+- 在 DSH 起草补缺追问或补验请求时，只有当前台会话与所选目标一致才会放入草稿。其他情况下保留编辑内容并提示复制，避免切换会话丢稿。
+
+**English.** If the composer already contains a draft or placement is unconfirmed, reopen Continue this task on the original card in the same window to recover the draft. Turning off AI chat analysis also disables polishing. Discarding a draft during polishing requests cancellation of that call. DSH places follow-up and verification drafts only in the selected chat when it is active. Otherwise you can copy the draft and keep editing.
+
+- 合并前须先在来源卡处理待核对的范围提案，合并后已忽略或另建的旧输入不会改写目标卡。
+- 同一回复先称已完成，随后否定、更正、撤回或说明只完成一部分时，等待对账会并列显示两句原文，保留等待。紧接上句的「后来撤回了」「这条消息有误」也会核对。
+- 打开任务或保存进展前会保护尚未复制或放入对话的手写追问稿，追问内容不会随进展保存。
+
+**English.** Resolve a pending scope proposal on the source card before merging. Inputs already dismissed or split into another task stay resolved. When a reply contradicts a completion claim, retracts it or reports partial delivery, both statements stay visible and the wait stays open. This includes an immediate correction such as “She didn’t send the proof.” Opening a task or saving progress asks before discarding an edited follow-up that has yet to be copied or placed in a chat. The follow-up stays out of task updates.
+
+- DSH 另一实例排除工作区后，旧窗口无法再列出、预览或根据过期预览导入本地会话。读取期间撤权也会拦截结果。
+
+**English.** After another DSH instance excludes a workspace, stale windows cannot list, preview or import its local sessions. Revocation during a read also blocks the result.
+
+- 项目备注意外损坏时保留原件并暂停配对同步。DSH 恢复已删除任务或撤销合并后，回退旧版扫描仍保护待核对的验收范围。单卡研判和待办导入会核对日志版本，登记表丢失时阻止不明归属的研判。另一窗口撤权后停止读取项目动态、交付会话正文。
+
+**English.** Damaged project notes suspend paired sync and preserve the original. Restoring a deleted card or undoing a merge keeps accepted work protected when an older DSH version scans it. Single-card analysis and checklist imports check the log version. Analysis stops if a missing registry obscures ownership. Revoking access in another window blocks stale activity reads and transcript delivery.
+
+- 在「继续此任务」中快速切换用途再切回时，原草稿可继续编辑和复制。迟到的模板不会覆盖手写内容。
+
+**English.** Switching back to a previous task prompt while another template loads keeps the draft editable and ready to copy. A late response leaves your edits intact.
+
+- 同一会话拆成多张卡后，会话级待办、交付物、证据和回合提醒不再落到首卡。仅解锁状态也不会因其他主题的待办撤销验收。能唯一匹配的模型结果仍可更新对应的卡。
+
+**English.** When one session spans several tasks, session-wide checklists, deliveries, evidence and turn reminders stay off the individual cards. Unlocking a status no longer lets another subject’s checklist reopen accepted work. A uniquely matched model result can still update its own task.
+
+- 任务或项目日期、项目归档标记损坏时，保留原件并隔离恢复，暂停配对同步和后台读取。旧版缺省字段和主动清除日期仍可使用。
+- 自动扫描开始时固定当时到期且获授权的本机来源。扫描期间撤销再恢复授权，要到下一轮才会读取。
+
+**English.** Invalid task or project dates or damaged project archive flags now preserve the original and pause synchronization and background reads during recovery. Older records with omitted fields and intentional date clearing still work. Automatic scans capture eligible local sources at the start. Restored permissions take effect on a later scan.
+
+- 验证结果为零通过、部分通过或同时报告失败时，保留待核实的提示。MiniMax 回归用例分别验证手动状态锁定和显式解锁后的采纳。
+
+**English.** Zero passes, partial passes and mixed failures still require review. MiniMax regression coverage checks both a protected manual status and adoption after an explicit unlock.
+
+- 同名任务有不同归属时，旧回复不再推荐给另一张卡。目标切换时隔离旧步骤和文件，重复核对会忽略普通句末标点差异。复制项目记忆前会复核当前看板。
+
+**English.** A late reply matching another task no longer suggests a namesake. Comparisons isolate steps and files across goal changes and recognize repeated sentences despite trailing punctuation. Copying project memory rechecks the current board.
+
+- 项目复盘展开逐项核对时才加载任务行，折叠时仍可从编号对照核对新范围和原验收。调整窗口后立即打开项目菜单，迟到的同尺寸通知不会再关闭菜单。
+
+**English.** Project review loads task rows when expanded. The task key still shows scope proposals and prior acceptance while collapsed. A delayed resize notification no longer closes a menu opened at the new window size.
+
+- 恢复历史轮次被目标字段遮住的交付引用，排除计划、示例和验收标准中的文件。过滤带 Markdown 标记的敏感标签及其相邻值，避免进入提取备注和 AI 预览。
+- DSH 按每张在办卡核对共享会话，多张在办卡需选定后再更新。两端不再快捷推荐目标冲突或不在所选项目的同名卡。项目导航保留完整名称和同名编号。
+- 当前会话待验证时，移列不会解除逐卡核对要求。已完成或验收的卡仍能追踪未解决的手动问题。已有有效通过版本的卡可在详情中单独确认整项验收。
+
+**English.** Earlier deliveries survive section changes. Planned files, examples and acceptance criteria stay out of the delivery list. Formatted credential labels and adjacent values are filtered from extracted notes and AI previews. DSH checks each open task linked to a shared chat and asks which one to update. Both apps avoid conflicting goal or project shortcuts and preserve full navigation names. Pending checks survive column moves. Open manual issues remain visible after acceptance. An approved, current version allows a separate task acceptance in details.
+
+- DSH 扫描和单卡研判会核对日志中的真实工作目录。多个工作区共用目录时，显式会话归属也须登记该目录。扫描中临时排除再纳入工作区，要等新扫描才能读取对应的本机工具。部分发现不会重新授权未核实的工作区。
+- DSH 在恢复确认前重新核对工具读取权限和建卡目标，结果变化时要求重新预览。即使版本标记丢失，DSH 也会根据有效建卡授权识别缺失的排除记录。全局清单缺失时停用工具自动建卡，连接忽略名单缺失时暂停同工具同目录的所有项目连接。恢复期间项目页停止自动查找工具和轮询，两端保留归属不明副本的下载并禁止移除。
+- 新板首次接收无变化的同步包或首次恢复写入失败后可正常重启。DSH 独立定时备份保留人工锁，恢复时移除可核实的旧版临时保护锁。
+- DSH 按会话记录已处理的提案轮次。忽略、另建或重开后，同一轮输入不会反复弹出或改写原卡。验收条件或同步变更撤销验收凭据后，未采纳的提案仍与原卡分开。
+
+- MiniMax 普通看板验收后，旧版 0.2.1、0.2.2 也能导出记录和完整备份、预览新完整包。重新升级会核对原验收范围。DSH 会给待核对提案的原目标和步骤加上旧版认识的保护锁。
+- 两端把恢复隔离状态单独保存在本机，暂存原配对配置。即使旧版改写看板，重新升级也不会自动解除隔离。回退请在独立目录恢复升级前的正常备份，勿用旧版处理抢救副本或重新研判新数据。
+- DSH 把已验收会话中的新目标和步骤列为提案。可另建任务、重开原任务或忽略，原验收只覆盖原范围。双端同步变更已验收范围时需先核对。
+- 两端在看板损坏或只救回部分记录时暂停后台读取、同步和定时备份，重启仍有效。DSH 已保存过的看板丢失主文件后也会暂停。可导出抢救副本、恢复正常备份或核对后明确保留当前看板。
+- DSH 扫描和重试锁定点击时的接收方、范围和预算。会话归属或文件变化时停止向原目标派发或写回，工作区展示列表漏项不再绕过排除。读取线程退出和离线回放结束时释放目录监听，避免 Windows 清理临时目录时挂起。
+- DSH 恢复旧 JSON、完整包或恢复点时保留较窄的扫描范围和较长的间隔。预览显示生效设置。同工具、同目录的跨项目忽略继续生效，恢复不能替用户选择有冲突的自动建卡目标。
 - 两端合并任务后，同步会保留接收端已有的交付版本归属并提示核对。回收站恢复不能制造重复归属。已有冲突的文件副本仍可下载，不会列为未关联或被误清理。核对后可合并包含完全相同版本的两张卡，无法撤销为重复归属。
 - 双端同步时可分别选择清单和进度。保留手动百分比（含 0%），自动进度跟随最终清单。解除进度锁后，卡面、详情和续办提示仍显示已保存的手动值，后续勾选可重新计算进度。
 - 向本机已归档项目新增归属需确认。同分类同文的项目记忆不再重复添加，已有重复记录也能修改有效期。
@@ -18,7 +157,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - DSH 扫描发送前复查范围，换绑后不再把旧研判写给新卡。排除名单损坏时先暂停自动扫描和 AI，请核对名单后再启用。修正异常中止后的重试、日志替换后的忽略判断和跨时区返回近期日期的额度显示。
 - DSH 英文界面用原文核对编辑冲突、追加进展和解决问题。修复日期编辑器的 Esc、跨午夜快捷日期和窄栏布局。官网获取发布版本后才启用包名复制，失败时可重试。示例复制按钮的读屏名称包含完整可见文字。
 
-**English.** Both hosts protect delivery ownership across merges, sync and recovery, preserve damaged board files and validate dates. You can keep a manual percentage when syncing a different checklist or unlocking progress. DSH rechecks scan scope and task ownership, preserves recent daily budget reservations and uses original text for edits. The installation page waits for a published version before enabling package-name copying.
+**English.** MiniMax 0.2.1 and 0.2.2 can export healthy boards with newer approvals and preview their full backups. DSH protects pending proposals with field locks older builds recognize. Both hosts keep a separate local recovery marker and set aside the original pairing. To roll back, restore a healthy pre-upgrade backup in a separate `DSH_HOME` or MiniMax user data directory. Changing the DSH profile alone still shares board storage. Keep rescue copies and new analyses in the newer app.
+
+DSH checks the working directory in the chat log and remembers exclusions throughout a scan. A chat assigned to a workspace can use a shared directory only if that workspace has registered it. Restore asks for a new preview when effective tool access or import destinations change. An active import grant identifies a modern DSH board even if version markers are lost. A missing global exclusion list disables automatic imports. A missing ignore list pauses connections for that tool and folder across projects. During recovery, project pages stop discovery and polling, and both apps keep copies with unknown owners available for download while blocking removal. An unchanged first sync and an interrupted first restore no longer cause a false corruption warning. Standalone DSH backups preserve manual locks. A proposal remains separate if approval expires, and resolving it covers that source turn across restarts.
+
+DSH shows new work on accepted tasks as a proposal. Create a separate task, reopen the original or ignore the proposal. Sync asks for review before changing accepted work. Both hosts pause background access, scheduled backups and sync after incomplete recovery. DSH also pauses if a previously saved board file disappears. It pins scan permissions and rechecks chat ownership before sending and applying results. DSH closes directory watchers when read workers retire or an offline replay ends to prevent hangs during Windows cleanup. Restore previews show the effective DSH limits. Restoring keeps the shorter scan window, slower schedule and shared import exclusions. Both hosts protect delivery ownership across merges, sync and recovery, preserve damaged board files and validate dates. You can keep a manual percentage when syncing a different checklist or unlocking progress. DSH rechecks scan scope and task ownership, preserves recent daily budget reservations and uses original text for edits. The installation page waits for a published version before enabling package-name copying.
 
 
 ## [0.13.1] - 2026-12-27
@@ -785,7 +928,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.2...HEAD
+[0.13.2]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.11...v0.13.0
 [0.12.11]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.12.10...v0.12.11

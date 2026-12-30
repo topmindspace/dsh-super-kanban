@@ -26,7 +26,7 @@ export async function duringTransfer(t, start, change) {
   return transfer;
 }
 
-function board(t, host = "minimax", syncHome) {
+function board(t, host = "minimax", syncHome, { localPreview, makeScanReadLane } = {}) {
   const root = fs.mkdtempSync(join(tmpdir(), "sk-pack-test-"));
   const mini = host === "minimax";
   if (!mini) {
@@ -37,7 +37,7 @@ function board(t, host = "minimax", syncHome) {
   const open = () => {
     if (mini) return createKanbanService({ syncHome, runtime: { kind: "standalone", dataDir: root } });
     const old = process.env.DSH_HOME;
-    try { process.env.DSH_HOME = root; return createKanbanService({ syncHome, ctx: {} }); }
+    try { process.env.DSH_HOME = root; return createKanbanService({ syncHome, localPreview, makeScanReadLane, ctx: {} }); }
     finally { if (old === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = old; }
   };
   let service = open();

@@ -195,9 +195,11 @@ async function verifyTodayPreview(page, url) {
     const response = await fetchFixtureState(route);
     if (response.status() !== 200) return route.fulfill({ response });
     const state = await response.json();
+    // One clock sample keeps fixture order stable across preemption or GC.
+    const activity = Date.now();
     state.tasks.push(...Array.from({ length: 6 }, (_, i) => ({
       id: "t_undated_" + i, title: "Unscheduled " + i, status: "backlog", priority: "P2",
-      origin: "manual", updatedAt: "2026-01-01T00:00:00.000Z", lastActivityAt: Date.now() - i,
+      origin: "manual", updatedAt: "2026-01-01T00:00:00.000Z", lastActivityAt: activity - i,
     })));
     await route.fulfill({ response, json: state });
   });
@@ -459,14 +461,18 @@ export async function verifyUrgentToday(page, url) {
 export async function verifyScheduleConflict(page, url) {
   const endpoint = url + "/super-kanban/api/brief-schedule";
   const read = async () => (await (await page.request.get(endpoint)).json()).data;
+  // Both windows share the clock. Ordinary conflict reads stay in one minute.
+  await page.clock.setFixedTime(new Date("2026-01-01T12:00:15Z"));
   const other = await page.context().newPage();
   other.setDefaultTimeout(10000);
   try {
-    for (const lang of ["zh", "en"]) {
+    for (const [lang, keep, crossMinute, localTime, remoteTime] of [
+      ["zh", true, false, "07:13", "08:34"],
+      ["en", false, false, "09:22", "10:46"],
+      ["zh", false, true, "11:23", "12:47"],
+      ["en", false, true, "13:24", "14:48"],
+    ]) {
       const t = key => lang === "en" ? en[key] : key;
-      const keep = lang === "zh";
-      const localTime = keep ? "07:13" : "09:22";
-      const remoteTime = keep ? "08:34" : "10:46";
       const edit = async (target, time, titles, names) => {
         await target.goto(url + "/?lang=" + lang);
         await target.locator("[data-sk-view=today]").click();
@@ -488,6 +494,7 @@ export async function verifyScheduleConflict(page, url) {
       const daily = time => t("每天 {0}").replace("{0}", time);
       await remote.root.locator("summary").getByText(daily(remoteTime), { exact: true }).waitFor();
       const latest = (await read()).revision;
+      assert.notEqual(latest, rev);
       const writes = [];
       let reads = 0;
       const observe = route => {
@@ -518,13 +525,33 @@ export async function verifyScheduleConflict(page, url) {
       assert.equal(await button("放弃定时设置修改").count(), 0);
       assert.ok(await root.locator(".sk-schedule-body,.sk-schedule-controls,.sk-brief-bar").evaluateAll(
         nodes => nodes.every(el => el.scrollWidth <= el.clientWidth + 1)));
-      assert.equal(writes.length, 1);
-      await button(keep ? "保留我的修改" : "采用已保存设置").click();
+      assert.deepEqual(writes, [{ op: "set", expectedRevision: rev, enabled: true, time: localTime,
+        includeTitles: !keep, includeProjectNames: !keep }]);
+      const conflictReads = keep ? 2 : 1;
+      assert.equal(reads, conflictReads);
+      const choice = button(keep ? "保留我的修改" : "采用已保存设置");
+      if (crossMinute) {
+        // Advance on the click itself, before React drops the draft. A render
+        // between a separate clock change and the click could consume the tick.
+        await choice.evaluate(el => el.addEventListener("click", () => {
+          const nextMinute = Date.now() + 60_000;
+          Date.now = () => nextMinute;
+        }, { capture: true, once: true }));
+      }
+      const refresh = crossMinute && page.waitForResponse(r => r.url() === endpoint && r.request().method() === "GET");
+      await choice.click();
+      if (refresh) {
+        const response = await refresh;
+        assert.equal(response.status(), 200);
+        assert.equal((await response.json()).data.revision, latest);
+      }
       await review.waitFor({ state: "hidden" });
       await root.locator(keep ? "button.primary:focus" : "input[type=checkbox]:focus").waitFor();
-      assert.equal((await read()).time, remoteTime);
+      const persisted = await read();
+      assert.equal(persisted.time, remoteTime);
+      assert.equal(persisted.revision, latest);
       assert.equal(writes.length, 1);
-      assert.equal(reads, keep ? 2 : 1);
+      assert.equal(reads, conflictReads + Number(crossMinute));
       if (keep) {
         assert.ok(await save.isEnabled());
         await save.click();
@@ -537,6 +564,7 @@ export async function verifyScheduleConflict(page, url) {
       }
       assert.deepEqual(writes.map(row => row.expectedRevision), keep ? [rev, latest] : [rev]);
       const result = await read();
+      assert.equal(result.revision === latest, !keep);
       assert.equal(result.time, keep ? localTime : remoteTime);
       assert.equal(result.includeTitles, !keep);
       assert.equal(result.includeProjectNames, false);

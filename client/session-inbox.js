@@ -23,7 +23,7 @@ function EarlierReplyFields({ draft, disabled, update }) {
         t("未找到可补入的标题、目标或验收条件，请直接编辑下方字段。"))));
 }
 
-function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjectId, canCreate, stepLimit, expired, onClose, onOpen, onSave, onRefresh, onExternal, pushToast }) {
+function SessionInbox({ feed, boardId, handoffBoard, host, projects, tasks, visibleTasks, defaultProjectId, canCreate, stepLimit, expired, onClose, onOpen, onSave, onRefresh, onExternal, pushToast }) {
   const ref = React.useRef(null), controller = React.useRef(null);
   const { review, setReview: setDraft } = feed;
   const recovery = review?.recovery;
@@ -43,6 +43,7 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
   const [leave, setLeave] = React.useState(null);
   const [message, setMessage] = React.useState("");
   const [receipt, setReceipt] = React.useState(null);
+  const [commitment, setCommitment] = React.useState(null);
   const { conversations: source, standalone } = host;
   const { task, row, insight } = draft || {};
   const pending = row && feed.items.find(item => item.id === row.id);
@@ -50,16 +51,19 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
   // Recheck that source without discarding edits or losing the current owner.
   const recheck = !!draft?.recheck || (!!row && !pending);
   const newer = recheck || (pending && pending.order > row.order);
-  const owner = React.useMemo(() => row && !pending ? sessionOwnerLookup(tasks, standalone)(row) : pending?.task,
+  const fallback = React.useMemo(() => row && !pending ? sessionOwnerLookup(tasks, standalone) : null,
     [pending, row, tasks, standalone]);
+  const shared = pending?.shared || fallback?.shared(row);
+  const selecting = draft?.shared && !task;
+  const owner = shared ? draft?.shared && shared.find(item => sameTaskChoice(task, item)) : pending?.task || fallback?.(row);
   const running = isActiveSession(row?.status) || row?.status === "pending";
   const latest = task && tasks.find(item => sameTaskChoice(item, task));
   const missingProject = !task && draft?.projectId && !projects.some(project => project.id === draft.projectId && !project.archived);
   const conflict = task ? !latest || latest.updatedAt !== task.updatedAt || latest.archived || latest.status === "done" ||
-    (draft.fixed ? !sameTaskChoice(task, owner) : !!owner)
-    : Boolean(owner);
+    (draft.fixed ? !sameTaskChoice(task, owner) : !!owner || !!shared)
+    : Boolean(owner || shared);
   const canRecheck = conflict && latest && !latest.archived && latest.status !== "done" &&
-    (draft.fixed ? sameTaskChoice(task, owner) : !owner);
+    (draft.fixed ? sameTaskChoice(task, owner) : !owner && !shared);
   const closedLabel = item => item?.archived ? t("任务已归档") : item?.status === "done" ? t("任务已完成") : "";
   const recap = draft?.fixed && !draft.dirty && !uncertain && latest && sameTaskChoice(owner, latest) && closedLabel(latest);
   const unverified = row && !standalone && !row.stamp && !row.version;
@@ -67,19 +71,22 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
     !newer && !conflict && !unverified && !missingProject && !uncertain && !draft.saving;
   const validPreview = canRefine && preflight === draft.requestId;
   const change = draft && sessionChange(draft, stepLimit);
-  const choices = React.useMemo(() => row && !draft.fixed ?
-    sessionTargets(tasks, row, standalone, defaultProjectId) : [], [tasks, row, standalone, defaultProjectId, draft?.fixed]);
+  const choices = React.useMemo(() => row && !draft.fixed && !shared ?
+    sessionTargets(tasks, row, standalone, defaultProjectId) : [], [tasks, row, standalone, defaultProjectId, draft?.fixed, shared]);
   const destinations = React.useMemo(() => reviewNameMap(projects), [projects]);
   const titles = React.useMemo(() => reviewNameMap(tasks, item => item.title), [tasks]);
   const visibleCards = React.useMemo(() => choices.length && visibleTasks ?
     new Map(visibleTasks.map(item => [item.id, item])) : null, [visibleTasks, choices]);
   const suggested = draft && !task && !uncertain && !busy && !expired && !newer && !conflict && !missingProject &&
-    !running && canCreate && suggestedSessionTarget(choices, visibleCards, draft.title, draft.projectId);
+    !running && canCreate && suggestedSessionTarget(choices, visibleCards, draft.title, draft.projectId, draft.goal, insight.goal,
+      insight.summary, tasks);
+  const summaryMatch = suggested && !similarSessionTitles(sessionTitleKey(draft.title), sessionTitleKey(suggested.title));
   const destination = React.useRef(null);
   const choose = selected => {
     update({ task: selected, dismissReview: false, applyDate: false, selectedSteps: [], status: selected?.status || (insight.status === "done" ? "in_progress" : insight.status) });
   };
-  const update = values => setDraft(current => current && current.requestId === draft.requestId ? { ...current, ...values, dirty: true } : current);
+  const update = values => setDraft(current => current && current.requestId === draft.requestId ?
+    { ...current, conflictsReviewed: false, ...values, dirty: true } : current);
   function undoRefinement() {
     update({ ...sessionWording(draft, draft.model, insight, draft.modelKeys), model: null, modelKeys: null,
       includeSummary: false, includeSteps: false });
@@ -133,7 +140,7 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
     if (target || fromList || !panel.contains(panel.ownerDocument.activeElement)) {
       (target || panel.querySelector("button:enabled") || panel).focus({ preventScroll: !fromList });
     }
-  }, [row?.order, preflight, leave, busy]);
+  }, [row?.order, preflight, leave, busy, !!selecting]);
   async function read(id, discard = false) {
     if (controller.current || busy || uncertain) return;
     returnId.current = id;
@@ -146,6 +153,7 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
     if (controller.current !== run) return;
     controller.current = null;
     if (result) {
+      if (draft?.shared && task && result.shared) result.task = result.shared.find(item => sameTaskChoice(task, item));
       const next = draft && !discard ? refreshSessionDraft(draft, result, latest) : sessionDraft(result, defaultProjectId);
       if (next) {
         setDraft(next);
@@ -188,6 +196,25 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
     controller.current = null;
     setBusy("");
   }
+  async function compareListed(items) {
+    if (controller.current || busy || expired || feed.reconciliation || !canCreate) return;
+    setMessage("");
+    setBusy("read");
+    const run = new AbortController();
+    controller.current = run;
+    const entries = await feed.readLinked(items, run.signal);
+    if (controller.current !== run) return;
+    controller.current = null;
+    if (!run.signal.aborted && entries) {
+      const task = items[0].task;
+      const sources = nativeProgressSources(entries, task);
+      const group = progressGroup(task, sources, projects.find(row => row.id === task.projectId), boardId);
+      if (group.valid && group.rows.length && sources.filter(row => !row.earlier).length === items.length) {
+        feed.setReconciliation({ group, selected: [], batch: items.map(item => item.id) });
+      } else setMessage(t("会话已变化，请重新补查。"));
+    }
+    setBusy("");
+  }
   async function analyze() {
     if (!validPreview || busy || controller.current) return;
     const run = new AbortController();
@@ -215,7 +242,18 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
       }
     }
   }
-  const disabled = !!busy || uncertain || unverified || !canCreate || running || newer || conflict || missingProject || change?.tooLong || change?.noWrite || (!task && draft && !draft.title.trim());
+  const compared = React.useMemo(() => {
+    if (!boardId || !task || conflict || newer || expired || running || uncertain) return [];
+    const same = nativeProgressSources(feed.items, task);
+    if (!same.some(source => source.item.id === row.id)) {
+      same.push({ native: true, item: pending || row, insight, stamp: row.stamp, label: row.title || t("未命名会话") });
+      same.sort((a, b) => Number(!!a.earlier) - Number(!!b.earlier) || b.stamp - a.stamp);
+    }
+    return compareProgress(task, same);
+  }, [boardId, task, conflict, newer, expired, running, uncertain, feed.items, row, insight]);
+  const requiresReview = compared.some(item => item.source.item.id === row.id && !item.source.earlier && item.conflict);
+  const keepStatus = task?.lockedFields?.includes("status") || task?.attention === "acceptance" || !!task?.review;
+  const disabled = (requiresReview && !draft.conflictsReviewed) || !!selecting || !!busy || uncertain || unverified || !canCreate || running || newer || conflict || missingProject || change?.tooLong || change?.noWrite || (!task && draft && !draft.title.trim());
   const linking = task && !draft.fixed;
   async function save(nextId) {
     if (disabled) return;
@@ -247,7 +285,8 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
       returnId.current = nextId;
       setMessage("");
     }
-    feed.mark(row);
+    // Other subjects may still have an older watermark for this turn.
+    if (!shared || shared.every(item => sameTaskChoice(item, data) || sameReviewTime(item, row))) feed.mark(row, false, data);
     setDraft(current => current?.requestId === draft.requestId ? null : current);
     if (!nextId) await onSave(data, !!task, !!linking);
   }
@@ -263,14 +302,14 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
         update({ steps: value, selectedSteps: draft.selectedSteps.filter(text => remaining.has(text)) });
       } }));
   const select = (label, key, entries) => h("label", { className: "sk-field" }, label,
-    h("select", { className: "sk-select", "aria-label": label, value: draft[key], disabled: !!busy,
+    h("select", { className: "sk-select", "aria-label": label, value: draft[key], disabled: !!busy || !!(key === "status" && keepStatus),
       onChange: event => update({ [key]: event.target.value }) },
     entries.map(([value, text]) => h("option", { key: value, value }, text))));
   const term = query.trim();
   const canLookup = !standalone && !expired && source.searchMetadata && filter === "all" && !!term;
   const lookup = canLookup && older?.term === term ? older.rows : null;
   const matches = feed.items.filter(item => (hidden || !item.hidden) &&
-    ([item.title, item.workspaceTitle, item.task?.title].some(text => text?.toLowerCase().includes(term.toLowerCase())) ||
+    ([item.title, item.workspaceTitle, item.task?.title, ...(item.shared || []).map(card => card.title)].some(text => text?.toLowerCase().includes(term.toLowerCase())) ||
       lookup?.some(row => row.id === item.id)));
   const extra = lookup?.filter(row => !feed.items.some(item => item.id === row.id));
   // Presentation labels only. Avoid passing host IDs, folder paths or a
@@ -292,14 +331,17 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
   const buckets = [
     ["all", t("全部"), matches],
     ["unread", t("新动态"), matches.filter(item => item.unread)],
-    ["linked", t("已关联"), matches.filter(item => item.task)],
+    ["linked", t("已关联"), matches.filter(item => item.task || item.shared)],
     ...(feed.check ? [["catchup", t("待补查"), matches.filter(item => item.catchup)]] : []),
   ];
   const visible = (buckets.find(([id]) => id === filter) || buckets[0])[2];
+  const batches = !draft && boardId && canCreate && !expired && filter === "catchup" && feed.check && !feed.reconciliation
+    ? listedProgressGroups(visible, feed.check, feed.uniqueOwner, projects, boardId) : [];
   const next = draft && !disabled && onRefresh && visible.find(item => item.id !== row.id && !item.hidden &&
     (item.unread || item.catchup) && !closedLabel(item.task) && !isActiveSession(item.status) && item.status !== "pending");
   const savedRow = receipt && feed.items.find(item => item.id === receipt.source);
-  const savedTask = savedRow && sameTaskChoice(receipt, savedRow.task) ? savedRow.task : null;
+  const savedTask = savedRow && (sameTaskChoice(receipt, savedRow.task) ? savedRow.task :
+    savedRow.shared?.find(item => sameTaskChoice(receipt, item)));
   const receiptName = savedTask && [destinations.get(savedTask.projectId), titles.get(savedTask.id) || savedTask.title].filter(Boolean).join(" · ");
   const clear = () => { setOlder(null); setReceipt(null); setFilter("all"); setHidden(false); setQuery(""); feed.reset(); };
   const pause = button(t("暂停跟踪"), feed.pause, false, !!busy);
@@ -313,6 +355,9 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
   }
   const projectLabel = item => destinations.get(item.projectId) || t("未归属");
   const list = () => h(React.Fragment, null,
+    defaultProjectId && note(projects.some(project => project.id === defaultProjectId && !project.archived)
+      ? t("新任务默认归入「{0}」，保存前可改选。已关联的任务保留原归属。", [destinations.get(defaultProjectId)])
+      : t("原项目已不可用。请选择其他项目，或选择“未归属”。")),
     note(inboxHelp()),
     h("div", { className: "sk-inbox-line sk-inbox-start" },
       standalone && !expired && button(t("提取当前会话"), () => read(), true, !!busy),
@@ -324,10 +369,19 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
       button(t("开启自动发现"), () => feed.watch(null), false, !!busy),
       note(t("轻应用运行时提醒新动态。只为已关联或跟踪的会话整理建议。关闭收件箱后仍继续，可随时暂停。"))),
     tracking,
+    boardId && h(ReconcileProgress, { feed, boardId, projects, handoffBoard, onCommitment: setCommitment, disabled: !canCreate || expired || !!busy, onRefresh }),
     feed.check && h("section", { className: "sk-catchup", role: "status" },
       h("strong", null, t("已核对 {0} 个关联会话 · {1} 个有更新", [feed.check.seen, feed.check.newer])),
       (feed.check.missing || feed.check.uncertain) ? note(t("{0} 个未在最近列表中，{1} 个时间不明。", [feed.check.missing, feed.check.uncertain])) : null,
-      note(t("仅核对最近列表。点选后读取最新回复，离线期间的中间回合可能缺失。"))),
+      note(t("仅核对最近列表。点选后读取最新回复，离线期间的中间回合可能缺失。")),
+      batches.map(items => {
+        const task = items[0].task;
+        return h("button", { type: "button", key: JSON.stringify(items.map(row => [row.id, row.order])),
+          className: "sk-btn sk-reconcile-open sk-reconcile-batch", disabled: !!busy, onClick: () => compareListed(items) },
+          h("b", null, [destinations.get(task.projectId), titles.get(task.id)].filter(Boolean).join(" · ")),
+          t("提取以下 {0} 条会话并对账", [items.length]),
+          items.map(item => h("small", { key: item.id }, [item.title, context(item), boardTime(item.stamp)].filter(Boolean).join(" · "))));
+      })),
     (feed.items.length > 0 || (feed.listed && source.searchMetadata)) && h(React.Fragment, null,
       h("input", { className: "sk-input", type: "search", placeholder: t("搜索会话或任务"), "aria-label": t("搜索会话或任务"),
         value: query, maxLength: source.searchMetadata ? 100 : undefined, disabled: !!busy,
@@ -345,8 +399,8 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
         h("button", { type: "button", disabled: !!busy, onClick: () => read(item.id),
           ref: el => { if (el) rowButtons.current.set(item.id, el); else rowButtons.current.delete(item.id); } },
           h("strong", { title: item.title }, item.title),
-          h("small", null, [item.hidden ? t("暂忽略") : item.unread ? item.task ? t("有新进展") : t("新会话") : t("已查看"),
-            context(item), item.task?.title, closedLabel(item.task) || (isActiveSession(item.status) ? t("运行中") : item.proposal?.reason),
+          h("small", null, [item.hidden ? t("暂忽略") : item.unread ? item.task || item.shared ? t("有新进展") : t("新会话") : t("已查看"),
+            context(item), item.shared ? t("关联 {0} 张在办卡", [item.shared.length]) : item.task?.title, closedLabel(item.task) || (isActiveSession(item.status) ? t("运行中") : item.proposal?.reason),
             item.stamp ? boardTime(item.stamp) : ""].filter(Boolean).join(" · "))),
         button(item.hidden ? t("恢复") : t("暂忽略"), () => feed.mark(item, !item.hidden), false, !!busy))))),
     extra?.length > 0 && h("div", { className: "sk-inbox-list" }, extra.map(item =>
@@ -360,6 +414,20 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
   const showChanges = task && !running && !conflict && !newer && !uncertain && !unverified;
   const evidence = draft?.excerpt && h("details", { className: "sk-review-diff" },
     h("summary", null, t("查看提取依据")), h("pre", null, draft.excerpt));
+  if (selecting) return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "" },
+    h("section", { ref, className: "sk-modal sk-session-inbox", role: "dialog", "aria-modal": "true", "aria-label": t("会话收件箱") },
+      h("h3", null, t("选择要更新的原卡")),
+      h("div", { className: "sk-modal-body" },
+        h("div", { className: "sk-inbox-summary" },
+          h("strong", { tabIndex: -1, "data-sk-initial-focus": true }, row.title),
+          note(t("这个会话有多张在办卡。选择一张核对，其他卡片保持不变。"))),
+        evidence,
+        !shared || newer ? note(t("任务已变化或已结束，请返回列表核对。")) :
+          h("div", { className: "sk-inbox-list" }, shared.map(item => h("div", { className: "sk-inbox-item", key: taskChoiceKey(item) },
+            h("button", { type: "button", disabled: !!busy || expired, onClick: () => setDraft(sessionDraft({ ...draft, task: item }, draft.projectId)) },
+              h("strong", null, titles.get(item.id)),
+              h("small", null, [projectLabel(item), item.workspaceTitle, item.goal?.text, sameReviewTime(item, row) && t("已核对")].filter(Boolean).join(" · "))))))),
+      h("div", { className: "sk-modal-foot" }, button(t("返回列表"), back))));
   const preview = () => recap ? h(React.Fragment, null,
     h("div", { className: "sk-inbox-summary" },
       h("strong", { tabIndex: -1, "data-sk-initial-focus": true }, latest.title),
@@ -375,11 +443,25 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
       showChanges && row.stamp > 0 && row.stamp < Date.parse(task.updatedAt) && !sameReviewTime(task, row) &&
         note(t("这条会话早于卡片的最近更新。请先对照原备注和下一步，以免恢复旧安排。")),
       !conflict && !newer && h("div", null, insight.reason),
-      showChanges && insight.status !== task.status && insight.status !== "backlog" && insight.status !== "done" &&
+      showChanges && !requiresReview && !keepStatus && insight.status !== task.status && insight.status !== "backlog" && insight.status !== "done" &&
         h("div", { className: "sk-inbox-line" },
           button(t("采用建议状态 · {0}", [STATUS_META[insight.status].label]), () => update({ status: insight.status }), false,
             !!busy || draft.status === insight.status || conflict || newer))),
     showChanges && h(SessionDiff, { draft, change }),
+    compared.length > 0 && h(ProgressComparison, { rows: compared }),
+    showChanges && pending?.waitReply && !pending.hidden && !shared && !expired && canCreate &&
+      h(WaitReconciliation, { board: handoffBoard, task, match: progressWaitEvidence(compared, row.id),
+        disabled: !!busy, onPick: setCommitment,
+        check: () => feed.canUseWait([...new Set(compared.map(item => item.source))]) }),
+    showChanges && handoffBoard && pending?.commitments?.length > 0 && !pending.hidden && !shared && !expired && canCreate &&
+      h(CommitmentList, { key: taskChoiceKey(task) + row.order, board: handoffBoard, task,
+        items: progressCommitments(compared, task, row.id), disabled: !!busy, onPick: setCommitment,
+        check: () => feed.canUseReply(pending, task) }),
+    showChanges && change.skipped > 0 && change.additions.length > 0 &&
+      note(t("已跳过 {0} 段重复进展。", [change.skipped])),
+    showChanges && requiresReview && !change.noWrite && h("label", { className: "sk-inbox-check" },
+      h("input", { type: "checkbox", disabled: !!busy, checked: !!draft.conflictsReviewed,
+        onChange: event => update({ conflictsReviewed: event.target.checked }) }), t("已核对冲突，仍要保存本次修改")),
     showChanges && h(SessionRevisit, { draft, change, update, busy }),
     tracking,
     choices.length > 0 && h("label", { className: "sk-field" }, t("保存到"),
@@ -391,7 +473,7 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
           " · " + [titles.get(item.id), item.workspaceTitle, item.goal?.text?.slice(0, 35),
             count && t("{0} 个会话", [count])].filter(Boolean).join(" · "))))),
     suggested && h("div", { className: "sk-inbox-match", key: JSON.stringify([draft.requestId, taskChoiceKey(suggested), suggested.updatedAt]) },
-      h("span", null, t("标题相近"), " · ", projectLabel(suggested), h("strong", null, titles.get(suggested.id))),
+      h("span", null, summaryMatch ? t("进展相同") : t("标题相近"), " · ", projectLabel(suggested), h("strong", null, titles.get(suggested.id))),
       button(t("选用已有任务"), event => {
         if (!event.currentTarget.isConnected || !destination.current || destination.current.value) return;
         choose(suggested);
@@ -429,7 +511,8 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
     h(SessionActions, { draft, change, update, busy: !!busy || newer || running || conflict }),
     standalone && note(t("保存时仅用会话指纹匹配后续进展，不保存原始会话 ID。")));
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "" },
-    h("section", { ref, className: "sk-modal sk-session-inbox", role: "dialog", "aria-modal": "true", "aria-label": t("会话收件箱") },
+    h("section", { ref, className: "sk-modal sk-session-inbox", role: "dialog", "aria-label": t("会话收件箱"),
+      "aria-modal": commitment ? undefined : "true", inert: commitment ? inertProp(true) : undefined },
       h("h3", null, t("会话收件箱")),
       !draft && savedRow && h("div", { className: "sk-inbox-line sk-inbox-receipt", role: "status" },
         savedTask ? h(React.Fragment, null,
@@ -485,7 +568,9 @@ function SessionInbox({ feed, host, projects, tasks, visibleTasks, defaultProjec
             !conflict && (newer || running || unverified) ? button(t("查看新进展"), () =>
             standalone && !recheck ? ask(() => read(row.id, true)) : read(row.id), true, !!busy || expired) :
             button(linking ? t("关联并更新") : change?.reviewOnly ? t("标记已核对") : task ? t("更新任务") : t("创建任务"),
-              () => save(), true, !!disabled))))));
+              () => save(), true, !!disabled))))),
+    commitment && h(CommitmentDialog, { board: handoffBoard, choice: commitment, disabled: !canCreate || expired || !!busy,
+      onRefresh, onClose: () => setCommitment(null), pushToast }));
 }
 
 // A separate, explicit read of one tool's local metadata. Tokens are short

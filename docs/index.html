@@ -116,14 +116,14 @@
     </section>
     <section id="install">
       <h2>安装与升级</h2>
-      <p class="intro">选一端，或<a href="#agent-install">让智能体帮你装</a>。</p>
+      <p class="intro">选一端，或<a href="#agent-install">让智能体帮你装</a>。两端独立发布，请分别核对已装版本和目标版本。已装更高版本的内部试装包时，请先看<a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md">隔离试装说明</a>，不要覆盖现有安装。</p>
       <div class="grid">
         <article>
           <h3 class="host"><img src="./media/deepseek-harness.png" width="36" height="36" alt="">DeepSeek Harness</h3>
           <p><strong>安装</strong>　<span>插件 → 添加插件</span>，输入下方包名。</p>
           <div class="row" data-copy="复制包名"><code data-latest-version="npm">正在获取版本…</code><span role="status"></span></div>
           <p><strong>打开</strong>　启用并刷新，点左侧「任务看板」。</p>
-          <p><strong>升级</strong>　先备份。没有「更新」按钮时，卸载旧插件再重装。</p>
+          <p><strong>升级</strong>　先备份。没有「更新」按钮时，只有确认目标版本更高且兼容，才卸载重装。</p>
           <div class="links"><a href="#dsh-market">兼容范围</a><a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md">其他安装方式</a></div>
         </article>
         <article>
@@ -132,13 +132,13 @@
           <div class="row" data-copy="复制导入链接"><a href="https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban">查看成品目录</a><span role="status"></span></div>
           <p><strong>打开</strong>　轻应用 → 已安装 → Super Kanban → 使用。</p>
           <p><strong>升级</strong>　手动更新，或<a href="#agent-install">请智能体升级</a>。</p>
-          <div class="links"><a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md">作者市场与升级指南</a><a href="https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip">下载 ZIP</a></div>
+          <div class="links"><a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md">作者市场与升级指南</a><a href="https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip">下载 ZIP</a></div>
         </article>
       </div>
       <p class="subtitle">MiniMax Code 需桌面端 3.1.20 或更高版本，读取权限覆盖全部对话。两端数据默认分开，升级前请暂停配对并备份。</p>
       <details id="agent-install"><summary>让智能体帮你安装或升级</summary>
         <p>把下面这句话发给能操作本机的智能体。</p>
-        <div class="row" data-copy="复制安装请求"><code>请从 https://github.com/topmindspace/dsh-super-kanban 安装或升级 Super Kanban。先问我用 DSH 还是 MiniMax Code，核对来源和权限，升级前先备份，等我确认后再操作。</code><span role="status"></span></div>
+        <div class="row" data-copy="复制安装请求"><code>请从 https://github.com/topmindspace/dsh-super-kanban 安装或升级 Super Kanban。先问我用 DSH 还是 MiniMax Code，核对来源和权限。升级前先备份，确认目标版本高于已装版本，等我确认后再操作。</code><span role="status"></span></div>
       </details>
       <details id="dsh-market"><summary>DSH 已发布版 · <span id="index-version">版本见索引</span> · 查看兼容范围和市场地址</summary>
         <p>支持的宿主范围为 <code id="dsh-range">详见安装指南</code>。<a href="./index.json">市场索引</a>只收录<a href="https://github.com/topmindspace/dsh-super-kanban/releases">已发布版本</a>。在「插件 → 发现」添加下方索引源后，选择与宿主兼容的版本。</p>

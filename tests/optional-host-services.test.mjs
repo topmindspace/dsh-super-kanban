@@ -142,6 +142,44 @@ test("DSH alpha.2 resolves WorkspaceLocation on the source session, keeping remo
   assert.equal(opened.length, 2, "a changed workspace invalidates a pending relative target");
 });
 
+test("a proof check stats one source without navigation, reading, opening or retrying on a different host", async () => {
+  const calls = [], blocked = () => assert.fail("inspection must not open, navigate or read");
+  const controller = new AbortController(), pending = Promise.withResolvers();
+  const desktopFiles = { canOpen: blocked, open: blocked };
+  const workspaceFiles = {
+    stat(id, location, signal) {
+      calls.push([id, location.path]);
+      assert.equal(signal, controller.signal);
+      if (id === "wait") return pending.promise;
+      if (id === "current") return { ok: true, value: { absolutePath: location.path, version: "file-generation", bytes: 16 } };
+      return { ok: false, error: { code: "workspace-file/" + id } };
+    },
+    read: blocked,
+  };
+  const f = fixture({
+    typert: { remotes: { get: key => key === "workspaceFiles/stat" ? { parameters: [{}, { name: "location" }] } : null } },
+    remote: { desktopFiles, workspaceFiles }, "remote.desktopFiles": desktopFiles, "remote.workspaceFiles": workspaceFiles,
+    sessions: { binding: id => id === "remote" && { session: { projections: {
+      faceOf: () => ({ getSnapshot: () => ({ id: "remote", cwd: "/sample" }) }),
+    } } } },
+    uiWorkspace: { openSession: blocked }, sidebarRight: { openResource: blocked },
+  });
+  const check = (id, path = "/sample/result.txt") => f.host.statProofFile(id, path, controller.signal);
+  for (const [code, state] of [["current", "present"], ["not-found", "missing"], ["host-not-authorized", "denied"],
+    ["outside-workspace", "denied"], ["not-regular-file", "irregular"], ["host-unavailable", "unknown"]]) {
+    assert.equal((await check(code)).state, state);
+  }
+  assert.equal((await check("remote")).state, "unknown");
+  assert.equal((await check("current", "../result.txt")).state, "unknown");
+  const delayed = check("wait");
+  delete f.services["remote.desktopFiles"];
+  f.refresh();
+  pending.resolve({ ok: true, value: { absolutePath: "/sample/result.txt", version: "old" } });
+  assert.equal((await delayed).state, "stale");
+  assert.equal(calls.length, 7);
+  assert.equal(calls.every(([, path]) => path === "/sample/result.txt"), true);
+});
+
 test("task terminal reveals only the card's mounted source; no terminals for unlinked cards, missing kinds or superseding selection",async()=>{
   const opened=[],moves=[];let mounted, selected=null, registered=true, supersede=false;
   const mountedView={getSnapshot:()=>mounted};

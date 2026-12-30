@@ -1,41 +1,82 @@
+// Reserve the suffix of names that would otherwise look identical when
+// truncated. Keep their full text in reading order and in the native tooltip.
+function scopeHeadingText(label) {
+  const suffix = label?.match(/ · #\d+$/)?.[0];
+  return suffix ? [h("span", { key: "name", className: "sk-scope-prefix",
+    style: { maxWidth: "calc(100% - " + (suffix.length + 1) + "ch)" } }, label.slice(0, -suffix.length)), suffix] : label;
+}
+
 // Reuse Schedule's local calendar window and ordering. Historical work affects
 // completion of the project itself, but does not generate fresh task alerts.
-function projectAgenda(project, tasks, summary, total, open, today) {
+function projectAgenda(project, tasks, summary, total, open, today, choices = {}) {
   if (project?.archived) return {};
-  const milestone = project?.dueDate && (!total || open) ? project : null;
+  const milestone = reviewDate(project?.dueDate) && (!total || open) ? project : null;
   const deadline = milestone ? deadlineKind(milestone, today) : "";
-  const dated = tasks.filter(task => task.dueDate);
+  const index = projectActionIndex(tasks, choices);
+  const dated = [...index.values()].filter(task => reviewDate(task.dueDate));
   if (milestone) dated.push(milestone);
   const schedule = taskSchedule(dated, today + "T12:00:00");
   const upcoming = schedule.today.concat(schedule.week);
   const nearest = upcoming.find(task => task !== milestone);
-  const overdue = schedule.overdue.length - Number(deadline === "overdue");
-  // Use the oldest overdue task for both the risk preview and its destination.
-  // A newer blocker may otherwise obscure the date that put the project first.
-  const late = schedule.overdue.find(task => task !== milestone);
-  const riskItem = late ? summary.attention.find(({ task }) => task === late) :
-    summary.attention.find(({ task, signal }) => task.status === "blocked" || attentionSection(signal) === "unblock");
-  return { deadline, overdue, nearest, riskItem, risk: Boolean(riskItem || schedule.overdue.length),
+  const signals = new Map(summary.attention.map(({ task, signal }) => [task.id, signal]));
+  const { early, covered } = projectEarlyRisks(index, signals, today, choices, milestone);
+  // Preserve existing urgent work. When the issue is a prerequisite's
+  // schedule, page to that card once instead of listing each waiting card.
+  const risks = schedule.overdue.filter(task => task !== milestone);
+  const overdue = risks.length;
+  const routine = [];
+  for (const { task, signal } of summary.attention) {
+    if (!index.has(task.id) || early.has(task.id) || (covered.has(task.id) && signal.kind === "dependency") ||
+        (reviewDate(task.dueDate) && task.dueDate < today)) continue;
+    if (task.status !== "blocked" && attentionSection(signal) !== "unblock") continue;
+    const urgent = attentionSection(signal) === "reply" || todayCriticalIssue(task, signal) || task.dueDate === today ||
+      task.priority === "P0" || task.pinned;
+    (urgent ? risks : routine).push(task);
+  }
+  const urgentRisk = risks.length > overdue;
+  const alerts = [...early.values()].sort((a, b) => a.deadline.localeCompare(b.deadline) || compareTasks(a.task, b.task));
+  for (const alert of alerts) risks.push(alert.task);
+  for (const task of routine) risks.push(task);
+  const riskItem = summary.attention.find(({ task }) => task === risks[0]);
+  return { deadline, overdue, nearest, week: schedule.week, signals, early, urgentRisk, riskItem, risks, riskCount: risks.length,
+    risk: Boolean(risks.length || deadline === "overdue"), riskDate: early.get(risks[0]?.id)?.deadline,
     riskSince: schedule.overdue[0]?.dueDate, soon: upcoming[0]?.dueDate, follow: summary.attention.length > 0 };
 }
 
 // A preview can lead to the relevant part of the drawer. Reviewing a task
 // here never answers an approval, changes a verdict or starts a new session.
-function projectTaskAction(task, signal) {
+function projectTaskAction(task, signal, tools) {
+  if (signal?.kind === "handoff") return { section: "handoff", label: t("核对交接回复") };
+  if (scopeReviewSection(task, signal)) return { section: "scope", label: t("核对提案") };
   if (signal?.kind === "issue") return { section: "issues", label: t("查看问题") };
-  if (signal?.kind === "version" && signal.versions?.length) return { section: "versions", label: deliveryActionLabel(signal.versions[0]) };
+  if (signal?.kind === "version" && signal.versions?.length)
+    return tools?.length ? { section: null, label: t("核对结果") } : { section: "versions", label: deliveryActionLabel(signal.versions[0]) };
   if (signal?.kind === "acceptance" || signal?.kind === "review") {
-    const remaining = unfinishedSubtasks(task);
+    const remaining = !hasPendingSessionTurn(task) && !boundedTodoProgress(task)?.historical && unfinishedSubtasks(task);
     if (remaining) return { section: "remaining", label: t("查看剩余 {0} 项子任务", [remaining]) };
+    // The full drawer includes evidence from other tools. Never target an
+    // unfiltered file or version from a scoped summary.
+    if (tools?.length) return { section: null, label: t("核对结果") };
     if (signal.versions?.length) return { section: "versions", label: deliveryActionLabel(signal.versions[0]) };
     if (primaryArtifactOf(artifactsOf(task))?.kind === "deliverable") return { section: "delivery", label: t("查看交付物") };
     if (task.reportedFiles?.length) return { section: "delivery", label: t("查看文件引用") };
+    if (signal.kind === "acceptance" && !signal.hasHiddenVersions) return { section: "acceptance", label: t("核对结果") };
   }
   return { section: null, label: t("查看任务详情") };
 }
 
+// A concrete checklist item wins over a suggestion. Neither represents
+// current work while another turn is pending or the checklist is historical.
+function projectNextStep(task) {
+  if (task.status === "done" || taskRunningLabel(task) || hasPendingSessionTurn(task) || boundedTodoProgress(task)?.historical) return null;
+  const first = subtasksOf(task).find(item => !item.done);
+  if (first) return { text: first.text, section: "remaining" };
+  const suggestion = task.nextSteps?.length && continuationWork(task).suggestions[0];
+  return suggestion ? { text: suggestion, section: null } : null;
+}
+
 function projectDeadline(project, deadline, onEdit) {
-  if (!project?.dueDate) return null;
+  if (!reviewDate(project?.dueDate)) return null;
   const editable = !project.archived && onEdit;
   return h(editable ? "button" : "div", {
     className: "sk-project-deadline", "data-deadline": deadline || undefined,
@@ -45,80 +86,28 @@ function projectDeadline(project, deadline, onEdit) {
     editable ? h(Icon, { name: "edit", size: 12 }) : null);
 }
 
-// Keep the attention queue and calendar ahead of optional work. A plain
-// backlog entry is not a recommendation, nor is a session already at work.
-function projectPriorityTask(tasks) {
-  let best;
-  for (const task of tasks) {
-    if (task.archived || task.status === "done" || task.status === "blocked" || taskRunningLabel(task) || hasPendingSessionTurn(task)) continue;
-    if (!todayPriority(task) && !(task.status === "in_progress" && (task.nextSteps?.[0] || unfinishedSubtasks(task)))) continue;
-    if (!best || compareTasks(task, best) < 0) best = task;
-  }
-  return best;
-}
-
-function projectRecommendation(summary, tasks, nearest, today) {
-  const first = summary.attention[0];
-  const task = first?.task || nearest || projectPriorityTask(tasks);
-  if (!task) return null;
-  const signal = first?.signal;
-  const approval = task.pendingSessions?.find(item => item?.canAct && item.canAnswer?.());
-  let action = projectTaskAction(task, signal);
-  let heading = t("建议先做"), reason = signal?.label, detail = signal?.text;
-  if (signal?.kind === "dependency") {
-    // Only name and open prerequisites in the visible project. A dependency
-    // proves what is blocking the task, not who owns it.
-    const prerequisite = signal.taskId && tasks.find(item => item.id === signal.taskId && !item.archived && item.status !== "done");
-    if (prerequisite) return {
-      task: prerequisite, heading: t("等待前置任务完成"), reason: t("影响「{0}」的进度", [task.title]),
-      action: { section: null, label: t("查看前置任务") },
-    };
-    heading = t("检查任务依赖");
-    if (signal.taskId) detail = "";
-  } else if (signal?.rank === 0 || signal?.kind === "waiting_user") {
-    heading = approval || signal.kind === "waiting_user" || task.pendingSessions?.some(item => item.kind === "question")
-      ? t("等你回应") : t("核对会话请求");
-  } else if (!signal || signal.kind === "due") {
-    reason = signal || nearest ? dueLabel(task, today) : task.pinned ? t("已置顶") :
-      todayPriority(task) ? priorityOption(task.priority) : t("进行中");
-    const running = taskRunningLabel(task);
-    if (running || hasPendingSessionTurn(task)) {
-      heading = t("核对任务进展");
-      detail = running;
-    } else {
-      detail = task.nextSteps?.[0];
-      const step = !detail && task.subtasks?.find(item => !item.done);
-      if (step) {
-        detail = step.text;
-        action = { section: "remaining", label: t("查看子任务") };
-      }
-    }
-  } else if (attentionSection(signal) === "unblock") heading = t("先查明受阻原因");
-  else if (signal.kind === "acceptance" || signal.kind === "review" || signal.kind === "version") heading = t("核对结果");
-  else heading = t("核对任务进展");
-  if (detail && detail !== task.title && detail !== reason) reason = [reason, detail].filter(Boolean).join(" · ");
-  return { task, heading, reason, action, approval };
-}
-
-function ProjectOverview({ summary, project, tasks = [], total, totalOpen, today, historicalOpen = 0, onEdit, onOpen, onHistory, onApproval }) {
+function ProjectOverview({ summary, project, projectChoices, tasks = [], total, totalOpen, today, historicalOpen = 0, onEdit, onOpen, onHistory, onApproval, phase }) {
   // The deadline belongs to the entire project. The recommendation and
   // empty state describe only the tasks the user can currently see.
-  const { deadline, nearest } = projectAgenda(project, tasks, summary, total, totalOpen ?? (summary.open + historicalOpen), today);
-  const next = !project?.archived && projectRecommendation(summary, tasks, nearest, today);
+  const open = totalOpen ?? (summary.open + historicalOpen);
+  const deadline = !project?.archived && reviewDate(project?.dueDate) && (!total || open) ? deadlineKind(project, today) : "";
+  const snapshot = phase && projectReviewSnapshot({ ...phase, tasks, projectChoices, dueDate: project?.dueDate,
+    now: Math.max(phase.now, Date.now()), resultsOnly: true });
+  const lead = snapshot?.digest?.rows[0];
+  const approval = lead?.lead && lead.section === "reply" &&
+    tasks.find(task => sameTaskChoice(lead, task))?.pendingSessions?.find(item => item?.canAct && item.canAnswer?.());
+  const signals = !phase && new Map(summary.attention.map(({ task, signal }) => [task.id, signal]));
+  const next = !phase && !project?.archived && projectRecommendation(tasks, signals, today, projectChoices, { project });
   const hasTasks = summary.open || summary.done;
   const quiet = totalOpen != null
     ? (hasTasks ? t("当前范围没有待处理事项") : t("当前范围没有任务"))
     : (hasTasks ? t("近期任务没有待处理事项") : total ? t("暂无近期任务") : t("暂无任务"));
   return h("section", { className: "sk-project-overview", "aria-label": t("接下来关注") },
     projectDeadline(project, deadline, onEdit),
-    next ? h("div", { className: "sk-overview-decision" },
-      h("h3", null, next.heading),
-      h("button", { type: "button", className: "sk-overview-next", "aria-haspopup": "dialog",
-        onClick: () => next.approval && onApproval ? onApproval(next.approval.key) : onOpen(next.task.id, next.action.section) },
-        h("strong", { title: next.task.title }, next.task.title),
-        h("small", { title: next.reason }, next.reason),
-        h("span", { className: "sk-overview-next-action" }, next.approval && onApproval ? t("查看请求") : next.action.label, " ›"))) :
-      h("p", { className: "sk-overview-quiet" }, quiet),
+    lead ? h(ProjectPhaseResults, { snapshot, approval, onApproval,
+      onInspect: (row, section) => onOpen(row.id, section, taskChoice(row)) }) :
+      next?.task ? projectDecision(next, onOpen, onApproval) :
+      h("p", { className: "sk-overview-quiet" }, next?.quiet || quiet),
     historicalOpen > 0 ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: onHistory },
       t("查看历史未完成任务（{0}）", [historicalOpen])) : null);
 }
@@ -1127,7 +1116,60 @@ function LocalSourcesDialog({ notifications, paneBound = false, initial, connect
           onClick: () => onBoard(scope) }, t("打开项目看板")) : null)));
 }
 
-function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onExample, onMemory, memoryInventory, searchFieldRef, pageHeading = false, onSources, onExternal, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onInspect, inspecting, onEdit, onNew, projectSave, today, onScan, scanBusy }) {
+// Explicit filters keep their queue, counts and paging. The default
+// preview goes straight to the same action as the board and local review.
+function projectPreview({ snapshot, priorities, nearest, members, week, early }, mode, signals, today, inspect, selected, choices, visible) {
+  if (mode === "all" || (mode === "risk" && early.has(selected?.id))) {
+    const next = mode === "risk" ? early.get(selected.id)
+      : projectRecommendation(members.filter(task => visible.has(task.id)), signals, today, choices, { week, early });
+    if (!next?.task) return next;
+    return { task: next.task, direct: Boolean(inspect), action: next.action, early: next.early,
+      headline: next.early ? (mode === "risk" ? next.action.label : next.heading + " · " + next.action.label) : next.heading,
+      preview: [next.task.title, next.reason].filter(Boolean).join(" · "), destination: "board" };
+  }
+  const waiting = snapshot.attention;
+  const task = mode === "priority" ? priorities[0] : mode === "soon" ? nearest :
+    mode === "follow" ? waiting[0]?.task : selected;
+  if (!task) return null;
+  const lead = mode === "follow" ? waiting[0].signal : signals.get(task.id);
+  // A blocker may lead the normal queue while the same card also has a
+  // version to check. Only the explicit review filter follows that version.
+  const signal = mode === "review" && lead.versions?.length && attentionSection(lead) !== "review"
+    ? { ...lead, kind: "version", label: t("待处理版本") } : lead;
+  const queue = mode === "priority" ? priorities.length : mode === "follow" ? waiting.length : 1;
+  const direct = Boolean(inspect && queue === 1);
+  let action = projectTaskAction(task, signal);
+  const running = taskRunningLabel(task);
+  const working = running || hasPendingSessionTurn(task);
+  const step = direct && (!signal || signal.kind === "due") && projectNextStep(task);
+  if (step?.section) action = { section: step.section, label: t("查看剩余 {0} 项子任务", [unfinishedSubtasks(task)]) };
+  const headline = mode === "soon" ? t("下次到期 · {0}", [task.dueDate]) : direct ? action.label :
+    mode === "priority" ? t("查看 {0} 项高优先级任务", [queue]) : t("查看 {0} 项待处理任务", [queue]);
+  const reason = [];
+  if (mode !== "soon" && deadlineKind(task, today)) reason.push(dueLabel(task, today));
+  if (mode === "risk" && task.status === "blocked" && signal && attentionSection(signal) !== "unblock") reason.push(t("受阻"));
+  if (signal && signal.kind !== "due") reason.push(signal.kind === "blocked" ? t("受阻") : signal.label);
+  if (mode === "priority") reason.push(task.pinned ? t("已置顶") : priorityOption(task.priority));
+  if (working && !signal) reason.push(running || t("核对任务进展"));
+  const detail = signal?.kind === "issue" || signal?.kind === "blocked" ? signal.text : step?.text;
+  const preview = [...reason, task.title, detail !== task.title && detail].filter(Boolean).join(" · ");
+  const destination = mode === "priority" ? "priority" : mode === "soon" ? "schedule" : "attention";
+  return { task, direct, headline, preview, destination, action };
+}
+
+// A card can also appear in its workspace. Respect the custom project
+// search and count that card once, under its own project.
+function projectImpactTasks(groups) {
+  const tasks = [];
+  for (const group of groups) {
+    for (const task of group.members) {
+      if (group.isWorkspace ? !task.projectId : task.projectId === group.project.id) tasks.push(task);
+    }
+  }
+  return tasks;
+}
+
+function ProjectsView({ standalone, projectChoices, recovering, onLinked, listCache, onAddTask, onPlan, onInbox, onExample, onMemory, memoryInventory, searchFieldRef, pageHeading = false, onSources, onExternal, connections = [], projects, workspaces, tasks, historicalIds, signals, onOpen, onWorkspace, onInspect, inspecting, onEdit, onNew, projectSave, today, onScan, scanBusy }) {
   const [query, setQuery] = React.useState(listCache?.current?.query || "");
   const [focus, setFocus] = React.useState(listCache?.current?.focus || "all");
   const [paging, setPaging] = React.useState(listCache?.current?.paging || {});
@@ -1170,7 +1212,8 @@ function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onEx
     add(byWorkspace, task.workspaceId, task);
     add(byProject, task.projectId, task);
   }
-  const [auto, toggleDiscovery] = useProjectDiscovery();
+  const [discoverTools, toggleDiscovery] = useProjectDiscovery();
+  const auto = discoverTools && !recovering;
   const [lookup, setLookup] = React.useState(null);
   const liveLookup = React.useRef(null);
   const [cardMenu, setCardMenu] = React.useState(null);
@@ -1225,22 +1268,30 @@ function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onEx
       (trigger.isConnected ? trigger : cardMenu.fallback)?.focus({ preventScroll: true });
     }
   }, [cardMenu, folderChoices, query]);
+  const followSignals = attentionWithHandoffs(signals, projectChoices?.handoffDates, today);
   const describe = (project, isWorkspace = false) => {
     const group = (isWorkspace ? byWorkspace : byProject).get(project.id) || [];
-    const members = group.filter((task) => !historicalIds.has(task.id));
+    // The standalone list has no Recent/History selector and includes both.
+    const members = standalone ? group : group.filter((task) => !historicalIds.has(task.id));
     const historical = group.length - members.length;
     const done = group.filter((task) => task.status === "done").length;
-    const snapshot = projectSnapshot(members, signals);
-    return { project, isWorkspace, group, members, historical, done, snapshot,
-      ...projectAgenda(project, members, snapshot, group.length, group.length - done, today) };
+    const snapshot = projectSnapshot(members, followSignals);
+    const priorities = project.archived ? [] : priorityTasks(members, signals);
+    const reviews = snapshot.attention.filter(({ signal }) => attentionSection(signal) === "review" || signal.versions?.length);
+    return { project, isWorkspace, group, members, historical, done, snapshot, priorities, priority: priorities.length > 0,
+      reviews, review: reviews.length > 0,
+      ...projectAgenda(project, isWorkspace ? members.filter(task => !task.projectId) : members,
+        snapshot, group.length, group.length - done, today, projectChoices) };
   };
-  const card = ({ project, isWorkspace, group, members, historical, done, snapshot, deadline, nearest, riskItem, overdue }) => {
+  const card = item => {
+    const { project, isWorkspace, group, members, historical, done, snapshot, deadline, riskCount, overdue } = item;
     const displayName = project.displayName || project.name;
     const progressPct = group.length > 0 ? Math.round((done / group.length) * 100) : 0;
-    const waiting = snapshot.attention.length;
+    const historyOnly = historical > 0 && !members.length;
     const pendingMemory = !isWorkspace && !project.archived && project.memories?.length
       ? projectMemoryPending(project, group, today, memoryInventory) : 0;
     const open = (mode, activity) => (isWorkspace ? onWorkspace : onOpen)(project.id, mode, activity);
+    const openBoard = () => open("board", historyOnly ? "history" : "recent");
     const scope = (isWorkspace ? "ws:" : "project:") + project.id;
     const saved = connections.filter((c) => c.scope === scope);
     const connectedTools = [...new Set(saved.filter((c) => !c.paused).map((c) => toolNameOf(c.tool)))];
@@ -1253,34 +1304,36 @@ function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onEx
       historical ? t("历史 {0}", [historical]) : "",
     ].filter(Boolean).join(" · ");
     const coreMetrics = [
-      members.length ? standalone ? t("{0} 项", [members.length]) : t("近期 {0} 项", [members.length]) : group.length ? t("暂无近期任务") : t("暂无任务"),
+      filtered && !standalone ? isWorkspace ? t("工作区") : t("自建项目") : "",
+      focus === "risk" && riskCount ? t("{0} 项有风险", [riskCount]) :
+        members.length ? standalone ? t("{0} 项", [members.length]) : t("近期 {0} 项", [members.length]) :
+        group.length ? t("暂无近期任务") : t("暂无任务"),
       !project.archived && snapshot.running ? t("{0} 项运行中", [snapshot.running]) : "",
-      overdue ? t("{0} 项逾期", [overdue]) : "",
+      overdue && focus !== "risk" && focus !== "review" ? t("{0} 项逾期", [overdue]) : "",
     ].filter(Boolean).join(" · ");
-    const nextAttention = !project.archived && (focus === "risk" ? riskItem : focus !== "soon" && snapshot.attention[0]);
-    const upcoming = !nextAttention && focus !== "risk" && nearest;
-    const task = upcoming || nextAttention?.task;
-    const direct = Boolean(onInspect && task && (upcoming || waiting === 1 || focus === "risk"));
-    const signal = upcoming ? signals.get(task.id) : nextAttention?.signal;
-    const action = direct && projectTaskAction(task, signal);
-    const overdueLabel = task && deadlineKind(task, today) === "overdue" && dueLabel(task, today);
-    const headline = upcoming ? t("下次到期 · {0}", [upcoming.dueDate]) :
-      !direct ? t("{0} 项待处理", [waiting]) : action.section ? action.label :
-        signal.kind === "due" && overdueLabel ? overdueLabel : signal.label;
-    const reason = overdueLabel && (direct || focus === "risk") ? overdueLabel :
-      !upcoming && !(direct && signal?.kind === "issue") && signal?.label;
-    const preview = task && (reason && reason !== headline && reason !== task.title ? reason + " · " + task.title : task.title);
-    if (direct) previews.set(scope, { task, section: action.section, pageKey });
+    // Keep the chosen task, not its offset. A refresh can insert a higher
+    // priority card before it. The selection lives only in this search.
+    const queue = focus === "risk" ? item.risks : focus === "review" ? item.reviews.map(row => row.task) : null;
+    const slot = queue?.length && taskCollectionPage(queue.length, null,
+      queue.findIndex(task => sameTaskChoice(pages[scope], task)), 1);
+    const next = !project.archived && projectPreview(item, focus, signals, today, onInspect, slot && queue[slot.start],
+      projectChoices, impact.index);
+    const { task, direct, headline, preview, destination, action } = next || {};
+    const upcoming = destination === "schedule";
+    const warning = task && item.risks.some(risk => risk.id === task.id);
+    const icon = warning ? "alert" : upcoming ? "calendar" : focus === "review" ? "file" :
+      destination === "priority" ? "pin" : action?.section === "reply" ? "chat" : task?.dueDate ? "calendar" : "target";
+    if (direct) previews.set(scope, { task, section: action.section, pageKey, preview });
     const inspect = event => {
       const current = livePreviews.current?.get(scope);
       if (!current || current.pageKey !== pageKey || !sameTaskChoice(task, current.task) ||
-          current.task.updatedAt !== task.updatedAt || current.section !== action.section) return;
+          current.task.updatedAt !== task.updatedAt || current.section !== action.section || current.preview !== preview) return;
       const trigger = event.currentTarget;
+      trigger.focus?.({ preventScroll: true });
       lastPreview.current = { trigger, card: trigger.closest(".sk-project-card"), list: trigger.closest(".sk-projects") };
       onInspect(current.task, action.section);
     };
-    const historyOnly = historical && !members.length;
-    const projectNote = !nextAttention && !upcoming && !historyOnly && !project.dueDate && project.notes?.replace(/\s+/g, " ").trim();
+    const projectNote = next?.quiet || (!task && !historyOnly && !project.dueDate && project.notes?.replace(/\s+/g, " ").trim());
     const menuItems = [
       !project.archived && { label: t("项目今日任务"), icon: "board", run: () => open("today") },
       { label: t("时间线"), icon: "clock", run: () => open("timeline") },
@@ -1293,22 +1346,22 @@ function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onEx
           onSources({ scope, directory: ws?.path || "", name: displayName });
         },
       },
-      historical > 0 && { label: t("历史 {0}", [historical]), icon: "archive", run: () => open("list", "history") },
+      historical > 0 && !historyOnly && { label: t("历史 {0}", [historical]), icon: "archive", run: () => open("list", "history") },
       !isWorkspace && onMemory && { label: t("项目记忆"), icon: "clock", run: () => onMemory(project.id) },
       !isWorkspace && { label: t("编辑"), icon: "edit", run: () => onEdit(project.id) },
     ];
     return h("article", {
-      key: project.id,
+      key: scope,
       ref: !isWorkspace && project.id === projectSave?.id ? savedCard : undefined,
       className: cx("sk-project-card", group.length === 0 && "is-empty-project"),
       onClick: (event) => {
         if (event.target?.closest?.("button,a,input,details,.sk-quick-trigger")) return;
-        open("board");
+        openBoard();
       },
     },
       h("div", { className: "sk-project-title" },
         h(Icon, { name: "folder", size: 16 }),
-        h("h4", { title: displayName }, displayName),
+        h("h4", { title: displayName }, scopeHeadingText(displayName)),
         group.length ? h("span", {
           className: cx("sk-project-ratio", done === group.length && "is-complete"),
           title: t("全部任务 {0}/{1} 已完成", [done, group.length]),
@@ -1316,20 +1369,23 @@ function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onEx
       group.length ? h("div", { className: "sk-project-progress", "aria-hidden": true },
         h("i", { style: { width: `${progressPct}%` } })) : null,
       h("div", { className: "sk-project-body" },
-        h("p", { className: "sk-project-metrics", title: aiTooltip || coreMetrics }, coreMetrics),
+        h("div", { className: "sk-project-summary" },
+          h("p", { className: "sk-project-metrics", title: aiTooltip || coreMetrics }, coreMetrics),
+          slot?.count > 1 && taskCollectionPager(displayName + " · " + focusLabel, slot, queue.length,
+            index => setPaging({ ...pages, [scope]: taskChoice(queue[index]) }), false)),
         projectDeadline(project, deadline, onNew && onEdit && (() => onEdit(project.id))),
-        nextAttention || upcoming ? h("button", {
+        task ? h("button", {
           type: "button", className: cx("sk-project-attention", upcoming && "sk-project-upcoming"),
-          title: direct ? action.label + " · " + preview : upcoming ? t("查看项目日程 {0}", [displayName]) : preview,
-          "aria-haspopup": direct ? "dialog" : undefined,
-          onClick: direct ? inspect : () => open(upcoming ? "schedule" : "attention"),
-        }, h(Icon, { name: upcoming ? "calendar" : "alert", size: 13 }),
+          title: (direct ? action.label : upcoming ? t("查看项目日程 {0}", [displayName]) : headline) + " · " + preview,
+          "aria-haspopup": direct ? "dialog" : undefined, "data-early-risk": next.early || undefined,
+          onClick: direct ? inspect : () => open(destination),
+        }, h(Icon, { name: icon, size: 13, className: warning ? "sk-project-warning" : undefined }),
           h("strong", null, headline),
           h("span", { className: "sk-project-attention-preview" }, preview),
           h(Icon, { name: "chevron", size: 12, className: "sk-project-attention-chevron" })) : null,
         historyOnly ? h("button", { type: "button", className: "sk-text sk-link-text", onClick: () => open("list", "history") },
           t("查看历史任务（{0}）", [historical])) : null,
-        projectNote ? h("p", { className: "sk-project-focus is-note", title: projectNote }, projectNote) : null,
+        projectNote ? h("p", { className: cx("sk-project-focus", next?.quiet ? "is-waiting" : "is-note"), title: projectNote }, projectNote) : null,
         connectedTools.length || detectedList?.length ? h("div", { className: "sk-project-tools-slot" },
           connectedTools.slice(0, 3).map((label) => h("span", { key: label, className: "sk-project-tool-tag" }, label)),
           connectedTools.length > 3 ? h("span", { className: "sk-project-tool-tag is-more", title: connectedTools.join(" · ") }, `+${connectedTools.length - 3}`) : null,
@@ -1351,7 +1407,7 @@ function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onEx
           }, "+ " + (single ? t("接入 {0}", [detectedToolsText]) : t("接入工具（{0} 个目录）", [detectedList.length]))) : null) : null),
       h("div", { className: "sk-inline-actions sk-project-foot" },
         h("button", { type: "button", className: "sk-project-open sk-text", "aria-label": t("查看项目看板 {0}", [displayName]),
-          onClick: () => open("board") }, t("打开项目"), h(Icon, { name: "arrow", size: 13 })),
+          onClick: openBoard }, t("打开项目"), h(Icon, { name: "arrow", size: 13 })),
         !isWorkspace && !project.archived && onPlan && h("button", {
           type: "button", className: "sk-text sk-project-plan", "aria-haspopup": "dialog",
           "aria-label": t("拆分项目「{0}」", [displayName]), onClick: () => onPlan(project),
@@ -1367,37 +1423,57 @@ function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onEx
         h(QuickMenuButton, {
           label: t("更多项目操作：{0}", [displayName]),
           expanded: !folderMenu && cardMenu?.id === scope,
-          onOpen: (anchor) => setCardMenu(anchor ? { id: scope, name: displayName, anchor, items: menuItems } : null),
+          onOpen: (anchor) => setCardMenu(anchor ? { id: scope, name: displayName, anchor, items: menuItems,
+            inbox: !isWorkspace && !project.archived && onInbox ? { id: project.id, createdAt: project.createdAt } : null } : null),
         })));
   };
   const term = query.trim().toLowerCase();
-  const matches = (name) => !term || String(name || "").toLowerCase().includes(term);
+  const matches = project => !term || [project.name, project.displayName].some(name => String(name || "").toLowerCase().includes(term));
   const filtered = focus !== "all";
   const workspacesInBoard = workspaces.filter((workspace) => workspace.included !== false);
-  // Count matching scopes before the selected tab and pagination. Keep the
-  // default order stable; only the focused queues prioritize the next action.
-  const counts = { risk: 0, soon: 0, follow: 0 };
+  const defaults = workspacesInBoard.map(ws => ({ id: ws.id, name: ws.title, displayName: ws.displayTitle }))
+    .filter(matches).map(project => describe(project, true));
+  const custom = projects.filter(p => !p.archived && matches(p)).map(p => describe(p));
+  const archived = filtered ? [] : projects.filter(p => p.archived && matches(p));
+  // Keep the original two groups in All. Focused results share a page and
+  // one ordering, so a workspace cannot hide a more urgent custom project.
+  const counts = { risk: 0, soon: 0, follow: 0, priority: 0, review: 0 };
+  const active = [...defaults, ...custom], focused = [];
+  for (const item of active) {
+    if (item.risk) counts.risk++;
+    if (item.soon) counts.soon++;
+    if (item.follow) counts.follow++;
+    if (item.priority) counts.priority++;
+    if (item.review) counts.review++;
+    if (filtered && item[focus]) focused.push(item);
+  }
+  const impact = dependencyImpact(dependencyIndex(projectImpactTasks(filtered ? focused : active), projects), signals, today, projectChoices?.handoffDates);
   const byAttention = (a, b) => compareAttentionTasks(a.task, a.signal, b.task, b.signal);
-  const select = (items) => {
-    for (const item of items) {
-      if (item.risk) counts.risk++;
-      if (item.soon) counts.soon++;
-      if (item.follow) counts.follow++;
-    }
-    if (!filtered) return items;
-    const result = items.filter(item => item[focus]);
-    if (focus === "soon") result.sort((a, b) => a.soon.localeCompare(b.soon));
-    if (focus === "risk") result.sort((a, b) => {
-      if (a.riskSince && b.riskSince) return a.riskSince.localeCompare(b.riskSince);
-      if (a.riskSince || b.riskSince) return a.riskSince ? -1 : 1;
-      return a.riskItem && b.riskItem ? byAttention(a.riskItem, b.riskItem) : 0;
-    });
-    if (focus === "follow") result.sort((a, b) => byAttention(a.snapshot.attention[0], b.snapshot.attention[0]));
-    return result;
-  };
-  const defaults = select(workspacesInBoard.filter(ws => matches(ws.title)).map(ws => describe({ id: ws.id, name: ws.title, displayName: ws.displayTitle }, true)));
-  const custom = select(projects.filter(p => !p.archived && matches(p.name)).map(p => describe(p)));
-  const archived = filtered ? [] : projects.filter(p => p.archived && matches(p.name));
+  if (focus === "soon") focused.sort((a, b) => a.soon.localeCompare(b.soon));
+  if (focus === "risk") focused.sort((a, b) => {
+    if (a.riskSince && b.riskSince) return a.riskSince.localeCompare(b.riskSince);
+    if (a.riskSince || b.riskSince) return a.riskSince ? -1 : 1;
+    if (a.urgentRisk !== b.urgentRisk) return a.urgentRisk ? -1 : 1;
+    if (a.riskDate && b.riskDate) return a.riskDate.localeCompare(b.riskDate);
+    if (a.riskDate || b.riskDate) return a.riskDate ? -1 : 1;
+    return byAttention(a.riskItem, b.riskItem);
+  });
+  if (focus === "follow") focused.sort((a, b) => byAttention(a.snapshot.attention[0], b.snapshot.attention[0]));
+  if (focus === "review") focused.sort((a, b) => byAttention(a.reviews[0], b.reviews[0]));
+  if (focus === "priority") focused.sort((a, b) => comparePriorityTasks(a.priorities[0], b.priorities[0], signals));
+  const filters = [
+    ["all", t("全部")],
+    ["risk", t("有风险"), t("逾期、日期冲突或进度受阻"), t("先看逾期和紧急事项，再看交付风险和其他阻碍")],
+    ["soon", t("即将到期"), t("今天及未来 7 天到期的项目或任务"), t("按到期日从近到远排列")],
+    ["follow", t("待跟进"), standalone ? t("待处理") : t("近期有待处理任务"), t("待处理任务按回应、排障、核对、跟进排序")],
+    ...(counts.review || focus === "review" ? [["review", t("待核对"), t("逐项核对结果、范围提案和交付版本")]] : []),
+    ["priority", t("高优先级"), t("置顶、P0 或 P1 的未完成任务，待处理优先")],
+  ];
+  const [, focusLabel, description, order] = filters.find(([key]) => key === focus);
+  // A menu may stay open across a refresh or restore. Bind chat capture
+  // only while both the project identity and the live grant still match.
+  const inboxProject = onInbox && cardMenu?.inbox && (filtered ? focused : custom).find(({ project, isWorkspace }) =>
+    !isWorkspace && project.id === cardMenu.inbox.id && project.createdAt === cardMenu.inbox.createdAt)?.project;
   // Limit the mounted cards independently in each section. A title search
   // still sees the whole collection, including collapsed archived projects.
   const pageSize = 12;
@@ -1434,10 +1510,11 @@ function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onEx
     const saved = projects.find(project => project.id === projectSave.id);
     // A superseded read can still show the old name under the same ID.
     if (!saved || saved.updatedAt !== projectSave.revision) return;
-    if (!matches(saved.name)) { setQuery(""); return; }
-    if (filtered && !custom.some(item => item.project.id === saved.id)) { setFocus("all"); return; }
-    const key = saved.archived ? "archived" : "custom";
-    const index = saved.archived ? archived.indexOf(saved) : custom.findIndex(item => item.project.id === saved.id);
+    if (!matches(saved)) { setQuery(""); return; }
+    const key = filtered ? "focused" : saved.archived ? "archived" : "custom";
+    const index = filtered ? focused.findIndex(item => !item.isWorkspace && item.project.id === saved.id) :
+      saved.archived ? archived.indexOf(saved) : custom.findIndex(item => item.project.id === saved.id);
+    if (filtered && index < 0) { setFocus("all"); return; }
     if (index >= 0 && Math.floor(index / pageSize) !== (pages[key] || 0)) {
       setPaging({ ...pages, [key]: Math.floor(index / pageSize) });
       return;
@@ -1460,31 +1537,35 @@ function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onEx
       onExternal && h("button", { type: "button", className: "sk-btn", "aria-haspopup": "dialog", onClick: onExternal }, t("从其他工具建卡")),
       h("button", { type: "button", className: cx("sk-btn", firstAction === "new" && "primary"), disabled: !onNew, onClick: onNew }, t("新建项目"))),
     emptyBoard && onExample && !filtered && !term && h("button", { className: "sk-text sk-link-text sk-retro-sample", type: "button", "aria-haspopup": "dialog", onClick: onExample }, t("用示例项目体验复盘")),
-    onSources ? h("label", { className: "sk-projects-guide" }, h("input", { type:"checkbox", checked:auto,
+    onSources && !recovering ? h("label", { className: "sk-projects-guide" }, h("input", { type:"checkbox", checked:auto,
       onChange:(e) => toggleDiscovery(e.target.checked) }), " ", t("自动发现同目录工具")) : null,
     auto && onSources && lookupErrors.length ? h("details", { className:"sk-projects-guide" }, h("summary", null, t("部分工具未能检查")),
       lookupErrors.map((message) => h("p", { key:message }, message))) : null,
-    filtered || workspacesInBoard.length + projects.filter(p => !p.archived).length > 1
+    filtered || counts.review || active.some(item => item.early.size || (item.riskCount && item.snapshot.attention.length > 1)) ||
+        workspacesInBoard.length + projects.filter(p => !p.archived).length > 1
       ? h("div", { className: "sk-project-filters", role: "group", "aria-label": t("项目筛选") },
-        [
-          ["all", t("全部")],
-          ["risk", t("有风险"), t("项目或任务已逾期，或有任务受阻")],
-          ["soon", t("即将到期"), t("今天及未来 7 天到期的项目或任务")],
-          ["follow", t("待跟进"), t("近期有待处理任务")],
-        ].map(([key, label, title]) => h("button", { key, type: "button", "aria-pressed": focus === key, title,
+        filters.map(([key, label, title]) => h("button", { key, type: "button", "aria-pressed": focus === key, title,
           "aria-label": label, "aria-description": key !== "all" ? t("匹配项目数 · {0}", [counts[key]]) : undefined,
           onClick: () => { setCardMenu(null); setFocus(key); } }, label,
           key !== "all" && h("span", { "aria-hidden": true }, counts[key])))) : null,
-    defaults.length ? h("section", { className: "sk-project-section" }, h(groupHeading, null, t("工作区项目"), h("span", null, t("按 DSH 工作区自动生成"))),
+    impact.ranked.length && onInspect ? h(DependencySuggestions, { key: pageKey, impact, onInspect }) : null,
+    filtered && focused.length ? h("section", { className: "sk-project-section", "aria-label": focusLabel },
+      h(groupHeading, { className: "sk-project-focus-note" }, order || description),
+      grid("focused", focusLabel, focused)) : null,
+    !filtered && defaults.length ? h("section", { className: "sk-project-section" }, h(groupHeading, null, t("工作区项目"), h("span", null, t("按 DSH 工作区自动生成"))),
       grid("workspaces", t("工作区项目"), defaults)) : null,
-    ((!term && !filtered) || custom.length > 0) && h("section", { className: "sk-project-section" }, h(groupHeading, null, t("我的项目"), !standalone && h("span", null, t("手动创建，可跨工作区"))),
+    !filtered && (!term || custom.length > 0) && h("section", { className: "sk-project-section" }, h(groupHeading, null, t("我的项目"), !standalone && h("span", null, t("手动创建，可跨工作区"))),
       custom.length ? grid("custom", t("我的项目"), custom)
         : h("p", { className: "sk-project-metrics" }, standalone ? t("建一个项目，把相关任务和截止日期放在一起。") : t("需要跨工作区归组时，再新建项目。"))),
     archived.length ? h("details", { className: "sk-project-archive", open: term ? true : undefined },
       h("summary", null, t("已归档项目（{0}）", [archived.length])), grid("archived", t("已归档项目"), archived, project => card(describe(project)))) : null,
-    (term || filtered) && !defaults.length && !custom.length && !archived.length ? h("div", { className: "sk-empty-v3" },
+    (filtered ? !focused.length : term && !defaults.length && !custom.length && !archived.length) ? h("div", { className: "sk-empty-v3" },
       h("span", { role: "status" }, filtered ? t("没有符合当前筛选的项目") : standalone ? t("没有匹配的项目") : t("没有匹配的项目或工作区")),
-      h("button", { type: "button", className: "sk-text", onClick: () => { setFocus("all"); setQuery(""); projectSearch.current?.focus(); } }, filtered ? t("清空筛选") : t("清除搜索"))) : null,
+      h("button", { type: "button", className: "sk-text", onClick: () => {
+        setFocus("all");
+        if (!filtered || !active.length) setQuery("");
+        projectSearch.current?.focus();
+      } }, filtered ? t("清空筛选") : t("清除搜索"))) : null,
     cardMenu && (!folderMenu || folderChoices?.length > 1) ? h(QuickMenu, {
       anchor: cardMenu.anchor,
       label: t(folderMenu ? "选择工具来源目录：{0}" : "更多项目操作：{0}", [cardMenu.name]),
@@ -1493,7 +1574,7 @@ function ProjectsView({ standalone, onLinked, listCache, onAddTask, onPlan, onEx
         label: h("span", { className: "sk-source-match-row" },
           h("strong", null, match.tools.map(toolNameOf).join(" · ")), h("small", { dir: "auto" }, match.directory)),
         run: () => openMatch(cardMenu.id, cardMenu.name, match),
-      })) : cardMenu.items,
+      })) : [...cardMenu.items, inboxProject && { label: t("从会话建卡"), icon: "chat", run: () => onInbox(inboxProject) }],
       onClose: () => setCardMenu(null),
     }) : null);
 }

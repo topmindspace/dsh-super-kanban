@@ -121,6 +121,23 @@ test("manual import and analyze on a cold 10+ MiB log keep /ping responsive and 
   assert.deepEqual(hits, []);
 });
 
+test("manual import cannot take a different log version while the checklist read is queued", { timeout: 10_000 }, async t => {
+  const { cmd, task, service, append } = await fixture(t);
+  const held = tapWorker(t)("taskTodos", true);
+  const read = () => cmd("task.importTodos", { id: task.id, expectedUpdatedAt: task.updatedAt });
+  const pending = read();
+  const dispatch = await held.started;
+  append();
+  dispatch();
+  assert.equal((await pending).status, 409);
+  const [unchanged] = (await request(service, "/state")).data.tasks;
+  assert.equal(unchanged.updatedAt, task.updatedAt);
+  assert.deepEqual(unchanged.subtasks, task.subtasks);
+  const retry = await read();
+  assert.equal(retry.status, 200);
+  assert.equal(retry.data.data.subtasks.length, 2);
+});
+
 test("manual import cannot overwrite a relink or resurrect a deleted card while the worker runs", { timeout: 10_000 }, async (t) => {
   const { cmd, task, service } = await fixture(t);
   const watch = tapWorker(t);

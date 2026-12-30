@@ -10,6 +10,53 @@ const source = { id: "inbox-example", title: "Review desktop toolbar" };
 const linked = { id: "fixture-session", title: "Review final delivery" };
 const followup = { id: "inbox-other", title: "Check a second device" };
 
+export function splitSessionCards(state) {
+  const second = { id: "p_" + crypto.randomUUID(), name: "South hall", archived: false };
+  state.projects.push(second);
+  const [done, north, south] = state.tasks;
+  for (const card of [done, north, south]) Object.assign(card, {
+    createdAt: card.updatedAt, origin: "auto", primarySessionId: linked.id, sessions: [{ id: linked.id, inboxStamp: 10 }],
+    title: "Review document", status: "in_progress", attention: null,
+  });
+  done.status = "done";
+  south.projectId = second.id;
+}
+
+export async function verifySplitSession(page, url, fixture) {
+  seedSessions(fixture);
+  const before = fixture.readState().tasks;
+  const writes = [];
+  page.on("request", req => {
+    if (req.url().endsWith("/api/command")) writes.push(req.postDataJSON());
+  });
+  await page.goto(url + "/?lang=zh");
+  await page.locator("[data-sk-view=today]").click();
+  await page.setViewportSize({ width: 320, height: 680 });
+  const button = (root, name) => root.getByRole("button", { name, exact: true });
+  await button(page.locator(".sk-today-view"), "会话收件箱").click();
+  const inbox = page.getByRole("dialog", { name: "会话收件箱" });
+  await button(inbox, "检查关联会话有没有更新").click();
+  await inbox.getByText("已核对 1 个关联会话 · 1 个有更新", { exact: true }).waitFor();
+  await inbox.getByRole("button", { name: /Review final delivery/ }).click();
+  await inbox.getByText("选择要更新的原卡").waitFor();
+  assert.equal(await inbox.locator(".sk-inbox-item").count(), 2);
+  assert.equal(await button(inbox, "创建任务").count(), 0);
+  assert.equal(await button(inbox, "更新任务").count(), 0);
+  assert.ok(await inbox.locator(".sk-inbox-item").evaluateAll(rows => rows.every(row => row.scrollWidth <= row.clientWidth + 1)));
+  await inbox.getByRole("button", { name: /South hall/ }).click();
+  await inbox.getByRole("textbox", { name: "追加进展", exact: true }).fill("Confirmed for south hall only");
+  await inbox.getByRole("textbox", { name: "下一步", exact: true }).fill("");
+  assert.deepEqual(writes, []);
+  await button(inbox, "更新任务").click();
+  await inbox.waitFor({ state: "hidden" });
+  const cards = fixture.readState().tasks;
+  assert.deepEqual(cards.slice(0, 2), before.slice(0, 2));
+  assert.equal(cards.length, 3);
+  assert.equal(cards[2].notes, "Confirmed for south hall only");
+  assert.equal(cards[2].projectId, before[2].projectId);
+  assert.deepEqual(writes.map(item => [item.op, item.payload.id]), [["task.update", before[2].id]]);
+}
+
 // Seed the fixture's temporary DSH home, so discovery, transcript parsing,
 // session ownership and task writes all go through the actual HTTP service.
 export function seedSessions(fixture, withFollowup = false) {

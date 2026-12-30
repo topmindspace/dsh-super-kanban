@@ -167,7 +167,11 @@ function useBoardTaskDrawer(pushToast, index) {
     if (live && !sameTaskChoice(selection, live)) return { task: null, replaced: true };
     return { task: live, missing: false };
   };
-  return { id: selection?.id, edit: Boolean(selection?.edit), section: selection?.section, timelineTrail: selection?.timelineTrail, rememberDraft, open, close, discard, resolve };
+  const openRelated = (id, section, receipt) => {
+    if (!selection || owner.current !== selection || (receipt && !sameTaskChoice(receipt, latest.current.get(id)))) return;
+    return open(id, false, selection.timelineTrail?.has(id) ? selection.timelineTrail : null, section, receipt);
+  };
+  return { id: selection?.id, edit: Boolean(selection?.edit), section: selection?.section, timelineTrail: selection?.timelineTrail, rememberDraft, open, openRelated, close, discard, resolve };
 }
 
 // Keep creation separate from the latest assessment. Old external imports also used
@@ -429,15 +433,20 @@ function BoardPage(props) {
   const projectList = React.useRef(null);
   const scheduleCache = React.useRef(null);
   const panelActive = React.useSyncExternalStore(subscribePanelVisibility, panelVisible) && surfaceActive && !connectionExpired;
-  const [inboxOpen, setInboxOpen] = React.useState(false);
+  // Pin the project at the user's click. Project cards don't change the
+  // underlying board filter, and an existing inbox draft owns its own target.
+  const [inboxOpen, setInboxOpen] = React.useState(null);
   const [externalOpen, setExternalOpen] = React.useState(false);
   const openExternal = standalone && !connectionExpired ? () => setExternalOpen(true) : null;
-  const feed = useSessionFeed(host, data?.tasks || [], surfaceActive && !connectionExpired, connectionExpired);
-  const openInbox = host.conversations && !connectionExpired ? () => {
+  const recovering = Boolean(data?.storage?.recoveryRequired);
+  const feed = useSessionFeed(host, data?.tasks || [], surfaceActive && !connectionExpired && !recovering,
+    connectionExpired || recovering, data?.storage?.boardId, data);
+  const openInboxFor = host.conversations && !connectionExpired && !recovering ? project => {
     clearToastGroup("inbox");
     clearToastGroup("created");
-    setInboxOpen(true);
+    setInboxOpen({ projectId: project && !project.archived ? project.id : "" });
   } : null;
+  const openInbox = openInboxFor && (() => openInboxFor(selectedProject));
   const writeBlock = boardWriteBlock(data, connectionExpired, error);
   const canCreate = !writeBlock;
   const onRetryWrite = connectionExpired ? null : () => reload(true);
@@ -487,7 +496,8 @@ function BoardPage(props) {
   const attentionFilters = React.useMemo(() => taskViewFilters(savedFilters, "attention", standalone), [savedFilters, standalone]);
   const filters = React.useMemo(() => mode === "timeline" ? savedFilters : taskViewFilters(attentionFilters, mode, false),
     [savedFilters, attentionFilters, mode]);
-  const selectedProject = data?.projects?.find((project) => project.id === filters.project);
+  const projects = React.useMemo(() => labeledProjects(data?.projects || []), [data?.projects]);
+  const selectedProject = projects.find(project => project.id === filters.project);
   const collapseKey = `dsh-super-kanban:done-collapsed:${surface}`;
   const [doneCollapsed, setDoneCollapsed] = React.useState(() => {
     try { return localStorage.getItem(collapseKey) === "true"; } catch { return false; }
@@ -498,9 +508,9 @@ function BoardPage(props) {
   const filterPanelId = React.useId();
   const [quickContinue, setQuickContinue] = React.useState(null);
   const continuationTrigger = React.useRef(null);
-  const beginContinuation = (task, purpose, target = "session", sessionId, fromDrawer = false, issueFocus) => {
+  const beginContinuation = (task, purpose, target = "session", sessionId, fromDrawer = false, itemFocus) => {
     continuationTrigger.current = document.activeElement;
-    setQuickContinue({ task, purpose, target, sessionId, fromDrawer, issueFocus });
+    setQuickContinue({ task, purpose, target, sessionId, fromDrawer, itemFocus });
   };
   const [newTaskDraft, setNewTaskDraft] = React.useState(null);
   const receiptStore = createdReceiptStoreFor(surface);
@@ -583,7 +593,7 @@ function BoardPage(props) {
   const [dragOrigin, setDragOrigin] = React.useState(null);
   const draggingId = dragOrigin?.id || null;
   const [scanBusy, setScanBusy] = React.useState(false);
-  const scanBlocked = scanBusy || !canCreate;
+  const scanBlocked = scanBusy || !canCreate || recovering;
   const scanMutation = React.useRef(false);
   const [dismissedScan, setDismissedScan] = React.useState(null);
   const nowTick = useBoardTime(data?.tasks, 30_000, panelActive);
@@ -739,7 +749,6 @@ function BoardPage(props) {
     if (filterOpen && isNarrow && mode !== "artifacts") searchRef.current?.focus({ preventScroll: true });
   }, [filterOpen, isNarrow, mode]);
 
-  const projects = React.useMemo(() => labeledProjects(data?.projects || []), [data?.projects]);
   // Native statuses change through the host subscription. Only a live
   // estimate from a host without that subscription needs to age on ticks.
   const hasEstimates = React.useMemo(() => typeof ctxProps.sessionStatuses?.get !== "function" &&
@@ -764,12 +773,13 @@ function BoardPage(props) {
       }
     }
     return list.map((task) => {
+      if (standalone && task.scopeProposal) task = { ...task, scopeProposal: undefined };
       const project = byProject.get(task.projectId);
       const projected = withSessionStatus(project ? { ...task, projectName: project.name, projectDisplayName: project.displayName } : task, statuses, now);
       const overlap = bySession.get(task.primarySessionId) || task.sessions?.map((session) => bySession.get(session.id)).find(Boolean);
       return overlap && !task.archived ? { ...projected, writeOverlap: overlap } : projected;
     });
-  }, [data?.tasks, data?.writeOverlaps, ctxProps.sessionStatuses, projects, estimateTime, activeLanguage()]);
+  }, [data?.tasks, data?.writeOverlaps, ctxProps.sessionStatuses, projects, estimateTime, activeLanguage(), standalone]);
   const settings = (data && data.settings) || {};
   const aiRoute = data?.aiRoute;
   const scan = (data && data.scan) || { state: "idle" };
@@ -824,7 +834,25 @@ function BoardPage(props) {
     (mode === "board" && (filters.project || filters.workspace))) ? tasks.filter(tagVisibility(filters)) : tasks,
     [tasks, filters.hiddenTags, filters.onlyHidden, filters.project, filters.workspace, mode]);
   const matchesSearch = React.useMemo(createTaskSearch, [data?.tasks, projects]);
-  const historicalIds = React.useMemo(() => new Set(tasks.filter((task) => isHistoricalTask(task, cutoff, nowTick)).map((task) => task.id)), [tasks, cutoff, nowTick]);
+  const taskIndex = React.useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
+  // Only dates enter local queue logic. Never decorate shared task objects
+  // with the recipient, the reply being awaited or a replacement reminder.
+  const handoffDates = React.useMemo(() => {
+    const dates = new Map();
+    for (const wait of data?.handoffWaits || []) {
+      const task = taskIndex.get(wait.id);
+      if (wait.followUpDate && task && task.createdAt === wait.createdAt && !task.archived && task.status !== "done")
+        dates.set(task.id, wait.followUpDate);
+    }
+    return dates;
+  }, [taskIndex, data?.handoffWaits]);
+  // A review opened from Today must capture the same local choices on
+  // the first click as on the next render, when the modal is mounted.
+  const projectChoices = useProjectChoices(standalone, data?.storage, todayFocus, taskIndex, nowTick, handoffDates, projects,
+    mode === "projects" || (mode === "board" && !!(filters.project || filters.workspace)) ||
+    (mode === "today" && !!(selectedProject || reviewPlan)));
+  const historicalIds = React.useMemo(() => new Set(tasks.filter((task) => !handoffDates.has(task.id) &&
+    isHistoricalTask(task, cutoff, nowTick)).map((task) => task.id)), [tasks, cutoff, nowTick, handoffDates]);
   const matchesBoardTask = React.useMemo(() => boardTaskMatcher(filters, sessionId, currentOnly, mode === "list" ? scanTaskIds : null, matchesSearch),
     [filters, sessionId, currentOnly, mode, scanTaskIds, matchesSearch]);
   const filteredTasks = React.useMemo(() => tasks.filter((task) => (filters.showArchived || !task.archived) && matchesBoardTask(task)),
@@ -893,7 +921,6 @@ function BoardPage(props) {
     : byStatus.in_progress.length ? "in_progress" : STATUS_ORDER.find((status) => byStatus[status].length) || "backlog";
   const setSideStatus = (status) => setColumnChoice({ key: pageKey, status });
 
-  const taskIndex = React.useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
   React.useLayoutEffect(() => {
     for (const toast of toasts) {
       if (toast.stillCurrent && !toast.stillCurrent(taskIndex)) toast.dismiss();
@@ -1004,16 +1031,35 @@ function BoardPage(props) {
   }, [tasks, taskIndex, nowTick]);
   const projectSignals = React.useMemo(() => visibleDependencySignals(allSignals, taskIndex, filters.hiddenTags, filters.onlyHidden),
     [allSignals, taskIndex, filters.hiddenTags, filters.onlyHidden]);
-  const signals = React.useMemo(() => filters.tools.length
-    ? visibleDependencySignals(reviewSignals(allSignals, tasks, filters.tools, taskIndex, nowTick), taskIndex, filters.hiddenTags, filters.onlyHidden)
-    : projectSignals, [allSignals, tasks, filters.tools, filters.hiddenTags, filters.onlyHidden, taskIndex, nowTick, projectSignals]);
+  const dependencyScope = React.useMemo(() => dependencyIndex(visible, projects), [visible, projects]);
+  const signals = React.useMemo(() => visibleDependencySignals(
+    reviewSignals(allSignals, tasks, filters.tools, taskIndex, nowTick), taskIndex, filters.hiddenTags, filters.onlyHidden, dependencyScope),
+    [allSignals, tasks, filters.tools, filters.hiddenTags, filters.onlyHidden, taskIndex, nowTick, dependencyScope]);
+  const attentionSignals = React.useMemo(() => attentionWithHandoffs(signals, handoffDates, localDateKey(nowTick)),
+    [signals, handoffDates, nowTick]);
+  const listSignals = mode === "attention" ? attentionSignals : signals;
+  const impact = React.useMemo(() => mode === "projects" || (mode !== "today" && !drawerId) ? null :
+    dependencyImpact(dependencyScope, signals, localDateKey(nowTick), handoffDates),
+    [mode, drawerId, dependencyScope, signals, nowTick, handoffDates]);
+  const relationScope = React.useMemo(() => drawerId ? dependencyIndex(tasks.filter(tagVisibility(filters)), projects) : null,
+    [drawerId, tasks, filters.hiddenTags, filters.onlyHidden, projects]);
   const hasDrawer = Boolean(drawerId);
+  const reviewingScope = !standalone && mode === "list" && listPreset === "scope";
+  const openReviewTask = (id, section, expected) => {
+    const task = taskIndex.get(id);
+    if (expected && !sameTaskChoice(expected, task)) {
+      pushToast(t("原任务已变化，请刷新后核对。"), "info");
+      return;
+    }
+    const target = reviewingScope && hasScopeProposal(task) ? "scope" : scopeReviewSection(task, signals.get(id));
+    return openTaskDrawer(id, false, null, section || target, task);
+  };
   const collectionMode = mode === "list" && listGroup !== "flat" ? listGroup : mode;
   const collection = React.useMemo(() => {
-    if (collectionMode === "today") return todayCollection(visible, signals, nowTick, allSignals);
+    if (collectionMode === "today") return todayCollection(visible, signals, nowTick, allSignals, handoffDates);
     if (!["list", "project", "hierarchy", "schedule", "attention"].includes(collectionMode)) return null;
-    return taskCollectionRows(visible, collectionMode, mode === "list" ? listPreset : "", signals, nowTick);
-  }, [visible, collectionMode, mode, listPreset, signals, nowTick, allSignals]);
+    return taskCollectionRows(visible, collectionMode, mode === "list" ? listPreset : "", listSignals, nowTick);
+  }, [visible, collectionMode, mode, listPreset, signals, listSignals, nowTick, allSignals, handoffDates]);
   const orderedDrawerIds = React.useMemo(() => {
     if (!hasDrawer || mode === "projects") return [];
     if (mode === "board") {
@@ -1050,16 +1096,19 @@ function BoardPage(props) {
     [hasNarrowingTaskFilter, liveApprovals.actionable, currentOnly, sessionId],
   );
   const attentionCount = React.useMemo(() => attentionTaskCount(tasks, visible, filters, attentionFilters,
-    mode === "list" && scanTaskIds, sessionId, currentOnly, matchesSearch, historicalIds, signals),
-    [tasks, visible, filters, attentionFilters, mode, scanTaskIds, sessionId, currentOnly, matchesSearch, historicalIds, signals]) +
+    mode === "list" && scanTaskIds, sessionId, currentOnly, matchesSearch, historicalIds, attentionSignals),
+    [tasks, visible, filters, attentionFilters, mode, scanTaskIds, sessionId, currentOnly, matchesSearch, historicalIds, attentionSignals]) +
     scopedUnlinkedPending.length;
   const runningCount = visible.filter(taskRunningLabel).length;
   const emptyProject = selectedProject && !selectedProject.archived &&
     !tasks.some((task) => task.projectId === selectedProject.id);
-  const openScope = (scope, nextMode, activity, grouping = "flat") => {
+  const openScope = (scope, nextMode, activity) => {
+    const grouping = ["schedule", "hierarchy"].includes(nextMode) ? nextMode : "flat";
+    const preset = nextMode === "priority" ? "priority" : "";
+    if (grouping !== "flat" || preset) nextMode = "list";
     if (nextMode === "list") {
       setListGroup(grouping);
-      setListPreset("");
+      setListPreset(preset);
     }
     setScanTaskIds(null);
     setFilters(current => ({ ...EMPTY_FILTERS, ...scope, activity, hiddenTags: current.hiddenTags, onlyHidden: current.onlyHidden }));
@@ -1067,20 +1116,8 @@ function BoardPage(props) {
     setColumnChoice(null);
     setMode(nextMode);
   };
-  const openProject = (id, mode = "board", activity = "recent") => {
-    if (mode === "schedule" || mode === "hierarchy") {
-      openScope({ project: id }, "list", activity, mode);
-      return;
-    }
-    openScope({ project: id }, mode, activity);
-  };
-  const openWorkspaceProject = (id, mode = "board", activity = "recent") => {
-    if (mode === "schedule" || mode === "hierarchy") {
-      openScope({ workspace: id }, "list", activity, mode);
-      return;
-    }
-    openScope({ workspace: id }, mode, activity);
-  };
+  const openProject = (id, mode = "board", activity = "recent") => openScope({ project: id }, mode, activity);
+  const openWorkspaceProject = (id, mode = "board", activity = "recent") => openScope({ workspace: id }, mode, activity);
   const clearScope = () => setFilters((value) => ({ ...value, workspace: "", project: "" }));
   const openAttentionSession = async (id, sourceTask) => {
     if (archiveSessionState(host, id) === "archived") {
@@ -1188,12 +1225,15 @@ function BoardPage(props) {
 
   // Toolbar, scoped overview and open receipts share one request at a time.
   // React's disabled state alone cannot block two activations in the same event batch.
+  const budgetEmpty = Boolean(settings.aiEnabled && usage?.date === localDateKey(nowTick) &&
+    Number.isSafeInteger(settings.dailyAiCallLimit) && settings.dailyAiCallLimit > 0 && usage.budgetUsed >= settings.dailyAiCallLimit);
+  const scanGuard = { expectedRoute: expectedModelRoute(settings, aiRoute, budgetEmpty), expectedScope: data?.scanScope };
   const runScanCommand = async (op, payload, failed, onAccepted) => {
     if (scanMutation.current || (op !== "scan.cancel" && writeBlock)) return false;
     scanMutation.current = true;
     setScanBusy(true);
     try {
-      await command(op, payload);
+      await command(op, op === "scan.cancel" ? payload : { ...payload, ...scanGuard });
       onAccepted?.();
       await reload(true);
       return true;
@@ -1508,9 +1548,7 @@ function BoardPage(props) {
   const retryOutcome = outcome.state === "error" || outcome.cancelled || outcome.discoveryIncomplete || outcome.resultKind === "partial" ||
     (outcome.state === "idle" && Boolean(outcome.startedAt));
   const scanScope = scan.workspaceTitle || t("全部工作区");
-  const budgetEmpty = Boolean(settings.aiEnabled && usage?.date === localDateKey(nowTick) &&
-    Number.isSafeInteger(settings.dailyAiCallLimit) && settings.dailyAiCallLimit > 0 && usage.budgetUsed >= settings.dailyAiCallLimit);
-  const rulesOnly = settings.aiEnabled === false || aiRoute?.ok === false || budgetEmpty;
+  const rulesOnly = !scanGuard.expectedRoute;
   const scanLabel = retryScan ? t("重试扫描") : rulesOnly ? t("从近期会话整理任务") : t("扫描会话");
   const retry = (selection) => startScan(selection.mode === "full" ? "full" : "incremental", selection.workspaceId);
   const scanTooltip = scanFailed ? t("上次扫描失败：{0} · 点击重试", [scanErrorText])
@@ -1612,10 +1650,12 @@ function BoardPage(props) {
       setFilters((value) => ({ ...value, query: "" }));
       searchRef.current?.focus();
     } }, h(Icon, { name: "close", size: 13 })) : null);
+  const scopeName = selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title;
   const headerNode = h("header", { className: "sk-header-v3" },
     h("div", { className: "sk-header-main" },
-      surface === "page" ? h("h1", { className: "sk-title-v3", tabIndex: -1, title: scopedStats ? selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title : undefined },
-        mode === "projects" ? t("项目总览") : mode === "today" ? selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title || t("个人工作台") : scopedStats && (selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title) || (mode === "board" ? t("任务看板") : VIEW_MODES[mode])) : null,
+      surface === "page" ? h("h1", { className: "sk-title-v3", tabIndex: -1, title: scopedStats ? scopeName : undefined },
+        mode === "projects" ? t("项目总览") : mode === "today" ? scopeHeadingText(scopeName) || t("个人工作台") :
+          scopedStats && scopeHeadingText(scopeName) || (mode === "board" ? t("任务看板") : VIEW_MODES[mode])) : null,
       !firstUse && mode !== "maintenance" && statsLine),
     h("div", { className: "sk-header-actions" },
       !isNarrow && showFilters && mode !== "artifacts" ? searchField : null,
@@ -1761,9 +1801,9 @@ function BoardPage(props) {
   const todayProject = mode === "today" && selectedProject && !selectedProject.archived &&
     visible.some(task => !task.archived && task.projectId === selectedProject.id);
   const reviewSnapshot = () => (showProjectOverview || todayProject) && projectReviewSnapshot({ scope: discoveryScope, tasks: reviewTasks,
-    now: Date.now(), signals, dueDate: selectedProject?.dueDate });
+    now: Date.now(), signals, projectChoices, dueDate: selectedProject?.dueDate });
   const portfolioSnapshot = () => portfolioReviewSnapshot(portfolio, signals, Date.now());
-  const projectStripSummary = showProjectOverview ? projectSnapshot(projectTasks, signals) : null;
+  const projectStripSummary = showProjectOverview ? projectSnapshot(projectTasks, attentionSignals) : null;
   const scopeDone = projectAllTasks.reduce((n, task) => n + Number(statusOf(task) === "done"), 0);
   const projectStripTotal = { done: scopeDone, open: projectAllTasks.length - scopeDone };
   const projectHomeOpen = projectHomeExpanded?.scope === discoveryScope
@@ -1884,7 +1924,7 @@ function BoardPage(props) {
       (showFilters || (firstUse && (showProjectFilter || includedWorkspaces.length))) && (!standalone || showProjectFilter) ? h(
             "span",
             { className: "sk-ws-picker" },
-            h("select", { className: "sk-select sk-ws-select", "aria-label": (standalone ? t("按项目筛选") : t("按项目或工作区筛选")), title: selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title || (standalone ? t("按项目筛选") : t("按项目或工作区筛选")), value: scopeValue,
+            h("select", { className: "sk-select sk-ws-select", "aria-label": (standalone ? t("按项目筛选") : t("按项目或工作区筛选")), title: scopeName || (standalone ? t("按项目筛选") : t("按项目或工作区筛选")), value: scopeValue,
               onChange: (event) => selectScopeValue(event.target.value) },
               h("option", { value: "" }, t("全部范围")),
               includedWorkspaces.length ? h("optgroup", { label: t("工作区") }, includedWorkspaces
@@ -2053,6 +2093,9 @@ function BoardPage(props) {
           projectStripSummary.attention.length > (projectHomeOpen ? 1 : 0) ? h("button", { type: "button", className: "sk-btn sk-overview-attention",
             onClick: () => setMode("attention") },
             t("{0} 项待处理", [projectStripSummary.attention.length])) : null,
+          selectedProject && !selectedProject.archived && canCreate && openInbox &&
+            h("button", { type: "button", className: "sk-btn", "aria-haspopup": "dialog", onClick: openInbox },
+              h(Icon, { name: "chat", size: 14 }), t("从会话建卡")),
           selectedProject && !selectedProject.archived && canCreate && data?.capabilities?.projectPlan &&
             h("button", { type: "button", className: "sk-btn", "aria-haspopup": "dialog", onClick: () => setPlanningProject(selectedProject) },
               h(Icon, { name: "spark", size: 14 }), t("拆分项目")),
@@ -2070,20 +2113,25 @@ function BoardPage(props) {
               rulesOnly ? t("从近期会话整理任务") : t("按设置使用 AI 分析"), budgetEmpty ? t("今日分析额度已用完") : ""].filter(Boolean).join(" · "),
             onClick: () => startScan("incremental", scanWorkspace) }, t("扫描此工作区")) : null)),
       h("div", { id: projectHomeId, hidden: !projectHomeOpen, className: cx("sk-project-home", visibleConnections.length && "has-activity") },
-        h(ProjectOverview, { summary: projectStripSummary, project: selectedProject, tasks: projectTasks, today: localDateKey(nowTick),
+        h(ProjectOverview, { projectChoices, summary: projectStripSummary, project: selectedProject, tasks: projectTasks, today: localDateKey(nowTick),
           total: projectAllTasks.length, onEdit: selectedProject && canCreate ? () => setProjectEditor(selectedProject.id) : null,
           historicalOpen, totalOpen: projectStripTotal.open,
-          onOpen: (id, section) => openTaskDrawer(id, false, null, section), onApproval: setApprovalKey, onHistory: () => {
+          onOpen: openReviewTask, onApproval: setApprovalKey, onHistory: () => {
             setFilters(value => ({ ...value, activity: "history", showArchived: false, onlyArchived: false }));
             setListGroup("flat"); setListPreset("open"); setMode("list");
-          } }),
-        projectHomeOpen && visibleConnections.length ? h(ProjectActivity, { key:"activity:" + discoveryScope, scope:discoveryScope, connections:visibleConnections,
+          }, phase: !recovering && projectHomeOpen && !selectedProject?.archived && {
+            scope: discoveryScope, signals, now: nowTick } }),
+        !recovering && projectHomeOpen && visibleConnections.length ? h(ProjectActivity, { key:"activity:" + discoveryScope, scope:discoveryScope, connections:visibleConnections,
           tasks, onSource:setLocalScope, pushToast, onCreated: finishCreatedCard }) : null,
         !visibleConnections.length && scopedConnections.length ? h("p", { className: "sk-overview-paused" }, t("此项目的工具连接已暂停。")) : null,
-        surface === "page" && discoveryDirectories.length ? h(ProjectSuggestions, { key: "suggestions:" + discoveryScope, active:projectHomeOpen,
+        !recovering && surface === "page" && discoveryDirectories.length ? h(ProjectSuggestions, { key: "suggestions:" + discoveryScope, active:projectHomeOpen,
           scope:discoveryScope, directories:discoveryDirectories, connections:knownConnections, supportsAutoImport, reload:() => reload(true),
           onManage:folder => setLocalScope({ scope:discoveryScope, directory:folder, manageDirectory:folder, name:selectedProject?.displayName || selectedProject?.name || selectedWorkspace?.displayTitle || selectedWorkspace?.title, manage:true }) }) : null)) : null,
-    data.storage?.partialBackup
+    recovering && mode !== "maintenance"
+      ? h("div", { className: "sk-board-notice", role: "alert" },
+          t("看板恢复不完整，后台读取、同步和定时备份已暂停。"),
+          h("button", { type: "button", className: "sk-btn", onClick: () => setMode("maintenance") }, t("核对恢复结果")))
+      : !recovering && data.storage?.partialBackup
       ? h("div", { className: "sk-board-notice", role: "alert" },
           t("看板中有无法载入的记录，原文件已保存在 backups 目录。请核对后再同步。"))
       : null,
@@ -2111,7 +2159,7 @@ function BoardPage(props) {
           h("button", { type: "button", className: "sk-text", onClick: () => { pendingHandoff = null; setHandoffTick((value) => value + 1); } }, t("关闭")))
       : null,
     mode === "today"
-      ? h(TodayView, { pageKey, focusCache: todayFocus, boardId: data.storage?.boardId, savedAt: data.storage?.savedAt, taskIndex, taskActions,
+      ? h(TodayView, { pageKey, impact, projectChoices, focusCache: todayFocus, boardId: data.storage?.boardId, savedAt: data.storage?.savedAt, taskIndex, taskActions,
           scheduleDraft, scheduleCache, panelActive, sessionScope: currentOnly ? sessionId : null, standalone,
           briefTasks: reviewTasks, pushToast, collection, welcome: startCard,
           olderCount: filters.activity === "recent" && !filters.query.trim() && visible.length
@@ -2127,7 +2175,7 @@ function BoardPage(props) {
           onPortfolio: portfolio.length > 1 ? () => setReviewPlan(portfolioSnapshot()) : null,
           onMemory: selectedProject ? () => setMemoryId(selectedProject.id) : null,
           onVersions: event => openVersionQueue(collection.versions, event.currentTarget), signals, scopeContext: filters, emptyText, emptyHelp, emptyAction,
-          onOpen: (id, section) => openTaskDrawer(id, false, null, section), otherMatches,
+          onOpen: openReviewTask, otherMatches,
           onBoard: () => {
             if (savedFilters.showArchived) setFilters(current => ({ ...current, showArchived: false, onlyArchived: false }));
             setMode("board");
@@ -2140,8 +2188,8 @@ function BoardPage(props) {
           onProject: canCreate && !tasks.length && !projects.length && !scopeValue ? () => setMode("projects") : null,
           onNew: canCreate && !selectedProject?.archived ? () => openNewTask("backlog") : null })
       : mode === "projects"
-      ? h(ProjectsView, { standalone, onExternal: openExternal, memoryInventory, onMemory: setMemoryId, onExample: () => setReviewPlan(sampleProjectReview()), searchFieldRef: searchRef, pageHeading: surface === "page", onScan: !standalone && !tasks.length ? () => startScan("incremental") : null, scanBusy:scanBlocked || scanRunning, onSources: standalone || surface === "side" ? null : setLocalScope, connections: data?.localSources, projects, workspaces, tasks: projectInventory, historicalIds, signals: projectSignals, onOpen: openProject, onWorkspace: openWorkspaceProject, onNew: canCreate ? () => setProjectEditor("new") : null,
-          listCache: projectList, inspecting: Boolean(drawerId),
+      ? h(ProjectsView, { projectChoices, standalone, onExternal: openExternal, memoryInventory, onMemory: setMemoryId, onExample: () => setReviewPlan(sampleProjectReview()), searchFieldRef: searchRef, pageHeading: surface === "page", onScan: !standalone && !tasks.length ? () => startScan("incremental") : null, scanBusy:scanBlocked || scanRunning, onSources: standalone || surface === "side" ? null : setLocalScope, connections: data?.localSources, projects, workspaces, tasks: projectInventory, historicalIds, signals: projectSignals, onOpen: openProject, onWorkspace: openWorkspaceProject, onNew: canCreate ? () => setProjectEditor("new") : null,
+          listCache: projectList, inspecting: Boolean(drawerId), recovering, onInbox: canCreate ? openInboxFor : null,
           onLinked: async match => {
             const fresh = await reload(true);
             pushToast(fresh ? t("已关联 {0}，打开项目即可查看会话。", [match.tools.map(toolNameOf).join(" · ")]) :
@@ -2154,7 +2202,7 @@ function BoardPage(props) {
           } : null,
           onEdit: setProjectEditor, projectSave, today: localDateKey(Date.now()) })
       : mode === "maintenance"
-      ? h(MaintenanceView, { standalone, data, reload, pushToast, panelActive, startScan, scanBlocked, onScanDetails: setScanDetailsAt,
+      ? h(MaintenanceView, { standalone, data, reload, pushToast, panelActive, startScan, scanGuard, scanBlocked, onScanDetails: setScanDetailsAt,
           onOpen: row => {
             if (taskIndex.get(row.taskId)?.createdAt === row.createdAt) openTaskDrawer(row.taskId);
             else pushToast(t("原任务已变化，请刷新后核对。"), "info");
@@ -2167,8 +2215,8 @@ function BoardPage(props) {
             searchRef, pageRef: artifactPage,
             emptyAction: hasTaskFilters || hiddenByTime ? emptyAction : null, host, desktopFiles, pushToast, onOpen: (id) => openTaskDrawer(id, false) })
         : mode !== "board"
-          ? h(TaskCollection, { key: mode, mode, host, otherMatches, scopeContext: filters, pageKey, listGroup, onListGroup: setListGroup, tasks: visible, collection, projects, signals, allSignals, unlinkedPending: scopedUnlinkedPending,
-              onOpen: (id, section) => openTaskDrawer(id, false, null, section), onAccept: acceptTaskQuick, onContinue: (task, purpose) => beginContinuation(task, purpose), onPreviewArtifact: previewTaskArtifact, onSetDueDate: setTaskDueDate,
+          ? h(TaskCollection, { key: mode, mode, host, otherMatches, scopeContext: filters, pageKey, listGroup, onListGroup: setListGroup, tasks: visible, collection, projects, signals: listSignals, allSignals, unlinkedPending: scopedUnlinkedPending,
+              onOpen: openReviewTask, onAccept: acceptTaskQuick, onContinue: (task, purpose) => beginContinuation(task, purpose), onPreviewArtifact: previewTaskArtifact, onSetDueDate: setTaskDueDate,
               taskActions, openSession: openAttentionSession, reload, pushToast,
               preset: mode === "list" ? listPreset : "", onPreset: setListPreset,
               onOrganizeReview: () => { setListGroup("flat"); setListPreset("review"); setMode("list"); },
@@ -2203,7 +2251,7 @@ function BoardPage(props) {
               signals,
               highlights: taskHighlights,
               pageKey,
-              onOpen: (id, section) => openTaskDrawer(id, false, null, section),
+              onOpen: openReviewTask,
               onApprove: setApprovalKey,
               onAccept: acceptTaskQuick,
               taskActions,
@@ -2222,7 +2270,7 @@ function BoardPage(props) {
                   tasks: byStatus[status] || [],
                   signals,
                   highlights: taskHighlights,
-                  onOpen: (id, section) => openTaskDrawer(id, false, null, section),
+                  onOpen: openReviewTask,
                   onApprove: setApprovalKey,
                   onAccept: acceptTaskQuick,
                   taskActions,
@@ -2259,16 +2307,20 @@ function BoardPage(props) {
     }) : null,
     drawerTask
       ? h(TaskDrawer, { sessionFeed: feed, key: `${drawerTask.id}:${drawerInitialEdit ? "edit" : "view"}`, task: drawerTask, signal: allSignals.get(drawerTask.id), tasks, workspaces, projects,
-          onOpenTask: (id) => openTaskDrawer(id, false, mode === "timeline" && drawer.timelineTrail?.has(id) ? drawer.timelineTrail : null),
-          memoryTasks: visible, prevTaskId: prevDrawerTaskId, nextTaskId: nextDrawerTaskId, initialEditing: drawerInitialEdit, initialSection: drawer.section,
-          ctxProps, settings, aiRoute, budgetEmpty, desktopFiles, canUpdateProgress: !writeBlock && !drawerTaskMissing,
+          impact, relationScope, handoffBoard: data,
+          scopeQueue: reviewingScope ? { key: JSON.stringify([pageKey, listGroup, scanTaskIds && [...scanTaskIds]]), rows: collection.rows } : null,
+          onOpenTask: (id, section, receipt) => drawer.openRelated(id,
+            section || (reviewingScope && hasScopeProposal(taskIndex.get(id)) ? "scope" : null), receipt),
+          memoryTasks: mode === "projects" ? projectInventory : visible, prevTaskId: prevDrawerTaskId, nextTaskId: nextDrawerTaskId,
+          initialEditing: drawerInitialEdit, initialSection: drawer.section,
+          ctxProps, settings, aiRoute, budgetEmpty, desktopFiles, canUpdateProgress: !writeBlock && !drawerTaskMissing && !recovering,
           simpleCompleted: isSimpleTodo(drawerTask, true),
           onSimpleDone: taskActions.complete && !drawerTaskMissing && isSimpleTodo(drawerTask)
             ? () => { closeTaskDrawer(); taskActions.complete(drawerTask); } : null,
           canReviewReferences: surfaceActive && canCreate && !filters.tools?.length,
           missingSource: drawerTaskMissing, onDraftStatus: drawer.rememberDraft, onDiscardDraft: drawer.discard,
           onVersion: taskActions.version,
-          continueOpen: Boolean(quickContinue?.fromDrawer), onContinue: (target, purpose, sessionId, issueFocus) => beginContinuation(drawerTask, purpose, target, sessionId, true, issueFocus),
+          continueOpen: Boolean(quickContinue?.fromDrawer), onContinue: (target, purpose, sessionId, itemFocus) => beginContinuation(drawerTask, purpose, target, sessionId, true, itemFocus),
           onClose: closeTaskDrawer, onChanged: () => reload(true),
           onAskChat: standalone ? null : (task) => openChat({ reference: taskChatReference(task) }, task), pushToast })
       : null,
@@ -2279,7 +2331,9 @@ function BoardPage(props) {
       canReview: surfaceActive && canCreate, reload, onClose: () => setVersionReview(null) }) : null,
     // Keep the editor outside the live drawer/row so a board refresh cannot unmount the user's text.
     continueSource ? h(ContinueTaskModal, {
-      ...continueSource, initialTarget: quickContinue.target, initialPurpose: quickContinue.purpose, initialSessionId: quickContinue.sessionId, issueFocus: quickContinue.issueFocus,
+      handoffBoard: data,
+      memoryTasks: memoryInventory && !recovering ? (mode === "projects" ? projectInventory : visible) : null,
+      ...continueSource, initialTarget: quickContinue.target, initialPurpose: quickContinue.purpose, initialSessionId: quickContinue.sessionId, itemFocus: quickContinue.itemFocus,
       ctxProps, workspaces, pushToast, returnFocus: continuationTrigger,
       expectedRoute: expectedModelRoute(settings, aiRoute, budgetEmpty), onRefreshRoute: () => reload(true),
       onDone: () => { if (quickContinue.fromDrawer) closeTaskDrawer(); void reload(true); },
@@ -2326,19 +2380,19 @@ function BoardPage(props) {
             await reload(true);
           } })
       : null,
-    inboxOpen && host.conversations && surfaceActive ? h(SessionInbox, { feed, host, projects, visibleTasks: visible, tasks: data.tasks, canCreate, pushToast,
+    inboxOpen && host.conversations && surfaceActive && !recovering ? h(SessionInbox, { feed, host, projects, handoffBoard: data, boardId: data.storage?.boardId, visibleTasks: visible, tasks: data.tasks, canCreate, pushToast,
       onExternal: openExternal || (surface === "page" && !connectionExpired && !standalone ? () => {
-        setInboxOpen(false);
+        setInboxOpen(null);
         setLocalScope({ scope: "new" });
       } : null),
       onRefresh: () => reload(true),
       stepLimit: data.capabilities?.sessionChecklistLimit,
-      defaultProjectId: selectedProject && !selectedProject.archived ? selectedProject.id : "",
-      onClose: () => setInboxOpen(false),
-      onOpen: id => { setInboxOpen(false); openTaskDrawer(id, false); },
+      defaultProjectId: inboxOpen.projectId,
+      onClose: () => setInboxOpen(null),
+      onOpen: id => { setInboxOpen(null); openTaskDrawer(id, false); },
       expired: connectionExpired,
       onSave: async (task, updating, linked) => {
-        setInboxOpen(false);
+        setInboxOpen(null);
         if (updating) {
           await reload(true);
           pushToast(linked ? t("已关联并更新「{0}」", [clip(task.title, 60)]) : t("已更新「{0}」", [clip(task.title, 60)]), "info", 3200, "inbox");
@@ -2347,16 +2401,16 @@ function BoardPage(props) {
       } }) : null,
     externalOpen && standalone && surfaceActive ? h(ExternalSessionPicker, {
       projects, tasks, canCreate, expired: connectionExpired,
-      defaultProjectId: selectedProject && !selectedProject.archived ? selectedProject.id : "",
+      defaultProjectId: inboxOpen?.projectId ?? (selectedProject && !selectedProject.archived ? selectedProject.id : ""),
       onClose: () => setExternalOpen(false), onRefresh: () => reload(true),
       onOpen: task => {
         setExternalOpen(false);
-        setInboxOpen(false);
+        setInboxOpen(null);
         openTaskDrawer(task.id, false, null, null, task);
       },
       onDeleted: () => {
         setExternalOpen(false);
-        setInboxOpen(false);
+        setInboxOpen(null);
         setMode("maintenance");
         requestAnimationFrame(() => {
           const trash = rootRef.current?.querySelector(".sk-recovery-list");
@@ -2365,7 +2419,7 @@ function BoardPage(props) {
         });
       },
     }) : null,
-    memoryId ? h(ProjectMemoryModal, { key: memoryId, project: projects.find(project => project.id === memoryId),
+    memoryId ? h(ProjectMemoryModal, { key: memoryId, boardId: data?.storage?.boardId, project: projects.find(project => project.id === memoryId),
       inventory: memoryInventory, tasks: mode === "projects" ? projectInventory : visible,
       onFilters: () => {
         setMemoryId(null);
@@ -2382,10 +2436,14 @@ function BoardPage(props) {
       active: surfaceActive && !connectionExpired && !error && canCreate, refresh: () => reload(true).catch(() => {}),
       onClose: () => setPlanningProject(null),
       onOpen: task => { setPlanningProject(null); openTaskDrawer(task.id, false, null, null, task); } }),
-    reviewPlan ? h(ProjectReviewModal, { snapshot: reviewPlan, current: !connectionExpired && surfaceActive ?
+    reviewPlan && !(reviewPlan.resume && hasDrawer) ? h(ProjectReviewModal, { snapshot: reviewPlan, pageKey, current: !connectionExpired && surfaceActive ?
       (reviewPlan.portfolio ? portfolioSnapshot() : reviewPlan.sample ? sampleProjectReview() : reviewSnapshot()) : null,
+      projectChoices, actionTasks: reviewTasks, signals,
       board: data, refresh: () => reload(true).catch(() => {}),
-      onOpen: id => { setReviewPlan(null); openTaskDrawer(id, false); },
+      onOpen: (id, section, resume) => {
+        if (resume && !sameTaskChoice(resume, taskIndex.get(id))) return;
+        if (openReviewTask(id, section)) setReviewPlan(resume ? { ...reviewPlan, resume } : null);
+      },
       onPlan: canCreate && data?.capabilities?.projectPlan ? project => { setReviewPlan(null); setPlanningProject(project); } : null,
       project: reviewPlan.sample ? null : selectedProject, tasks: visible, route: aiRoute, host, pushToast, onClose: () => setReviewPlan(null) }) : null,
     rankPlan ? h(TodayRankModal, { snapshot: rankPlan, route: aiRoute, host,

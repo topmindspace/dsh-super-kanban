@@ -1,6 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { inspectHost, latestDshTag } from "../scripts/check-dsh-host.mjs";
+import { readFileSync } from "node:fs";
+import { dshReleaseRangeProblem } from "../scripts/validate.mjs";
+
+test("the checkout pins both reviewed DSH tags without promoting them to the market", () => {
+  const read = path => JSON.parse(readFileSync(new URL("../" + path, import.meta.url), "utf8"));
+  const pkg = read("package.json");
+  const market = read("docs/index.json").plugins[0].versions.find(item => item.version === "0.13.1");
+  const pins = ["0.4.0-rc.2", "0.4.1-alpha.1"];
+  assert.equal(pkg.engines.dsh, [market.engines.dsh, ...pins].join(" || "));
+  for (const pin of pins) {
+    assert.ok(!market.engines.dsh.includes(pin));
+    assert.equal(dshReleaseRangeProblem({ ...pkg, engines: { dsh: pin } }), null);
+  }
+  for (const pin of ["0.4.0-rc.3", "0.4.0", "0.4.1-alpha.2", "0.4.1-rc.1", "0.4.1", ">=0.4.0-rc.2"]) {
+    assert.ok(dshReleaseRangeProblem({ ...pkg, engines: { dsh: pin } }), pin);
+  }
+});
 
 test("highest DSH tag uses SemVer order and ignores unrelated or malformed refs", () => {
   const sha = "a".repeat(40);

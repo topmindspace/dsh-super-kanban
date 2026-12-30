@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
@@ -51,12 +52,92 @@ async function fixture(t, { ignoreAbort = false } = {}) {
     await new Promise(resolve => server.close(resolve));
     board.dispose();
   });
-  const polish = signal => fetch("http://127.0.0.1:" + server.address().port + "/command", {
+  const polish = (signal, cancelToken) => fetch("http://127.0.0.1:" + server.address().port + "/command", {
     method: "POST", headers: { "Content-Type": "application/json" }, signal,
-    body: JSON.stringify({ op: "task.polishPrompt", payload: { prompt: "Synthetic draft." } }),
+    body: JSON.stringify({ op: "task.polishPrompt", payload: { prompt: "Synthetic draft.", cancelToken } }),
   });
-  return { board, service, entered, released, disconnected, handled, polish, signal: () => providerSignal, streams: () => streams };
+  const cancel = cancelToken => board.command("task.cancelPolish", { cancelToken });
+  return { board, service, entered, released, disconnected, handled, polish, cancel, signal: () => providerSignal, streams: () => streams };
 }
+
+for (const ignoreAbort of [false, true]) {
+  test("discard reaches only the matching polish with its HTTP response still open; provider cooperates=" + !ignoreAbort,
+    { timeout: 7000 }, async t => {
+      const f = await fixture(t, { ignoreAbort });
+      const first = randomUUID(), second = randomUUID();
+      const pending = f.polish(undefined, first);
+      await f.entered.promise;
+      assert.equal((await f.polish(undefined, first)).status, 409);
+      assert.equal((await f.board.command("task.cancelPolish", { cancelToken: first, id: "card-0" })).status, 400);
+      assert.deepEqual((await f.cancel(randomUUID())).data.data, { cancelled: false });
+      assert.equal(f.signal().aborted, false);
+      assert.deepEqual((await f.cancel(first)).data.data, { cancelled: true });
+      assert.equal(f.signal().aborted, true);
+      const response = await pending;
+      assert.equal(response.status, 409);
+      assert.equal((await response.json()).ok, false);
+      assert.equal((await f.polish(undefined, first)).status, 409, "no second dispatch on replay");
+      assert.equal(f.streams(), 1);
+      const { budgetUsed, attempts, tokens, calls } = f.board.disk().usage;
+      assert.deepEqual({ budgetUsed, attempts, tokens, calls }, { budgetUsed: 1, attempts: 1, tokens: 8, calls: 0 });
+
+      const next = f.board.command("task.polishPrompt", { prompt: "New draft", cancelToken: second });
+      await turn();
+      assert.equal(f.streams(), 2);
+      assert.deepEqual((await f.cancel(first)).data.data, { cancelled: false });
+      assert.equal(f.signal().aborted, false);
+      f.released.resolve();
+      assert.deepEqual((await next).data.data, { prompt: "Synthetic finished polish.", polished: true });
+      assert.equal((await f.polish(undefined, second)).status, 409);
+      const disk = f.board.disk();
+      assert.deepEqual([disk.usage.budgetUsed, disk.usage.attempts, disk.usage.tokens, disk.usage.calls], [2, 2, 20, 1]);
+      for (const token of [first, second]) assert.ok(!JSON.stringify([disk, await f.board.board()]).includes(token));
+    });
+}
+
+test("transport close and repeated explicit discard settle the same charge once", { timeout: 7000 }, async t => {
+  const f = await fixture(t, { ignoreAbort: true });
+  const controller = new AbortController(), token = randomUUID();
+  const pending = f.polish(controller.signal, token).catch(error => error.name);
+  await f.entered.promise;
+  assert.deepEqual((await f.cancel(token)).data.data, { cancelled: true });
+  controller.abort();
+  assert.equal(await pending, "AbortError");
+  assert.deepEqual((await f.cancel(token)).data.data, { cancelled: false });
+  await f.handled.promise;
+  assert.equal((await f.polish(undefined, token)).status, 409);
+  assert.equal(f.streams(), 1);
+  const { budgetUsed, attempts, tokens, calls } = f.board.disk().usage;
+  assert.deepEqual({ budgetUsed, attempts, tokens, calls }, { budgetUsed: 1, attempts: 1, tokens: 8, calls: 0 });
+});
+
+test("early discard fences a delayed polish before reserving quota and validates tokens on both commands", async t => {
+  const f = await fixture(t);
+  f.released.resolve();
+  const before = f.board.disk(), token = randomUUID();
+  assert.equal((await f.cancel()).status, 400);
+  const wrongVersion = token.slice(0, 14) + "1" + token.slice(15);
+  for (const bad of [null, false, 1, {}, [token], "", "draft", wrongVersion, token + " "]) {
+    assert.equal((await f.cancel(bad)).status, 400);
+    assert.equal((await f.polish(undefined, bad)).status, 400);
+  }
+  assert.deepEqual((await f.cancel(token)).data.data, { cancelled: false });
+  assert.equal((await f.polish(undefined, token)).status, 409);
+  assert.equal((await f.polish(undefined, token)).status, 409);
+  assert.equal(f.streams(), 0);
+  assert.deepEqual(f.board.disk(), before);
+  assert.equal((await f.polish(undefined, randomUUID())).status, 200);
+});
+
+test("a separate cancellation cannot stop a legacy polish without a token", { timeout: 7000 }, async t => {
+  const f = await fixture(t);
+  const pending = f.polish();
+  await f.entered.promise;
+  assert.deepEqual((await f.cancel(randomUUID())).data.data, { cancelled: false });
+  assert.equal(f.signal().aborted, false);
+  f.released.resolve();
+  assert.equal((await pending).status, 200);
+});
 
 for (const ignoreAbort of [false, true]) {
   test("closing the polish HTTP connection aborts generation/accounting and frees scans; provider cooperates=" + !ignoreAbort,

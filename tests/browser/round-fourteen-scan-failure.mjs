@@ -47,7 +47,8 @@ export async function verifyCachedFailureRetry(page, fixture) {
   await page.reload();
 
   const notice = page.locator(".sk-scan-result[data-tone=warn]");
-  await notice.getByText(/扫描部分完成/).waitFor();
+  await notice.getByText(/扫描未完成 · 1 个会话读取失败/).waitFor();
+  assert.doesNotMatch(await notice.innerText(), /未失败|下次扫描继续|扫描范围可能已变/);
   const opIs = (r, op) => r.url() === endpoint && r.request().postDataJSON()?.op === op;
   const [details] = await Promise.all([
     page.waitForResponse(r => opIs(r, "scan.details")),
@@ -74,7 +75,9 @@ export async function verifyCachedFailureRetry(page, fixture) {
     dialog.getByRole("button", { name: "重试", exact: true }).click(),
   ]);
   assert.ok(retry.ok(), await retry.text());
-  assert.deepEqual(retry.request().postDataJSON().payload, { id, startedAt: second });
+  const { expectedScope, ...payload } = retry.request().postDataJSON().payload;
+  assert.match(expectedScope, /^[a-f0-9]{64}$/);
+  assert.deepEqual(payload, { id, startedAt: second, expectedRoute: null });
   const { startedAt } = (await retry.json()).data;
   const repaired = await awaitDone(fixture, startedAt);
   assert.equal(repaired.scan.resultKind, "complete");

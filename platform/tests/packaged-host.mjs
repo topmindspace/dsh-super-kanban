@@ -36,9 +36,15 @@ export async function startGuarded(start, context) {
 }
 
 export async function packagedHost(home) {
-  const dataDir = join(home, "local");
   const { folder } = await buildMiniMax({ outDir: join(home, "build") });
   const { start } = await import(pathToFileURL(join(folder, "miniapp/node/server.mjs")));
+  // Share the immutable build only. Each launch still gets its own port,
+  // data directory, loopback guard and service lifetime.
+  const newBoard = root => startBoard(start, folder, join(root, "local"));
+  return { ...await newBoard(home), newBoard };
+}
+
+async function startBoard(start, folder, dataDir) {
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");
   const { port } = probe.address();

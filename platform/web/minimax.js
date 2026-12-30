@@ -8,18 +8,22 @@ boardLifetime.transport = Object.freeze({
   expiredMessage: () => t("工作台连接已失效。请先复制未保存的编辑，再在 MiniMax Code 中刷新或重新打开工作台。"),
 });
 const conversations = miniMaxConversations(app);
-const appendDraft = miniMaxSupports(app, "host.composer.append", app?.host?.composer?.append) ? async (text) => {
-  if (!miniMaxLive()) return "unavailable";
+const composer = app?.host?.composer;
+const append = composer?.append;
+const canAppend = () => miniMaxLive() && window.miniapp === app && app?.host?.composer === composer &&
+  composer?.append === append && miniMaxSupports(app, "host.composer.append", append);
+const appendDraft = async (text) => {
+  if (!canAppend()) return "unavailable";
   try {
-    await app.host.composer.append(text);
-    return "applied";
+    await append.call(composer, text);
+    return miniMaxLive() ? "applied" : "unknown";
   } catch (error) {
     if (error?.code === "USER_CANCELLED") return "cancelled";
     if (error?.code === "TARGET_UNAVAILABLE") return "unbound";
     if (["NOT_ALLOWED", "NOT_PERMITTED", "INVALID_ARGUMENTS", "TEXT_TOO_LARGE"].includes(error?.code)) return "unavailable";
     return "unknown";
   }
-} : null;
+};
 const host = Object.freeze({
   standalone: true,
   conversations,
@@ -33,7 +37,7 @@ const host = Object.freeze({
     get draft() { return t("将追加到打开工作台的对话。请在确认框核对目标。独立窗口可复制草稿。"); },
   }),
   get captureCurrent() { return miniMaxLive() ? conversations?.captureCurrent ?? null : null; },
-  get appendDraft() { return miniMaxLive() ? appendDraft : null; },
+  get appendDraft() { return canAppend() ? appendDraft : null; },
 });
 const root = window.ReactDOM.createRoot(document.getElementById("root"));
 const render = () => root.render(h(LocaleBoundary, { render: () => h(BoardErrorBoundary, null,

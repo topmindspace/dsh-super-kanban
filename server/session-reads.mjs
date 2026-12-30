@@ -81,10 +81,15 @@ if (!isMainThread && workerData?.sessionReads) {
   // and validates metadata/language; a changed log or projection is re-read.
   const source = createSessionSource({ dshHome: workerData.home, parsedCacheLimit: workerData.parsedCacheLimit ?? 1 });
   parentPort.on("message", ({ task, language }) => runWithLanguage(language, () => {
+    if (task.kind === "close") {
+      try { source.close(); } finally { parentPort.close(); }
+      return;
+    }
     try {
       let value;
       switch (task.kind) {
-        case "discover": value = source.discover(); break;
+        case "discover": value = source.discover({ trackParents: true }); break;
+        case "parentClaims": value = source.parentClaimsCurrent(task.lineage, task.phase); break;
         case "liveReview": value = liveReviewSource(source, task.sessionId); break;
         case "nativeArchiveReason": value = source.nativeArchiveReason(task.sessionId); break;
         case "scanRules": case "scanDigest": case "taskRules": case "taskCitations": case "taskVersion": case "taskTodos":
@@ -108,12 +113,20 @@ export function createSessionReadLane(home, { timeoutMs = 30_000, idleMs = 15_00
   let worker = null, retiring = null, active = null, idle = null, stopped = false;
   const queue = [];
 
-  function retire() {
+  function retire(failed = false) {
     clearTimeout(idle);
     if (!worker) return;
     const old = worker;
     worker = null;
-    retiring = old.terminate().catch(() => {}).finally(() => { retiring = null; next(); });
+    // Normal retirement happens between reads, including after a cancelled
+    // decode returns. Let the worker close its own watcher before it exits.
+    // A failed worker cannot be relied on to process a shutdown message.
+    const exit = !failed && old instanceof Worker ? new Promise(resolve => {
+      old.once("exit", resolve);
+      old.ref();
+      old.postMessage({ task: { kind: "close" } });
+    }).catch(() => old.terminate()) : old.terminate();
+    retiring = exit.catch(() => {}).finally(() => { retiring = null; next(); });
   }
 
   function finish(job, error, value) {
@@ -143,7 +156,7 @@ export function createSessionReadLane(home, { timeoutMs = 30_000, idleMs = 15_00
     const failed = active;
     active = null;
     if (failed && !failed.cancelled) finish(failed, unavailable());
-    retire();
+    retire(true);
   }
 
   function next() {
@@ -225,14 +238,17 @@ export function createSessionReadIndex({ discover, apply, ttlMs = 2_000, now = D
       const entry = { controller: new AbortController(), waiters: 0 };
       pending = entry;
       entry.promise = Promise.resolve().then(() => discover(entry.controller.signal))
-        .then((result) => { if (!entry.controller.signal.aborted) publish(version, result); })
+        .then((result) => {
+          if (!entry.controller.signal.aborted) publish(version, result);
+          return result;
+        })
         .finally(() => { if (pending === entry) pending = null; });
     }
     const entry = pending;
     entry.waiters++;
     let onAbort;
     try {
-      await new Promise((resolve, reject) => {
+      return await new Promise((resolve, reject) => {
         onAbort = () => reject(signal.reason);
         signal.addEventListener("abort", onAbort, { once: true });
         entry.promise.then(resolve, reject);

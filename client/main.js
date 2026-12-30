@@ -209,6 +209,7 @@ window.__ModuleLoader__.load({
     }
 
     /* include:task-signal.js */
+    /* include:dependency-impact.js */
 
     function hasPendingSessionTurn(task) {
       return task.status !== "done" && seqOf(task.sessionContext?.pendingUserSeq) !== null;
@@ -251,17 +252,17 @@ window.__ModuleLoader__.load({
     // Disambiguate workspace and project links across the board. Preserve raw
     // names for editing, matching and outgoing model requests.
     function labeledWorkspaces(workspaces, projects) {
-      const names = new Set(projects.flatMap(p => [p.name, p.displayName || p.name]));
-      const labels = briefProjectLabels(workspaces.map(ws => ({ id: ws.id, name: ws.title })));
+      const names = new Set(projects.flatMap(p => [p.name?.trim(), p.displayName?.trim()]).filter(Boolean));
+      const labels = briefProjectLabels(workspaces.map(ws => ({ id: ws.id, name: ws.title })), { forNavigation: true });
       return workspaces.map((ws, i) => {
-        const displayTitle = names.has(ws.title) || names.has(labels[i])
-          ? t("工作区：{0}", [labels[i]]) : labels[i];
+        const displayTitle = names.has(ws.title?.trim()) || names.has(labels[i].trim())
+          ? t("工作区：{0}", [labels[i].trim()]) : labels[i];
         return displayTitle === ws.title ? ws : { ...ws, displayTitle };
       });
     }
 
     function labeledProjects(projects) {
-      const labels = briefProjectLabels(projects);
+      const labels = briefProjectLabels(projects, { forNavigation: true });
       return projects.map((project, i) => labels[i] === project.name ? project :
         { ...project, displayName: labels[i] });
     }
@@ -274,13 +275,15 @@ window.__ModuleLoader__.load({
         context?.project && task.projectId === context.project ? "" : task.projectDisplayName || task.projectName].filter(Boolean).join(" › ");
     }
 
-    function canAcceptTask(task, artifact = primaryArtifactOf(artifactsOf(task))) {
+    function canAcceptTask(task, artifact = primaryArtifactOf(artifactsOf(task)), individual = true) {
       return !task.archived && (isAccepted(task) || (!task.pendingSessions?.length && !taskRunningLabel(task) &&
-        Boolean((task.captureKey && task.attention === "acceptance") || task.needsAcceptanceReview === true || task.acceptanceCriteria || artifact?.kind === "deliverable" || task.status === "done" || task.review?.sessionId)));
+        Boolean((task.captureKey && task.attention === "acceptance") || task.needsAcceptanceReview === true ||
+          task.acceptanceCriteria || artifact?.kind === "deliverable" || task.status === "done" || task.review?.sessionId ||
+          (individual && deliveryActions(task, true).some(version => version.state === "accepted")))));
     }
 
     function awaitsAcceptance(task, signal, artifact) {
-      return signal?.kind === "acceptance" && !signal.versions?.length && !signal.hasHiddenVersions && !isAccepted(task) && canAcceptTask(task, artifact);
+      return signal?.kind === "acceptance" && !signal.versions?.length && !signal.hasHiddenVersions && !isAccepted(task) && canAcceptTask(task, artifact, false);
     }
 
     function unfinishedSubtasks(task) {
@@ -502,7 +505,7 @@ window.__ModuleLoader__.load({
           const reason = boardWriteBlock(previousBoardResponse.payload);
           if (reason) throw Object.assign(new Error(reason), { code: "storage-unavailable", status: 503 });
         }
-        const result = await apiRequest(op.startsWith("backup.") ? "/backup" : "/command", {
+        const result = await apiRequest(["backup.points", "backup.preview", "backup.restore"].includes(op) ? "/backup" : "/command", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ op, payload: payload || {} }),
@@ -947,7 +950,7 @@ window.__ModuleLoader__.load({
 
     /* ============================== drawer v2 ============================= */
 
-    async function copyToClipboard(text) {
+    async function copyToClipboard(text, stillCurrent) {
       const value = String(text || "");
       if (!value) return false;
       try {
@@ -958,6 +961,7 @@ window.__ModuleLoader__.load({
       } catch {
         /* fall through */
       }
+      if (stillCurrent && !stillCurrent()) return false;
       let area;
       const previous = document.activeElement;
       try {
@@ -977,11 +981,20 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /* include:handoff-wait.js */
+    /* include:commitments.js */
+    /* include:wait-reconcile.js */
+    /* include:lesson-suggestion.js */
+    /* include:handoff-memory.js */
     /* include:continuation.js */
 
     function TaskIssues({ task, text, change, submit, busy, clear, inputRef, openSourceSession, onDraft, panelRef }) {
       const severity = { high: 0, medium: 1, low: 2 };
-      const issues = [...(task.issues || [])].sort((a, b) => (severity[a.severity] ?? 9) - (severity[b.severity] ?? 9));
+      // Keep the owner’s unresolved issue visible when following a completed
+      // card, even if the old analysis left several high-severity findings.
+      const issues = [...(task.issues || [])].sort((a, b) =>
+        (task.status === "done" && Number(b.source === "manual") - Number(a.source === "manual")) ||
+        (severity[a.severity] ?? 9) - (severity[b.severity] ?? 9));
       const hasIssues = issues.length > 0;
       const [showAll, setShowAll] = React.useState(false);
       // Native disclosure remains under the reader's control across same-task refreshes.
@@ -1013,7 +1026,7 @@ window.__ModuleLoader__.load({
       for (const item of tasks) {
         if (item.id === currentId) continue;
         if (terms.length) {
-          const fields = [item.id, item.title, item.workspaceTitle, item.projectName,
+          const fields = [item.id, item.title, item.workspaceTitle, item.projectName, item.projectDisplayName,
             ...(item.sessions || []).flatMap((entry) => [entry.title, entry.id])];
           if (!terms.every((term) => fields.some((value) => value?.toLowerCase().includes(term)))) continue;
         }
@@ -1054,9 +1067,10 @@ window.__ModuleLoader__.load({
         card.notes ? h("p", { className: "sk-preserve-lines" }, t("备注"), ": ", card.notes) : null);
     }
 
-    function TaskLinksBody({ task, tasks, projects = [], host, run, onOpenTask, beforeOpenSession, reviewArchivedSession, pushToast }) {
+    function TaskLinksBody({ task, tasks, projects = [], impact, relationScope, host, run, onOpenTask, beforeOpenSession, reviewArchivedSession, pushToast }) {
       const [type, setType] = React.useState("parent");
-      const [other, setOther] = React.useState("");
+      const [other, setOther] = React.useState(null);
+      const [acrossProjects, setAcrossProjects] = React.useState(false);
       const [relationQuery, setRelationQuery] = React.useState("");
       const [query, setQuery] = React.useState("");
       const [catalog, setCatalog] = React.useState(null);
@@ -1110,7 +1124,7 @@ window.__ModuleLoader__.load({
       const duplicateOwner = mergeReady && task.deliverySeries?.some(group =>
         mergeSource.deliverySeries?.some(row => row.key === group.key &&
           row.versions.some(version => group.versions.some(item => item.id === version.id))));
-      const invalidSelection = (keepNextSteps && (!keepNextSteps.length || keepNextSteps.length > 5)) ||
+      const invalidSelection = mergeSource?.scopeProposal || (keepNextSteps && (!keepNextSteps.length || keepNextSteps.length > 5)) ||
         (duplicateOwner && !repairOwners);
       React.useLayoutEffect(() => {
         mergeGate.current.live = liveMerge;
@@ -1126,13 +1140,19 @@ window.__ModuleLoader__.load({
         const picker = mergeSelect.current, doc = picker?.ownerDocument;
         if (doc && doc.activeElement === doc.body) picker.focus({ preventScroll: true });
       }, [busy, mergeId]);
-      const relationOptions = React.useMemo(() => taskPickerOptions(tasks, task.id, relationQuery, index.get(other)),
-        [tasks, task.id, relationQuery, index, other]);
+      // Widen only on deliberate request. Even then the board has removed
+      // hidden tags, retired cards and archived projects from relationScope.
+      const relationIndex = acrossProjects ? relationScope : impact?.index || (relationScope ? null : index);
+      const relationTasks = React.useMemo(() => relationIndex ? [...relationIndex.values()] : [], [relationIndex]);
+      const choice = relationIndex?.get(other?.id);
+      const selected = sameTaskChoice(other, choice) ? choice : null;
+      const relationOptions = React.useMemo(() => taskPickerOptions(relationTasks, task.id, relationQuery, selected),
+        [relationTasks, task.id, relationQuery, selected]);
       const mergeOptions = React.useMemo(() => taskPickerOptions(tasks, task.id, mergeQuery, mergeSource),
         [tasks, task.id, mergeQuery, mergeSource]);
-      const incoming = React.useMemo(() => tasks.flatMap((item) => (item.relations || [])
+      const incoming = React.useMemo(() => relationTasks.flatMap((item) => (item.relations || [])
         .filter((link) => link.taskId === task.id)
-        .map((link) => ({ taskId: item.id, type: link.type }))), [tasks, task.id]);
+        .map((link) => ({ taskId: item.id, type: link.type }))), [relationTasks, task.id]);
       const chooseMergeSource = (id, focusPicker = true) => {
         if (busy || mergeGate.current.pending) return;
         const source = index.get(id);
@@ -1247,25 +1267,35 @@ window.__ModuleLoader__.load({
                 await lookup(query);
               } }, entry.ignored ? t("已忽略") : t("忽略扫描")));
           })) : null,
-        (task.relations || []).map((link) => h("div", { className: "sk-management-row", key: link.type + link.taskId },
+        (task.relations || []).filter(link => relationIndex?.has(link.taskId) || !index.has(link.taskId))
+          .map((link) => h("div", { className: "sk-management-row sk-relation-row", key: link.type + link.taskId },
           h("span", null, RELATION_LABELS[link.type]),
-          h("button", { className: "sk-text", type: "button", disabled: !index.has(link.taskId),
-            onClick: () => onOpenTask(link.taskId) }, index.get(link.taskId)?.title || t("关联任务不可用")),
+          h("button", { className: "sk-text", type: "button", disabled: !relationIndex?.has(link.taskId),
+            onClick: () => onOpenTask(link.taskId, null, taskChoice(relationIndex.get(link.taskId))) },
+            relationIndex?.has(link.taskId) ? dependencyLabel(relationIndex.get(link.taskId)) : t("关联任务不可用")),
           h("button", { className: "sk-btn", type: "button", disabled: busy,
             onClick: () => call("task.relate", { ...link, remove: true, expectedUpdatedAt: task.updatedAt }, t("已移除任务关系")) }, t("移除")))),
-        incoming.map((link) => h("div", { className: "sk-management-row", key: "in:" + link.type + link.taskId },
+        incoming.map((link) => h("div", { className: "sk-management-row sk-relation-row", key: "in:" + link.type + link.taskId },
           h("span", null, link.type === "parent" ? t("子任务卡") : link.type === "depends_on" ? t("依赖此任务") : t("相关任务")),
-          h("button", { className: "sk-text", type: "button", onClick: () => onOpenTask(link.taskId) }, index.get(link.taskId)?.title))),
+          h("button", { className: "sk-text", type: "button", onClick: () => onOpenTask(link.taskId, null, taskChoice(relationIndex.get(link.taskId))) },
+            dependencyLabel(relationIndex.get(link.taskId))))),
+        relationScope && h("label", { className: "sk-check" },
+          h("input", { type: "checkbox", checked: acrossProjects, onChange: event => {
+            setAcrossProjects(event.target.checked); setOther(null);
+          } }), t("跨项目查找，忽略当前筛选（仍排除隐藏和归档任务）")),
         h("div", { className: "sk-batchbar" },
           h("select", { className: "sk-select", "aria-label": t("任务关系类型"), value: type, onChange: (event) => setType(event.target.value) },
             Object.entries(RELATION_LABELS).map(([value, label]) => h("option", { key: value, value }, label))),
           h("input", { className: "sk-input", value: relationQuery, maxLength: 100, "aria-label": t("搜索关系目标"),
             placeholder: host?.standalone ? t("搜索任务") : t("搜索任务、会话或工作区"), onChange: (event) => setRelationQuery(event.target.value) }),
-          h("select", { className: "sk-select", "aria-label": t("关系目标任务"), value: other, onChange: (event) => setOther(event.target.value) },
+          h("select", { className: "sk-select", "aria-label": t("关系目标任务"), value: selected?.id || "",
+            onChange: event => setOther(event.target.value ? taskChoice(relationIndex.get(event.target.value)) : null) },
             h("option", { value: "" }, t("选择任务")),
-            relationOptions.options.map((item) => h("option", { key: item.id, value: item.id }, item.title))),
-          h("button", { className: "sk-btn", type: "button", disabled: busy || !other,
-            onClick: () => call("task.relate", { taskId: other, type, expectedUpdatedAt: task.updatedAt }, t("已更新任务关系"), () => { setOther(""); setRelationQuery(""); }) }, t("添加关系"))),
+            relationOptions.options.map((item) => h("option", { key: item.id, value: item.id }, dependencyLabel(item)))),
+          h("button", { className: "sk-btn", type: "button", disabled: busy || !selected,
+            onClick: () => selected && call("task.relate", { taskId: selected.id, type, expectedUpdatedAt: task.updatedAt }, t("已更新任务关系"), () => { setOther(null); setRelationQuery(""); }) }, t("添加关系"))),
+        type === "depends_on" && h("p", { className: "sk-note-tiny" }, selected
+          ? t("当前任务要等「{0}」完成。", [dependencyLabel(selected)]) : t("请选择当前任务需要等待的前置任务。")),
         relationOptions.more ? h("p", { className: "sk-note-tiny" }, t("显示前 50 项，输入关键词可缩小范围")) : null,
         relationQuery.trim() && relationOptions.empty ? h("p", { className: "sk-note-tiny" }, t("没有匹配的任务")) : null,
         h("section", { className: "sk-management-card", "aria-label": t("合并到当前任务") },
@@ -1285,7 +1315,8 @@ window.__ModuleLoader__.load({
           mergeQuery.trim() && mergeOptions.empty ? h("p", { className: "sk-note-tiny" }, t("没有匹配的任务")) : null,
           mergeId ? h("div", null,
             mergeSource ? h(React.Fragment, null,
-              h("p", null, t("将「{0}」及其来源会话归入当前任务", [mergeSource.title])),
+              mergeSource.scopeProposal ? h("p", { role: "status" }, t("来源任务有待核对的新范围，请先在原卡处理提案再合并。")) :
+                h("p", null, t("将「{0}」及其来源会话归入当前任务", [mergeSource.title])),
               archive ? h("p", { role: "status" }, t("合并后，当前任务将归入已归档项目「{0}」。", [archive.name])) : null,
               mergePreviewRow(task, t("保留的任务")), mergePreviewRow(mergeSource, t("来源任务"))) : null,
             duplicateOwner && h("label", { className: "sk-merge-repair" },
@@ -1552,7 +1583,7 @@ window.__ModuleLoader__.load({
           const maxX = Math.min(box.right, scope?.right ?? box.right) - width - 8;
           const minY = box.top + 8, maxY = box.bottom - height - 8;
           const rect = trigger.getBoundingClientRect(), dx = rect.left - origin.left, dy = rect.top - origin.top;
-          placedAt.current = rect;
+          placedAt.current = { rect, width: window.innerWidth, height: window.innerHeight };
           const x = anchor.x + dx, y = anchor.y + dy;
           const left = x > maxX ? Math.min(anchor.right + dx - width, maxX) : x;
           const top = y > maxY ? Math.min(anchor.above + dy - height, maxY) : y;
@@ -1584,13 +1615,19 @@ window.__ModuleLoader__.load({
           // header), or a delayed scroll already accounted for at open, does not move the menu.
           const trigger = anchor.trigger, target = event.target;
           if (trigger.isConnected && target !== window && !target?.contains?.(trigger)) return;
-          const rect = trigger.isConnected && trigger.getBoundingClientRect(), previous = placedAt.current;
+          const rect = trigger.isConnected && trigger.getBoundingClientRect(), previous = placedAt.current?.rect;
           if (!rect || !previous || Math.abs(rect.left - previous.left) > 0.5 || Math.abs(rect.top - previous.top) > 0.5)
             dismiss(menuRef.current?.contains(document.activeElement));
         };
         document.addEventListener("pointerdown", outside, true);
         window.addEventListener("scroll", scroll, true);
-        const resize = () => dismiss(menuRef.current?.contains(document.activeElement));
+        const resize = () => {
+          // Chromium can deliver a queued resize after the menu has already
+          // been placed at the new dimensions. Keep its keyboard focus then.
+          const placed = placedAt.current;
+          if (anchor.trigger.isConnected && placed?.width === window.innerWidth && placed.height === window.innerHeight) return;
+          dismiss(menuRef.current?.contains(document.activeElement));
+        };
         window.addEventListener("resize", resize);
         return () => {
           document.removeEventListener("pointerdown", outside, true);
@@ -1663,12 +1700,17 @@ window.__ModuleLoader__.load({
     const floatingHiddenTags = createStore(readFilters("page").hiddenTags);
 
     /* include:review-facts.js */
+    /* include:phase-results.js */
+    /* include:project-digest.js */
     /* include:project-review.js */
     /* include:project-review-modal.js */
     /* include:project-planner.js */
     /* include:memory-candidates.js */
     /* include:project-memory.js */
+    /* include:acceptance-lesson.js */
     /* include:project-match.js */
+    /* include:project-risk.js */
+    /* include:project-action.js */
     /* include:projects.js */
 
     /* include:timeline.js */
@@ -1692,7 +1734,7 @@ window.__ModuleLoader__.load({
       const recent = hiddenTags?.size ? rows.filter(({ task }) => !taskHasHiddenTag(task, hiddenTags)) : rows;
       return {
         acceptance: recent.filter(({ task, signal, artifact }) =>
-          signal?.kind === "acceptance" && !isAccepted(task) && canAcceptTask(task, artifact))
+          signal?.kind === "acceptance" && !isAccepted(task) && canAcceptTask(task, artifact, false))
           .sort((a, b) => acceptanceEvidenceAt(b) - acceptanceEvidenceAt(a)),
         attention: rows.filter(({ signal }) => signal),
         running: recent.filter(({ task }) => taskRunningLabel(task)),
@@ -2071,6 +2113,8 @@ window.__ModuleLoader__.load({
 
     /* include:delivery-archive.js */
     /* include:deliveries.js */
+    /* include:acceptance-proof.js */
+    /* include:proof-followup.js */
 
     function scanProgressInfo(scan, usage, settings) {
       if (scan.cancelling) return { label: t("正在取消扫描…") };
@@ -2139,7 +2183,7 @@ window.__ModuleLoader__.load({
       }, [startedAt]);
       const ids = detail ? [...new Set([...detail.createdIds, ...detail.updatedIds])] : [];
       const selected = ids.map((id) => tasks.get(id)).filter(Boolean);
-      const reasons = { "session-changed": t("会话日志已更新，请重新扫描"),
+      const reasons = { "session-changed": t("会话内容或扫描范围可能已变，请核对后重新扫描。"),
         "session-identity-mismatch": t("日志与会话 ID 不一致，请检查日志是否放错目录后重试"),
         "session-log-too-large": t("日志超出读取大小上限"), "empty-session-log": t("日志中没有可读取的会话事件"),
         "invalid-session-file": t("会话日志格式无效"), "zstd-decompress-failed": t("会话日志解压失败"),
@@ -2164,7 +2208,7 @@ window.__ModuleLoader__.load({
             h("p", null, detail.scan.message),
             scanAiIssue(detail.scan) && onAiSettings ? h("button", {type:"button", className:"sk-text",
               onClick:onAiSettings}, t("查看分析设置")) : null,
-            detail.failures.length ? h("section", null, h("h4", null, t("{0} 个失败会话", [detail.failures.length])),
+            detail.failures.length ? h("section", null, h("h4", null, detail.failures.length === 1 ? t("1 个失败会话") : t("{0} 个失败会话", [detail.failures.length])),
               detail.failures.slice(0, limit).map((failure) => h("div", { className: "sk-management-row", key: failure.id },
                 h("span", null, failure.title, h("small", { className: "sk-note-tiny" }, " · ", reasons[failure.reason] || reasons.unreadable)),
                 h("button", { type: "button", className: "sk-text", onClick: () => openSession(failure.id) }, t("打开会话")),
@@ -2207,9 +2251,12 @@ window.__ModuleLoader__.load({
     /* include:today.js */
     /* include:personal-workspace.js */
     /* include:session-insights.js */
+    /* include:progress-reconcile.js */
     /* include:session-history.js */
     /* include:session-feed.js */
     /* include:session-review.js */
+    /* include:reply-evidence.js */
+    /* include:reply-placement.js */
     /* include:transcript-review.js */
     /* include:session-inbox.js */
     /* include:board-page.js */

@@ -121,13 +121,32 @@ test("Grok Build ignores known ACP configuration and usage events without projec
   assert.equal(parse([question, ...meta, response]), null);
 });
 
+test("Grok ACP applies the main-session metadata checks to pasted and selected transcripts alike", () => {
+  const selected = { source: "grok", raw: question.params.sessionId, count: grok.length };
+  for (const mode of [undefined, selected, { ...selected, history: true }]) {
+    const read = rows => pastedToolLog(log(rows), mode);
+    const clean = structuredClone(grok);
+    Object.assign(clean[0].params._meta, { session_kind: null, subagent_depth: 0, is_background: false });
+    assert.deepEqual(read(clean).pairs, [{ request, reply }]);
+    for (const flag of [{ session_kind: "subagent" }, { sessionKind: "subagent" }, { subagent_depth: 1 },
+      { fork_parent_prompt_id: "p" }, { inherited_prefix_len: 1 }, { fork_context_source: "another" },
+      { forked_at: 123 }, { is_archived: true }, { isDeleted: true }, { isBackground: true }]) {
+      for (const index of [0, 1, 2]) {
+        const rows = structuredClone(grok);
+        Object.assign(rows[index].params._meta, flag);
+        assert.equal(read(rows), null);
+      }
+    }
+  }
+});
+
 test("hidden and child markers on ACP event, update or content metadata never expose either speaker", () => {
   const flags = [{ isMeta: true }, { ignored: true }, { isIgnored: true }, { isVisible: false },
     { display: false }, { isInternal: true }, { isSynthetic: true }, { syntheticPrompt: true },
     { synthetic_prompt: true }, { hideFromScrollback: true },
     { hostTurn: true }, { _meta: { hidden: true } }, { parentToolCallId: "other" },
     { parent_tool_call_id: "other" }, { subagentId: "other" }, { subagent_id: "other" },
-    { parentSessionId: "other" }, { parent_session_id: "other" }];
+    { parentSessionId: "other" }, { parent_session_id: "other" }, { session_kind: "subagent" }, { subagent_depth: 1 }];
   for (const flag of flags) for (const i of [0, 1]) for (const level of [0, 1, 2]) {
     const rows = structuredClone(grok);
     const { params } = rows[i];

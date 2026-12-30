@@ -58,6 +58,7 @@ test("an archived acceptance cannot be reopened by add, uncheck, import or merge
   // Not a read-only archive: metadata edits and retiring completed checklist entries remain supported.
   await ok(f, "task.update", {patch:{notes:"Correct typo"}});
   const removed = await ok(f,"task.removeSubtask", {subtaskId:"s-signed-off"});
+  assert.equal(removed.acceptedAt, archived.acceptedAt);
   assert.equal(removed.status,"done"); assert.equal(removed.completionBasis,"user"); assert.equal(removed.archived,true);
   await ok(f,"task.archive",{archived:false});
   assert.equal((await ok(f,"task.addSubtask",{text:"new follow-up"})).status,"in_progress");

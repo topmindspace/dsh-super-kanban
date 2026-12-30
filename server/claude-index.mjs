@@ -3,6 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { indexDirectory, SOURCE_LIMIT, folderBatchSize, matchesIndexFolder } from "./source-records.mjs";
 
+// Agent entries can carry the main session ID. Use the same boundary for
+// ownership, title discovery and the optional transcript read.
+export function claudeChild(row) {
+  const child = value => value?.isSidechain || value?.agentId || value?.parent_tool_use_id;
+  return child(row) || child(row.message);
+}
+
 function readFull(fd, buffer, length, pos) {
   let total = 0;
   while (total < length) {
@@ -44,7 +51,7 @@ function readClaudeRecord(file, id, titleDirectory) {
         if (record.cwd && !line.includes('"custom-title"') && !line.includes('"ai-title"')) continue;
         let row;
         try { row = JSON.parse(line.toString("utf8")); } catch { continue; }
-        if (!row || row.isSidechain || (row.sessionId && row.sessionId !== id)) continue;
+        if (!row || claudeChild(row) || (row.sessionId && row.sessionId !== id)) continue;
         if (!record.cwd && row.sessionId === id) record.cwd = indexDirectory(row.cwd);
         // Slugs are deliberately lossy (including Unicode). Once the first
         // verified cwd is foreign, do not collect a title or inspect its tail.

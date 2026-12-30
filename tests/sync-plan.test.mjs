@@ -355,6 +355,9 @@ test("checklist choice determines progress without changing manual locks", () =>
   assert.equal(preview.merged.tasks[0].progress, 0);
   const selected = planSync({ ...args, choices: { [preview.conflicts[0].id]: "incoming" } });
   assert.equal(selected.merged.tasks[0].progress, 100);
+  // Accepting the checklist moves the computed progress from kept to adopted.
+  assert.deepEqual([preview, selected].map(plan =>
+    [plan.automatic.length + plan.conflicts.length, plan.retained.length]), [[1, 1], [2, 0]]);
   local.progress = 37;
   local.lockedFields = ["progress"];
   const locked = planSync(args);

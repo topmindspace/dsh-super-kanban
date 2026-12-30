@@ -11,7 +11,7 @@ function boardWriteBlock(board, expired = false, readError = false) {
 function writesBoardRecords(op) {
   if (["task.continuePrompt", "task.nativeArchivePreview", "task.polishPrompt", "source.activity", "source.list",
     "source.matches", "source.suggest", "source.directories", "source.preview"].includes(op)) return false;
-  return op === "transcript.apply" || op === "external.create" || /^(task|idea|project|settings|source)\./.test(op) ||
+  return op === "handoff.wait" || op === "transcript.apply" || op === "external.create" || /^(task|idea|project|settings|source)\./.test(op) ||
     ["scan.start", "scan.retry", "session.unignore"].includes(op);
 }
 

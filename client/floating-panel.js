@@ -446,7 +446,8 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
         // Keep the running count even when the badge prioritizes the request.
         const detail = selected === "running" ? [running]
           : selected === "recent" ? [STATUS_META[status].label, running || signal?.label, progressLabel === t("进度未知") ? "" : progressLabel, relTime(taskActivityAt(task))]
-          : [signal?.label, version ? deliveryActionText(version) : deliverable?.name || signal?.text, at ? relTime(at) : ""];
+          : [signal?.label, version ? deliveryActionText(version) : deliverable?.name ||
+            (signal?.kind !== "dependency" && signal?.text), at ? relTime(at) : ""];
         return h("article", { key: task.id, className: "sk-float-row" },
           h("div", { className: "sk-float-row-head" },
             h("span", { className: cx("sk-dot", "is-" + status), title: STATUS_META[status].label }),
@@ -576,6 +577,8 @@ function FloatingPanel({ host, prefs, open, sessionStatuses }) {
       onClose: () => setApprovalKey(null),
     }) : null,
     showPanel && continueSource ? h(ContinueTaskModal, {
+      handoffBoard: data,
+      memoryTasks: !writeBlock ? tasks.filter(task => !taskHasHiddenTag(task, hiddenTags)) : null,
       ...continueSource, initialTarget: "session", initialPurpose: continuation.purpose || "verify", initialSessionId: continuation.sessionId,
       ctxProps: { host }, workspaces: data?.workspaces, pushToast: setMessage, feedback: message,
       expectedRoute: expectedModelRoute(data?.settings, data?.aiRoute), onRefreshRoute: () => reload(true),

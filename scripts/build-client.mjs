@@ -4,12 +4,13 @@ import { createHash, randomUUID } from "node:crypto";
 import messages from "../locales/en.mjs";
 import { portfolioActionKind } from "../server/portfolio-actions.mjs";
 import { briefEvents, briefProjects } from "../server/brief-events.mjs";
-import { projectPlanTitleKey } from "../server/project-plan.mjs";
+import { projectPlanDetails, projectPlanTitleKey } from "../server/project-plan.mjs";
+import { lessonFieldSafe, lessonFingerprint, lessonReceipt, safeMemoryText } from "../server/projects.mjs";
 import { analysisLabelKey } from "../server/analysis-text.mjs";
-import { sourcePlaceholder, projectContextTitle, continuationWork, continuationCaution, portableHandoff } from "../server/portable-handoff.mjs";
+import { HANDOFF_WAIT_LIMITS, sourcePlaceholder, projectContextTitle, continuationWork, continuationCaution, handoffLineGuard, portableHandoff } from "../server/portable-handoff.mjs";
 import { CAPTURE_LINK_LIMIT, captureLinks, isSimpleTodo, sessionStepChoices } from "../server/session-plan.mjs";
 import { boundedTodoProgress } from "../server/todo-progress.mjs";
-import { currentAcceptanceReceipt } from "../server/acceptance.mjs";
+import { currentAcceptanceReceipt, taskVerificationPending } from "../server/acceptance.mjs";
 import { deliveryActions, deliveryEvidence } from "../server/delivery-versions.mjs";
 import { readTranscriptRow, pastedToolLog } from "../server/manual-transcript.mjs";
 import { pastedAntigravity } from "../server/antigravity-transcript.mjs";
@@ -50,6 +51,7 @@ export function assembleClient({ web = false, adapter = "", version } = {}) {
     read("main.js").replace(/^    \/\* include:([\w.-]+) \*\/$/gm, (_, name) => {
       if (name === "locale") return locale;
       if (name === "session-steps") return [
+        "    const HANDOFF_WAIT_LIMITS = Object.freeze(" + JSON.stringify(HANDOFF_WAIT_LIMITS) + ");",
         `    const CAPTURE_LINK_LIMIT = ${CAPTURE_LINK_LIMIT};`,
         "    " + readTranscriptRow.toString(),
         "    " + pastedAntigravity.toString(),
@@ -61,19 +63,25 @@ export function assembleClient({ web = false, adapter = "", version } = {}) {
         "    " + briefProjects.toString(),
         "    " + deliveryEvidence.toString(),
         "    " + deliveryActions.toString(),
+        "    " + safeMemoryText.toString(),
+        "    " + lessonFieldSafe.toString(),
+        "    " + lessonReceipt.toString(),
+        "    " + lessonFingerprint.toString(),
         "    " + portfolioActionKind.toString(),
         "    " + isSimpleTodo.toString(),
         "    " + sessionStepChoices.toString(),
         "    " + projectPlanTitleKey.toString(),
+        "    " + projectPlanDetails.toString(),
         "    " + analysisLabelKey.toString(),
         "    " + sourcePlaceholder.toString(),
         "    " + projectContextTitle.toString(),
         "    " + continuationWork.toString(),
         "    " + continuationCaution.toString(),
+        "    " + handoffLineGuard.toString(),
         "    " + portableHandoff.toString(),
       ].join("\n");
       if (name === "todo-progress") return "    " + boundedTodoProgress.toString();
-      if (name === "acceptance") return "    " + currentAcceptanceReceipt.toString();
+      if (name === "acceptance") return "    " + currentAcceptanceReceipt.toString() + "\n    " + taskVerificationPending.toString();
       if (included.has(name)) throw new Error("Duplicate client include: " + name);
       included.add(name);
       if (name === "board.css") {

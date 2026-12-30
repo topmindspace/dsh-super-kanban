@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createKanbanService } from "../server/service.mjs";
 import { createStore, createEmptyState, HISTORY_LIMIT } from "../server/store.mjs";
-import { currentAcceptanceReceipt } from "../server/acceptance.mjs";
+import { currentAcceptanceReceipt, proposalKey } from "../server/acceptance.mjs";
 import { cardFixture } from "./helpers/card-write-fixture.mjs";
 
 const id = "card-0", stamp = "2026-02-01T12:00:00.000Z";
@@ -21,6 +21,58 @@ const ok = async (f,op,p) => {
 };
 const get = (f, key=id) => f.disk().tasks.find(card => card.id === key);
 const accepts = task => task.history.filter(entry => entry.action === "accept");
+
+test("a pending DSH proposal protects the accepted fields on older readers without changing live user locks", async t => {
+  const proposal = { title: "Booth application", goal: "Book a booth", subtasks: [], nextSteps: ["Send proof"],
+    engine: "llm", sessionId: "session-0", seq: 14 };
+  proposal.id = proposalKey(proposal);
+  const locks = ["goal", "priority", "status"];
+  const f = fixture(t, 2, state => {
+    for (const card of state.tasks) Object.assign(card, { acceptedAt: stamp, completionBasis: "user", status: "done",
+      lockedFields: locks.slice() });
+    state.tasks[0].scopeProposal = proposal;
+  });
+  const stored = get(f);
+  for (const key of ["title", "goal", "status", "nextSteps", "subtasks", "progress", "keyFacts"])
+    assert.ok(stored.lockedFields.includes(key), "a pre-proposal reader can overwrite " + key);
+  assert.deepEqual(get(f, "card-1").lockedFields, locks);
+  await ok(f, "task.update", { id: "card-1", patch: { notes: "An unrelated edit" } });
+  f.restart();
+  const live = (await f.board()).data.tasks.find(row => row.id === id);
+  assert.deepEqual(live.lockedFields, locks);
+  assert.deepEqual(live.scopeProposal, proposal);
+  assert.deepEqual((await f.get("/export")).data.state.tasks.find(row => row.id === id).lockedFields, locks);
+  await ok(f, "task.resolveScope", { id, proposalId: proposal.id, action: "ignore",
+    expectedUpdatedAt: live.updatedAt, expectedCreatedAt: live.createdAt });
+  assert.deepEqual(get(f).lockedFields, locks);
+  assert.equal(get(f).acceptedAt, stamp);
+});
+
+for (const action of ["delete", "merge"]) {
+  test("DSH protects the original scope in a " + action + " snapshot before an older reader can undo it", async t => {
+    const proposal = { title: "Booth", goal: "Apply for a booth", subtasks: [], nextSteps: ["Submit the form"],
+      engine: "rules", sessionId: "session-0", seq: 14 };
+    proposal.id = proposalKey(proposal);
+    const f = fixture(t, 1, state => Object.assign(state.tasks[0], { status: "done", completionBasis: "user",
+      acceptedAt: stamp, scopeProposal: proposal, lockedFields: ["status"] }));
+    const sourceId = action === "merge" ? (await ok(f, "task.create", { title: "Extra note" })).id : id;
+    await ok(f, "task." + action, { id, sourceId });
+    const field = action === "merge" ? "beforeTarget" : "task";
+    const snapshot = f.disk().recovery[0][field];
+    assert.equal(snapshot.id, id);
+    for (const key of ["title", "goal", "status", "nextSteps", "subtasks", "progress", "keyFacts"])
+      assert.ok(snapshot.lockedFields.includes(key), key);
+    f.restart();
+    const exported = (await f.get("/export")).data.state.recovery[0][field];
+    assert.deepEqual(exported.lockedFields, ["status"]);
+    assert.deepEqual(exported.scopeProposal, proposal);
+    await ok(f, "task.restore", { id: sourceId });
+    const live = (await f.board()).data.tasks.find(row => row.id === id);
+    assert.equal(live.acceptedAt, stamp);
+    assert.deepEqual(live.lockedFields, ["status"]);
+    assert.deepEqual(live.scopeProposal, proposal);
+  });
+}
 
 test("manual Done is not a receipt: explicit acceptance commits once, survives bounded history, backup restore and restart", async t => {
   const f=fixture(t);
@@ -88,4 +140,16 @@ test("guarded mixed batch is atomic on stale revisions and open checklists and c
   args.revisions[second]=checked.updatedAt;
   assert.equal((await ok(f,"task.confirmCompleted",args)).count,2);
   assert.ok(f.disk().tasks.every(task=>task.acceptedAt && accepts(task).length===1));
+});
+
+test("edits to an accepted goal or next step invalidate the receipt even after history rotates", async t => {
+  const f = fixture(t);
+  for (const patch of [{ goal: "A different assignment" }, { nextSteps: ["Review the new brief"] }]) {
+    const accepted = await ok(f, "task.accept", { id });
+    for (let i = 0; i <= HISTORY_LIMIT; i++) await ok(f, "task.update", { id, patch: { notes: String(i) } });
+    assert.equal(get(f).acceptedAt, accepted.acceptedAt);
+    const changed = await ok(f, "task.update", { id, patch });
+    assert.equal(currentAcceptanceReceipt(changed), null);
+    assert.equal(changed.needsAcceptanceReview, true);
+  }
 });

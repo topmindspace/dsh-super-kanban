@@ -50,6 +50,7 @@ export async function verifyBackupGoals(page, url, language) {
   await maintenance.getByText(en ? /uploads it to your current DSH/ : /上传到当前 DSH/).waitFor();
   await input.setInputFiles(recordsFile);
   const preview = maintenance.locator(".sk-restore-preview");
+  await preview.getByText(en ? /After restore, incremental scans/ : /恢复后按最近/).waitFor();
   await preview.getByText(en ? /Created at .*GMT-[78]/ : /生成于本地时间 .*GMT\+9/).waitFor();
   await preview.getByRole("button", { name: en ? "Cancel" : "取消" }).click();
   if (!en) {

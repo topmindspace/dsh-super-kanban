@@ -9,6 +9,7 @@ import { pipeline } from "node:stream/promises";
 import { isDeepStrictEqual } from "node:util";
 import { badRequest, conflict, isStorageFull, readBody } from "./http.mjs";
 import { t, runWithLanguage, currentLanguage } from "./i18n.mjs";
+import { recoveryConflict } from "./store.mjs";
 import { readRelay, sealRelay } from "./paired-relay.mjs";
 import { regular, unavailable } from "./private-sidecar.mjs";
 import { BACKUP_FILE_LIMIT, encodeBackupFile, standaloneBackupState, standaloneExport } from "./backup-file.mjs";
@@ -17,6 +18,7 @@ import { ARCHIVE_LIMITS, installArchiveRows, validArchiveRow, withArchiveReader,
 import { deliveryVersionMap, validDeliverySeries } from "./delivery-versions.mjs";
 import { portableState, taskId } from "./portable-state.mjs";
 
+import { restoreConsentHash, restoreConsentSummary } from "./restore-policy.mjs";
 import { incomingSync, outgoing } from "./sync-ledger.mjs";
 import { LOCK_MAGIC, decryptPackage, encryptPackage, manualKey } from "./package-lock.mjs";
 
@@ -92,6 +94,7 @@ function fullBoard(state, standalone) {
   const { version, tasks, projects, ideas, localSources, externalImportExclusions, settings,
     usage, ignoredSessions, suppressedSessions, deletedLog, recovery, workspaces, activity } = state;
   return { ok: true, generatedAt: new Date().toISOString(), state: { version, tasks, projects, ideas,
+    ...(state.recoveryRequired && { recoveryRequired: "partial" }),
     localSources, externalImportExclusions, settings, usage, ignoredSessions, suppressedSessions,
     deletedLog, recovery, workspaces, activity } };
 }
@@ -99,10 +102,21 @@ function fullBoard(state, standalone) {
 // A short lease captures the board and archive manifest. All source values
 // are encoded before yielding, but reading BLOBs, hashing and encrypting happen
 // without the board lease. A second lease checks every cursor before publish.
-function prepare({ store, standalone, current }, mode, reset, channel) {
+function prepare({ store, standalone, current }, mode, { reset, channel, scheduled = false } = {}) {
   const dir = store.dir;
+  function checkedBoard() {
+    const state = current();
+    // Only a manual, labelled rescue export can carry an incomplete board.
+    if (state.recoveryRequired && (mode !== "full" || scheduled)) throw recoveryConflict();
+    return state;
+  }
+  // An empty board has no file until its first edit. Persist that baseline
+  // before writing a sync cursor or scheduled history that outlives the app.
+  if ((mode === "sync" || scheduled) && !fs.lstatSync(store.stateFile, { throwIfNoEntry: false })) {
+    store.saveState(checkedBoard());
+  }
   const { state, rows } = store.withCurrentBoard(() => ({
-    state: current(), rows: withArchiveReader(dir, rows => rows),
+    state: checkedBoard(), rows: withArchiveReader(dir, rows => rows),
   }));
   const savedAt = state.savedAt, revision = hash(JSON.stringify(rows));
   // Do not report a full backup as successful if a fresh board would reject it.
@@ -119,7 +133,7 @@ function prepare({ store, standalone, current }, mode, reset, channel) {
   const transfer = portable?.sync && { packet: portable.sync.packet, sequence: portable.sync.sequence, full: !portable.sync.parent };
   return { payload: { dir, board, sources, index }, transfer, commit(install) {
     store.withCurrentBoard(() => {
-      if (current().savedAt !== savedAt || withArchiveReader(dir, rows => hash(JSON.stringify(rows))) !== revision) throw stale();
+      if (checkedBoard().savedAt !== savedAt || withArchiveReader(dir, rows => hash(JSON.stringify(rows))) !== revision) throw stale();
       install?.();
       portable?.publish?.();
     });
@@ -246,7 +260,7 @@ export async function streamPackage(fd, res, mode, transfer) {
 }
 
 export function scheduledPackage(options, writer, publish) {
-  const plan = prepare(options, "full");
+  const plan = prepare(options, "full", { scheduled: true });
   return stage(options.store.dir, { payload: plan.payload, writer },
     install => plan.commit(() => publish(install)));
 }
@@ -260,7 +274,7 @@ export async function sendBoardPackage(req, res, { store, standalone, current })
   const manual = input.password === undefined ? null : await manualKey(input.password);
   try {
     return await temporary(store, async fd => {
-      const plan = prepare({ store, standalone, current }, input.mode, input.reset);
+      const plan = prepare({ store, standalone, current }, input.mode, { reset: input.reset });
       await assemble({ fd, payload: plan.payload, manual });
       manual?.key.fill(0);
       plan.commit();
@@ -470,7 +484,7 @@ export async function receiveBoardPackage(req, confirm, options) {
 // Background and manual transfers must pass the very same validation, file
 // binding checks, board transaction and rollback paths. No synthetic HTTP.
 export function sendPairedPackage(options, channel, reset, writer, finish) {
-  const plan = prepare(options, "sync", reset, channel);
+  const plan = prepare(options, "sync", { reset, channel });
   if (!plan) return null;
   const job = { payload: plan.payload, relay: writer.key, packet: plan.transfer.packet };
   return stage(writer.dir, job, install =>
@@ -513,6 +527,7 @@ function applyPackage({ meta, checksum, backup, fd, positions, choices, encrypte
   const sync = meta.mode === "sync";
   if (sync !== Boolean(meta.sync)) throw invalid();
   const portable = meta.mode !== "full";
+  if (portable && state.recoveryRequired) throw recoveryConflict();
   if (!portable && meta.source !== hostName(standalone)) {
     throw badRequest(t("完整备份仅用于原宿主。请在来源端导出跨宿主迁移包。"));
   }
@@ -535,10 +550,14 @@ function applyPackage({ meta, checksum, backup, fd, positions, choices, encrypte
   }
   const plan = store.withCurrentBoard(() => planFiles(store.dir, incoming, meta.files, portable, bindings));
   const expectedSavedAt = state.savedAt;
-  const backupHash = hash(JSON.stringify([checksum, expectedSavedAt, plan.revision, exchange?.revision]));
+  const consentHash = !portable && !standalone && restoreConsentHash(state, next);
+  const backupHash = hash(JSON.stringify([checksum, expectedSavedAt, plan.revision, exchange?.revision,
+    ...(consentHash ? [consentHash] : [])]));
   const { mode, source, files, skipped, detached, converted } = meta;
   const preview = {
     mode, source, encrypted, expectedSavedAt, backupHash, duplicates, skipped, detached, converted,
+    ...(next.recoveryRequired && { recoveryRequired: next.recoveryRequired }),
+    ...(!portable && !standalone && { consent: restoreConsentSummary(next) }),
     ...(typeof backup.generatedAt === "string" && Number.isFinite(Date.parse(backup.generatedAt)) &&
       { generatedAt: Date.parse(backup.generatedAt) }),
     ...(exchange && { sequence: meta.sync.sequence, delta: !!meta.sync.parent, summary: exchange.summary,
@@ -560,14 +579,19 @@ function applyPackage({ meta, checksum, backup, fd, positions, choices, encrypte
   const { added, reuse } = plan, dir = store.dir;
   const job = { dir, fd, positions, added, reuse };
   const publish = (install, verify = checkArchive) => finish(() => {
-    if (current().savedAt !== expectedSavedAt) throw stale();
+    const latest = current();
+    if (portable && latest.recoveryRequired) throw recoveryConflict();
+    if (latest.savedAt !== expectedSavedAt) throw stale();
     if (previewOnly) {
       if (reuse.length) store.withCurrentBoard(checkArchive);
       return { ...preview, pending: !!channel };
     }
+    // Preparing large copies can yield while the registry changes again.
+    if (consentHash && (large || largeReuse) && restoreConsentHash(latest, decode(backup)) !== consentHash) throw stale();
     return persist(install, verify);
   });
   const large = !previewOnly && added.reduce((n, row) => n + row.size, 0) >= WORKER_THRESHOLD;
+  const largeReuse = reuse.reduce((n, row) => n + row.size, 0) >= WORKER_THRESHOLD;
   if (large && !archiveStamp(dir))
     return stageFirstArchive(dir, scratch => background("prepareCopies", { ...job, scratch }), publish);
   const apply = () => large ? stageArchiveAppend({
@@ -577,7 +601,7 @@ function applyPackage({ meta, checksum, backup, fd, positions, choices, encrypte
     // idempotent, including if a worker exits after COMMIT but before reply.
     compensate: undo => background("undoArchiveRows", { ...undo, waitForReaders: true }).catch(() => undoArchiveRows(undo)),
   }) : publish();
-  if (reuse.reduce((n, row) => n + row.size, 0) >= WORKER_THRESHOLD)
+  if (largeReuse)
     return background("prepareCopies", job).then(apply);
   prepareCopies(job);
   return apply();
@@ -594,7 +618,7 @@ function applyPackage({ meta, checksum, backup, fd, positions, choices, encrypte
       store.withCurrentBoard(() => {
         checkArchive();
         exchange.publish(true);
-      });
+      }, { initialize: state });
       return { ...preview, unchanged: true };
     }
     if (!sync && portable && !plan.added.length && ["tasks", "projects", "ideas"].every(key => state[key].length === next[key].length))

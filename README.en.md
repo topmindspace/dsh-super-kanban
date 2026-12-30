@@ -10,11 +10,13 @@ Riverside Night Market is a fictional example. Installation leaves your board em
 
 ## Install and upgrade
 
+The two apps release independently and keep separate boards by default. **Before upgrading, compare the installed version with the target stable release.** If either version is unknown or the target is the same or older, don't uninstall or overwrite anything. Once you confirm a newer release, pause sync and save a full backup.
+
 ### DeepSeek Harness (DSH)
 
-📦 **Install**　Plugins → Add plugin → enter `dsh-super-kanban@0.13.1`. Install and enable it.<br>
+📦 **Install**　Copy the full package name with its version from the [installation page](https://topmindspace.github.io/dsh-super-kanban/#install). Stop if the version differs from `latest` on [npm](https://www.npmjs.com/package/dsh-super-kanban). Entering only `dsh-super-kanban` can install an older version. Paste the full name under **Plugins → Add plugin**, then install and enable it.<br>
 🚀 **Open**　Refresh the window and select **Task board** in the sidebar.<br>
-🔄 **Upgrade**　Back up your board. Choose **Update** if available. Otherwise, uninstall the old plugin and install it again as shown above. [Upgrade guide](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md)
+🔄 **Upgrade**　Check the version under **Plugins → Installed** and choose **Update**. If the button is missing, follow the [upgrade guide](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md) to uninstall and reinstall only after confirming a newer, compatible version.
 
 ### MiniMax Code desktop
 
@@ -27,15 +29,17 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 🚀 **Open**　Mini Apps → Installed → Super Kanban → Use.<br>
 🔄 **Upgrade**　Choose **Check for updates** in the author's marketplace. For Git imports, ask your agent or [update manually](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.md#upgrade-or-remove).
 
-[Download ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [Add the author's marketplace](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.md#install) · Requires MiniMax Code 3.1.20 or later
+**Manual install**　Choose the latest stable `minimax-v` release on [Releases](https://github.com/topmindspace/dsh-super-kanban/releases). Download `super-kanban.zip` and `super-kanban.zip.sha256` from the same tag. Verify the checksum, then check that the version in `.minimax-plugin/plugin.json` matches the tag. To reproduce the build, use the source from that tag.
+
+[Add the author's marketplace](https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.md#install) · Requires MiniMax Code 3.1.20 or later
 
 ### 🤖 Or ask your agent
 
 ```text
-Help me install or update Super Kanban using https://github.com/topmindspace/dsh-super-kanban. Confirm whether I use DSH or MiniMax Code. Back up existing data first. Check the official release and permissions before installing.
+Help me install or update Super Kanban using https://github.com/topmindspace/dsh-super-kanban. Confirm whether I use DSH or MiniMax Code. Check the official release and permissions. If already installed, upgrade only after verifying a newer version and backing up my data.
 ```
 
-Use either app independently. Their boards are separate by default. Pause sync and save a full backup before updating.
+If an internal test build has a higher version, save drafts, pause sync, export a full backup and quit both apps. Test in a separate user environment with a fresh data directory. Keep the existing installation intact. DSH profiles can share board storage. To [roll back](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#export-restore-points-and-recovery), restore a healthy pre-upgrade backup in a separate data directory.
 
 ## First steps
 
@@ -50,11 +54,20 @@ New DSH boards scan sessions with local rules by default. Turn this off in board
 [Other local tools](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md) · [Migration and sync](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#continue-in-another-app) · [Troubleshooting](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/TROUBLESHOOTING.md) · [Security and privacy](https://github.com/topmindspace/dsh-super-kanban/blob/main/SECURITY.md)
 
 <details>
-<summary>Versions, compatibility and contributing</summary>
+<summary>Release examples and compatibility · changelog dated 2026-12-30</summary>
 
-Entering only `dsh-super-kanban` can install an older version. Copy the full package name above. The MiniMax Code Mini App `0.2.2` updates separately. Development requires Node.js `>=22.19.0`. [Standalone CLI requirements](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)
+DSH plugin `dsh-super-kanban@0.13.2` and MiniMax Code Mini App `0.2.3` ([ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip.sha256)).
 
-Plugin `0.13.1` supports DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1`.
+Plugin `0.13.2` supports DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1 || 0.4.0-rc.2 || 0.4.1-alpha.1`.
+
+The official DSH CLI packages for `0.4.0-rc.2` and `0.4.1-alpha.1` require Node.js `^24.22.3 || >=26.13.1`.
+
+</details>
+
+<details>
+<summary>Development and contributing</summary>
+
+Development requires Node.js `>=22.19.0`. [Standalone CLI requirements](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)
 
 DSH checks compatibility before loading a plugin and includes prereleases in range matching. We add individual prereleases after testing. From a checkout, run `node scripts/check-dsh-host.mjs <path-to-official-npm-cli>` to compare admission for the source and the indexed release.
 

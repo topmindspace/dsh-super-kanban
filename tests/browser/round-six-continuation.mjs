@@ -1,4 +1,67 @@
 import assert from "node:assert/strict";
+import en from "../../locales/en.mjs";
+
+export async function verifyDetachedDraft(page, url, fixture, lang) {
+  const t = key => lang === "en" ? en[key] : key;
+  await page.route("**/host.js", async route => {
+    const response = await route.fetch(), body = await response.text();
+    const probe = `window.panel = "super-kanban"; window.writes = []; window.inbox = "";
+      const native = {
+        layout: { panelInfo: { getSnapshot: () => ({ activePanelId: window.panel }) } },
+        sidebarRight: { mounted: { getSnapshot: () => "fixture-session" } },
+        uiWorkspace: { openSession() { window.panel = null; window.switchPanel(); } },
+        sessions: { binding: id => ({ sessionId: id }) },
+        conversation: { input: { requestDraftInitialization(binding, draft) {
+          window.writes.push([binding.sessionId, draft.whenDraftExists]);
+          if (window.blocked) return "blocked";
+          if (window.inbox) return "preserved";
+          window.inbox = draft.prompt;
+          return "applied";
+        } } }
+      };`;
+    await route.fulfill({ response, body: probe + body.replace(" : undefined,", " : native[name],")
+      .replace('window.ReactDOM.createRoot(document.getElementById("root")).render(render({}));',
+        'const root = window.ReactDOM.createRoot(document.getElementById("root")); window.switchPanel = () => window.ReactDOM.flushSync(() => root.render(window.panel ? render({}) : null)); window.switchPanel();') });
+  });
+  const before = fixture.readState().tasks, sent = [];
+  page.on("request", req => { if (req.method() === "POST") sent.push(req.postData() || ""); });
+  await page.goto(url + "/?lang=" + lang);
+  const dialog = page.locator(".sk-continue-modal"), editor = dialog.locator(".sk-continue-textarea");
+  const button = name => dialog.getByRole("button", { name: t(name), exact: true });
+  async function open() {
+    await page.locator('.sk-card[data-task-id="t_delivery"]').click({ button: "right" });
+    await page.getByRole("menuitem", { name: t("继续此任务"), exact: true }).click();
+    await dialog.locator("textarea:not([readonly])").waitFor();
+  }
+  async function place(prompt, count) {
+    await editor.fill(prompt);
+    await button("放入会话").click();
+    await dialog.waitFor({ state: "detached" });
+    await page.waitForFunction(n => window.writes.length === n, count);
+    await page.evaluate(() => { window.panel = "super-kanban"; window.switchPanel(); });
+    await open();
+  }
+  await open();
+  await place("Private draft A", 1);
+  assert.notEqual(await editor.inputValue(), "Private draft A");
+  await place("Private draft B", 2);
+  assert.equal(await page.evaluate(() => window.inbox), "Private draft A");
+  assert.equal(await editor.inputValue(), "Private draft B");
+  assert.match(await dialog.innerText(), /已有草稿|already has a draft/i);
+  await page.evaluate(() => { window.inbox = ""; window.blocked = true; });
+  await place("Private draft C", 3);
+  assert.equal(await editor.inputValue(), "Private draft C");
+  await page.evaluate(() => { window.blocked = false; });
+  await place("Private draft C", 4);
+  assert.notEqual(await editor.inputValue(), "Private draft C");
+  assert.deepEqual(await page.evaluate(() => window.writes), Array(4).fill(["fixture-session", "keep"]));
+  assert.equal(await page.evaluate(() => window.inbox), "Private draft C");
+  assert.equal(await button("AI 润色").isDisabled(), true);
+  assert.match(await dialog.innerText(), /设置.*使用 AI 分析会话|settings.*Use AI to analyze chats/i);
+  assert.deepEqual(fixture.readState().tasks, before);
+  assert.ok(!sent.some(text => /Private draft|task\.polishPrompt/.test(text)));
+  assert.doesNotMatch(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])), /Private draft/);
+}
 
 // The host, tasks and intercepted polish response are all disposable fixtures.
 export async function verifyContinuationDraftExit(page, fixture) {

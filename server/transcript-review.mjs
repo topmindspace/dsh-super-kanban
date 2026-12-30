@@ -82,7 +82,7 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
   // chose. Resolve against the current state on every check, including the
   // transaction's clone. Never redirect an existing source or trust a scope
   // from the browser. Pasted logs never establish an external association.
-  function appendTo(selected, target) {
+  function appendTo(selected, target, projectVersions) {
     if (!known(target, ["id", "createdAt", "updatedAt", "projectId"]) ||
         !["id", "createdAt", "updatedAt"].every(key => typeof target[key] === "string" && target[key]) ||
         typeof target.projectId !== "string") throw invalid();
@@ -93,7 +93,8 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
       const { projectId } = target;
       if (!task || task.createdAt !== target.createdAt || task.updatedAt !== target.updatedAt ||
           task.archived || task.status === "done" || (task.projectId || "") !== projectId ||
-          (projectId && !state.projects.some(item => item.id === projectId && !item.archived))) throw stale();
+          (projectId && !state.projects.some(item => item.id === projectId && !item.archived &&
+            (!projectVersions || projectVersions.get(projectId) === item.updatedAt)))) throw stale();
       if (connecting) {
         const scope = selected.input.scope;
         if (!selected.link || !(projectId && scope === "project:" + projectId ||
@@ -137,7 +138,10 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
         if (value.until > now && tickets.size < 64) break;
         tickets.delete(id);
       }
-      tickets.set(ticket, { key: payload, revoked: selected.signal, until: now + 300000, target, version: result.revision });
+      // Detached previews can be appended to a card selected later. Remember
+      // just the active project revisions, never task bodies or pasted text.
+      const projectVersions = selected.detached && new Map(getState().projects.filter(p => !p.archived).map(p => [p.id, p.updatedAt]));
+      tickets.set(ticket, { key: payload, revoked: selected.signal, until: now + 300000, target, version: result.revision, projectVersions });
       return { ticket, ...(result.insight && { insight: result.insight }),
         ...(task && { owner: { id: task.id, createdAt: task.createdAt, updatedAt: task.updatedAt, title: task.title,
           status: task.status, progress: task.progress ?? null, nextSteps: task.nextSteps || [], reportedFiles: task.reportedFiles || [] } }) };
@@ -152,7 +156,7 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
         if (saved.target !== revision(current.task)) throw stale();
         if (payload.appendTo !== undefined) {
           if (current.task || payload.projectId !== undefined) throw invalid();
-          return appendTo(current.selected, payload.appendTo);
+          return appendTo(current.selected, payload.appendTo, saved.projectVersions);
         }
         return current;
       };

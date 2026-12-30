@@ -5,7 +5,8 @@ import { assembleClient } from "../scripts/build-client.mjs";
 
 // Use the actual shared calendar, acceptance, signal and translation helpers.
 const code = new vm.Script(assembleClient({ web: true }) +
-  "\n;({ projectReviewSnapshot, taskSignal, CHAT_INPUT_LIMIT })");
+  "\n;({ projectReviewSnapshot, projectCheckSection, projectCheckSummary, reviewEvidence, taskSignal, " +
+  "taskCollectionRows, pendingProgressReview, canAcceptTask, CHAT_INPUT_LIMIT })");
 const board = lang => code.runInNewContext({
   React: { Component: class {}, createElement() {} }, document: { documentElement: { lang } },
 });
@@ -137,6 +138,91 @@ test("a stale waiting flag cannot promote a finished task above active work", ()
   const result = review([card("old", { status: "done", attention: "waiting_user" }), card("open")]);
   assert.deepEqual(ids(result), ["open", "old"]);
   assert.doesNotMatch(result.input, /等你回应/);
+});
+
+test("the local delivery list covers every in-scope task and keeps accepted work with open manual issues", () => {
+  const completed = { status: "done", completionBasis: "user", acceptedAt: stamp(start) };
+  const recorded = { text: "Private owner issue", source: "manual" };
+  const archived = { text: "Old automatic issue", source: "ai", severity: "high" };
+  const issues = card("owner", { ...completed, issues: [archived, recorded] });
+  const historical = card("history", { ...completed, issues: [archived] });
+  const unverified = card("session", { status: "done", completionBasis: "session_todos", acceptedAt: stamp(start) });
+  const tasks = [...Array.from({ length: 14 }, (_, i) => card("late-" + i, { dueDate: "2026-03-08" })),
+    issues, historical, unverified, issues, card("archived", { archived: true }), card("other", { projectId: "two" })];
+  assert.equal(taskSignal(issues, new Map(), now).text, recorded.text);
+  assert.equal(taskSignal(historical, new Map(), now), null);
+  const data = review(tasks);
+  assert.deepEqual([data.checks.length, data.count, data.accepted, data.blocked], [17, 12, 2, 1]);
+  assert.ok(!ids(data).includes("session"));
+  assert.deepEqual(Array.from(data.checks.filter(row => row.unaccepted), row => row.id), ["session"]);
+  const owner = data.checks.find(row => row.id === "owner");
+  assert.equal(owner.acceptedOn, "2026-03-04");
+  assert.equal(owner.manualIssues, 1);
+  const api = board("zh");
+  assert.equal(api.projectCheckSection(owner, "blocked"), "issues");
+  assert.equal(api.projectCheckSection(owner, "accepted"), "trace");
+  assert.match(api.projectCheckSummary(owner), /已人工验收.*未解决的手动问题 1/);
+  assert.match(api.projectCheckSummary(data.checks.find(row => row.id === "session")), /会话已完成，未经人工验收/);
+  assert.doesNotMatch(JSON.stringify(data), /Private owner issue|Old automatic issue/);
+  const renamed = tasks.map(task => task === unverified ? { ...task, title: "Another output" } : task);
+  assert.equal(review(renamed).input, data.input);
+  assert.notEqual(review(renamed).version, data.version);
+});
+
+test("the attention group and bulk list agree after a move, without turning verification into bulk eligibility", () => {
+  const api = board("zh");
+  const context = { primarySessionId: "source", sessionContext: { sessionId: "source", verificationPending: true } };
+  const moved = card("moved", { ...context, status: "in_progress", attention: null });
+  const done = card("done", { ...context, status: "done", completionBasis: "user" });
+  const tasks = [moved, done, { ...done, id: "accepted", acceptedAt: stamp(now) },
+    { ...done, id: "former", primarySessionId: null, sessions: [{ id: "current" }, { id: "source" }] },
+    { ...done, id: "old", primarySessionId: "current" }, { ...done, id: "archived", archived: true }];
+  const signals = new Map(tasks.map(task => [task.id, taskSignal(task, new Map(), now)]).filter(([, signal]) => signal));
+  assert.deepEqual([...signals.keys()], ["moved", "done"]);
+  assert.deepEqual([...signals.values()].map(signal => signal.label), ["待验证", "待验证"]);
+  const list = api.taskCollectionRows(tasks, "list", "review", signals, now);
+  assert.deepEqual(Array.from(list.rows, task => task.id).sort(), ["done", "moved"]);
+  assert.ok(list.rows.every(api.pendingProgressReview));
+  assert.equal(api.canAcceptTask(done), true, "individual confirmation remains available");
+  assert.equal(api.pendingProgressReview({ ...done, primarySessionId: null, sessions: [] }).label, "待验证");
+  assert.equal(api.pendingProgressReview({ ...moved, primarySessionId: null, sessions: [{ id: "source" }] }).label, "待验证");
+  assert.equal(review(tasks).review, 2);
+  assert.equal(review(tasks).accepted, 1);
+});
+
+test("only an approved current version permits a separate acceptance without other evidence", () => {
+  const api = board("zh");
+  const file = "private-output.pdf";
+  const revision = { id: "v1", observed: "", decision: "accepted", note: "Private version" };
+  const key = JSON.stringify(["reported", file]);
+  const raw = card("map", { status: "in_progress", reportedFiles: [file] });
+  const approved = { ...raw, deliverySeries: [{ key, versions: [revision] }] };
+  const retired = { ...approved, reportedFiles: [] };
+  const changed = { ...raw, deliverySeries: [{ key, versions: [{ ...revision, observed: "changed" }] }] };
+  const superseded = { ...raw, deliverySeries: [{ key, versions: [revision, { id: "v2", observed: "" }] }] };
+  assert.ok(api.canAcceptTask(approved));
+  assert.equal(api.canAcceptTask(approved, undefined, false), false, "no new bulk or quick acceptance");
+  for (const item of [raw, retired, changed, superseded, { ...approved, runningSessions: 1 },
+    { ...approved, pendingSessions: [{}] }, { ...approved, archived: true }]) assert.equal(api.canAcceptTask(item), false);
+  for (const item of [raw, approved, retired, changed, superseded]) {
+    const data = review([item]);
+    assert.equal(data.accepted, 0);
+    assert.doesNotMatch(JSON.stringify(data), /private-output|Private version/);
+  }
+  assert.ok(review([retired]).checks[0].retired);
+  assert.equal(review([changed]).checks[0].versions.changed, 1);
+  assert.equal(api.projectCheckSection(review([superseded]).checks[0], "all"), "versions");
+  const hidden = review([api.reviewEvidence(approved, ["codex"])]).checks[0];
+  assert.equal(hidden.versions.accepted, 0);
+  assert.ok(!hidden.retired && !hidden.reported);
+  const artifact = { kind: "deliverable", path: "report.pdf", time: 1 };
+  const missing = review([{ ...raw, artifacts: [artifact, { ...artifact, missing: true, time: 2 }] }]);
+  assert.equal(missing.delivered, 0);
+  assert.ok(missing.checks[0].missing);
+  const restored = review([{ ...raw, artifacts: [{ ...artifact, missing: true }, { ...artifact, time: 2 }] }]);
+  assert.equal(restored.delivered, 1);
+  assert.equal(restored.checks[0].missing, false);
+  assert.equal(api.projectCheckSection(restored.checks[0], "reported"), "references");
 });
 
 test("a restored title changes the local task key but not the anonymous prompt", () => {

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { badRequest } from "./http.mjs";
-import { currentAcceptanceReceipt } from "./acceptance.mjs";
+import { currentAcceptanceReceipt, taskVerificationPending } from "./acceptance.mjs";
 import { captureLinks } from "./session-plan.mjs";
 import { briefEvents, briefProjects } from "./brief-events.mjs";
 import { scheduleTime } from "./schedule-time.mjs";
@@ -120,9 +120,11 @@ function makeSnapshots(board, days, now, time, includeTitles, includeProjectName
       const open = task.status !== "done";
       const deadline = open && validDate(task.dueDate) && task.dueDate;
       const overdue = deadline && deadline < today, due = deadline === today;
-      const blocked = open && (task.status === "blocked" || task.issues?.length);
+      const blocked = open ? task.status === "blocked" || task.issues?.length :
+        task.issues?.some(issue => issue?.source === "manual");
       const versions = deliveryActions(task);
-      const review = versions.length > 0 || (!receipt && (task.needsAcceptanceReview || (open && ["review", "acceptance"].includes(task.attention))));
+      const review = versions.length > 0 || (!receipt && (task.needsAcceptanceReview || taskVerificationPending(task) ||
+        (open && ["review", "acceptance"].includes(task.attention))));
       const followUp = open && validDate(task.followUpDate) && task.followUpDate <= today;
       if (followUp) current.followUps = (current.followUps || 0) + 1;
       if (due) current.due++;

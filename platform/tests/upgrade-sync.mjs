@@ -3,6 +3,8 @@
 // Check both archives against a trusted .zip.sha256 or adjacent SHA256SUMS.txt.
 // This runs the actual packaged Node entries, with simulated host admission.
 // --reopen covers restarts of one build only, never cross-version compatibility.
+// --same-version <released.zip> [candidate.zip] probes two distinct builds
+// of one version without weakening the normal release upgrade check.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -16,11 +18,14 @@ import { unpackTestApp } from "./unpack-test-app.mjs";
 import { startGuarded } from "./packaged-host.mjs";
 import { assertReleaseVersion, assertUpgrade, isolateMiniHome } from "../../scripts/dsh-test-host.mjs";
 
-const [oldZip, newZip = "dist/minimax/super-kanban.zip"] = process.argv.slice(2);
+const sameVersion = process.argv[2] === "--same-version";
+const args = process.argv.slice(sameVersion ? 3 : 2);
+const [oldZip, newZip = "dist/minimax/super-kanban.zip"] = args;
 // CI always has the candidate. A real version upgrade still requires an
 // independently trusted previous archive with a distinct version.
-const reopen = oldZip === "--reopen";
-assert.ok(oldZip && process.argv.length <= 4, "Supply a trusted previous Mini App zip or --reopen and an optional candidate");
+const reopen = !sameVersion && oldZip === "--reopen";
+assert.ok(oldZip && args.length <= 2, "Supply a trusted previous Mini App zip or --reopen and an optional candidate");
+const transition = reopen ? "restart" : sameVersion ? "same-version replacement" : "upgrade";
 const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "sk-upgrade-sync-")));
 const host = "127.0.0.1";
 const prefix = "/super-kanban/api";
@@ -42,7 +47,13 @@ async function release({ pluginRoot }) {
 // The DSH plugin's HTTP handler is real. Only the host route mount is supplied here.
 async function dsh(home) {
   process.env.DSH_HOME = home;
-  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(home);
+  // This synthetic peer exercises transfers. Disable the delayed startup
+  // scan before service creation so it cannot race a preview or decision.
+  const { createEmptyState, createStore } = await import("../../server/store.mjs");
+  const state = createEmptyState();
+  state.settings.autoScan = false;
+  createStore({ dshHome: home }).saveState(state);
   const { createKanbanService } = await import("../../server/service.mjs");
   const service = createKanbanService({ ctx: {}, syncHome: homedir() });
   const guard = { "x-test-dsh": randomUUID() };
@@ -90,7 +101,6 @@ function api(port, close, guard = {}) {
   const pair = async (op = "read", payload = {}, status = 200) =>
     (await call("paired-sync", { op, ...payload }, { status }))?.data;
   const step = async (op = "run", args = {}, status) => {
-    // DSH's delayed startup scan can claim the board during a transfer.
     // Retry only the relay pump, never a review decision or a pending conflict.
     const deadline = performance.now() + 5000;
     for (;;) {
@@ -198,7 +208,7 @@ async function upgrade(previous, current) {
     await mini.restore(back, await mini.preview(back));
     assert.equal((await mini.card(id)).progress, 55);
     assert.equal((await mini.card(id)).captureKey, input.captureKey);
-    console.log("PASS in-place " + (reopen ? "restart" : "upgrade") + ", original history, local capture, replay rejection and two-way deltas");
+    console.log("PASS in-place " + transition + ", original history, local capture, replay rejection and two-way deltas");
 
     const preview = (await mini.call("backup/preview", backup)).data;
     await mini.edit(id, { notes: "After preview" });
@@ -264,16 +274,20 @@ async function rollback(previous, current) {
       assert.equal(task.captureKey, row.captureKey);
       assert.equal((await app.file({ action: "recover", archiveId: original.archiveId })).base64, original.base64);
     };
-    const full = await app.pack("full");
+    const full = await app.pack("full"), json = await app.backup();
     await app.close();
     app = await previous(data);
     await inspect();
+    await app.call("backup/preview", json);
+    await app.preview(full);
     const extra = await app.cmd("task.create", { title: "Created while rolled back" });
+    const oldExport = await app.pack("full");
     await app.close();
     app = await current(data);
     await inspect();
     assert.equal((await app.card(extra.id)).title, extra.title);
     assert.equal((await app.state()).tasks.length, 3);
+    await app.preview(oldExport);
     console.log("PASS " + (reopen ? "repeated restarts" : "program rollback and re-upgrade") +
       ", independent file and task approvals, archived bytes and intermediate writes");
     // A clean old installation can recover the pre-upgrade snapshot. Then a
@@ -288,6 +302,9 @@ async function rollback(previous, current) {
     await app.restore(full, await app.preview(full));
     await inspect();
     assert.equal((await app.state()).tasks.length, 2);
+    await app.restore(oldExport, await app.preview(oldExport));
+    await inspect();
+    assert.equal((await app.card(extra.id)).title, extra.title);
     console.log("PASS separate clean restores of pre- and post-approval backups with matching verdicts and attachment bytes");
   } finally { await app.close(); }
 }
@@ -399,8 +416,72 @@ async function paired(previous, current) {
     await mini.step("unlink");
     assert.equal((await peer.pair()).state, "closed");
     await peer.step("unlink");
-    console.log("PASS paired relay across " + (reopen ? "restart" : "upgrade") + ", concurrent conflict, stale review, merging, round trip and unlink");
+    console.log("PASS paired relay across " + transition + ", concurrent conflict, stale review, merging, round trip and unlink");
   } finally { await Promise.all([mini.close(), peer?.close()]); }
+}
+
+// This is a deliberately destructive probe in a disposable data grant.
+// Never use a recovered board for an actual downgrade.
+async function isolatedRollback(previous, current) {
+  const data = join(root, "damaged"), dir = join(data, "super-kanban");
+  const file = join(dir, "state.json"), ledger = join(dir, "paired-ledger.json");
+  let app = await current(data), peer;
+  try {
+    const { id } = await app.cmd("task.create", { title: "Verify proofs" });
+    await app.cmd("task.addSubtask", { id, text: "Keep original" });
+    peer = await dsh(join(root, "isolation-dsh"));
+    await app.pair("setExchange", { enabled: true });
+    const { code } = await app.pair("invite", { consent: true });
+    await peer.pair("join", { code, consent: true });
+    await flush(app, peer);
+    const healthy = await app.pack("full");
+    const checkPeer = async () => {
+      assert.deepEqual((await peer.card(id)).subtasks.map(item => item.text), ["Keep original"]);
+      assert.equal((await peer.state()).tasks.length, 1);
+    };
+    await checkPeer();
+    await app.close();
+    const prior = fs.readFileSync(ledger);
+    const raw = JSON.parse(fs.readFileSync(file));
+    raw.tasks[0].subtasks = { damaged: true };
+    const damaged = Buffer.from(JSON.stringify(raw));
+    fs.writeFileSync(file, damaged);
+    app = await current(data);
+    assert.equal((await app.call("state")).storage.recoveryRequired, "partial");
+    const note = await app.cmd("task.create", { title: "Private rescue note" });
+    const fenced = async status => {
+      for (const mode of ["sync", "migrate"]) await app.call("package/export", { mode }, { status });
+    };
+    await fenced(409);
+    await app.close();
+    if (!reopen) {
+      app = await previous(data);
+      assert.equal((await app.call("state")).storage.writable, false);
+      await fenced(503);
+      await app.call("command", { op: "task.create", payload: { title: "Old writer" } }, { status: 503 });
+      assert.equal((await app.pair()).state, "off");
+      await app.close();
+    }
+    app = await current(data);
+    assert.equal((await app.call("state")).storage.recoveryRequired, "partial");
+    assert.equal((await app.card(note.id)).title, note.title);
+    await fenced(409);
+    await app.step("run", {}, 409);
+    assert.deepEqual(fs.readFileSync(ledger), prior);
+    assert.ok(fs.readdirSync(join(dir, "backups")).some(name => fs.readFileSync(join(dir, "backups", name)).equals(damaged)));
+    await peer.step();
+    await checkPeer();
+    await app.step("unlink");
+    await peer.step("unlink");
+    await app.restore(healthy, await app.preview(healthy));
+    await app.close();
+    app = await current(data);
+    assert.equal((await app.call("state")).storage.recoveryRequired, undefined);
+    assert.equal((await app.card(id)).subtasks[0].text, "Keep original");
+    await app.pack("migrate");
+    console.log("PASS rescue isolation through " + (reopen ? "restart" : "rollback") +
+      ", peer checklist, original bytes, ledger and healthy restore");
+  } finally { await Promise.all([app.close(), peer?.close()]); }
 }
 
 let leaveHome;
@@ -411,12 +492,16 @@ try {
   const after = unpackTestApp(newZip, root, "candidate");
   assertReleaseVersion(before.manifest.version);
   assertReleaseVersion(after.manifest.version);
-  if (!reopen) assertUpgrade(before.manifest.version, after.manifest.version);
+  if (sameVersion) {
+    assert.equal(before.manifest.version, after.manifest.version);
+    assert.ok(!fs.readFileSync(oldZip).equals(fs.readFileSync(newZip)), "Use --reopen for identical builds");
+  } else if (!reopen) assertUpgrade(before.manifest.version, after.manifest.version);
   else assert.equal(before.manifest.version, after.manifest.version);
   leaveHome = isolateMiniHome(root);
   const previous = await release(before), current = await release(after);
   await exchangePermission(current);
   await upgrade(previous, current);
+  await isolatedRollback(previous, current);
   await rollback(previous, current);
   await paired(previous, current);
 } finally {

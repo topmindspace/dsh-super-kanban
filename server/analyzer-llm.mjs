@@ -1,5 +1,5 @@
 import { analysisText } from "./analysis-text.mjs";
-import { splitSubjectKey } from "./scan-task-index.mjs";
+import { matchSplitSubjects, splitSubjectKey } from "./scan-task-index.mjs";
 import { t } from "./i18n.mjs";
 /**
  * Super Kanban — LLM analyzer over the DSH native model service.
@@ -217,7 +217,7 @@ function echoesAnalysisTemplate(summary, tasks) {
     any(task.evidence, item => placeholder(item?.quote) || item?.kind === "user|assistant|todo|tool|artifact|error|deliverable"));
 }
 
-function validatePayload(data, maxTasks = 3) {
+function validatePayload(data, compact, boundTask) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return { error: "not-an-object" };
   const tasks = Array.isArray(data.tasks) ? data.tasks : typeof data.title === "string" ? [data] : null;
   if (!tasks || (tasks.length === 0 && data.ignore !== true) || (tasks.length > 0 && data.ignore === true) ||
@@ -229,13 +229,22 @@ function validatePayload(data, maxTasks = 3) {
   if (data.ignore !== undefined && typeof data.ignore !== "boolean") return { error: "invalid-ignore-flag" };
   // A split is identified later by its displayed subjects. Repeated slots
   // on the very first scan would create cards that cannot be matched again.
-  const selected = tasks.slice(0, maxTasks);
+  // A compact retry requests one task, but a model may still return a
+  // split. Match across the entire reply before discarding any candidates.
+  // An empty selection here is a paid, unmatched result, never an ignore.
+  const compactSplit = compact && boundTask && tasks.length > 1;
+  let selected;
+  if (compactSplit) {
+    const index = matchSplitSubjects(tasks, [boundTask], true)?.indexOf(boundTask) ?? -1;
+    selected = index < 0 ? [] : [tasks[index]];
+  } else selected = tasks.slice(0, compact ? 1 : 3);
   const subjects = selected.map(splitSubjectKey);
   if (subjects.some(subject => !subject)) return { error: "invalid-analysis-tasks" };
   if (new Set(subjects).size !== subjects.length) return { error: "duplicate-analysis-subject" };
   return {
     data: {
       tasks: selected,
+      ...(compactSplit && { compactSplit: true }),
       sessionSummary: typeof data.sessionSummary === "string" ? data.sessionSummary.slice(0, 300) : "",
       ignore: data.ignore === true,
     },
@@ -284,11 +293,11 @@ export function createLlmAnalyzer({ ctx, logger, reserveUnit = () => true } = {}
 
   /**
    * Analyze one session digest.
-   * @returns {Promise<{ok:true, tasks:Array<object>, sessionSummary:string, ignore:boolean,
+   * @returns {Promise<{ok:true, tasks:Array<object>, compactSplit?:boolean, sessionSummary:string, ignore:boolean,
    *   usage:{promptTokens:number, completionTokens:number, totalTokens:number},
    *   model:string, provider:string} | {ok:false, error:string, code:string}>}
    */
-  async function analyze({ provider, model, digest, boundTask = null, focused = false, signal, canDispatch } = {}) {
+  async function analyze({ provider, model, digest, boundTask = null, focused = false, signal, beforeDispatch, canDispatch } = {}) {
     if (signal?.aborted) return { ok: false, error: "aborted", code: "aborted" };
     const llm = llmOf(ctx);
     if (!llm) return { ok: false, error: "llm service unavailable", code: "llm-unavailable" };
@@ -307,7 +316,7 @@ export function createLlmAnalyzer({ ctx, logger, reserveUnit = () => true } = {}
       if (signal?.aborted || (canDispatch && !canDispatch())) return { ok: false, error: "aborted", code: "aborted" };
       const attemptMessages = correction ? [...messages, ...correction] : messages;
       const outcome = await streamOnce({
-        llm, provider, model, system: compact ? compactSystemPrompt() : system, messages: attemptMessages, signal, canDispatch,
+        llm, provider, model, system: compact ? compactSystemPrompt() : system, messages: attemptMessages, signal, beforeDispatch, canDispatch,
       });
       if (outcome.skipped) return { ok: false, error: "aborted", code: "aborted" };
       budget.attempts += 1;
@@ -334,8 +343,8 @@ export function createLlmAnalyzer({ ctx, logger, reserveUnit = () => true } = {}
         }
         continue;
       }
-      const parsed = extractJsonObject(outcome.text, (candidate) => !validatePayload(candidate, compact ? 1 : 3).error);
-      const validated = parsed ? validatePayload(parsed, compact ? 1 : 3) : { error: "json-extract-failed" };
+      const parsed = extractJsonObject(outcome.text, (candidate) => !validatePayload(candidate, compact, boundTask).error);
+      const validated = parsed ? validatePayload(parsed, compact, boundTask) : { error: "json-extract-failed" };
       if (!validated.error) return { ok: true, ...validated.data, usage: totalUsage, model, provider };
       lastError = { code: parsed ? "schema" : "json", error: validated.error };
       if (validated.error === "analysis-template-echo" || validated.error === "duplicate-analysis-subject") break;

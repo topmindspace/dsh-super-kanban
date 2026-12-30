@@ -3,14 +3,37 @@ import { verifyTodayAdvisor } from "./today-advisor.mjs";
 import { selectView } from "./navigation.mjs";
 // Exercise the packaged page and its real server. Only the desktop bridge is simulated.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createEmptyState } from "../../server/store.mjs";
+import { verifyRecoveryIsolation } from "../../tests/browser/recovery-isolation.mjs";
 import { packagedHost } from "./packaged-host.mjs";
 import { inboxAndBackup } from "./inbox-and-backup.mjs";
 import { verifyChatIdentity } from "./session-identity.mjs";
 import { verifyExternalSessions } from "./external-sessions.mjs";
+import { verifyProjectFocusUI } from "../../tests/browser/project-focus.mjs";
+import { verifyProjectIntake } from "../../tests/browser/project-intake.mjs";
+import { verifyProjectNext } from "../../tests/browser/project-next.mjs";
+import { verifyProjectCheck } from "../../tests/browser/project-review.mjs";
+import { verifyCardReply } from "../../tests/browser/progress-update.mjs";
+import { handoffWait } from "../../tests/browser/handoff-wait.mjs";
+import { handoffMemory } from "../../tests/browser/handoff-memory.mjs";
+import { replyEvidence } from "../../tests/browser/reply-evidence.mjs";
+import { replyPlacement } from "../../tests/browser/reply-placement.mjs";
+import { projectAction } from "../../tests/browser/project-action.mjs";
+import { projectRisk } from "../../tests/browser/project-risk.mjs";
+import { progressReconcile } from "../../tests/browser/progress-reconcile.mjs";
+import { lessonSuggestion } from "../../tests/browser/lesson-suggestion.mjs";
+import { phaseResults } from "../../tests/browser/phase-results.mjs";
+import { commitments } from "../../tests/browser/commitments.mjs";
+import { acceptanceProof } from "../../tests/browser/acceptance-proof.mjs";
+import { waitReconcile } from "../../tests/browser/wait-reconcile.mjs";
+import { projectDigest } from "../../tests/browser/project-digest.mjs";
+import { proofFollowup } from "../../tests/browser/proof-followup.mjs";
+import { acceptanceLesson } from "../../tests/browser/acceptance-lesson.mjs";
+import { caseDependencyImpact } from "../../tests/browser/dependency-impact.mjs";
 
 const { chromium } = createRequire(new URL("../../tests/browser/package.json", import.meta.url))("playwright");
 
@@ -33,6 +56,57 @@ async function verifyScheduledBriefs(browser, home) {
       } finally { await page.close(); }
     }
   } finally { await host.dispose(); }
+}
+
+// Load a damaged board before the first permitted request to the lazy host.
+async function verifyRecoveredBoard(browser, home) {
+  const root = await mkdtemp(join(home, "recovery-"));
+  const host = await packagedHost(root);
+  try {
+    const directory = join(root, "local", "super-kanban");
+    await mkdir(directory, { recursive: true });
+    const state = createEmptyState();
+    const stamp = new Date().toISOString();
+    state.tasks = [{ id: "t_0000000000000001", createdAt: stamp, updatedAt: stamp,
+      origin: "manual", title: "Print", status: "backlog", subtasks: {} }];
+    await writeFile(join(directory, "state.json"), JSON.stringify(state));
+    const page = await browser.newPage({ locale: "zh-CN", colorScheme: "dark", extraHTTPHeaders: host.headers });
+    page.setDefaultTimeout(8000);
+    try { await verifyRecoveryIsolation(page, host.url, { archiveDir: directory }); }
+    finally { await page.close(); }
+  } finally { await host.dispose(); }
+}
+
+async function verifyProjectWork(browser, home) {
+  const host = await packagedHost(await mkdtemp(join(home, "projects-")));
+  try {
+    const page = await browser.newPage({ locale: "zh-CN", extraHTTPHeaders: host.headers });
+    page.setDefaultTimeout(8000);
+    try {
+      await verifyProjectIntake(page, host.url);
+      const cmd = async (op, payload) => {
+        const res = await page.request.post(host.url + "/super-kanban/api/command", {
+          headers: { Origin: host.url }, data: { op, payload },
+        });
+        assert.ok(res.ok(), await res.text());
+        return (await res.json()).data;
+      };
+      await page.unroute("**/super-kanban/api/state*");
+      await page.setViewportSize({ width: 1280, height: 850 });
+      await verifyProjectFocusUI(page, cmd, "zh", true);
+    } finally { await page.close(); }
+  } finally { await host.dispose(); }
+  for (const verify of [verifyProjectNext, verifyProjectCheck, verifyCardReply, handoffWait, handoffMemory,
+    caseDependencyImpact, replyEvidence, replyPlacement, projectAction, acceptanceLesson, progressReconcile, projectRisk, lessonSuggestion,
+    phaseResults, commitments, acceptanceProof, waitReconcile, projectDigest, proofFollowup]) {
+    const board = await host.newBoard(await mkdtemp(join(home, "project-case-")));
+    try {
+      const page = await browser.newPage({ locale: "zh-CN", colorScheme: "dark", extraHTTPHeaders: board.headers });
+      page.setDefaultTimeout(8000);
+      try { await verify(page, board.url, "zh", true); }
+      finally { await page.close(); }
+    } finally { await board.dispose(); }
+  }
 }
 
 // Check focus inside the Mini App document, independently of the host window's toolbar.
@@ -377,6 +451,8 @@ try {
   assert.deepEqual(errors, []);
   await inboxAndBackup(browser, url);
   await verifyChatIdentity(browser, url);
+  await verifyRecoveredBoard(chromiumHost, home);
+  await verifyProjectWork(chromiumHost, home);
   await verifyScheduledBriefs(chromiumHost, home);
   await verifyExternalSessions(chromiumHost);
   console.log("Mini App browser workflows, draft safeguards, session inbox and backup recovery passed.");

@@ -65,10 +65,13 @@ export const sqliteAdapters = {
       for (const column of ["thread_source", "source"]) {
         if (!columns.has(column)) continue;
         const json = `CASE WHEN json_valid(${column}) THEN ${column} ELSE '{}' END`;
-        for (const kind of ["subagent", "guardian_review"]) {
-          visibility.push(`coalesce(${column}, '') <> '${kind}'`, `coalesce(json_extract(${json}, '$'), '') <> '${kind}'`,
-            `json_type(${json}, '$.${kind}') IS NULL`);
-        }
+        // SessionSource may be a tagged object, a quoted string or its
+        // display form. Internal review and memory work can have no role.
+        const kind = `coalesce(CASE WHEN json_valid(${column}) THEN json_extract(${column}, '$') ELSE ${column} END, '')`;
+        visibility.push(`${kind} NOT IN ('subagent','guardian_review','internal','memory_consolidation')`,
+          `${kind} NOT GLOB 'subagent_*'`, `${kind} NOT GLOB 'internal_*'`);
+        for (const key of ["subagent", "guardian_review", "internal", "memory_consolidation"])
+          visibility.push(`json_type(${json}, '$.${key}') IS NULL`);
       }
       for (const field of ["creator_user_id", "creator_account_id"]) {
         if (columns.has(field) && db.prepare(`SELECT DISTINCT ${field} FROM threads WHERE ${field} IS NOT NULL LIMIT 2`).all().length > 1)

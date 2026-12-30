@@ -80,15 +80,27 @@ export async function verifySyncTransfer({ page, pane, api, call, folder }) {
     const panel = target.locator(".sk-restore-preview");
     await panel.locator(".sk-sync-details").waitFor();
     const button = panel.getByRole("button", { name: /^(请先选择冲突项|合并 \d+ 项|保留本机 \d+ 项并确认|确认没有变动)/ });
-    if (data.conflicts.length) {
+    if (data.conflicts.length && !conflict) {
       assert.ok(await button.isDisabled());
       await click(panel, "全部保留本机");
     }
     if (conflict) {
       assert.ok(data.delta);
       assert.equal(data.files, 0);
-      const pair = panel.locator("fieldset").filter({ hasText: "本机第二版" });
-      await pair.getByRole("radio", { name: /来自同步包/ }).check();
+      assert.equal(data.conflicts.length, 2);
+      const title = panel.getByRole("radio", { name: /来自同步包.*同步包第三版/ });
+      await title.check();
+      await panel.getByRole("button", { name: "下一处未选" }).press("Enter");
+      const field = panel.locator("fieldset:focus");
+      await field.waitFor();
+      assert.match(await field.innerText(), /本机备注/);
+      assert.equal(await field.locator(":checked").count(), 0);
+      assert.ok(await button.isDisabled());
+      await click(panel, "剩余 1 处保留本机");
+      assert.ok(await title.isChecked());
+      assert.ok(await panel.getByRole("radio", { name: /本机.*本机备注/ }).isChecked());
+      assert.ok(await button.isEnabled());
+      await panel.getByRole("radio", { name: /来自同步包.*印前检查/ }).check();
       assert.equal(await panel.evaluate(el => el.scrollWidth > el.clientWidth + 1), false);
       if (folder) await panel.screenshot({ path: join(folder, "conflict.png") });
     }
@@ -107,13 +119,25 @@ export async function verifySyncTransfer({ page, pane, api, call, folder }) {
   await fill(page.locator(".sk-packages > .sk-pack-fields"), password);
   const full = await download(page, "导出同步包");
   assert.match(full.name, /sync-000001-full/);
+  const receipt = page.locator(".sk-sync-export-result");
+  await receipt.getByText("第 1 包 · 全量同步包").waitFor();
   assert.equal((await merge(pane, full, password)).delta, false);
   assert.equal((await get(call)).title, card.title);
-  await update(call, { title: "本机第二版" });
+  await update(call, { title: "本机第二版", notes: "本机备注" });
   await update(api, { title: "同步包第三版", notes: "印前检查" });
   await page.getByLabel("用口令加密此文件").uncheck();
   const delta = await download(page, "导出同步包", false);
   assert.match(delta.name, /sync-000002-delta/);
+  await receipt.getByText("第 2 包 · 增量同步包").waitFor();
+  const resend = page.getByLabel(/重新发送全部可同步内容/);
+  let exports = 0;
+  const record = req => { if (req.url().endsWith("/package/export")) exports++; };
+  page.on("request", record);
+  await receipt.getByRole("button", { name: /漏包或取消下载/ }).click();
+  assert.ok(await resend.isChecked());
+  await resend.uncheck();
+  page.off("request", record);
+  assert.equal(exports, 0);
   assert.ok(delta.buffer.length < full.buffer.length);
   const result = await merge(pane, delta, null, true);
   assert.equal((await get(call)).title, "同步包第三版");

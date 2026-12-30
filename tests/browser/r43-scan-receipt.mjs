@@ -91,10 +91,12 @@ export async function verifyScopedScanReceipt(page, fixture) {
     gate.resolve();
     await page.getByText(/另一轮扫描正在进行/).waitFor();
     assert.ok(await dialog.isVisible(),"rejected scoped refresh must retain the original scan details");
-    assert.deepEqual(calls,[{mode:"incremental",workspaceId}]);
+    assert.match(state.scanScope, /^[a-f0-9]{64}$/);
+    const expected = {mode:"incremental",workspaceId,expectedScope:state.scanScope,expectedRoute:null};
+    assert.deepEqual(calls,[expected]);
     await rescan.click();
     await dialog.waitFor({state:"hidden"});
-    assert.deepEqual(calls,[{mode:"incremental",workspaceId},{mode:"incremental",workspaceId}],"retry must never fall back to a full-board refresh");
+    assert.deepEqual(calls,[expected,expected],"retry must never fall back to a full-board refresh");
     await page.locator(".sk-scan-banner.is-scanning").getByText("扫描 Fixture scan scope",{exact:true}).waitFor();
   }finally{gate.resolve();}
 }

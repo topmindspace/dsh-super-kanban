@@ -28,7 +28,7 @@ test("shared discovery coalesces, retries incomplete results, ignores superseded
   await assert.rejects(first, { name: "AbortError" });
   assert.equal(walks[0].signal.aborted, false);
   walks[0].resolve({ label: "good", complete: true });
-  await second;
+  assert.equal((await second).label, "good");
   await index.ensure(b.signal);
   assert.deepEqual(applied, ["good"]); assert.equal(walks.length, 1);
   now += 2_001;

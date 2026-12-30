@@ -82,14 +82,18 @@ function reviewSignals(all, tasks, tools, index, now) {
 
 // The card still has a blocker, but a hidden prerequisite's name and
 // direct shortcut do not belong in summaries or project suggestions.
-function visibleDependencySignals(signals, index, hiddenTags, onlyHidden) {
-  if (!hiddenTags.length) return signals;
+function visibleDependencySignals(signals, index, hiddenTags, onlyHidden, scope) {
+  if (!hiddenTags.length && !scope) return signals;
   const included = tagVisibility({ hiddenTags, onlyHidden });
-  const scoped = new Map(signals);
+  let scoped = signals;
   for (const [id, signal] of signals) {
-    if (signal.kind !== "dependency" || !signal.taskId) continue;
-    const target = index.get(signal.taskId);
-    if (!target || !included(target)) scoped.set(id, { ...signal, text: "", taskId: null });
+    if (signal?.kind !== "dependency" || !signal.taskId) continue;
+    const target = (scope || index).get(signal.taskId);
+    if (target && !target.archived && included(target)) continue;
+    const task = index.get(id);
+    const next = task && taskDependencies(task, scope || index, included)?.open[0];
+    if (scoped === signals) scoped = new Map(signals);
+    scoped.set(id, { ...signal, text: next?.title || "", taskId: next?.id || null });
   }
   return scoped;
 }
