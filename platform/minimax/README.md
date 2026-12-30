@@ -8,7 +8,7 @@ Requires MiniMax Code desktop `>=3.1.20`. DSH is optional. Already installed? Fo
 
 If an internal test build has a higher version, save drafts, pause sync, export a full backup and quit both apps. Keep the installation and its data intact. Test in a separate user environment.
 
-To test a candidate, [build from source](#build-from-source) and use sample data in a separate test data directory. You can compare replies with outstanding promises, review a project brief and draft a request for missing evidence on the original task.
+You can compare replies with outstanding promises, review a project brief and draft a request for missing evidence on the original task. To try a [local build](#build-from-source), use sample data in a separate test data directory.
 
 ## Install
 
@@ -119,16 +119,16 @@ node platform/scripts/check-minimax.mjs
 
 Use `dist/minimax/super-kanban/` or the ZIP with its checksum from the same build. Check **Maintenance & backup → Interface build** against `CLIENT_BUILD` in `miniapp/client/board.js`. React and ReactDOM MIT notices are in `miniapp/client/`.
 
-## Tested environment
-
 <details>
-<summary>2026-12-30 verification baseline (historical reference only)</summary>
+<summary>Release files for the changes listed on 2026-12-30</summary>
 
-The public release `0.2.2` on that date · [source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.2) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip) · [checksum](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.2/super-kanban.zip.sha256)
+Mini App `0.2.3` · [source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.3) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.3/super-kanban.zip.sha256)
 
-Desktop installation, upgrade, permission revocation and rollback tests for Mini App candidate `0.2.3` were pending on that date.
+The version in `.minimax-plugin/plugin.json` must match the release tag. The minimum desktop version is listed in `miniapp/miniapp.json` as `>=3.1.20`.
 
 </details>
+
+## Tested environment
 
 **0.2.0 on MiniMax Code 3.1.30, macOS arm64.** Upgraded the manual installation from beta.13. Verified the version and permission prompts, existing task count, a draft in Today, refresh, stop and restart. Both permissions stayed on Ask next time. This account had no third-party marketplace menu. Windows desktop and live model testing are pending.
 

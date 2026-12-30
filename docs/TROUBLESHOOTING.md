@@ -9,6 +9,7 @@
 | 现象 | 先检查什么 |
 | --- | --- |
 | Git 导入说找不到插件 | 复制[成品目录](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban)的链接，粘贴到「轻应用 → 创建旁的下拉箭头 → 从 Git 仓库导入」。仓库首页和 `platform/minimax/` 缺少运行文件 |
+| ZIP、Git 导入或作者市场显示的版本不同 | 先不要覆盖现有安装。核对[同版 ZIP 和校验文件](INSTALL.md#minimax-code-轻应用)、成品目录内 `.minimax-plugin/plugin.json` 的版本和客户端预览的提交。Git 导入固定在导入时的提交，更新前请[备份并核对版本](../platform/minimax/README.zh-CN.md#升级和卸载) |
 | 列表里没有 Super Kanban | 检查桌面端 `>=3.1.20`、登录和启用状态。默认清单在 `~/.minimax/plugins/super-kanban/.minimax-plugin/plugin.json`。核对自定义数据目录、隐藏文件和多余的外层目录。使用[完整构建](../platform/minimax/README.zh-CN.md#安装)，重新启动客户端 |
 | 已显示插件，打开却是空白或提示连接过期 | 先复制未保存的编辑，再从客户端重新打开。不要单独打开 `index.html`。核对成品内有 `miniapp/client/board.js`、`miniapp/node/server.mjs`。运行时需要 `node:sqlite` |
 | 显示未绑定、不能填入当前标题或追加草稿 | 从已有本地会话右侧「添加标签页 → 轻应用」打开。独立窗口可以复制草稿。新聊天只选插件标签还没有绑定。追加结果不明时先检查目标输入框 |
@@ -35,7 +36,7 @@
 
 ## DSH 插件
 
-**安装时提示不兼容**　DSH 0.4.0-alpha.3 和 0.4.0-rc.1 请使用 `dsh-super-kanban@0.13.1`。旧版 0.13.0 只支持到 alpha.2。其他预发布版本请先核对兼容范围。只填包名可能装到旧版。若旧插件已被禁用或提示「该插件已安装」，请先[备份数据，再卸载旧插件并指定版本重装](INSTALL.md#按安装来源升级)。[查看支持的版本](INSTALL.md#7-兼容性与排障)
+**安装时提示不兼容**　DSH 0.4.0-alpha.3、0.4.0-rc.1、0.4.0-rc.2 和 0.4.1-alpha.1 均可使用 `dsh-super-kanban@0.13.2`。后两版不在插件 0.13.1 的支持范围内。只填包名可能装到旧版。先[核对兼容范围](INSTALL.md#7-兼容性与排障)。若旧插件被禁用或提示「该插件已安装」，确认目标版本更高且兼容后，再[备份并按原安装来源升级](INSTALL.md#按安装来源升级)。
 
 **工作区归属不明确（开发版）**　如果扫描报告工作区登记异常，先等 DSH 完成迁移，核对原工作区、会话归属和默认环境，再刷新并重新扫描。同一会话被两个工作区认领或找不到认领方的有效环境时，当前扫描会停止。保留排除设置，避免为恢复扫描扩大读取范围。
 
