@@ -857,13 +857,32 @@ DSH 的 `source.*` 命令识别 `codex`、`opencode`、`claude`、`workbuddy`、
 
 备份保存连接、忽略项、`task.externalRefs`、`task.localFiles` 及已经选择的文本摘录。恢复时，仅当前看板和备份中均明确启用的同一连接保留对应自动开关；自动建卡时间边界取两者较晚者。同步错误、重试时间及预览句柄仅属于本次运行。
 
+### 两端跨工具发现和跟踪
+
+以下命令使用当前看板的 owner 权限。即时查找、持续跟踪、调用模型、自动写卡分开授权。已连接项目的自动刷新和 MiniMax 原生会话补查各自独立。
+
+| 操作 | 请求 | 结果与限制 |
+| --- | --- | --- |
+| `intake.discover` | `{tools,days?}`、`{watch:true,tools?}` 或 `{next}` | 按工具检查最近 7 或 30 天。跟踪只查授权工具近 7 天的待看动态。返回候选、项目建议、局部选择标识和续页标识。翻页不延长最初的 5 分钟期限。 |
+| `intake.create` | `{items:[{token,title,projectId?}]}` | 最多 50 项。重新检查来源、目录归属、项目修订和同名卡片。返回逐项跳过原因和撤销标识。 |
+| `intake.undo` | `{token}` | 用批次撤销标识将未被改动、未被引用的新卡移入回收站。 |
+| `intake.route` | `{}` | 仅 MiniMax 自动研判。查询宿主当前服务商和模型，可用时返回 `provider,model`，此操作不发正文。 |
+| `intake.watch` | `{instanceId,expectedRevision,tools,automation?,recover?}` | 配置跟踪。空工具列表停用并清除记录。仅在 `recoverable:true` 且损坏记录未变时接受 `recover:true`，必须同时传空工具列表并省略自动授权。 |
+| `intake.check` | `{expectedRevision}` | 立即补查。已有 AI 授权时可以调度待处理的活动。 |
+| `intake.seen` | `{expectedRevision,tokens}` | 仅将选中时的动态标为看过，不清除后续更新。 |
+| `agent.access` | `{}`、`{mode,projectId,revision}` 或 `{mode:"off"}` | 单独授予本次服务会话内的对话工具权限。`read` 可查，`write` 还可建卡。项目 ID 为空时仅限未归属。 |
+
+- `automation` 的 `mode` 为 `suggest` 或 `apply`，绑定 `provider,model`。`dailyLimit` 为正安全整数或 0（不限制条数）。`evidenceMode:"excerpts"` 允许发送过滤摘录，省略时保持旧授权边界。仅调额不重置当日用量。
+- 手动读取使用 `transcript.preview` 的 `{intake:true,token,manual:false,history:true,allowLatest:true}`。历史不可用时才允许明确标示的单轮回退。拒绝授权、来源变化不会降级重试。核对建议时以 `adviceTicket` 绑定原证据。
+- `intakeWatch` 只公开状态与汇总。`unavailable` 表示跟踪存储不可用，`recoverable` 决定能否单独重置记录。MiniMax 的 `pauseReason` 区分 `model-unavailable` 和 `outcome-unknown`。后一种情况下保留看板工具保护，直到宿主确认结束或服务重启。
+
 ### MiniMax 轻应用按次查找本机标题
 
 仅独立宿主的 owner 页面可调用以下 `POST /command` 操作。不开放 DSH 的 `source.*` 命令。原生 MiniMax 对话继续使用宿主的聊天接口。
 
 | 操作 | 请求 | 结果与限制 |
 | --- | --- | --- |
-| `external.folders` | `tool, allTime?, query?, offset?, includeUngrouped?` | 选择 `dsh` 或上列前五种工具之一。按目录名查询。仅 DSH 允许另选未分组会话，默认关闭。返回 `folders[{name, at, token}]`，不返回完整路径。 |
+| `external.folders` | `tool, allTime?, query?, offset?, includeUngrouped?` | 选择 `dsh` 或轻应用支持的其他本机工具。按目录名查询。仅 DSH 允许另选未分组会话，默认关闭。返回 `folders[{name, at, token}]`，不返回完整路径。 |
 | `external.sessions` | `token, allTime?, query?, offset?` | 使用目录选择标识。按可见标题查询，返回 `rows[{title, at, token, ungrouped?, taskId?, taskCreatedAt?, deleted?}]`。已建卡按 ID 和创建时间定位。 |
 | `external.create` | `token, title, projectId?` | 使用会话选择标识，复核原页、身份、分组状态、时间和标题。来源已改变时返回 409。重试返回原卡，回收站内的卡需先恢复。 |
 

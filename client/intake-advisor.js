@@ -67,6 +67,10 @@ function intakeAdvicePreview(selected, readings, tasks, projects) {
     const data = readings.get(item.token);
     const { insight, ticket, owner } = data || {};
     const skip = reason => omitted.push({ title: item.title || t("未命名会话"), reason });
+    if (insight?.intakeLocalOnly) {
+      skip(t("本机检测到外发限制，已跳过。请在本机核对。"));
+      continue;
+    }
     if (!ticket || !insight || item.pasteOnly || insight.clipped || insight.ambiguousHandoff) {
       skip(t("无法核对完整问答，请单独查看。"));
       continue;
@@ -77,7 +81,9 @@ function intakeAdvicePreview(selected, readings, tasks, projects) {
     }
     const context = intakeContext(insight);
     if (!context) {
-      skip(t("缺少可核对的任务请求或上下文，请单独查看。"));
+      skip(insight.intakeWriteHold || insight.intakeAfter ?
+        t("本机检测到暂缓写卡的要求，未找到后续独立请求，已跳过。") :
+        t("缺少可核对的任务请求或上下文，请单独查看。"));
       continue;
     }
     // Session titles can still refer to an abandoned task. Do not transmit
@@ -276,9 +282,7 @@ function IntakeAdvisor({ host, route, selected, tasks, projects, active, expires
           h("li", { key: i }, h("span", null, i + 1), h("strong", null, item.title || t("未命名会话")))))) :
       h(React.Fragment, null,
         preview.entries.length > 0 && h(React.Fragment, null,
-          h("strong", null, t("即将发送给 {0}", [host.standalone ? "MiniMax" : modelLabel(receiver.provider, receiver.model)])),
-          !host.standalone && isThirdPartyProvider(receiver.provider) &&
-            h("small", null, t("第三方服务") + " · " + receiver.provider + " / " + receiver.model),
+          manualModelRecipient(host.standalone, receiver),
           h("p", { className: "sub" }, t("可能消耗额度。请核对问答摘录和匹配的任务。AI 只给建议，建卡和更新都需另行确认。")),
           host.standalone && h("p", { className: "sub" }, t("智能体可能使用工具和工作区权限。“本次允许”在轻应用本次运行期间有效。")),
           h("ol", { className: "sk-retro-key" }, preview.rows.map(([id, title, turns, linked, cards]) =>

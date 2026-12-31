@@ -1121,6 +1121,7 @@ test("ranking distinguishes a confirmed non-dispatch from local cancellation or 
     [{ code: "AGENT_NOT_STARTED", reason: "NOT_PERMITTED" }, /检查轻应用和客户端版本/],
     [{ code: "TIMEOUT" }, /可能已计费/], [{ code: "CANCELLED" }, /可能已计费/],
     [{ code: "NO_RESULT" }, /可能已计费/],
+    [{ code: "NO_RESULT", outcomeUnknown: true }, /可能已计费.*MCP.*重启轻应用/],
   ]) {
     const { calls, submit, answer, dialog } = rankDialog(openRank().snapshot);
     const pending = submit();

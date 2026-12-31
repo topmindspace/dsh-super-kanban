@@ -283,16 +283,19 @@ test("MiniMax: never dispatch an internal agent if the board cannot confirm isol
   }
 });
 
-test("MiniMax: release the analysis block on denial but keep it for an unknown host outcome", async () => {
-  for (const code of ["PERMISSION_DENIED", "BUSY", "RESULT_UNKNOWN", "AGENT_OUTCOME_UNKNOWN"]) {
+test("MiniMax: release the analysis block on denial but explain and keep it for an unknown host outcome", async () => {
+  for (const code of ["PERMISSION_DENIED", "BUSY", "RESULT_UNKNOWN", "AGENT_OUTCOME_UNKNOWN", "NO_TERMINAL_STATUS"]) {
     const signals = [];
-    const { host } = miniApp({ agent: { async run() { throw { code }; }, cancel: noAccess } }, async (_, options) => {
+    const { host } = miniApp({ agent: { async run() {
+      if (code === "NO_TERMINAL_STATUS") return { text: "not a final reply" };
+      throw { code };
+    }, cancel: noAccess } }, async (_, options) => {
       signals.push(JSON.parse(options.body).running);
       return { ok: true };
     });
-    const unknown = code.endsWith("_UNKNOWN");
+    const unknown = code.endsWith("_UNKNOWN") || code === "NO_TERMINAL_STATUS";
     await assert.rejects(host.reviewProject("data", new AbortController().signal),
-      { code: unknown ? "NO_RESULT" : "AGENT_NOT_STARTED" });
+      unknown ? { code: "NO_RESULT", outcomeUnknown: true } : { code: "AGENT_NOT_STARTED" });
     assert.deepEqual(signals, unknown ? [true] : [true, false]);
   }
 });

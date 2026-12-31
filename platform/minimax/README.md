@@ -75,14 +75,14 @@ Consider this fictional reply. “Fixed the sign-in button. The English interfac
 
 | Action | What it reads or sends |
 | --- | --- |
-| Check this chat automatically after saving (development build) | Off by default. Reopening or returning to the board checks the latest reply by ID, including chats outside the most recent 50 |
+| Check this chat automatically after saving (candidate) | Off by default. Reopening or returning to the board checks the latest reply by ID, including chats outside the most recent 50 |
 | Track this chat | Off by default. Listens for that chat’s updates while the Mini App runs, even when the inbox closes |
 | Start auto-discovery | Off by default. Events across chats may include replies. Only tracked chats and those linked to open tasks get local suggestions. Others contribute metadata only |
 | Pause tracking | Stops events but keeps suggestions. Unloading the page also stops tracking. Unlinking a task leaves separate tracking active |
 | Check linked chats for updates | Compares timestamps with up to 50 recent chats. Select a chat to read its latest reply. Intermediate offline turns cannot be replayed |
 | Refine with AI → Confirm refinement | Sends the extracted title and up to 4,000 characters of the latest final reply once. Manual edits and pasted earlier replies stay out of this request |
 
-**The development build includes the reminder extension in the same installation.** In a local chat, use `/kanban-remind en` for English, `/kanban-remind on` for Chinese or `/kanban-remind off` to disable it. A reminder can appear after a successful turn even with the board closed. It operates independently of automatic checks and never forwards chat content or calls a model.
+**The candidate includes the reminder extension in the same installation.** In a local chat, use `/kanban-remind en` for English, `/kanban-remind on` for Chinese or `/kanban-remind off` to disable it. A reminder can appear after a successful turn even with the board closed. It operates independently of automatic checks and never forwards chat content or calls a model.
 
 **Catch up after a break.** Select **Check this chat automatically after saving** when creating or linking a task. For an existing link, extract the original chat again and select **Enable automatic checks**. A fingerprint alone cannot recover an ID. Open the board from the original chat to extract it. Use **Automatic checks** in the inbox to check now or stop individual checks. You can select up to 20 chats. A stopped board records no intermediate turns. When reopened it checks the latest permitted replies. Ask next time can prompt again.
 
@@ -92,13 +92,15 @@ Tracking native MiniMax chats never calls AI, changes cards or accepts work auto
 
 In **Today** or **Projects**, choose **Find recent tasks**. The board suggests tasks locally from seven days of chat titles across tools, without a model. Choose **Select suggestions**, review titles and projects, then confirm. Only visible selections count. The board skips previously imported chats and matching titles in the same project. Review similar titles yourself. Reopen the picker on the same page within five minutes to **Undo batch**. Only untouched new cards without references from the latest batch move to the trash.
 
-**Development build.** Select **Find across tools** in Tasks or the session inbox. Search by title, tool, project or folder and expand the range to 30 days. Loading more preserves edits and selections. Each search covers up to 8 pages and 200 candidates from accessible local indexes. Create up to 50 tasks per batch. Use the host shortcut above the list for the host’s own chats.
+**Mini App candidate `0.3.2`.** Select **Find across tools** in Tasks or the session inbox. Search by title, tool, project or folder and expand the range to 30 days. Loading more preserves edits and selections. Each search covers up to 8 pages and 200 candidates from accessible local indexes. Create up to 50 tasks per batch. Use the host shortcut above the list for the host’s own chats.
 
 - To check progress, choose **Extract from conversation** on a result. Review a reply to create or update a task without connecting a folder or enabling tracking. Paste the reply for title-only sources. Selections expire five minutes after discovery, even when you load more pages.
 
 **For a one-time review**, select 1–12 visible chats and choose **AI analysis → Read conversations and match tasks**. The board checks the history available from each tool, combines repeated content and selects exchanges relevant to the current goal. How many fit depends on their length. For “continue”, it looks back at the original request, corrections and recent progress. With incomplete history, a one-time review can use the latest exchange only if it makes sense on its own. Chats with too little context stay local for review.
 
-Check the recipient and the preview before choosing **Send once**. The request can include the title, filtered exchanges, a link flag and up to two matching open tasks in the same project with titles, goal excerpts, statuses, progress and a flag for a matching summary. Notes are compared locally. Choose **Review changes** to check proposed updates separately from batch creation. A one-time review does not enable automation.
+Review the preview before choosing **Send once**. MiniMax Code selects the model at send time and may use a third-party provider. The request can include the title, filtered exchanges, a link flag and up to two matching open tasks in the same project with titles, goal excerpts, statuses, progress and a flag for a matching summary. Notes are compared locally. Choose **Review changes** to check proposed updates separately from batch creation. A one-time review does not enable automation.
+
+**When to check a chat yourself.** Restrictions such as “wait for my confirmation”, changed project assignments or insufficient evidence prevent automatic writes. Skip and duplicate decisions are excluded from recommendations and unchecked after manual analysis. You can select them again individually.
 
 **To handle future activity automatically**, expand **Local tools**, select the tools to monitor and choose a mode under **On new activity**. For either AI mode, choose what to share and set a daily limit. Check the scope and recipient, then authorize once for future activity.
 
@@ -111,6 +113,7 @@ Check the recipient and the preview before choosing **Send once**. The request c
 - **Scope.** Tracking covers accessible current and future local folders of the selected tools. Only new activity after authorization triggers automatic analysis, which may use earlier context. The service checks the last seven days every five minutes, even with the board closed while the service runs. MiniMax Code may suspend the Mini App service. Restarting the service checks the last seven days again.
 - **What AI can see.** Authorize **Key exchanges and matching tasks** to send the chat title, filtered excerpts, a link flag and details of up to two matching tasks in the same project. Task details include titles, goal excerpts, status, progress and a flag for a matching summary. Notes are compared locally.
 - **MiniMax Code.** You can also choose **Match scores and flags only**. The board reads the conversation locally and the main agent receives numbers and flags without the actual text. Existing grants keep this scope. The host still checks its own permissions and may ask again after **Allow this time**. The host may retain analysis sessions. Its main agent may already have file and tool access. The board denies tool permission requests and tries to stop analysis on tool events. Previously authorized actions can still run.
+- **If tracking pauses.** After restoring or clearing the board, choose tools and authorize again. For damaged records, check that the local data folder is accessible and follow the prompt to reset tracking. Saved tasks stay intact. If MiniMax Code has not confirmed that the model stopped, wait for it to finish. Restart the Mini App if it remains unresponsive.
 - **Daily processing limit.** Enter a positive whole number (default 12) or choose **No item limit**. Each item counts when processing starts, even if it fails. Changing the limit preserves today’s usage. Each check processes what time and budget allow and leaves the rest queued. Model charges, host rate limits and quotas still apply.
 - **Review or stop.** The badge counts unseen chats. Open **Recent automatic changes** to visit cards from the last 12 automatic changes. **Mark as seen** clears only the current activity. The grant covers the selected tools, provider and model. Authorize a different recipient before switching. Check permissions and budget if analysis pauses. Select **Track only** and choose **Turn off AI and keep tracking** to stop automatic analysis. **Turn off and clear tracking** also removes the local tracking records. Saved tasks and notes remain. Grants are excluded from backups and sync.
 
@@ -163,7 +166,7 @@ Use `dist/minimax/super-kanban/` or the ZIP with its checksum from the same buil
 <details>
 <summary>Release files for the changes listed on 2026-12-30</summary>
 
-Mini App `0.2.4` · [source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.4) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip.sha256)
+Mini App public release `0.2.4` · [source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.4) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip.sha256)
 
 The version in `.minimax-plugin/plugin.json` must match the release tag. The minimum desktop version is listed in `miniapp/miniapp.json` as `>=3.1.20`.
 

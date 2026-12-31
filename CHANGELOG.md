@@ -9,19 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Public releases.** DSH plugin `0.13.3` and MiniMax Code Mini App `0.2.4`.
 
+**候选版本**　DSH 插件 `0.14.2`，MiniMax Code 轻应用 `0.3.2`。下方日期为候选记录日期，公开下载与市场仍指向上方正式版。
+
+**Candidates.** DSH plugin `0.14.2` and MiniMax Code Mini App `0.3.2`. The date below records the candidate. Public downloads and listings still point to the releases above.
+
 ## [Unreleased]
 
-- 两端在任务页和会话收件箱新增「跨工具发现」。可一次浏览多个工具和目录的近期标题，按项目、来源和推荐分类筛选，直接提取一条回复来新建或更新任务。批量操作只处理当前可见的勾选项。
-- 两端可按工具一次授权，后台定时发现本机会话和已有卡片的新活动。服务重启补查，支持标为看过、修改范围与关闭清除。MiniMax Code 可在看板不可见时回收服务。
-- 跨工具研判按当前目标、纠正、关键进展和可用篇幅选取问答，合并重复内容。遇到「继续」会回看前文，对照同项目在办任务。证据不足时留给用户核对。
-- 两端可选择自动给建议，或在模型判断与本机证据一致时自动新建待办、向原卡追加备注。只处理授权后有新活动的会话。支持按需调整每天处理的条数，默认 12 条，也可取消条数限制。DSH 仍受共享 AI 预算限制。
-- MiniMax Code 新增授权后自动发送过滤摘录和匹配任务的选项，也可只发匹配分数和标记。调整额度不会扩大旧授权的发送范围。
-- DSH 源码只设最低版本，后续正式版和预发布版可尝试加载。已核验的宿主版本单独记录，MiniMax Code 继续只设最低版本。已发布包和市场索引不变。
-- **English.** In Tasks and the session inbox, find recent chats across tools and folders, filter suggestions and extract a reply to create or update a task. Opt in by tool to track local activity while the service runs, with catch-up on restart. MiniMax Code may reclaim an idle service. Review key exchanges and matching tasks based on the conversation and available space. Authorize automatic suggestions or high-confidence changes for new activity. Both hosts can send filtered excerpts. MiniMax also offers scores and flags only. Set a daily item limit or remove it. Changing the limit keeps the original sharing scope. The DSH source build accepts later releases and prereleases independently of the list of reviewed versions. MiniMax Code retains its minimum version. Published packages and the market index are unchanged.
+## [0.14.2] - 2026-12-31
 
-- MiniMax 开发版同包提供可选聊天提醒。在会话收件箱为指定关联开启自动补查后，重开看板可按 ID 查询最近 50 条之外的最新回复。建议须手动确认，本机补查记录不备份、不同步。
-- 新增 `node scripts/check-host-updates.mjs`，分别检查 DSH 并行版本和 MiniMax Code macOS 更新，仅报告待核验的版本。
-- **English.** MiniMax bundles optional chat reminders and opt-in checks for selected linked chats beyond the latest 50. Review updates before applying them. Local checks stay out of backups and sync. A read-only command checks parallel DSH releases and MiniMax Code macOS updates.
+DSH 插件 `0.14.2` 与 MiniMax Code 轻应用 `0.3.2` 分别分发。升级前请暂停同步，导出含附件的完整备份。确认目标版本和校验值后，再升级对应的一端。
+
+- 从任务页或会话收件箱打开「跨工具发现」。按标题、项目、来源和建议筛选，直接从问答提取进展，核对后新建或更新任务。跳过和重复项不混入推荐，批量操作只处理可见勾选项。
+- 可按工具授权持续跟踪。服务运行时每 5 分钟检查近 7 天活动，重启后补查。MiniMax Code 可能在看板关闭后暂停服务。
+- AI 研判结合当前目标、纠正、关键进展和同项目在办任务。遇到“继续”会回看前文。可选手动预览、自动给建议或高把握时自动写卡。两端均可授权发送过滤摘录，MiniMax 也可只发数字和标记。每日条数默认 12，可调整或取消限制。DSH 仍受共享 AI 预算限制。
+- 自动写卡需模型和本机证据一致。先核对用户限制，写入前复核归属和内容变化。只建待办或向唯一匹配的任务追加备注。恢复或清空看板会使旧跟踪授权失效。跟踪异常和模型停止未确认时提供处理指引。
+- MiniMax 同包提供可选聊天提醒。为指定关联开启自动补查后，重开看板可按 ID 查询最近 50 条之外的最新回复。建议须手动确认，本机补查记录不备份、不同步。手动请求由宿主在发送时选择模型。
+- DSH 保留最低宿主要求，后续正式版和预发布版可尝试加载。MiniMax Code 仍只设最低版本。可用 `node scripts/check-host-updates.mjs` 查看待核验的 DSH 标签和 MiniMax Code macOS 版本。
+
+**English.** DSH plugin `0.14.2` and MiniMax Code Mini App `0.3.2` ship separately. Pause sync and export a full backup including attachments before upgrading. Verify the target version and checksum for each app.
+
+- Find chats across tools directly from Tasks or the session inbox. Extract progress to create or update a task. Skip and duplicate decisions stay out of suggestions. Batch operations use visible selections only.
+- Opt in by tool to track activity from the past seven days every five minutes while the service runs. MiniMax Code may suspend the service. Checks resume on restart.
+- Review relevant exchanges, corrections and open tasks in the same project. Choose a one-time preview, automatic suggestions or high-confidence changes. Both hosts can send filtered excerpts with permission. MiniMax also offers scores and flags only. Set or remove the daily item limit (default 12). The shared DSH AI budget still applies.
+- Automatic changes require agreement with local evidence. User restrictions and project changes can block writes. Only create to-dos or append notes to a unique match. Restoring or clearing a board invalidates tracking grants. Guidance covers damaged records and unconfirmed model cancellation.
+- MiniMax bundles optional chat reminders and checks for selected linked chats beyond the latest 50. Review updates before applying them. Local checks stay out of backups and sync. The host chooses the model for manual requests at send time.
+- DSH accepts later releases and prereleases above its minimum. MiniMax retains its minimum version. A read-only host update check reports unreviewed versions.
 
 ## [0.13.3] - 2026-12-30
 
@@ -953,7 +965,8 @@ workspace into a maintainable task board.
   v0.5.0 model requests go through the DSH native model service — see the
   current SECURITY.md.)*
 
-[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.3...HEAD
+[Unreleased]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.14.2...HEAD
+[0.14.2]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.3...v0.14.2
 [0.13.3]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/topmindspace/dsh-super-kanban/compare/v0.13.0...v0.13.1

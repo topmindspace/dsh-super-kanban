@@ -1081,11 +1081,7 @@ button.sk-task-row-main{cursor:pointer}
 .sk-md-code{border:1px solid var(--sk-line);border-radius:8px;overflow:hidden;background:var(--sk-surface-2)}
 .sk-md-code-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 10px;font-size:11px;color:var(--sk-ink-3);border-bottom:1px solid var(--sk-line-soft)}
 .sk-md-code pre{margin:0;padding:9px 10px;overflow:auto;max-height:320px;line-height:1.5;tab-size:2}
-/* ---------- surface switch & conversation header entry ---------- */
-.sk-surface-switch{display:inline-flex;flex:none;gap:1px;padding:2px;border:1px solid var(--sk-line);border-radius:8px;background:var(--sk-surface)}
-.sk-surface-switch button{display:grid;place-items:center;width:26px;height:24px;padding:0;border:0;border-radius:5px;background:none;color:var(--sk-ink-3);cursor:pointer}
-.sk-surface-switch button:hover{background:var(--sk-hover);color:var(--sk-ink)}
-.sk-surface-switch button[aria-pressed=true]{background:color-mix(in srgb,var(--sk-ink) 9%,transparent);color:var(--sk-ink);cursor:default}
+/* ---------- conversation header entry ---------- */
 .sk-host-header{display:inline-flex;align-items:center;font:13px/1.45 var(--dsh-font-family-text-default,system-ui,sans-serif)}
 .sk-host-header .sk-header-btn{color:var(--sk-ink-2)}
 .sk-host-header .sk-header-caret{width:16px;margin-inline-start:-3px;border-radius:5px}

@@ -1,6 +1,6 @@
 // Only the model input can leave this service. Card identities are local,
 // revision-bound choices. Neither title nor progress text comes from the model.
-import { intakeAdviceLine, intakeContext } from "./intake-context.mjs";
+import { hasIntakeRequest, intakeAdviceLine, intakeContext } from "./intake-context.mjs";
 import { analysisText } from "./analysis-text.mjs";
 import { handoffLineGuard, projectContextTitle } from "./portable-handoff.mjs";
 import { projectPlanTitleKey } from "./project-plan.mjs";
@@ -21,7 +21,6 @@ const discuss = /[?？]|只(?:看|读|聊|讨论|分析|调研|研究)|讨论|�
 const switched = /更正|改为|换成|改成|改做|切换|新任务|换个|另外|此外|顺便|同时|再做|转为|\b(?:instead|switch|change of plan|another task|replace|also|correction)\b/i;
 const closed = /已(?:经)?(?:全部|完全|整体)?(?:完成|交付|验收|结束|上线|发布|解决|修复)|无需后续|无需跟进|结单|结项|\b(?:complete[d]?|done|finished|resolved|shipped|delivered|closed|fixed)\b/i;
 const noResult = /(?:我(?:们)?|接下来|现在|稍后|后续)(?:会|将|打算|计划|准备)|稍等|请放心|敬请期待|\b(?:i|we)(?: (?:will|plan to|intend to|shall)|['’]ll)\b/i;
-const continuation = /^(?:(?:好的?|那就|请|再|按(?:你的)?(?:建议|方案|计划)|继续|接着|往下|照做|做|吧|推进|执行|下一步|确认|可以|同意|行|ok(?:ay)?|yes|sure|please|continue|keep going|go ahead|proceed|do it)[\s,，。.!！]*)+$/i;
 const imperative = /^(?:修复|解决|优化|实现|完善|增加|添加|新增|整理|准备|更新|完成|改进|调整|重构|设计|编写|排查|检查|测试|跟进|开发|创建|迁移|补充|集成|支持|撰写|验证|制作|生成|搭建|改造|构建|分析|调研|(?:fix|resolve|improve|implement|build|add|create|prepare|update|write|review|test|debug|investigate|migrate|refactor|design|draft|verify|develop|generate|analyze)\s+)/i;
 const trimRequest = text => text.trim().replace(/^(?:(?:请你?|帮我|麻烦你?|给我|please\b)\s*)+/i, "").replace(/[。.!！]+$/, "").trim();
 const same = (a, b) => !!a && !!b && projectPlanTitleKey(a) === projectPlanTitleKey(b);
@@ -34,7 +33,7 @@ function intent(history, insight) {
   // Check vetoes in ALL rounds, including turns omitted from the outbound
   // excerpts. Repeated continuations are never independent requests.
   const requests = history.map(row => row.request.trim());
-  const substantive = requests.filter(text => !continuation.test(text));
+  const substantive = requests.filter(hasIntakeRequest);
   const request = substantive[0] || "";
   const named = /^(?:任务|task)\s*[:：]\s*(.+)$/im.exec(request);
   const title = trimRequest(named?.[1] || request.split("\n")[0]);
@@ -104,7 +103,9 @@ function compareCards({ tasks, row, insight, title, summary, context, legacy }) 
     const allowed = handoffLineGuard(task);
     if (!allowed(task.title)) continue;
     const safeGoal = safe(objective) && allowed(objective);
-    const strong = (linked || exact) && (!goal || goalMatch) && (!objective || safeGoal);
+    // Ownership restricts the destination, but a reused chat alone cannot
+    // prove the current request still describes the linked card.
+    const strong = exact && (!goal || goalMatch) && (!objective || safeGoal);
     const target = { id: task.id, createdAt: task.createdAt, updatedAt: task.updatedAt, projectId: scope };
     cards.push({ target, titleMatch, goalMatch, sameSummary, similarity, strong,
       eligible: strong && !sameSummary && canAppend(task, row, summary),
@@ -146,7 +147,7 @@ export function prepareIntakeDecision({ row, insight, tasks, projects, legacy = 
         return texts.some(text => !allowed(text));
       })) return null;
   const linked = !!row.owner;
-  const incomplete = context.clipped || !Array.isArray(insight.timeline) ||
+  const incomplete = !!insight.intakeUncertain || context.clipped || !Array.isArray(insight.timeline) ||
     history.some(turn => turn.ambiguousHandoff || turn.clipped) ||
     ["clipped", "command", "question", "declined", "report", "repeated"].includes(row.hint);
   const possibleDuplicate = conflicts > 0 || row.reason === "similar";
@@ -177,7 +178,10 @@ export function resolveIntakeDecision(prepared, rawModelText) {
   if (!Array.isArray(value) || value.length !== 3) return review();
   const [kind, number, confidence] = value;
   const { facts, targets, title, summary } = prepared;
-  if (!["high", "medium", "low"].includes(confidence) || !Number.isInteger(number)) return review();
+  // A low-confidence "skip" can hide genuine work just as easily as a
+  // speculative "action" can fill the recommendation list with duplicates.
+  if (!["high", "medium"].includes(confidence) || !Number.isInteger(number)) return review();
+  if (facts.cancelled || facts.incomplete) return review();
   const high = confidence === "high";
   if (kind === "update" && targets[number - 1]) {
     return { kind, high: high && facts.safeUpdate && facts.cards[number - 1].eligible, target: targets[number - 1], summary };

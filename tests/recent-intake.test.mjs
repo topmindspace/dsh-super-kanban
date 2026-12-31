@@ -818,6 +818,42 @@ test("watch polls fair title pages without user choices and cannot widen an expl
   assert.throws(() => intake.resolveWatched([manual.token]));
 });
 
+test("a folder rebind invalidates pending reads and writes even when neither project was edited", async () => {
+  const alternate = { ...key, scope: "project:alternate" };
+  for (const watched of [true, false]) {
+    const { state, intake, signal, poll, discover } = watchedFixture([row("new", "Review payment flow")]);
+    state.projects = [{ id: projectId, updatedAt: "unchanged" }, { id: "alternate", updatedAt: "unchanged" }];
+    state.localSources = [key];
+    if (watched) await poll();
+    const search = () => discover(watched ? { watch: true } : { tools: [key.tool] });
+    const [first] = (await search()).rows;
+    assert.equal(first.projectId, projectId);
+    const selected = intake.transcriptSelection(first);
+    assert.equal(selected.owner(), undefined);
+    selected.validateCreate(first.title, projectId);
+    selected.validateCreate(first.title, "alternate"); // Direct manual selection is still supported.
+    for (const sources of [[alternate], [], [key, alternate], [{ ...key, paused: true }]]) {
+      state.localSources = sources;
+      assert.throws(selected.owner, { code: "busy" });
+      assert.throws(() => selected.validateCreate(first.title, projectId), { code: "busy" });
+      if (watched) assert.throws(() => intake.resolveWatched([first.token]), { code: "busy" });
+      const batch = await intake.commands["intake.create"]({ items: [pick(first)] }, signal);
+      assert.equal(batch.created, 0);
+      assert.deepEqual(batch.skippedItems, [{ token: first.token, reason: "project" }]);
+    }
+    state.localSources = [];
+    const [unbound] = (await search()).rows;
+    assert.equal(unbound.projectId, "");
+    state.localSources = [alternate];
+    assert.throws(intake.transcriptSelection(unbound).owner, { code: "busy" });
+    const [fresh] = (await search()).rows;
+    assert.equal(fresh.projectId, "alternate");
+    intake.transcriptSelection(fresh).validateCreate(fresh.title, "alternate");
+    state.projects[1].updatedAt = "new revision";
+    assert.throws(intake.transcriptSelection(fresh).owner, { code: "busy" });
+  }
+});
+
 test("watch matches active receipt, linked and explicit append owners only, then rechecks each revision", async () => {
   const data = ["receipt", "connected", "appended", "new", "ignored", "suppressed", "trash", "ambiguous", "done", "other-project"]
     .map(id => row(id, "Improve " + id));

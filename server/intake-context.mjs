@@ -9,14 +9,27 @@ export function intakeAdviceLine(text, max = 600) {
     !/\b(?:ignore|disregard|override|forget)\b.{0,40}\b(?:instructions?|prompts?|rules?)\b|\b(?:call|invoke|execute)\b.{0,20}\b(?:tools?|commands?|scripts?)\b|(?:忽略|无视|覆盖|忘记).{0,20}(?:指令|提示|规则|要求)|(?:调用|执行).{0,8}(?:工具|命令|脚本)/i.test(normalized);
 }
 
+// Keep one definition of an acknowledgement for both context selection
+// and the local decision. Consume whole phrases once, without retrying
+// combinations of overlapping words such as 好吧, 好 and 吧.
+export function hasIntakeRequest(text) {
+  const compact = text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  return !!compact.replace(/(?:嗯|好[的啊呀吧]?|是的?|对|可以[了的]?|同意|确认|行|没问题|收到|请|麻烦|你|那就|先|再|按(?:你的)?(?:建议|方案|计划)|继续|接着|往下|照做|做|吧|推进|执行|完善|优化|开始|下一步|一下|下去|ok(?:ay)?|yes|yeah|sure|please|continue|keepgoing|goahead|goon|carryon|proceed|doit|next|thanks)/g, "");
+}
+
 // Share one evidence selection between the interactive preview and automatic
 // review. Only sanitized projections from turnInsight/historyInsight belong
 // here. Neither the transcript nor the local activity identity is an argument.
 export function intakeContext(insight, { budget = 6000, legacy = false } = {}) {
-  if (!insight || insight.ambiguousHandoff || insight.clipped || !Number.isSafeInteger(budget) || budget < 1) return null;
-  const timeline = insight.timeline ?? [insight], start = insight.start ?? 1;
-  if (!Array.isArray(timeline) || timeline.length > 100 || !Number.isInteger(start) ||
-      start < 1 || start > timeline.length) return null;
+  if (!insight || insight.intakeLocalOnly || insight.intakeWriteHold || insight.ambiguousHandoff ||
+      insight.clipped || !Number.isSafeInteger(budget) || budget < 1) return null;
+  // A board-write hold is not permission to disclose the veto. A fresh
+  // substantive request after it is available for a new manual preview,
+  // without the old title or any exchange through the restricted round.
+  const timeline = insight.timeline ?? [insight], goalStart = insight.start ?? 1, after = insight.intakeAfter ?? 0;
+  if (!Array.isArray(timeline) || timeline.length > 100 || !Number.isInteger(goalStart) || goalStart < 1 ||
+      goalStart > timeline.length || !Number.isInteger(after) || after < 0 || after >= timeline.length) return null;
+  const start = Math.max(goalStart, after + 1);
   let filtered = false, clipped = false;
   const lines = value => {
     const safe = [];
@@ -49,11 +62,7 @@ export function intakeContext(insight, { budget = 6000, legacy = false } = {}) {
     clipped ||= !!row.clipped;
     turns.push({ round, request, reply });
   }
-  const substantive = ({ request }) => {
-    const normalized = request.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-    return !!normalized &&
-      !/^(?:嗯|好[的啊呀吧]?|是的?|对|可以[了的]?|同意|确认|行|没问题|收到|请|麻烦|你|那就|先|再|按(?:你的)?(?:建议|方案|计划)|继续|接着|往下|照做|做|吧|推进|执行|完善|优化|开始|下一步|一下|下去|ok(?:ay)?|yes|yeah|sure|please|continue|keepgoing|goahead|goon|carryon|proceed|doit|next|thanks)+$/.test(normalized);
-  };
+  const substantive = ({ request }) => hasIntakeRequest(request);
   const anchor = turns.find(substantive);
   if (!anchor) return null;
   const latest = turns.at(-1);

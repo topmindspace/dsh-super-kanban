@@ -696,9 +696,38 @@ export function createSessionInsights(t) {
     return next;
   }
 
+  // A conditional or a line containing a secret can disappear from the
+  // excerpt. Read restrictions before that projection. Only local flags,
+  // never the discarded text, accompany the usual sanitized proposal.
+  function intakeRestrictions(value) {
+    if (typeof value !== "string" || value.length > 65_536) return { intakeLocalOnly: true };
+    const text = value.normalize("NFKC").replace(/[\p{Cf}*_~\x60]/gu, "")
+      .replace(/\s+/g, " ").replace(/(?<=\p{Script=Han}) (?=\p{Script=Han})/gu, "").trim();
+    const deny = /不要|(?<![识区分特级类性辨])别|不许|禁止|无需|不用|不必|不准|不得|不能|不允许|不授权|不想|不需要|勿|暂(?:时)?不|先不|不再|拒绝|停止|暂停|取消|\b(?:do not|don['’]t|never|must not|no|hold off)\b/i;
+    const waiting = /(?:等|待|需(?:要)?|先让|请先)(?:我|本人|用户)(?:手动|明确)?(?:同意|确认|批准|授权)|未经(?:我|本人|用户)?(?:同意|确认|批准|授权)|\b(?:wait for|pending|without|until)\s+(?:my |user )?(?:approval|confirmation|permission|consent)\b/i.test(text);
+    // Match the denied action in its clause: "don't change the color,
+    // use AI" is not a refusal to send. Waiting for approval can instead
+    // follow the action, or be separated from it by punctuation.
+    const clauses = [];
+    if (deny.test(text)) for (const part of text.split(/[。!?;,]/)) {
+      const match = deny.exec(part);
+      if (match) clauses.push(part.slice(match.index + match[0].length));
+    }
+    const restricted = action => (waiting && action.test(text)) || clauses.some(part => action.test(part));
+    const privacy = /外发|外传|上传|发给|上报|分享|共享|传给|转发|发送|研判|模型|第三方|云端|\b(?:send(?:ing)?|upload(?:ing)?|shar(?:e|ing)|forward|transmit|ai|model|llm)\b/i;
+    const local = /(?:只|仅)(?:限|允许|在|留在|保留在)?(?:本机|本地)(?:处理|研判|分析|保存|使用|可见|查看|运行|[。!;,]|$)|不得离开本机|不(?:外发|上传|发给|发送|外传|研判)|\b(?:local[- ]only|keep (?:it|this|everything) local)\b/i;
+    if (local.test(text) || restricted(privacy)) return { intakeLocalOnly: true };
+    const card = /建卡|建单|建任务|卡片|看板|任务卡|待办|工单|写入|记入|跟踪|(?:创建|新建|新增|添加|同步|更新|修改|记录|写|记|建).{0,12}任务|\b(?:cards?|tasks?|kanban|to-?dos?|board|tickets?)\b/i;
+    if (restricted(card) || /(?:不|免)(?:自动)?(?:建卡|写入看板|建任务)/.test(text)) return { intakeWriteHold: true };
+    const uncertain = /暂缓|终止|放弃|撤回|算了|如果|若(?!干)|假如|除非|(?:先|只)(?:讨论|分析|调研)|\b(?:if|unless|pause|cancel|wait until)\b/i;
+    if (clauses.length || waiting || uncertain.test(text)) return { intakeUncertain: true };
+    return {};
+  }
+
   // A single, user-selected final turn is evidence for a proposal. Never
   // infer that a successful turn means acceptance of an entire task.
   function turnInsight({ request = "", reply, title = "" }) {
+    const restrictions = intakeRestrictions(request);
     const safeRequest = sessionInsightText(request);
     const answer = insightSource(reply);
     answer.lines = answer.lines.filter(line => !/^(?:[-#•]\s*)?(?:交付物|交付文件|deliverables?|files?)\s*[:：]?\s*(?:和|与|及|and|[,，。;；、\s])*$/i.test(line));
@@ -734,7 +763,7 @@ export function createSessionInsights(t) {
     const handoff = reviewedHandoff(safeRequest, { ...draft, ...named }, answer.lines.join("\n"));
     if (handoff?.goal) draft.goal = insightClip(handoff.goal, INSIGHT_LIMITS.goal);
     if (handoff?.conflict && handoff.title) draft.title = insightClip(handoff.title, INSIGHT_LIMITS.title);
-    return { ...draft, ...named, progress, request: safeRequest, reply: excerpt,
+    return { ...draft, ...named, ...restrictions, progress, request: safeRequest, reply: excerpt,
       ...(handoff?.goal && { explicitGoal: true }),
       ...(handoff?.conflict && { ambiguousHandoff: true }),
       clipped: !!answer.truncated || answer.lines.join("\n").length > 4000 };
@@ -874,10 +903,14 @@ export function createSessionInsights(t) {
     if (!turns?.length || turns.length > 100) return null;
     const timeline = [], open = new Map(), files = new Map(), resolved = new Map(), confirmed = new Map();
     let currentGoal = "", currentTitle = "", criteria = "", start = 1, latest, handoff, explicitGoal = false, closure, commitments = [];
+    let intakeLocalOnly = false, intakeAfter = 0, intakeUncertain = false;
     for (const [index, turn] of turns.entries()) {
       const round = index + 1;
       const proposal = turnInsight({ ...turn, title });
       if (!proposal) return null;
+      intakeLocalOnly ||= !!proposal.intakeLocalOnly;
+      intakeUncertain ||= !!proposal.intakeUncertain;
+      if (proposal.intakeWriteHold) intakeAfter = round;
       const { request, reply } = proposal;
       const source = insightSource(turn.reply), question = insightSource(turn.request);
       if (source.truncated || question.truncated) return null;
@@ -972,6 +1005,9 @@ export function createSessionInsights(t) {
       ...(!handoff?.conflict && commitments.length > 0 && { commitments }),
       ...((closure === "hold" || commitments.length > 0) && latest.review && { review: false, reason: t("待确认进度") }),
       goal: currentGoal, criteria, timeline, start,
+      ...(intakeLocalOnly && { intakeLocalOnly: true }),
+      ...(intakeAfter && { intakeAfter }),
+      ...(intakeUncertain && { intakeUncertain: true }),
       ...(explicitGoal && { explicitGoal: true }),
       ...(handoff?.conflict && { ambiguousHandoff: true, summary: "", progress: null, review: false,
         status: "in_progress", reason: t("目标变化") }),

@@ -92,10 +92,8 @@ export async function start(context) {
       const body = await readBody(req, { limit: 256, timeoutMs: 3000, keepSocketOnLimit: true }).catch(() => null);
       if (typeof body?.requestId !== "string" || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(body.requestId) ||
           typeof body.running !== "boolean" || Object.keys(body).length !== 2) return reject(400, "invalid-input");
-      if (body.running) {
-        if (analyses.size >= 16) return reject(409, "busy");
-        analyses.add(body.requestId);
-      } else analyses.delete(body.requestId);
+      if (body.running && analyses.size >= 16) return reject(409, "busy");
+      runtime.intakeModel.manual(body.requestId, body.running);
       return json(res, 200, { ok: true });
     }
     if (!standaloneRoute(method, route)) return reject(404, "not-found");
@@ -121,6 +119,7 @@ export async function start(context) {
   function dispose() {
     closing ??= new Promise(resolve => {
       signal.removeEventListener("abort", dispose);
+      runtime.intakeModel.dispose();
       server.close(resolve);
       try { service?.stop(); }
       finally { server.closeAllConnections(); }

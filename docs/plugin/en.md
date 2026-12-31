@@ -6,6 +6,10 @@ After enabling the plugin, open **Task board** from the sidebar. Use the full-pa
 
 In **Today** or **Projects**, choose **Find recent tasks**. The board suggests tasks locally from seven days of chat titles across tools, without a model. Choose **Select suggestions**, review titles and projects, then confirm. Only visible selections count. The board skips previously imported chats and matching titles in the same project. Review similar titles yourself. Reopen the picker on the same page within five minutes to **Undo batch**. Only untouched new cards without references from the latest batch move to the trash.
 
+Open **Find across tools** in Tasks or the session inbox to search titles, folders or projects. Choose **Extract from conversation** to review progress. For ongoing updates, expand **Local tools** and opt in by tool. While running, the service checks the last seven days every five minutes.
+
+**Track only** uses no model. A separate AI grant can allow suggestions or high-confidence changes that create a to-do or append notes to a unique match. Check the model, daily limit and scope of filtered exchanges and matching tasks before authorizing. Restoring or clearing the board revokes tracking.
+
 Open **More board actions → AI chat controls**. Choose **Search tasks** or **Search and create tasks**, select one project or **Unassigned** and save. In your host chat, ask “What’s still open in Super Kanban?” With creation enabled, try “Create a Super Kanban task called Review trial feedback.”
 
 Access starts off. Once enabled, all host chats with these tools can get task IDs, titles and statuses in scope. Creation access lets them add tasks directly. The tools cannot read notes, edit or delete existing cards. Revoke access in the board header at any time. Restarting the service clears it.

@@ -776,6 +776,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     restored.savedAt = state.savedAt;
     restored.syncEpoch = randomUUID();
     restored.pairEpoch = randomUUID();
+    restored.intakeEpoch = randomUUID();
     state = restored;
     return { count: state.tasks.length };
   }
@@ -3815,6 +3816,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   };
   const recentIntake = createRecentIntake(readerOptions);
   const miniModel = standalone && runtime.intakeModel;
+  miniModel?.onChange?.(() => { if (!stopped) emitChanged("settings"); });
   const validAutomation = grant => {
     if (standalone) return !!miniModel;
     const route = resolveAiRoute();
@@ -3822,6 +3824,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   };
   const intakeWatch = createIntakeWatch({
     dataDir: store.dir, withCurrentBoard: store.withCurrentBoard, standalone, boardId: () => boardId,
+    epoch: () => state.intakeEpoch,
     blocked: () => actionsBlocked() || !isBoardCurrent(),
     scan: (tools, signal) => recentIntake.scan(tools, signal),
     validateAutomation: validAutomation,
@@ -3884,6 +3887,9 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   function intakeStatus() {
     const status = intakeWatch.snapshot();
     if (!standalone && state.settings.aiEnabled) status.aiRemaining = dailyAiRemaining();
+    const reason = miniModel?.pauseReason?.();
+    // An unresolved turn still guards MCP even after tracking was revoked.
+    if (reason && (status.automation || reason === "outcome-unknown")) status.pauseReason = reason;
     if (status.automation && (standalone ? miniModel?.paused?.(status.automation) : status.aiRemaining === 0)) {
       status.paused = true;
     }
@@ -4993,6 +4999,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       delete state.recoveryRequired;
       state.syncEpoch = randomUUID();
       state.pairEpoch = randomUUID();
+      state.intakeEpoch = randomUUID();
       return { count: state.tasks.length };
     },
 
@@ -5619,6 +5626,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       state.tasks = keptTasks;
       state.syncEpoch = randomUUID();
       state.pairEpoch = randomUUID();
+      state.intakeEpoch = randomUUID();
       state.settings = { ...state.settings, initialDays: nextDays, lastScanAt: null };
       state.scan = emptyScanState();
       state.activity = computeActivity();
@@ -6294,6 +6302,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     pairedSync.stop();
     intakeAutomation.cancel();
     intakeWatch.stop();
+    miniModel?.onChange?.(null);
     for (const client of sessionReadClients) client.abort(Object.assign(new Error("stopped"), { code: "stopped" }));
     sessionReadClients.clear();
     coldTurns.clear();

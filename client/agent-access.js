@@ -1,6 +1,6 @@
 // Permissions belong to the running host. A stale tab may close access
 // but cannot silently re-enable it or switch destinations.
-function AgentAccessDialog({ access, projects, preferred, tasks, onClose, onRefresh, pushToast, writeBlock }) {
+function AgentAccessDialog({ access, projects, preferred, tasks, onClose, onRefresh, pushToast, writeBlock, pause }) {
   const dialog = React.useRef(null), heading = React.useId();
   const [draft, setDraft] = React.useState(() => ({ ...access, projectId: access.mode === "off" ? preferred : access.projectId }));
   const [busy, setBusy] = React.useState(false);
@@ -22,7 +22,7 @@ function AgentAccessDialog({ access, projects, preferred, tasks, onClose, onRefr
     setBusy(true);
     try {
       await command("agent.access", { mode, projectId: draft.projectId, revision: draft.revision });
-      pushToast(mode === "off" ? t("已关闭 AI 对话操作") : t("权限已生效，回到宿主对话即可试用。"), "info");
+      pushToast(mode === "off" ? t("已关闭 AI 对话操作") : pause || t("权限已生效，回到宿主对话即可试用。"), "info");
       onClose();
     } catch (cause) { setError(cause.message); setBusy(false); }
     finally { onRefresh(); }
@@ -49,7 +49,7 @@ function AgentAccessDialog({ access, projects, preferred, tasks, onClose, onRefr
               active.map(p => h("option", { key: p.id, value: p.id }, names.get(p.id))))),
           h("p", { className: "sk-settings-hint" }, enabled && !missing ? t("当前范围有 {0} 张未归档卡。", [count]) + " " : "",
             t("开启后，能调用工具的宿主对话都可查看所选范围的标题和状态。允许新建时可直接建卡，不能改旧卡或读取备注。服务重启后自动关闭。")),
-          enabled && h("div", { className: "sk-agent-example" }, h("strong", null, t("在宿主对话里试试")), h("p", null, example),
+          pause ? h("p", { role: "status" }, pause) : enabled && h("div", { className: "sk-agent-example" }, h("strong", null, t("在宿主对话里试试")), h("p", null, example),
             h("button", { type: "button", className: "sk-text", onClick: async () => {
               if (await copyToClipboard(example)) pushToast(t("已复制"), "info");
               else setError(t("请手动复制示例。"));

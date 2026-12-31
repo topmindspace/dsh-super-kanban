@@ -6,7 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { badRequest, conflict, validSessionId } from "./http.mjs";
 import { t } from "./i18n.mjs";
 import { LOCAL_TOOLS } from "./source-records.mjs";
-import { regular, readSidecar, writeSidecar, unavailable } from "./private-sidecar.mjs";
+import { readSidecarBytes, writeSidecar, unavailable } from "./private-sidecar.mjs";
 
 const MAX_ROWS = 2000, MAX_BYTES = 2 * 1024 * 1024;
 const INTERVAL = 300000, WINDOW = 7 * 86400000, LEGACY_LIMIT = 12;
@@ -73,12 +73,34 @@ function read(dir, boardId, standalone) {
     const stat = fs.lstatSync(folder, { throwIfNoEntry: false });
     if (stat && !stat.isDirectory()) throw unavailable();
   }
-  const initial = empty(boardId, standalone);
-  if (!regular(file(dir), MAX_BYTES)) return initial;
-  const value = readSidecar(file(dir), MAX_BYTES);
+  const bytes = readSidecarBytes(file(dir), MAX_BYTES);
+  if (!bytes) return empty(boardId, standalone);
+  let value;
+  try {
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return validate(value, boardId, standalone);
+  } catch {
+    const error = unavailable();
+    // An explicit repair may discard this exact malformed receipt only.
+    // Never offer it for a newer format, another board, an unreadable
+    // file or a redirect. File and directory checks happen above.
+    if ((value?.version === undefined || [1, 2].includes(value.version)) &&
+        (value?.boardId === undefined || value.boardId === boardId) &&
+        (value?.standalone === undefined || value.standalone === standalone)) {
+      error.repairRevision = createHash("sha256").update(bytes).digest("hex");
+    }
+    throw error;
+  }
+}
+
+function validate(value, boardId, standalone) {
   // A v1 grant is always metadata-only. Never infer consent from a stored
   // tool list or accept a partially upgraded file.
-  const keys = Object.keys(initial);
+  const keys = Object.keys(empty(boardId, standalone));
+  if (value?.epoch !== undefined) {
+    if (typeof value.epoch !== "string" || !/^[a-f0-9-]{36}$/.test(value.epoch)) throw unavailable();
+    keys.push("epoch");
+  }
   // Switching to tracking alone may retain today's aggregate usage, never
   // the model, permission or decisions. Clearing tracking removes both.
   if (value?.version === 2 || value?.today !== undefined) keys.push("lastClaim", "today");
@@ -125,7 +147,7 @@ export function hasIntakeWatch(dataDir) {
   } catch { return false; }
 }
 
-export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, boardId, blocked, scan, onChange,
+export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, boardId, epoch = () => undefined, blocked, scan, onChange,
   validateAutomation, onActivity,
   now = Date.now, repeat = setInterval, cancel = clearInterval }) {
   let timer, active, stopped = false, delayed = false, suspended = false;
@@ -144,6 +166,10 @@ export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, board
   const load = () => {
     if (suspended) throw unavailable();
     const data = read(dataDir, boardId(), standalone);
+    // Board replacement commits a new epoch atomically with state.json.
+    // A crash before clearing this file cannot revive the previous grant.
+    // Before the first replacement both the legacy board and grant omit it.
+    if (data.epoch !== epoch()) return empty(data.boardId, standalone);
     const at = now();
     if (data.today && at > data.lastClaim && new Date(at).toDateString() !== new Date(data.lastClaim).toDateString()) {
       data.today = data.lastClaim = 0;
@@ -167,7 +193,11 @@ export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, board
   function project(internal) {
     let data, failed = false;
     try { data = load(); }
-    catch { data = empty(null, standalone); failed = true; }
+    catch (error) {
+      data = empty(null, standalone);
+      failed = true;
+      if (error.repairRevision) data.revision = error.repairRevision;
+    }
     const { revision, tools, lastCheckedAt } = data;
     const pending = new Map(), bindings = new Map();
     const stats = { queued: 0, processing: 0, action: 0, update: 0, skip: 0, duplicate: 0, review: 0,
@@ -186,7 +216,7 @@ export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, board
     return { revision, tools, enabled: tools.length > 0, lastCheckedAt, incomplete: data.incomplete || delayed,
       automation: data.automation ?? null, stats,
       paused: !!data.automation && (stopped || blocked() || exhausted(data) || !permitted(data.automation)),
-      running: active?.revision === revision, unavailable: failed,
+      running: active?.revision === revision, unavailable: failed, recoverable: failed && digest(revision),
       ...(internal ? { pending, bindings } : { pending: pending.size, ...(data.recent && { recent: data.recent }) }) };
   }
   const snapshot = () => project(false);
@@ -210,7 +240,7 @@ export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, board
       }
       data.incomplete = true;
     }
-    writeSidecar(file(dataDir), data, MAX_BYTES);
+    writeSidecar(file(dataDir), { ...data, epoch: epoch() }, MAX_BYTES);
   }
   function abort() {
     const previous = active;
@@ -312,11 +342,24 @@ export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, board
   }
   function configure(payload) {
     const keys = ["tools", "expectedRevision"];
+    if (payload?.recover === true) keys.push("recover");
     if (payload?.automation !== undefined) keys.push("automation");
     if (!fields(payload, keys) || !validTools(payload.tools, standalone)) throw invalid();
     const config = payload.automation;
+    if (payload.recover && (payload.tools.length || Object.hasOwn(payload, "automation"))) throw invalid();
     if (config != null && (!payload.tools.length || !validAutomation(config))) throw invalid();
     const data = withCurrentBoard(() => {
+      if (payload.recover) {
+        let revision;
+        try { read(dataDir, boardId(), standalone); }
+        catch (error) { revision = error.repairRevision; }
+        if (!revision) throw stale();
+        check({ revision }, payload.expectedRevision);
+        const cleared = { ...empty(boardId(), standalone), revision: randomUUID() };
+        save(cleared);
+        suspended = false;
+        return cleared;
+      }
       const prior = load();
       check(prior, payload.expectedRevision);
       if (config && !permitted(config)) throw stale();
@@ -439,12 +482,14 @@ export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, board
   }
   function reset() {
     arm(false);
-    // A failed revocation must never restart a reader in this service.
-    suspended = true;
+    // When no durable epoch is available, stay suspended on write failure.
+    suspended = !epoch();
     try {
       withCurrentBoard(() => {
         const data = read(dataDir, boardId(), standalone);
-        if (data.tools.length) save({ ...empty(data.boardId, standalone), revision: randomUUID() });
+        if (data.tools.length && (!epoch() || data.epoch !== epoch())) {
+          save({ ...empty(data.boardId, standalone), revision: randomUUID() });
+        }
       });
       suspended = delayed = false;
     } catch { /* do not roll back a committed restore */ }
