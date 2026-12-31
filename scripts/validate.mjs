@@ -158,6 +158,7 @@ export const REQUIRED_SERVER_FILES = [
   "server/board-runtime.mjs",
   "server/board-tools.mjs",
   "server/recent-intake.mjs",
+  "server/intake-watch.mjs",
   "server/delivery-versions.mjs",
   "server/delivery-files.mjs",
   "server/board-package.mjs",

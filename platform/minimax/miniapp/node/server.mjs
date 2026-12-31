@@ -7,6 +7,7 @@ import { createKanbanService } from "./server/service.mjs";
 import { hasPairedSync } from "./server/paired-sync.mjs";
 import { hasBackupSchedule } from "./server/backup-schedule.mjs";
 import { hasBriefSchedule } from "./server/brief-schedule.mjs";
+import { hasIntakeWatch } from "./server/intake-watch.mjs";
 import { json, readBody } from "./server/http.mjs";
 import { standaloneDataDir, standaloneRoute } from "./server/board-runtime.mjs";
 import { handleBoardMcp } from "./board-mcp.mjs";
@@ -129,7 +130,7 @@ export async function start(context) {
     signal.throwIfAborted();
     await checkLoopbackGuard(listen, signal);
     signal.throwIfAborted();
-    if (hasBriefSchedule(dataDir) || hasBackupSchedule(dataDir) || hasPairedSync(dataDir)) {
+    if (hasBriefSchedule(dataDir) || hasBackupSchedule(dataDir) || hasPairedSync(dataDir) || hasIntakeWatch(dataDir)) {
       getService();
     }
     signal.addEventListener("abort", dispose, { once: true });

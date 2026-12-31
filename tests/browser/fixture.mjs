@@ -39,7 +39,7 @@ export function drainFixtureRoutes(page) {
 }
 
 // The board uses its normal DSH slot and HTTP API; only the host shell and external index are fixtures.
-export async function startFixture({ prepareState, beforeStateRead, readSyntheticSource, artifactTasks = 0, empty = false, extraTasks = 54, chatAnswer, externalScan = false, overdueTasks = false, directoryDiscovery = false, gatedPolish = false, linkedContinuation = false, alternateContinuation = false, nativeDraftSessions = false } = {}) {
+export async function startFixture({ prepareState, beforeStateRead, readSyntheticSource, readSyntheticTurn, artifactTasks = 0, empty = false, extraTasks = 54, chatAnswer, externalScan = false, overdueTasks = false, directoryDiscovery = false, gatedPolish = false, linkedContinuation = false, alternateContinuation = false, nativeDraftSessions = false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "kanban-browser-"));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
@@ -125,7 +125,7 @@ export async function startFixture({ prepareState, beforeStateRead, readSyntheti
   const toolInFolder = (folder) => folder === home ? "claude" : "workbuddy";
   // Keep transcript rechecks on the same disposable profile as the title list.
   const transcriptRead = ({ turnRequest }) => readExternalTurn(turnRequest, readLocalIndex, { home, env: {} });
-  const service = createKanbanService({ ctx, transcriptRead, localPreview: readSyntheticSource || (async ({ tool, directory, matchOnly, matchDirectories }) => {
+  const service = createKanbanService({ ctx, transcriptRead: readSyntheticTurn || transcriptRead, localPreview: readSyntheticSource || (async ({ tool, directory, matchOnly, matchDirectories }) => {
     if (directoryDiscovery && matchOnly) return { matched: tool === toolInFolder(directory) };
     if (directoryDiscovery && matchDirectories) return { directories: matchDirectories.filter(dir => tool === toolInFolder(dir)) };
     if (!externalScan) return { rows: tool === "opencode" ? [session] : [], directories: [], more: false };

@@ -236,7 +236,10 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     const handoff = turnHandoff(insight);
     const title = handoff && !insight.namedTitle && handoff.request.startsWith(insight.title) ?
       prefillTaskTitle(handoff.title) : insight.title;
+    const suggested = !current && choice.suggested;
+    if (suggested) current = suggested;
     setDraft({ insight, retire: [], ...(target && { comparison: replyComparison(target, insight, lastReply) }),
+      ...(suggested && { append: suggested, newStatus: insight.status, newProgress: insight.progress ?? "" }),
       ...(target && onCommitment && !insight.clipped && !insight.ambiguousHandoff && {
         commitments: insight.timeline ? datedCommitments(insight.commitments || []) : replyCommitments(lastReply),
         waitOutcome: waitPin && manual && !insight.excerpt &&
@@ -252,10 +255,12 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     setPreview(null);
     setError("");
     setOfferTitle(false);
-    inboxRequest(child => command("transcript.preview", { ...choice.key, manual, ...(!manual && history && { history: true }) }, child), signal, 20000)
+    inboxRequest(child => command("transcript.preview", { ...choice.key, manual, ...(!manual && history && { history: true }),
+      ...(!manual && !history && choice.adviceTicket && { adviceTicket: choice.adviceTicket }) }, child), signal, 20000)
       .then(({ data }) => {
         if (signal.aborted) return;
-        if (choice.owner ? !sameTaskChoice(choice.owner, data.owner) : !!data.owner) {
+        if (choice.owner ? !sameTaskChoice(choice.owner, data.owner) ||
+            intake && choice.owner.updatedAt !== data.owner.updatedAt : !!data.owner) {
           setError(t("会话或任务已变化，请返回列表重新核对。"));
           return;
         }
@@ -392,7 +397,8 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
           h("p", { role: "status" }, t("这条会话早于卡片的最近更新。请先对照原备注和下一步，以免恢复旧安排。")),
         card?.notes && h("details", null, h("summary", null, t("原备注")), h("p", null, card.notes)),
         !!card?.nextSteps?.length && note(t("已有下一步：{0}", [card.nextSteps.join(" · ")])),
-        (target || draft.append) && h(React.Fragment, null, note(link ?
+        (target || draft.append) && h(React.Fragment, null, note(choice.watched && !manual ?
+          t("保存后在本机记住此会话对应的任务。原任务的标题、目标和验收条件保持不变。") : link ?
           t("保存时关联这条来源会话。原任务的标题、目标和验收条件保持不变。") :
           t("只追加核对后的内容，不关联会话。原任务的标题、目标和验收条件保持不变。")),
           !target && button(t("改选任务或新建"), () => choose(null), false, disabled)));

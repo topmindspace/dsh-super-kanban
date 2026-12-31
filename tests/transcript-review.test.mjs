@@ -74,6 +74,22 @@ function fixture(t, options = {}) {
   return { ...board, ...index, run, key, nativeId, projectId, source, preview, history, apply, rejected };
 }
 
+test("advice cannot be replayed on a different selection or a changed reply with the same title and timestamp", async t => {
+  const b = fixture(t);
+  const choose = async () => (await b.run("intake.discover", { tools: ["minimax"] })).rows[0].token;
+  const original = { token: await choose(), intake: true, manual: false };
+  const { ticket } = await b.run("transcript.preview", original);
+  const review = { ...original, adviceTicket: ticket };
+  await b.rejected("transcript.preview", { ...review, token: await choose() });
+  await b.rejected("transcript.preview", { ...review, manual: true });
+  await b.run("transcript.preview", review);
+  const record = b.db.prepare("SELECT data_json FROM local_runtime_message_rows WHERE role='assistant'").get();
+  const data = { ...JSON.parse(record.data_json), msg_content: "Replaced response" };
+  b.db.prepare("UPDATE local_runtime_message_rows SET data_json=? WHERE role='assistant'").run(JSON.stringify(data));
+  await b.rejected("transcript.preview", review);
+  await b.rejected("transcript.apply", { ticket, fields });
+});
+
 test("DSH previews a single completed MiniMax turn then saves only approved card fields and a local source", async t => {
   const b = fixture(t);
   const { ticket, owner, insight } = await b.preview();

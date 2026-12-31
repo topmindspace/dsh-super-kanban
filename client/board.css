@@ -2432,6 +2432,12 @@ button.sk-project-deadline:focus-visible{outline:2px solid var(--sk-blue);outlin
 .sk-intake-stack:not([hidden]){display:contents}
 .sk-intake-stack[hidden]{display:none}
 .sk-intake-open svg{flex:none}
+.sk-intake-open .sk-intake-count{min-width:18px;line-height:18px;padding:0 5px;border-radius:12px;
+  font-size:11px;text-align:center;background:var(--sk-accent);color:var(--sk-on-accent,#fff)}
+.sk-intake-monitor{padding:6px 10px;background:var(--sk-surface-2);border-radius:8px;font-size:12px}
+.sk-intake-row>span.sk-intake-edit{cursor:default}
+.sk-recent-intake .sk-retro-key li>div{min-width:0}
+.sk-recent-intake .sk-retro-key p{margin:3px 0;line-height:1.5}
 .sk-slim-icon.sk-intake-open{color:var(--sk-brand-accent);background:var(--sk-surface-2)}
 .sk-recent-intake .sk-modal-body{gap:10px;overflow-x:hidden}
 .sk-recent-intake .sk-modal-body>*{min-width:0;flex:none}
