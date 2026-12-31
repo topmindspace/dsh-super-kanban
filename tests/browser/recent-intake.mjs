@@ -287,6 +287,7 @@ export function watchIntake(language) {
       try {
         const id = db.add(home, { title: "Wednesday notes", at: Date.now() - 9000 });
         db.addTurn(id, { request: "Test checkout stability after disconnect", reply: "Offline checkout restored.\nNext step: Verify reconnect" });
+        db.addTurn(id, { request: "Continue", reply: "Reconnect test started.", at: Date.now() - 3000 });
         const calls = [], model = [];
         page.on("request", req => {
           if (req.url().endsWith("/api/command")) calls.push(req.postDataJSON());
@@ -321,6 +322,7 @@ export function watchIntake(language) {
         assert.deepEqual((await tabs.allTextContents()).map(text => Number(text.split(" ").pop())), [1, 0, 0, 0, 1]);
         assert.equal(model.length, 1);
         assert.match(model[0].input, /Offline checkout restored/);
+        assert.match(model[0].input, /Reconnect test started/);
         assert.match(model[0].input, /Restore offline checkout/);
         assert.doesNotMatch(model[0].input, /t_delivery|mm-1|kanban-browser|report\.md/);
         assert.equal(await modal.locator(".sk-modal-foot .primary").count(), 1);
@@ -333,7 +335,7 @@ export function watchIntake(language) {
         await review.getByRole("button", { name: label("保存进展"), exact: true }).click();
         await modal.locator(".sk-intake-reviewed").waitFor();
         assert.equal(fixture.readState().tasks.length, 1);
-        assert.match(fixture.readState().tasks[0].notes, /Offline checkout restored/);
+        assert.match(fixture.readState().tasks[0].notes, /Reconnect test started/);
         assert.equal(fixture.readState().tasks[0].progress, 25);
         assert.equal(calls.some(c => c.op === "intake.create"), false);
         db.addTurn(id, { request: "Check again", reply: "Reconnect verified.", at: Date.now() });
@@ -349,6 +351,66 @@ export function watchIntake(language) {
         await button("关闭并清除跟踪记录").click();
         await modal.locator(".sk-intake-monitor").waitFor({ state: "detached" });
         assert.equal(model.length, 1);
+      } finally { db.close(); }
+    },
+  };
+}
+
+export function automaticIntake(language) {
+  let home;
+  const label = key => language === "en" ? en[key] : key;
+  return {
+    options: {
+      extraTasks: 0, chatAnswer: '["action",0,"high"]',
+      prepareState(state) { state.settings.aiEnabled = true; },
+      readSyntheticSource(input) {
+        return input.tool === "minimax" ? readLocalIndex(input, { home, env: {} }) : { directories: [], rows: [] };
+      },
+    },
+    async verify(page, url, fixture) {
+      home = fixture.temporaryHome;
+      const db = createMiniMaxIndex(home), calls = [];
+      try {
+        page.on("request", req => { if (req.url().endsWith("/api/command")) calls.push(req.postDataJSON()); });
+        await page.goto(url + "/?lang=" + language);
+        await page.locator(".sk-intake-open").first().click();
+        const modal = page.locator(".sk-recent-intake");
+        const button = key => modal.getByRole("button", { name: label(key), exact: true });
+        const options = modal.locator(".sk-intake-tools");
+        await options.locator("summary").click();
+        for (const option of await options.locator("input").all()) if (await option.isChecked()) await option.uncheck();
+        await options.getByRole("checkbox", { name: "MiniMax Code", exact: true }).check();
+        const mode = options.locator("select");
+        assert.equal(await mode.inputValue(), "track");
+        await mode.selectOption("suggest");
+        await button("授权自动研判").waitFor();
+        await mode.selectOption("apply");
+        await options.getByText(/fixture \/ offline/).waitFor();
+        assert.ok(!calls.some(c => c.op === "intake.watch"));
+        await button("授权自动研判和写卡").click();
+        await modal.locator(".sk-intake-status").getByText(label("高把握自动写卡")).waitFor();
+        const grant = calls.find(c => c.op === "intake.watch").payload;
+        assert.deepEqual(grant.automation, { mode: "apply", provider: "fixture", model: "offline" });
+        assert.deepEqual(grant.tools, ["minimax"]);
+        const id = db.add(home, { title: "支付排查" });
+        db.addTurn(id, { request: "请修复离线结算崩溃", reply: "已定位崩溃原因，下一步补充回归测试" });
+        db.addTurn(id, { request: "继续", reply: "已补充离线结算测试，正在验证恢复流程" });
+        await button("立即检查").click();
+        await modal.locator(".sk-intake-status").filter({ hasText: /1\/12/ }).waitFor();
+        await modal.locator(".sk-intake-status").filter({ hasText: /已建 1|1 created/ }).waitFor();
+        assert.ok(fixture.readState().tasks.some(task => task.title === "修复离线结算崩溃"));
+        await modal.locator(".sk-intake-log summary").click();
+        await modal.locator(".sk-intake-log button").filter({ hasText: "修复离线结算崩溃" }).click();
+        await page.locator(".sk-drawer").waitFor();
+        await page.keyboard.press("Escape");
+        await page.locator(".sk-drawer").waitFor({ state: "hidden" });
+        await page.locator(".sk-intake-open").first().click();
+        await options.locator("summary").click();
+        await mode.selectOption("track");
+        await button("关闭 AI，仅保留跟踪").click();
+        await modal.locator(".sk-intake-status").waitFor({state:"detached"});
+        await modal.locator(".sk-intake-monitor").waitFor();
+        assert.ok(!calls.some(c => c.op === "intake.create" || c.op === "transcript.apply"));
       } finally { db.close(); }
     },
   };

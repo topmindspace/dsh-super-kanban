@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { previewLocalIndex } from "../server/local-sources.mjs";
 import { createKanbanService } from "../server/service.mjs";
+import { createTranscriptReview } from "../server/transcript-review.mjs";
 import { createEmptyState, createStore } from "../server/store.mjs";
 import { cardFixture, request as serviceRequest } from "./helpers/card-write-fixture.mjs";
 import { createMiniMaxIndex } from "./helpers/minimax-index.mjs";
@@ -88,6 +89,78 @@ test("advice cannot be replayed on a different selection or a changed reply with
   b.db.prepare("UPDATE local_runtime_message_rows SET data_json=? WHERE role='assistant'").run(JSON.stringify(data));
   await b.rejected("transcript.preview", review);
   await b.rejected("transcript.apply", { ticket, fields });
+});
+
+test("an intake advice ticket pins earlier turns through reopening and saving a continuation", async t => {
+  const b = fixture(t);
+  b.addTurn(b.nativeId, { request: "继续", reply: "本轮已复核" });
+  const { token } = (await b.run("intake.discover", { tools: ["minimax"] })).rows[0];
+  const key = { intake: true, token, manual: false };
+  const result = await b.run("transcript.preview", { ...key, history: true, allowLatest: true });
+  assert.equal(result.insight.timeline.length, 2);
+  assert.equal(result.insight.request, "继续");
+  const review = { ...key, adviceTicket: result.ticket };
+  await b.rejected("transcript.preview", { ...review, history: false });
+  const reopened = await b.run("transcript.preview", review);
+  assert.equal(reopened.insight.timeline[0].request, request);
+  b.db.prepare("UPDATE local_runtime_message_rows SET data_json=json_set(data_json,'$.msg_content',?) WHERE id=1")
+    .run("Different earlier goal");
+  await b.rejected("transcript.preview", review);
+  await b.rejected("transcript.apply", { ticket: reopened.ticket, fields: { ...fields, files: [] } });
+  assert.equal(b.disk().tasks.length, 0);
+});
+
+test("automatic suggestions pin all history until explicitly discarded or reanalyzed", async () => {
+  const signal = new AbortController().signal;
+  const request = { token: "candidate", intake: true, manual: false };
+  const versions = [], saved = [];
+  let revision = "original";
+  const review = createTranscriptReview({
+    select: () => ({ intake: true, row: { tool: "minimax" }, owner: () => undefined, adviceVersion: "original" }),
+    getState: () => ({ projects: [], tasks: [] }),
+    read: ({ turnRequest }) => {
+      versions.push(!!turnRequest.history);
+      return { revision, insight: { artifacts: [] } };
+    },
+    commit: (...args) => { saved.push(args); return {}; },
+  });
+  const open = extras => review.commands["transcript.preview"]({ ...request, ...extras }, signal);
+  const { ticket } = await open();
+  revision = "changed";
+  await assert.rejects(open(), { code: "busy" });
+  await assert.rejects(review.commands["transcript.apply"]({ ticket, fields: { ...fields, files: [] } }, signal), { code: "busy" });
+  assert.equal(saved.length, 0);
+  await open({ history: true, allowLatest: true });
+  await open({ ignoreAdvice: true, history: true });
+  await open({ ignoreAdvice: true });
+  assert.deepEqual(versions, [true, true, true, true, true, false]);
+});
+
+test("only a requested intake fallback can use a verified latest exchange, never after a stale or denied history read", async t => {
+  let issue = "incomplete";
+  const reads = [];
+  const b = fixture(t, { transcriptRead(input, options) {
+    reads.push(!!input.turnRequest.history);
+    if (input.turnRequest.history) throw new Error(issue);
+    return previewLocalIndex(input, options);
+  } });
+  const { token } = (await b.run("intake.discover", { tools: ["minimax"] })).rows[0];
+  const key = { token, intake: true, manual: false };
+  await b.rejected("transcript.preview", { ...key, allowLatest: true }, 400);
+  await b.rejected("transcript.preview", { ...await b.source(), manual: false, history: true, allowLatest: true }, 400);
+  assert.deepEqual(reads, []);
+  const input = { ...key, history: true, allowLatest: true };
+  const data = await b.run("transcript.preview", input);
+  assert.equal(data.latestOnly, true);
+  assert.equal(data.insight.request, request);
+  await b.run("transcript.preview", { ...key, adviceTicket: data.ticket });
+  assert.deepEqual(reads, [true, false, false]);
+  for (const error of ["changed", "permission", "locked", "filtered"]) {
+    issue = error;
+    reads.length = 0;
+    await b.rejected("transcript.preview", input, ["permission", "filtered"].includes(error) ? 400 : 409);
+    assert.deepEqual(reads, [true]);
+  }
 });
 
 test("DSH previews a single completed MiniMax turn then saves only approved card fields and a local source", async t => {

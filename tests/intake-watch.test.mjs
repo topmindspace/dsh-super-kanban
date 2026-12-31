@@ -23,12 +23,13 @@ function fixture(t, standalone = true) {
   const file = join(store.dir, "intake-watch.json");
   const timers = new Set(), instances = [], calls = [];
   let at = time, blocked = false, changed = 0;
-  function open(scan = async () => ({ rows: [], incomplete: false })) {
+  function open(scan = async () => ({ rows: [], incomplete: false }), options = {}) {
     const watch = createIntakeWatch({ dataDir: store.dir, withCurrentBoard: store.withCurrentBoard,
       standalone, boardId: () => boardId, blocked: () => blocked, now: () => at,
       repeat(fn, ms) { assert.equal(ms, 300000); timers.add(fn); return fn; },
       cancel(fn) { timers.delete(fn); }, onChange() { changed++; },
       scan(tools, signal) { calls.push({ tools, signal }); return scan(tools, signal); },
+      ...options,
     });
     instances.push(watch);
     return watch;
@@ -42,6 +43,229 @@ function fixture(t, standalone = true) {
     advance: ms => { at += ms; }, block: value => { blocked = value; },
     disk: () => fs.readFileSync(file, "utf8") };
 }
+
+const auto = { mode: "apply", provider: "fixture", model: "test" };
+const allow = { validateAutomation: config => config.provider === auto.provider && config.model === auto.model };
+const grant = (watch, automation = auto, tools = ["codex"]) => watch.commands["intake.watch"]({
+  tools, expectedRevision: watch.snapshot().revision, automation,
+});
+
+test("an index grant cannot authorize models, and explicitly enabling one leaves past activity manual", async t => {
+  for (const standalone of [false, true]) {
+    const f = fixture(t, standalone), runs = [];
+    let rows = [row()];
+    const scan = async () => ({ rows, incomplete: false });
+    const old = f.open(scan);
+    set(old, ["codex"]);
+    await check(old);
+    assert.equal(JSON.parse(f.disk()).version, 1);
+    assert.throws(() => grant(old));
+    old.stop();
+    const watch = f.open(scan, { ...allow, onActivity: revision => runs.push(revision) });
+    await watch.start();
+    assert.equal(watch.snapshot().automation, null);
+    assert.equal(watch.claim(watch.snapshot().revision, rows[0]), false);
+    for (const config of [{ ...auto, mode: "unknown" }, { ...auto, model: "other" }, { ...auto, since: 1 },
+      { ...auto, provider: "x".repeat(101) }, { ...auto, secret: "private" }, {}]) {
+      assert.throws(() => grant(watch, config));
+    }
+    assert.throws(() => grant(watch, auto, []));
+    const { revision } = grant(watch);
+    const baseline = await check(watch);
+    assert.deepEqual(baseline.automation, { ...auto, since: time });
+    assert.equal(watch.claim(revision, rows[0]), false);
+    assert.equal(baseline.stats.queued, 0);
+    assert.equal(runs.length, 0);
+    rows = [row("codex", time + 1)];
+    await f.tick();
+    assert.deepEqual(runs, [revision]);
+    assert.equal(watch.snapshot().stats.queued, 1);
+    assert.equal(watch.pending().get(row().digest).queued, true);
+    assert.ok(!f.disk().includes("queued"));
+    assert.equal(watch.claim(revision, row()), false);
+    assert.equal(watch.claim(revision, { ...rows[0], tool: "claude" }), false);
+    assert.equal(watch.claim(revision, rows[0]), true);
+    assert.equal(watch.snapshot().stats.processing, 1);
+    assert.equal(watch.finish(revision, rows[0], { kind: "review", body: "private" }), false);
+    assert.equal(watch.finish(revision, rows[0], { kind: "review" }), true);
+    await f.tick();
+    assert.equal(watch.snapshot().stats.review, 1);
+    assert.deepEqual(runs, [revision]);
+    assert.equal(set(watch, ["codex", "pi"]).automation, null);
+    assert.equal(watch.pending().get(row().digest).decision, undefined);
+    assert.doesNotMatch(f.disk(), /private|fixture|decision|automation/);
+  }
+});
+
+test("only one claimant can dispatch per activity, surviving a restart, timeout and route pause", async t => {
+  const f = fixture(t, false), stamp = row("codex", time + 1);
+  let rows = [], enabled = true, scheduled = 0;
+  const start = () => f.open(async () => ({ rows, incomplete: false }), {
+    validateAutomation: () => enabled, onActivity() { scheduled++; },
+  });
+  const a = start(), { revision } = grant(a, { ...auto, mode: "suggest" });
+  await check(a);
+  rows = [stamp];
+  enabled = false;
+  await f.tick();
+  assert.equal(scheduled, 0);
+  assert.equal(a.snapshot().paused, true);
+  assert.equal(a.claim(revision, stamp), false);
+  enabled = true;
+  await f.tick();
+  assert.equal(a.snapshot().paused, false);
+  assert.equal(scheduled, 1);
+  const b = start();
+  assert.equal(a.claim(revision, stamp), true);
+  assert.equal(b.claim(revision, stamp), false);
+  assert.equal(a.finish(revision, stamp, { kind: "processing" }), false);
+  const match = { kind: "update", target: { ...target, updatedAt: new Date(time).toISOString() }, version: fingerprint("raw") };
+  for (const wrong of [{ ...match, version: "raw" }, { ...match, target }, { ...match, kind: "action" },
+    { ...match, target: { ...match.target, title: "raw" } }]) assert.equal(a.finish(revision, stamp, wrong), false);
+  assert.equal(a.finish(revision, stamp, match), true);
+  assert.equal(b.finish(revision, stamp, match), false);
+  a.stop();
+  await b.start();
+  assert.equal(b.claim(revision, stamp), false);
+  assert.deepEqual(b.pending().get(stamp.digest).decision, match);
+  assert.ok(!JSON.stringify(b.snapshot()).includes(match.version));
+  assert.doesNotMatch(f.disk(), /raw/);
+  rows = [row("codex", time + 600001)];
+  await f.tick();
+  assert.equal(b.pending().get(stamp.digest).decision, undefined);
+  assert.equal(b.claim(revision, rows[0]), true);
+  b.stop();
+  const c = start();
+  f.advance(300001);
+  await c.start();
+  assert.equal(c.claim(revision, rows[0]), false, "a crash must never authorize a retry");
+  assert.equal(c.pending().get(stamp.digest).decision.kind, "review");
+  assert.equal(c.finish(revision, rows[0], match), false);
+  assert.equal(c.ack(rows, revision).pending, 0);
+});
+
+test("revocation, seeing an item and newer activity all invalidate a model result and prevent double counting", async t => {
+  const f = fixture(t, false);
+  let rows = [];
+  const open = () => f.open(async () => ({ rows, incomplete: false }), allow);
+  const a = open(), b = open();
+  const { revision } = grant(a);
+  await check(a);
+  async function next() {
+    rows = [row("codex", (rows[0]?.at ?? time) + 1)];
+    await f.tick();
+    assert.equal(a.claim(revision, rows[0]), true);
+    return rows[0];
+  }
+  const previous = await next();
+  await next();
+  assert.equal(a.finish(revision, previous, { kind: "review" }), false);
+  b.ack(rows, revision);
+  assert.equal(a.finish(revision, rows[0], { kind: "action" }), false);
+  const first = { ...await next(), applied: "created" };
+  assert.equal(a.ack([first], revision).stats.created, 1);
+  assert.equal(b.ack([first], revision).stats.created, 1);
+  const second = { ...await next(), applied: "updated", target };
+  assert.equal(b.ack([second], revision).stats.updated, 1);
+  assert.deepEqual(a.view().bindings.get(second.digest), target);
+  const late = await next();
+  const changed = set(b, ["codex"]);
+  assert.equal(changed.stats.updated, 0);
+  assert.equal(a.finish(revision, late, { kind: "skip" }), false);
+  assert.equal(a.claim(revision, late), false);
+  assert.equal(a.claim(changed.revision, late), false);
+  assert.equal(b.pending().get(late.digest).decision, undefined);
+  assert.equal(b.pending().get(late.digest).queued, undefined);
+});
+
+test("the shared daily allowance counts failed attempts, pauses dispatch and resumes at local midnight", async t => {
+  const f = fixture(t, false);
+  let rows = [], runs = 0;
+  const open = () => f.open(async () => ({ rows, incomplete: false }), { ...allow, onActivity() { runs++; } });
+  const first = open(), { revision } = grant(first);
+  await check(first);
+  const late = new Date(time).setHours(23, 59, 58, 0);
+  f.advance(late - time);
+  rows = Array.from({ length: 13 }, (_, index) => row("codex", late, index));
+  await check(first);
+  const other = open();
+  for (const [i, item] of rows.slice(0, 12).entries()) {
+    const watcher = i % 2 ? first : other;
+    assert.equal(watcher.claim(revision, item), true);
+    assert.equal(watcher.finish(revision, item, { kind: "review" }), true);
+  }
+  assert.equal(first.snapshot().stats.today, 12);
+  assert.equal(first.snapshot().stats.limit, 12);
+  assert.equal(first.snapshot().paused, true);
+  first.stop();
+  other.stop();
+  const next = open();
+  await next.start();
+  assert.equal(runs, 1);
+  assert.equal(next.claim(revision, rows[12]), false);
+  f.advance(2000);
+  assert.equal((await check(next)).paused, false);
+  assert.equal(next.snapshot().stats.today, 0);
+  assert.equal(runs, 2);
+  assert.equal(next.claim(revision, rows[12]), true);
+  assert.equal(next.claim(revision, rows[0]), false);
+  assert.equal(next.snapshot().stats.today, 1);
+  next.reset();
+  assert.equal(next.snapshot().automation, null);
+  assert.equal(next.snapshot().stats.today, 0);
+  assert.doesNotMatch(f.disk(), /fixture|decision|automation/);
+});
+
+test("older paid activity cannot run twice if the receipt leaves a full local index", async t => {
+  const f = fixture(t, false);
+  let rows = [];
+  const watch = f.open(async () => ({ rows, incomplete: false }), allow);
+  const { revision } = grant(watch, auto, ["codex", "pi"]);
+  await check(watch);
+  const old = row("codex", time + 2);
+  rows = [old];
+  await f.tick();
+  assert.ok(watch.claim(revision, old));
+  watch.ack([old], revision);
+  rows = Array.from({ length: 1000 }, (_, index) =>
+    [row("codex", time + 3, index + 1), row("pi", time + 1, index)]).flat();
+  await f.tick();
+  assert.equal(watch.snapshot().stats.queued, 1000);
+  assert.equal(watch.snapshot().incomplete, true);
+  assert.ok(!f.disk().includes(old.digest));
+  // Once the quieter tool's rows expire the paid stamp fits again.
+  f.advance(7 * 86400000 - 600000 + 2);
+  rows = [old];
+  await check(watch);
+  assert.equal(watch.pending().get(old.digest).at, old.at);
+  assert.equal(watch.claim(revision, old), false);
+  assert.equal(watch.snapshot().stats.today, 0);
+});
+
+test("an invalid automation grant or decision fails closed without dispatch", async t => {
+  const f = fixture(t), calls = [];
+  let rows = [];
+  const open = () => f.open(async () => ({ rows, incomplete: false }), { ...allow, onActivity: rev => calls.push(rev) });
+  const watch = open(), { revision } = grant(watch);
+  await check(watch);
+  rows = [row("codex", time + 1)];
+  await f.tick();
+  assert.ok(watch.claim(revision, rows[0]));
+  watch.stop();
+  const base = JSON.parse(f.disk());
+  for (const patch of [{ version: 1 }, { automation: null }, { automation: { ...base.automation, mode: "invalid" } },
+    { today: -1 }, { today: 13 }, { through: base.automation.since - 1 }, { lastClaim: 0 },
+    { rows: [{ ...base.rows[0], decision: { kind: "review", text: "unexpected" } }] }]) {
+    fs.writeFileSync(f.file, JSON.stringify({ ...base, ...patch }));
+    const next = open();
+    await next.start();
+    assert.equal(next.snapshot().unavailable, true);
+    assert.equal(hasIntakeWatch(f.root), false);
+    assert.equal(next.claim(revision, rows[0]), false);
+    next.stop();
+  }
+  assert.deepEqual(calls, [revision]);
+});
 
 test("no implicit access, host confusion or stale grants; clearing removes private cursors", async t => {
   for (const standalone of [false, true]) {

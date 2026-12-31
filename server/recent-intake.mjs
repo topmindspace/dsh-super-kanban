@@ -1,5 +1,5 @@
 // One-off discovery and explicit background grants share title-only queries.
-// Only a foreground review issues a selection for a transcript or task write.
+// An automatic review needs a separate grant and an exact activity receipt.
 import { createHash, randomUUID } from "node:crypto";
 import { createTitleReader, clean, folderRow, identity, importReceipts, invalid, only, sourceLabel, stale } from "./external-import.mjs";
 import { indexDirectory, sourceKey, SOURCE_LIMIT } from "./source-records.mjs";
@@ -398,13 +398,28 @@ export function createRecentIntake({ standalone, preview, resolveDshHome, getSta
     const items = shortlist(candidates, tools, index, earlier, Math.min(SOURCE_LIMIT, MAX_RESULTS - shown.size));
     const rows = items.map(item => {
       const { row, digest, input, folder, title, projectId, reason, hint, similarTitle } = item;
+      const decision = scan.watch && access.pending.get(digest)?.decision;
+      let automatic;
+      if (decision) {
+        automatic = { kind: decision.kind };
+        if (decision.kind === "update") {
+          const ref = decision.target;
+          const task = ref && index.tasks.find(card => card.id === ref.id && card.createdAt === ref.createdAt &&
+            card.updatedAt === ref.updatedAt && !card.archived && card.status !== "done" &&
+            (card.projectId || "") === projectId && (item.owner ? item.owner.id === card.id : projectId || !card.workspaceId));
+          if (task) automatic.target = ownerChoice(task);
+          else automatic.kind = "review";
+        }
+      }
       const saved = { row, input, digest, at: row.at, sourceTitle: titleOf(row), projects: index.projects,
-        shared: item.shared, watch: scan.watch, owner: item.owner };
+        shared: item.shared, watch: scan.watch, owner: item.owner,
+        adviceVersion: ["action", "update"].includes(automatic?.kind) ? decision.version : undefined };
       const token = remember(choices, saved, scan.until);
       scan.until ??= choices.get(token).until;
       shown.set(digest, { title, projectId, input, row, digest });
       seen.delete(digest);
       return { title, tool: input.tool, folder, at: row.at, projectId, reason, token,
+        ...(automatic && { automatic }),
         ...(item.owner && { owner: item.owner }),
         ...(hint && hint !== "other" && { hint }), ...(similarTitle && { similarTitle }),
         ...(row.pasteOnly && { pasteOnly: true }) };
@@ -461,6 +476,7 @@ export function createRecentIntake({ standalone, preview, resolveDshHome, getSta
       if (!validProject(index, saved, projectId) || index.names.has(sameTitle(projectId, title))) throw stale();
     }
     return { row, input, owner, digest, tag: sourceLabel(input.tool), intake: true, signal: reader.signal, validateCreate,
+      ...(saved.adviceVersion && { adviceVersion: saved.adviceVersion }),
       ...(saved.owner && { watchOwner: true }) };
   }
 

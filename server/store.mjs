@@ -1317,7 +1317,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     stamps.set(stateFile, stamp(stateFile));
   }
 
-  function writeChecked(file, data, restorePoint, installCopies, releaseRecovery) {
+  function writeChecked(file, data, restorePoint, installCopies, releaseRecovery, checkGrant) {
     const pending = file === stateFile && budgetLedger?.pendingFor(data.usage.date);
     const json = JSON.stringify(file === stateFile ? boardDocument(data, pending) : data);
     const before = restorePoint && JSON.stringify({
@@ -1327,6 +1327,9 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     const recovery = {};
     return writeLease(() => {
       assertBoardCurrent();
+      // A different window can revoke automatic writes without changing
+      // state.json. Check the grant under the lease used by that window.
+      checkGrant?.();
       const releasing = file === stateFile && quarantined && !data.recoveryRequired;
       if (releasing && (releaseRecovery !== true || !data.pairEpoch || data.pairEpoch === quarantinedEpoch))
         throw recoveryConflict();
@@ -1635,7 +1638,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     return budgetLedger ? budgetLedger.applyFloor(current) : current;
   }
 
-  function saveState(state, { dirtyTasks, dirtyTaskIds, restorePoint, installCopies, releaseRecovery } = {}) {
+  function saveState(state, { dirtyTasks, dirtyTaskIds, restorePoint, installCopies, releaseRecovery, checkGrant } = {}) {
     if (stateConflict) throw conflict(stateFile);
     if (stateWriteBlocked) throw Object.assign(new Error("state-file-unavailable"), { code: "storage-unavailable" });
     const lastSavedAt = state.savedAt;
@@ -1654,7 +1657,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     // Limit recovery history, never the owner’s durable native session exclusions.
     if (state.deletedLog.length > 50) state.deletedLog = state.deletedLog.slice(-50);
     state.recovery = retainRecovery(state.recovery || []);
-    try { writeChecked(stateFile, state, restorePoint, installCopies, releaseRecovery); }
+    try { writeChecked(stateFile, state, restorePoint, installCopies, releaseRecovery, checkGrant); }
     catch (error) { state.savedAt = lastSavedAt; throw error; }
   }
 

@@ -2416,7 +2416,7 @@ function BoardPage(props) {
         else await finishCreatedCard(task);
       } }) : null,
     intake && !recovering && intake.boardId === data.storage?.boardId && intake.epoch === data.storage?.instanceId ? h(RecentIntake, {
-      scope: intake, undoRef: intakeUndo, watch: data.intakeWatch, host, route: aiRoute, active: surfaceActive,
+      scope: intake, undoRef: intakeUndo, watch: data.intakeWatch, host, route: aiRoute, aiEnabled: data.settings?.aiEnabled, active: surfaceActive,
       projects, tasks: data.tasks, writeBlock, expired: connectionExpired, onRefresh: () => reload(true),
       onBrowse: () => {
         setIntake(null);

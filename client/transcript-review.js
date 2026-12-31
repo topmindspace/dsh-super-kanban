@@ -176,6 +176,8 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const target = choice.target;
   const [manual, setManual] = React.useState(!!choice.pasteOnly || !supportsTurnRead(choice.tool));
   const [history, setHistory] = React.useState(false);
+  const [ignoreAdvice, setIgnoreAdvice] = React.useState(false);
+  const guided = !ignoreAdvice && (choice.autoAdvice || choice.adviceTicket);
   const detached = !!choice.key.detached;
   const intake = choice.key.intake === true;
   const connecting = !standalone && !detached && !intake;
@@ -227,6 +229,8 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const update = patch => setDraft(current => ({ ...current, ...patch, dirty: true }));
   function propose(insight, current, lastReply) {
     if (!insight) return setError(t("未找到可提取的文字，请粘贴完整的最终回复。"));
+    const suggested = !current && !ignoreAdvice && !manual && choice.suggested;
+    if (suggested) current = suggested;
     const existing = current?.editText?.nextSteps || current?.nextSteps;
     // A contradictory handoff stays visible in the evidence only.
     if (insight.ambiguousHandoff) insight = { ...insight, nextSteps: [], artifacts: [], criteria: "",
@@ -236,8 +240,6 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     const handoff = turnHandoff(insight);
     const title = handoff && !insight.namedTitle && handoff.request.startsWith(insight.title) ?
       prefillTaskTitle(handoff.title) : insight.title;
-    const suggested = !current && choice.suggested;
-    if (suggested) current = suggested;
     setDraft({ insight, retire: [], ...(target && { comparison: replyComparison(target, insight, lastReply) }),
       ...(suggested && { append: suggested, newStatus: insight.status, newProgress: insight.progress ?? "" }),
       ...(target && onCommitment && !insight.clipped && !insight.ambiguousHandoff && {
@@ -256,7 +258,8 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     setError("");
     setOfferTitle(false);
     inboxRequest(child => command("transcript.preview", { ...choice.key, manual, ...(!manual && history && { history: true }),
-      ...(!manual && !history && choice.adviceTicket && { adviceTicket: choice.adviceTicket }) }, child), signal, 20000)
+      ...(ignoreAdvice && { ignoreAdvice: true }),
+      ...(!manual && guided && choice.adviceTicket && { adviceTicket: choice.adviceTicket }) }, child), signal, 20000)
       .then(({ data }) => {
         if (signal.aborted) return;
         if (choice.owner ? !sameTaskChoice(choice.owner, data.owner) ||
@@ -270,11 +273,11 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
         if (signal.aborted) return;
         // Only a failed body read can fall back to a new title. Never redirect
         // a stale selection or an update to an existing card into creation.
-        setOfferTitle(e.status === 400 && !manual && !detached && !choice.owner && !target);
+        setOfferTitle(e.status === 400 && !guided && !manual && !detached && !choice.owner && !target);
         setError(e.message || t("读取超时，请稍后重试。"));
       });
     return () => controller.abort();
-  }, [choice, manual, history]);
+  }, [choice, manual, history, ignoreAdvice]);
   React.useLayoutEffect(() => {
     const node = body.current;
     if (node) node.scrollTop = 0;
@@ -546,7 +549,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const canCollect = insight?.timeline && collected && collected.length <= 600 &&
     draft.summary === insight.summary && collected !== draft.summary;
   const edit = () => h(React.Fragment, null,
-    !manual && !draft.dirty && button(history ? t("只看最近一轮") : t("梳理全部轮次"), toggleHistory, false, disabled),
+    !manual && !guided && !draft.dirty && button(history ? t("只看最近一轮") : t("梳理全部轮次"), toggleHistory, false, disabled),
     manual && !draft.dirty && button(insight.fromFile ? t("重新选择日志") : t("修改粘贴内容"), () => {
       returnToLog.current = !!insight.fromFile;
       setError("");
@@ -644,7 +647,11 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
           button(t("放弃编辑"), discard === "card" && !conflict && !expired ? () => onOpen(latest) : back)) :
       h(React.Fragment, null, button(t("返回"), close, false, saving || placing),
         !preview && error && history && !manual && button(t("只看最近一轮"), toggleHistory, false, disabled),
-        !preview && error && !manual && button(t("粘贴回复提取"), () => { setHistory(false); setManual(true); }, false, disabled),
+        !preview && error && !manual && guided && button(t("放弃建议，重新核对"), () => {
+          setIgnoreAdvice(true);
+          setHistory(true);
+        }, false, disabled),
+        !preview && error && !manual && !guided && button(t("粘贴回复提取"), () => { setHistory(false); setManual(true); }, false, disabled),
         offerTitle && choice.useTitle && button(connecting ? t("按标题建卡并关联") : t("只用标题"), () => { back(); choice.useTitle(); }, true, disabled),
         !draft && manual && preview && button(t("本地提取"), extractPaste,
           true, disabled || !pasted.trim() || pasted.length > 65536),

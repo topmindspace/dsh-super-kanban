@@ -11,6 +11,7 @@ import { hasIntakeWatch } from "./server/intake-watch.mjs";
 import { json, readBody } from "./server/http.mjs";
 import { standaloneDataDir, standaloneRoute } from "./server/board-runtime.mjs";
 import { handleBoardMcp } from "./board-mcp.mjs";
+import { intakeModel } from "./intake-model.mjs";
 
 const PAGE_FILES = new Map([
   ["/", "index.html"],
@@ -57,6 +58,7 @@ export async function start(context) {
   // MiniMax does not distinguish a page-initiated analysis from a user chat
   // at its MCP endpoint. Hold both tools across all tabs until runs settle.
   const analyses = new Set();
+  runtime.intakeModel = intakeModel(context, analyses, () => ready && !closing && !signal.aborted);
   const getService = () => service ??= createKanbanService({ runtime });
   async function respond(req, res) {
     const { method, headers } = req;
@@ -98,7 +100,8 @@ export async function start(context) {
     }
     if (!standaloneRoute(method, route)) return reject(404, "not-found");
     // Defer private state loading until the first permitted API call.
-    // Never forward the host context or its Agent and Session services.
+    // Only the fixed classifier can use the host. No generic Agent or
+    // Session service is reachable from the board.
     return getService().handle(req, res, { route, url, method });
   }
   // Limit incomplete requests without imposing an idle timeout on SSE.

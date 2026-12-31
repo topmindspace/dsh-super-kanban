@@ -756,7 +756,7 @@ export async function verifyExternalSessions(browser) {
       assert.doesNotMatch(JSON.stringify(calls), /private-workspace|fixture-body-private/);
       await page.keyboard.press("Escape");
       await modal.locator(".sk-intake-tools summary").click();
-      for (const source of await modal.locator(".sk-intake-tools label").all()) {
+      for (const source of await modal.locator(".sk-intake-tools label:has(input)").all()) {
         if ((await source.innerText()).trim() !== "DSH") await source.locator("input").uncheck();
       }
       await modal.getByRole("button", { name: "Allow automatic tracking for selected tools" }).click();

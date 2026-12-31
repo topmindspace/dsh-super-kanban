@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 const names = {
   zh: { settings: "设置", more: "更多看板操作", title: "看板设置", updates: "任务更新方式", ai: "AI 与数据",
     model: "使用 AI 分析会话", aiOff: /续做草稿的「AI 润色」不可用/, chat: /快聊（含「润色」模式）仍可单独调用模型/,
-    polish: /只有点击「AI 润色」才会发送续做草稿/, manual: /仅手动扫描和重新分析会发送会话摘要/, global: /自动扫描和 AI 分析对整个看板生效/,
+    polish: /只有点击「AI 润色」才会发送续做草稿/, manual: /手动扫描和重新分析会发送会话摘要/, global: /自动扫描和 AI 分析对整个看板生效/,
     budgetHelp: "额度说明", shared: /会话分析和续做草稿润色共用每日额度。每次分析或润色计 1 次/,
     auto: "自动扫描", interval: "扫描间隔", period: "近期任务范围", save: "保存设置", display: "提醒与外观", privacy: "数据与隐私", detail: /关闭 AI 分析时/,
     consent: /所选模型会收到会话摘要，以及当前关联卡片的标题和状态（如有）/, unavailable: /请检查 DSH 的版本和模型设置/,
@@ -11,7 +11,7 @@ const names = {
     usage: "用量明细", counters: /模型尝试/, cancelled: "取消", discard: "放弃修改并关闭", leave: "有未保存的设置" },
   en: { settings: "Settings", more: "More board actions", title: "Board settings", updates: "How tasks update", ai: "AI and data",
     model: "Use AI to analyze chats", aiOff: /Polish with AI is unavailable for continuation drafts/, chat: /Quick chat, including Polish mode, can still use the model independently/,
-    polish: /Continuation drafts are sent only when you select Polish with AI/, manual: /Only manual scans and reanalysis send session summaries/, global: /apply to the entire board after you save/,
+    polish: /Continuation drafts are sent only when you select Polish with AI/, manual: /Manual scans and reanalysis send session summaries/, global: /apply to the entire board after you save/,
     budgetHelp: "How the budget works", shared: /Chat analysis and continuation draft polishing share the daily budget\. Each analysis or polish uses one unit/,
     auto: "Automatic scans", interval: "Scan interval", period: "Recent task range", save: "Save settings", display: "Notifications and appearance", privacy: "Data and privacy", detail: /With AI analysis off/,
     consent: /model receives the session summary and, if there is a linked card, its title and status/, unavailable: /Check your DSH version and model settings/,
