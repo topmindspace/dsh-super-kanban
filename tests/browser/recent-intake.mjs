@@ -387,16 +387,25 @@ export function automaticIntake(language) {
         await mode.selectOption("apply");
         await options.getByText(/fixture \/ offline/).waitFor();
         assert.ok(!calls.some(c => c.op === "intake.watch"));
+        const quota = options.getByRole("spinbutton", { name: label("每天最多处理") });
+        const unlimited = options.getByRole("checkbox", { name: label("不限制条数") });
+        assert.equal(await quota.inputValue(), "12");
+        for (const amount of ["0", "", "1.5", "-1"]) {
+          await quota.fill(amount);
+          assert.ok(await button("授权自动研判和写卡").isDisabled());
+        }
+        await quota.fill("36");
+        assert.ok(!calls.some(c => c.op === "intake.watch"));
         await button("授权自动研判和写卡").click();
         await modal.locator(".sk-intake-status").getByText(label("高把握自动写卡")).waitFor();
         const grant = calls.find(c => c.op === "intake.watch").payload;
-        assert.deepEqual(grant.automation, { mode: "apply", provider: "fixture", model: "offline" });
+        assert.deepEqual(grant.automation, { mode: "apply", provider: "fixture", model: "offline", dailyLimit: 36, evidenceMode: "excerpts" });
         assert.deepEqual(grant.tools, ["minimax"]);
         const id = db.add(home, { title: "支付排查" });
         db.addTurn(id, { request: "请修复离线结算崩溃", reply: "已定位崩溃原因，下一步补充回归测试" });
         db.addTurn(id, { request: "继续", reply: "已补充离线结算测试，正在验证恢复流程" });
         await button("立即检查").click();
-        await modal.locator(".sk-intake-status").filter({ hasText: /1\/12/ }).waitFor();
+        await modal.locator(".sk-intake-status").filter({ hasText: /1\/36/ }).waitFor();
         await modal.locator(".sk-intake-status").filter({ hasText: /已建 1|1 created/ }).waitFor();
         assert.ok(fixture.readState().tasks.some(task => task.title === "修复离线结算崩溃"));
         await modal.locator(".sk-intake-log summary").click();
@@ -406,6 +415,14 @@ export function automaticIntake(language) {
         await page.locator(".sk-drawer").waitFor({ state: "hidden" });
         await page.locator(".sk-intake-open").first().click();
         await options.locator("summary").click();
+        assert.equal(await quota.inputValue(), "36");
+        await unlimited.check();
+        assert.ok(await quota.isDisabled());
+        await button("保存每日额度").click();
+        await modal.locator(".sk-intake-status").filter({ hasText: /今日处理 1 条，不限条数|Processed today 1 · No item limit/ }).waitFor();
+        assert.equal(calls.filter(c => c.op === "intake.watch").at(-1).payload.automation.dailyLimit, 0);
+        await options.locator("summary").click();
+        assert.ok(await unlimited.isChecked());
         await mode.selectOption("track");
         await button("关闭 AI，仅保留跟踪").click();
         await modal.locator(".sk-intake-status").waitFor({state:"detached"});

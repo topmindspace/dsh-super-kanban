@@ -2438,6 +2438,9 @@ button.sk-project-deadline:focus-visible{outline:2px solid var(--sk-blue);outlin
 .sk-intake-consent strong,.sk-intake-status strong{color:var(--sk-ink)}
 .sk-intake-tools .sk-intake-consent p,.sk-intake-status p{margin:4px 0 0}
 .sk-intake-tools .sk-select{max-width:100%}
+.sk-intake-tools .sk-intake-limits{row-gap:6px}
+.sk-intake-limits label{min-width:0}
+.sk-intake-limits .sk-input{width:88px;max-width:100%;font-variant-numeric:tabular-nums}
 .sk-intake-monitor{padding:6px 10px;background:var(--sk-surface-2);border-radius:8px;font-size:12px}
 .sk-intake-row>span.sk-intake-edit{cursor:default}
 .sk-recent-intake .sk-retro-key li>div{min-width:0}

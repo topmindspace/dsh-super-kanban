@@ -1,15 +1,25 @@
 // This control only drafts a grant. Changing a selection never submits it.
+function intakeEvidenceLabel(standalone, excerpts) {
+  return excerpts ? t("关键问答和匹配任务") : standalone ? t("仅匹配分数和标记") : t("最多 4 轮问答和匹配任务（原授权）");
+}
+
 function IntakePermissions({ watch, route, enabled, standalone, disabled, tools, same, save, search, stop }) {
   const grant = watch.automation;
   const [mode, setMode] = React.useState(grant?.mode || "track");
+  const [excerpts, setExcerpts] = React.useState(!grant || grant.evidenceMode === "excerpts");
+  const [limit, setLimit] = React.useState(String(watch.stats.limit || 12));
+  const [unlimited, setUnlimited] = React.useState(watch.stats.limit === 0);
   const [hostRoute, setHostRoute] = React.useState(grant || null);
   const [checking, setChecking] = React.useState(false);
   const [attempt, setAttempt] = React.useState(0);
   const automatic = mode !== "track";
   const receiver = standalone ? hostRoute : route?.ok && chatRouteSnapshot(route);
-  const allowed = !automatic || !!receiver && !checking && (standalone || enabled);
-  const changed = !watch.enabled || !same || mode !== (grant?.mode || "track") ||
-    automatic && receiver && !sameChatRoute(receiver, grant);
+  const dailyLimit = unlimited ? 0 : Number(limit);
+  const validLimit = unlimited || /^[1-9]\d*$/.test(limit) && Number.isSafeInteger(dailyLimit);
+  const allowed = !automatic || validLimit && !!receiver && !checking && (standalone || enabled);
+  const scopeChanged = !watch.enabled || !same || mode !== (grant?.mode || "track") ||
+    automatic && (excerpts !== (grant?.evidenceMode === "excerpts") || !sameChatRoute(receiver, grant));
+  const changed = scopeChanged || automatic && (!validLimit || dailyLimit !== watch.stats.limit);
   React.useEffect(() => {
     if (!standalone || !attempt || !automatic) return;
     const controller = new AbortController();
@@ -25,7 +35,9 @@ function IntakePermissions({ watch, route, enabled, standalone, disabled, tools,
     setMode(next);
     if (standalone && next !== "track") { setHostRoute(null); setAttempt(n => n + 1); }
   };
-  const confirm = mode === "apply" ? t("授权自动研判和写卡") : mode === "suggest" ? t("授权自动研判") :
+  const confirm = !scopeChanged ? t("保存每日额度") :
+    standalone && automatic && excerpts ? mode === "apply" ? t("授权发送摘录并自动写卡") : t("授权发送摘录并给出建议") :
+    mode === "apply" ? t("授权自动研判和写卡") : mode === "suggest" ? t("授权自动研判") :
     grant ? t("关闭 AI，仅保留跟踪") : watch.enabled ? t("更新跟踪范围") : t("授权并自动跟踪所选工具");
   return h(React.Fragment, null,
     h("div", { className: "sk-intake-line" },
@@ -40,16 +52,35 @@ function IntakePermissions({ watch, route, enabled, standalone, disabled, tools,
       h("strong", null, checking ? t("正在检查模型…") : !standalone && !enabled ?
         t("请先在设置中开启「使用 AI 分析会话」。") : !receiver ? t("未找到可用的研判模型。") :
         t("自动发送给 {0}", [receiver.provider + " / " + receiver.model])),
-      h("p", null, t("仅处理授权后有新活动的会话，会回看此前的上下文。每次授权每天最多处理 12 条，可能消耗额度。"),
-        standalone ? t("只发送本机提取的匹配分数和判断标记。宿主智能体可能有文件和工具权限，仍需遵守宿主授权。") :
-          t("会发送会话标题、最多 4 轮问答摘录和至多 2 张相关任务的标题、目标、状态、进度及重复标记。")),
+      h("div", { className: "sk-intake-line sk-intake-limits" },
+        h("label", null, t("AI 可见内容"), " ",
+          standalone || grant && !grant.evidenceMode ?
+            h("select", { className: "sk-select", disabled, value: excerpts ? "excerpts" : "original",
+              onChange: event => setExcerpts(event.target.value === "excerpts") },
+              h("option", { value: "excerpts" }, intakeEvidenceLabel(standalone, true)),
+              h("option", { value: "original" }, intakeEvidenceLabel(standalone, false))) :
+            h("b", null, intakeEvidenceLabel(standalone, true))),
+        h("label", null, t("每天最多处理"), " ",
+          h("input", { type: "number", inputMode: "numeric", min: 1, step: 1, className: "sk-input",
+            value: unlimited ? "" : limit, disabled: disabled || unlimited, "aria-invalid": !validLimit,
+            onChange: event => setLimit(event.target.value) })),
+        h("label", { className: "sk-inbox-check" }, h("input", { type: "checkbox", checked: unlimited, disabled,
+          onChange: event => setUnlimited(event.target.checked) }), t("不限制条数"))),
+      !validLimit && h("p", { role: "alert" }, t("请填写正整数，或勾选「不限制条数」。")),
+      h("p", null, t("仅处理授权后有新动态的会话，可能回看之前的问答。"),
+        standalone && !excerpts ? t("正文在本机比对。模型只收到数字和标记，无法直接理解原文。") :
+          t("会发送标题、过滤后的问答摘录、关联标记和至多 2 张匹配卡的标题、目标摘录、状态、进度及重复标记。")),
+      standalone && h("p", null, t("MiniMax 可能保留研判会话。主智能体可能已有文件和工具权限，看板无法保证阻止已开始的操作。")),
+      h("p", null, t("开始处理即计入用量，失败也计数。模型可能收费。"),
+        !standalone && Number.isSafeInteger(watch.aiRemaining) && t("DSH 今日共享 AI 额度还剩 {0} 次。", [watch.aiRemaining])),
       h("p", null, mode === "apply" ? t("模型与本机证据一致时，自动新建待办或向原卡追加备注。不会改状态、进度或验收。有疑问的留在待看动态。") :
         t("仅生成建议，任务不会自动改变。"))) :
       h("p", { className: "sub" }, t("在本机记录待看动态和已确认的任务对应关系。后台不提取问答、不调用模型、不改卡。关闭跟踪会清除这些记录。")),
     h("div", { className: "sk-intake-line" }, search,
       changed && h("button", { type: "button", className: "sk-btn" + (automatic ? " primary" : ""),
         disabled: disabled || !tools.length || !allowed,
-        onClick: () => save(automatic ? { mode, provider: receiver.provider, model: receiver.model } : null) }, confirm), stop));
+        onClick: () => save(automatic ? { mode, provider: receiver.provider, model: receiver.model,
+          dailyLimit, ...(excerpts && { evidenceMode: "excerpts" }) } : null) }, confirm), stop));
 }
 
 function IntakeButton({ onClick, compact, pending }) {
@@ -283,7 +314,7 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
   React.useEffect(() => {
     if (!openAfterCheck || busy || !watch || watch.running) return;
     setOpenAfterCheck(null);
-    if (watch.revision !== openAfterCheck || !watch.enabled || !active || expired || advising || picker.choice ||
+    if (watch.revision !== openAfterCheck || !watch.enabled || !sameTools(watch.tools) || !active || expired || advising || picker.choice ||
         leaving || rows.some(row => row.selected || row.dirty)) return;
     showUpdates();
   }, [openAfterCheck, watch, busy]);
@@ -460,11 +491,14 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
           manual(t("立即检查"), () => manageWatch("intake.check"))),
         watch?.automation && h("div", { className: "sk-intake-status", role: "status" },
           h("strong", null, watch.automation.mode === "apply" ? t("高把握自动写卡") : t("自动研判，仅建议")),
-          " · ", t("今日处理 {0}/{1}", [watch.stats.today, watch.stats.limit]),
+          " · ", intakeEvidenceLabel(host.standalone, watch.automation.evidenceMode === "excerpts"),
+          " · ", watch.stats.limit === 0 ? t("今日处理 {0} 条，不限条数", [watch.stats.today]) :
+            t("今日处理 {0}/{1}", [watch.stats.today, watch.stats.limit]),
           !!watch.stats.processing && " · " + t("正在研判…"),
           !!watch.stats.queued && " · " + t("排队 {0}", [watch.stats.queued]),
           watch.automation.mode === "apply" && " · " + t("本次授权已建 {0} 张，已更新 {1} 次", [watch.stats.created, watch.stats.updated]),
-          watch.paused && h("p", null, watch.stats.today >= watch.stats.limit ? t("今日自动处理已达上限，明天继续。") :
+          watch.paused && h("p", null, watch.stats.limit > 0 && watch.stats.today >= watch.stats.limit ? t("今日自动处理已达上限，明天继续。") :
+            watch.aiRemaining === 0 ? t("今日分析额度已用完") :
             t("自动研判暂停，请核对模型、权限和额度。"))),
         !!recent?.length && h("details", { className: "sk-intake-log" },
           h("summary", null, t("最近自动处理（{0}）", [recent.length])),

@@ -13,10 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 两端在任务页和会话收件箱新增「跨工具发现」。可一次浏览多个工具和目录的近期标题，按项目、来源和推荐分类筛选，直接提取一条回复来新建或更新任务。批量操作只处理当前可见的勾选项。
 - 两端可按工具一次授权，后台定时发现本机会话和已有卡片的新活动。服务重启补查，支持标为看过、修改范围与关闭清除。MiniMax Code 可在看板不可见时回收服务。
-- 跨工具研判从当前目标中选取最多 4 轮关键问答，对照同项目在办任务。遇到「继续」回看原始要求和后续纠正，前文不足则留给用户核对。
-- 新增「自动给建议」与「高把握自动写卡」两种可选授权，仅处理授权后有新活动的会话。模型判断与本机证据一致时可新建待办或向原卡追加备注。DSH 发送过滤后的摘录，MiniMax 自动研判仅发送本机分析得到的数字与判断标记。已有跟踪授权保持原范围。
+- 跨工具研判按当前目标、纠正、关键进展和可用篇幅选取问答，合并重复内容。遇到「继续」会回看前文，对照同项目在办任务。证据不足时留给用户核对。
+- 两端可选择自动给建议，或在模型判断与本机证据一致时自动新建待办、向原卡追加备注。只处理授权后有新活动的会话。支持按需调整每天处理的条数，默认 12 条，也可取消条数限制。DSH 仍受共享 AI 预算限制。
+- MiniMax Code 新增授权后自动发送过滤摘录和匹配任务的选项，也可只发匹配分数和标记。调整额度不会扩大旧授权的发送范围。
 - DSH 源码只设最低版本，后续正式版和预发布版可尝试加载。已核验的宿主版本单独记录，MiniMax Code 继续只设最低版本。已发布包和市场索引不变。
-- **English.** In Tasks and the session inbox, find recent chats across tools and folders, filter suggestions and extract a reply to create or update a task. Opt in by tool to track local activity while the service runs, with catch-up on restart. MiniMax Code may reclaim an idle service. Review up to four key exchanges and matching tasks. Optional automatic suggestions and high-confidence changes apply only to new activity after explicit approval. DSH sends filtered excerpts. MiniMax automation sends only numeric and boolean signals. Existing tracking grants do not change. The DSH source build accepts later releases and prereleases independently of the list of reviewed versions. MiniMax Code retains its minimum version. Published packages and the market index are unchanged.
+- **English.** In Tasks and the session inbox, find recent chats across tools and folders, filter suggestions and extract a reply to create or update a task. Opt in by tool to track local activity while the service runs, with catch-up on restart. MiniMax Code may reclaim an idle service. Review key exchanges and matching tasks based on the conversation and available space. Authorize automatic suggestions or high-confidence changes for new activity. Both hosts can send filtered excerpts. MiniMax also offers scores and flags only. Set a daily item limit or remove it. Changing the limit keeps the original sharing scope. The DSH source build accepts later releases and prereleases independently of the list of reviewed versions. MiniMax Code retains its minimum version. Published packages and the market index are unchanged.
 
 - MiniMax 开发版同包提供可选聊天提醒。在会话收件箱为指定关联开启自动补查后，重开看板可按 ID 查询最近 50 条之外的最新回复。建议须手动确认，本机补查记录不备份、不同步。
 - 新增 `node scripts/check-host-updates.mjs`，分别检查 DSH 并行版本和 MiniMax Code macOS 更新，仅报告待核验的版本。

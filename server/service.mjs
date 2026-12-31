@@ -3830,12 +3830,14 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   });
   const intakeAutomation = createIntakeAutomation({
     watch: intakeWatch, readerOptions, read: transcriptRead, valid: validAutomation,
-    available: () => !actionsBlocked() && !aiBusy && !scanPromise && (standalone || dailyAiRemaining() > 0),
+    available: () => !actionsBlocked() && !aiBusy && !scanPromise &&
+      (standalone ? miniModel?.available?.() !== false : dailyAiRemaining() > 0),
     resolveRoute: signal => standalone ? miniModel.route(signal) : resolveAiRoute(),
     async analyze(prepared, grant, signal, verify) {
       const scoped = AbortSignal.any([signal, acquireAiTask()]);
       try {
-        if (standalone) return await miniModel.classify(prepared.facts, grant, scoped, verify);
+        if (standalone) return await miniModel.classify(prepared.facts, grant, scoped, verify,
+          grant.evidenceMode === "excerpts" ? prepared.input : undefined);
         let reserved = false;
         const result = await streamOnce({
           llm: llmService(), provider: grant.provider, model: grant.model,
@@ -3881,7 +3883,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   });
   function intakeStatus() {
     const status = intakeWatch.snapshot();
-    if (status.automation && (standalone ? miniModel?.paused?.(status.automation) : dailyAiRemaining() <= 0)) {
+    if (!standalone && state.settings.aiEnabled) status.aiRemaining = dailyAiRemaining();
+    if (status.automation && (standalone ? miniModel?.paused?.(status.automation) : status.aiRemaining === 0)) {
       status.paused = true;
     }
     return status;
