@@ -19,24 +19,24 @@ const create = '["action",0,"high"]', update = '["update",1,"high"]';
 const { historyInsight } = createSessionInsights(key => key);
 
 // Real disposable Codex index and board commands. The two host adapters see
-// the same conversation, but only the DSH text model may see excerpts.
-async function fixture(t, standalone, mode = "apply") {
+// the same conversation. The old MiniMax grant must never receive excerpts.
+async function fixture(t, standalone, mode = "apply", options = {}, dailyAiCallLimit = 150) {
   t.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.UTC(2026, 11, 31) });
   const home = fs.mkdtempSync(join(tmpdir(), "sk-automation-"));
   const previous = process.env.DSH_HOME;
   process.env.DSH_HOME = join(home, ".dsh");
   const store = createStore(standalone ? { dataDir: home } : { dshHome: process.env.DSH_HOME });
   const state = createEmptyState();
-  Object.assign(state.settings, { autoScan: false, aiEnabled: true });
+  Object.assign(state.settings, { autoScan: false, aiEnabled: true, dailyAiCallLimit });
   store.saveState(state);
   const source = toolFixture(home, "codex");
   const calls = [], reads = [];
   const mock = { route, turns: [original], answer: () => create };
   const intakeModel = {
     route: async () => mock.route,
-    async classify(facts, grant, signal, verify) {
+    async classify(facts, grant, signal, verify, excerpt) {
       verify();
-      calls.push({ input: facts, provider: grant.provider, model: grant.model, signal });
+      calls.push({ input: excerpt ?? facts, provider: grant.provider, model: grant.model, signal });
       return mock.answer();
     },
   };
@@ -75,7 +75,7 @@ async function fixture(t, standalone, mode = "apply") {
   const { storage, intakeWatch } = await current();
   const configure = (tools, expectedRevision, automation, status) => run("intake.watch",
     { tools, expectedRevision, instanceId: storage.instanceId, automation }, status);
-  const { revision } = await configure(["codex"], intakeWatch.revision, { mode, ...route });
+  const { revision } = await configure(["codex"], intakeWatch.revision, { mode, ...route, ...options });
   const check = () => run("intake.check", { expectedRevision: revision });
   assert.equal((await check()).pending, 1);
   assert.equal(reads.length, 0, "the initial scan must not inspect old exchanges");
@@ -100,8 +100,57 @@ async function fixture(t, standalone, mode = "apply") {
     disk: () => fs.readFileSync(join(store.dir, "intake-watch.json"), "utf8") };
 }
 
+test("removing the cross-tool cap allows a thirteenth item but respects the DSH shared budget", async t => {
+  const f = await fixture(t, false, "suggest", { dailyLimit: 0, evidenceMode: "excerpts" }, 13);
+  for (let n = 1; n <= 13; n++) {
+    await f.advance([{ ...original, reply: "已检查恢复场景第" + n + "组" }]);
+    await f.wait(stats => stats.today === n && !stats.processing);
+  }
+  await f.advance();
+  const data = await f.current();
+  assert.equal(f.calls.length, 13);
+  assert.equal(data.intakeWatch.stats.today, 13);
+  assert.equal(data.intakeWatch.stats.queued, 1);
+  assert.equal(data.intakeWatch.paused, true);
+  assert.equal(data.intakeWatch.aiRemaining, 0);
+});
+
 for (const standalone of [false, true]) {
   const host = standalone ? "MiniMax" : "DSH";
+  test(host + " sends the current multi-turn goal only after an explicit adaptive excerpt grant", async t => {
+    const f = await fixture(t, standalone, "apply", { dailyLimit: 0, evidenceMode: "excerpts" });
+    await f.run("task.create", { title, notes: "Private existing notes", progress: 25 });
+    f.mock.answer = () => update;
+    await f.advance([original, ...Array.from({ length: 7 }, (_, i) =>
+      ({ request: "继续", reply: "已验证离线结算恢复场景第" + (i + 1) + "组" })), continued]);
+    const next = await f.wait(stats => stats.today && !stats.processing);
+    const { input } = f.calls[0];
+    assert.equal(typeof input, "string");
+    const data = JSON.parse(input.split("\n").at(-1));
+    assert.ok(data.turns.length > 4);
+    assert.equal(data.turns[0][1], original.request);
+    assert.equal(data.turns.at(-1)[2], continued.reply);
+    assert.equal(data.cards[0][1], title);
+    assert.equal(data.cards[0][4], 25);
+    assert.doesNotMatch(input, /Private existing notes|codex/);
+    assert.doesNotMatch(f.disk(), /结算|继续|Payments/);
+    assert.equal(next.intakeWatch.stats.limit, 0);
+    assert.equal(next.intakeWatch.paused, false);
+    assert.equal(next.tasks.length, 1);
+    assert.equal(next.tasks[0].progress, 25);
+    assert.equal(next.tasks[0].notes, "Private existing notes\n\n" + continued.reply);
+  });
+
+  test(host + " older grants retain their outbound limits even if the daily cap changes", async t => {
+    const f = await fixture(t, standalone, "suggest", { dailyLimit: 75 });
+    await f.advance([original, ...Array.from({ length: 8 }, (_, i) =>
+      ({ request: "继续", reply: "离线结算测试用例第" + (i + 1) + "组已验证" })), continued]);
+    await f.wait(stats => stats.today && !stats.processing);
+    const { input } = f.calls[0];
+    if (standalone) assert.doesNotMatch(JSON.stringify(input), /离线|继续|Payments/);
+    else assert.equal(JSON.parse(input.split("\n").at(-1)).turns.length, 4);
+  });
+
   test(host + " creates once from a substantive request and appends a continuation to that same card", async t => {
     const f = await fixture(t, standalone);
     await f.advance();

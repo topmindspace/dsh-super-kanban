@@ -105,17 +105,35 @@ function intakeAdvicePreview(selected, readings, tasks, projects) {
     t("同一目标有新进展用 update。独立的新工作用 action。已记录、取消或无待办用 skip。与本批前项重复用 duplicate。目标变化、冲突或证据不足用 review。已关联标记为 1 时只可 update、skip 或 review。"),
     t("只返回 JSON 数组，每项为 [序号,分类,任务编号,理由]。update 只能选本项提供的局部编号，其他填 0。编号用整数，分类用上述英文值，理由用 60 字内的中文，不复述原文。"),
   ].join("\n");
-  // Fit one explicit approval. Keep every proposed destination and both
-  // sides of the exchange. Never silently drop the last few selections.
+  // Reserve every title and candidate card first. Fit shorter chats first
+  // so a single long chat can borrow their spare room, regardless of order.
   for (const size of [240, 120, 72, 40, 24]) {
     const excerpt = (text, max) => text.length > max ? text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "") + "…" : text;
-    const rows = entries.map((item, i) => [i + 1, item.title,
-      item.context.turns.map(({ round, request, reply }) =>
-        [item.latestOnly ? 0 : round, excerpt(request, size), excerpt(reply, size * 2)]),
+    const rows = entries.map((item, i) => [i + 1, item.title, [],
       Number(item.linked), item.cards.map(({ target, status, progress, goal, sameNote }, n) =>
         [n + 1, target.title, status, progress, excerpt(goal, size), Number(sameNote)])]);
+    const pack = (item, context) => context.turns.map(({ round, request, reply }) =>
+      [item.latestOnly ? 0 : round, request, reply]);
+    const order = entries.map((item, index) =>
+      ({ index, length: JSON.stringify(pack(item, item.context)).length })).sort((a, b) => a.length - b.length);
+    // The empty question arrays in rows are placeholders, two characters each.
+    let room = CHAT_INPUT_LIMIT - prompt.length - 1 - JSON.stringify(rows).length + 2 * entries.length;
+    const packed = [];
+    for (const { index, length } of order) {
+      const item = entries[index], budget = Math.floor(room / (entries.length - packed.length));
+      const context = length <= budget ? item.context :
+        intakeContext(readings.get(item.token).insight, { budget });
+      if (!context) break;
+      rows[index][2] = pack(item, context);
+      room -= JSON.stringify(rows[index][2]).length;
+      packed.push({ index, context });
+    }
+    if (packed.length !== entries.length) continue;
     const input = prompt + "\n" + JSON.stringify(rows);
-    if (input.length <= CHAT_INPUT_LIMIT) return { input, entries, rows, omitted };
+    if (input.length <= CHAT_INPUT_LIMIT) {
+      for (const { index, context } of packed) entries[index].context = context;
+      return { input, entries, rows, omitted };
+    }
   }
   return null;
 }
@@ -253,7 +271,7 @@ function IntakeAdvisor({ host, route, selected, tasks, projects, active, expires
       busy ? h("p", { role: "status" }, phase === "reading" ? t("正在本机梳理多轮问答并匹配任务…") : t("正在研判，可以停止请求。")) :
       phase === "local" ? h(React.Fragment, null,
         h("strong", null, t("在本机核对已选的 {0} 个会话", [selected.length])),
-        h("p", { className: "sub" }, t("本机梳理会话历史，从当前目标选取最多 4 轮关键问答，匹配同项目在办任务。历史不完整时仅采用能独立理解的最近一轮。核对摘录后再决定是否发送。")),
+        h("p", { className: "sub" }, t("本机梳理会话历史，按内容选取当前目标、后续纠正和最新进展，匹配同项目在办任务。历史不完整时仅采用能独立理解的最近一轮。核对摘录后再决定是否发送。")),
         h("ol", { className: "sk-retro-key" }, selected.map((item, i) =>
           h("li", { key: i }, h("span", null, i + 1), h("strong", null, item.title || t("未命名会话")))))) :
       h(React.Fragment, null,
@@ -268,6 +286,8 @@ function IntakeAdvisor({ host, route, selected, tasks, projects, active, expires
               h("span", null, id), h("strong", null, title || t("未命名会话")),
               h("div", { style: { flexBasis: "100%" } },
                 preview.entries[id - 1].context.changed && h("p", { className: "sub" }, t("仅包含目标变化后的问答。")),
+                preview.entries[id - 1].context.skipped > 0 && h("p", { className: "sub" },
+                  t("已选取 {0} 轮关键问答，略过 {1} 轮。", [turns.length, preview.entries[id - 1].context.skipped])),
                 turns.map(([round, ask, reply]) => h("div", { key: round },
                   h("p", null, round ? t("第 {0} 轮", [round]) : t("仅核实最近一轮"), " · ", t("请求 · {0}", [ask])),
                   h("p", null, t("回复 · {0}", [reply])))),

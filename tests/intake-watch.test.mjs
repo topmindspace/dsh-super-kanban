@@ -216,6 +216,133 @@ test("the shared daily allowance counts failed attempts, pauses dispatch and res
   assert.doesNotMatch(f.disk(), /fixture|decision|automation/);
 });
 
+test("changing the daily limit keeps the queue, claims and recent cards, including across restarts", async t => {
+  const f = fixture(t);
+  let rows = [], runs = 0;
+  const open = () => f.open(async () => ({ rows, incomplete: false }), { ...allow, onActivity() { runs++; } });
+  const watch = open();
+  const config = { ...auto, dailyLimit: 2, evidenceMode: "excerpts" };
+  const { revision } = grant(watch, config);
+  await check(watch);
+  rows = Array.from({ length: 16 }, (_, i) => row("codex", time + 1, i));
+  await f.tick();
+  assert.equal(watch.claim(revision, rows[0]), true);
+  watch.ack([{ ...rows[0], applied: "created", savedTask: target }], revision);
+  assert.equal(watch.claim(revision, rows[1]), true);
+  assert.equal(watch.claim(revision, rows[2]), false);
+  assert.equal((await check(watch)).paused, true);
+  assert.equal(runs, 1);
+  const lowered = grant(watch, { ...config, dailyLimit: 1 });
+  assert.notEqual(lowered.revision, revision);
+  assert.equal(lowered.stats.limit, 1);
+  assert.equal(lowered.stats.today, 2);
+  assert.equal(lowered.stats.review, 1);
+  assert.equal(lowered.stats.created, 1);
+  assert.equal(lowered.stats.queued, 14);
+  assert.equal(lowered.paused, true);
+  assert.deepEqual(lowered.recent[0].task, target);
+  assert.equal(watch.finish(revision, rows[1], { kind: "action" }), false);
+  await check(watch);
+  watch.stop();
+  const next = open();
+  await next.start();
+  assert.equal(next.snapshot().stats.today, 2);
+  assert.equal(next.snapshot().paused, true);
+  assert.equal(runs, 1);
+  const raised = grant(next, { ...config, dailyLimit: 15 });
+  assert.equal(raised.paused, false);
+  assert.deepEqual(raised.automation, { ...config, dailyLimit: 15, since: time });
+  await check(next);
+  assert.equal(runs, 2);
+  for (const item of rows.slice(0, 2)) assert.equal(next.claim(raised.revision, item), false);
+  for (const item of rows.slice(2, 15)) {
+    assert.equal(next.claim(raised.revision, item), true);
+    assert.equal(next.finish(raised.revision, item, { kind: "skip" }), true);
+  }
+  assert.equal(next.claim(raised.revision, rows[15]), false);
+  assert.equal(next.snapshot().stats.today, 15);
+  const unlimited = grant(next, { ...config, dailyLimit: 0 });
+  assert.equal(unlimited.stats.limit, 0);
+  assert.equal(unlimited.paused, false);
+  assert.equal(unlimited.stats.queued, 1);
+  assert.equal(unlimited.stats.skip, 13);
+  await check(next);
+  assert.equal(runs, 3);
+  assert.equal(next.claim(unlimited.revision, rows[15]), true);
+  assert.equal(next.snapshot().stats.today, 16);
+  next.stop();
+  const reopened = open();
+  await reopened.start();
+  assert.equal(reopened.snapshot().stats.limit, 0);
+  assert.equal(reopened.snapshot().stats.today, 16);
+  assert.equal(reopened.snapshot().paused, false);
+  assert.equal(reopened.claim(unlimited.revision, rows[15]), false);
+  assert.equal(runs, 3);
+  const legacy = grant(reopened);
+  assert.equal(legacy.stats.today, 16);
+  assert.equal(legacy.stats.limit, 12);
+  assert.equal(legacy.paused, true);
+  assert.equal(legacy.automation.evidenceMode, undefined);
+  await check(reopened);
+  assert.equal(runs, 3);
+});
+
+test("new evidence, model, mode or scope never processes earlier activity or refunds today's usage", async t => {
+  const f = fixture(t, false);
+  let rows = [];
+  const watch = f.open(async () => ({ rows, incomplete: false }), { validateAutomation: () => true });
+  const { revision } = grant(watch);
+  await check(watch);
+  rows = [row("codex", time + 1)];
+  await f.tick();
+  assert.equal(watch.claim(revision, rows[0]), true);
+  assert.equal(watch.finish(revision, rows[0], { kind: "review" }), true);
+  let at = time + 300000;
+  const excerpts = { ...auto, dailyLimit: 1, evidenceMode: "excerpts" };
+  const suggest = { ...excerpts, mode: "suggest" };
+  const changed = { ...suggest, model: "other" };
+  for (const [config, tools] of [[excerpts], [suggest], [changed], [changed, ["pi", "codex"]]]) {
+    const stamp = row("codex", at + 1, rows.length);
+    rows.push(stamp);
+    await f.tick();
+    at += 300000;
+    assert.equal(watch.snapshot().stats.queued, 1);
+    const result = grant(watch, config, tools);
+    await check(watch);
+    assert.equal(result.automation.since, at);
+    assert.equal(result.stats.today, 1);
+    assert.equal(result.paused, true);
+    assert.equal(result.stats.queued, 0);
+    assert.equal(watch.claim(result.revision, stamp), false);
+  }
+  set(watch, ["codex"]);
+  await check(watch);
+  assert.doesNotMatch(f.disk(), /automation|excerpts|decision|fixture|other/);
+  const resumed = grant(watch, { ...auto, dailyLimit: 1 });
+  assert.equal(resumed.stats.today, 1);
+  assert.equal(resumed.paused, true);
+  assert.equal(resumed.automation.evidenceMode, undefined);
+  assert.equal(set(watch, []).stats.today, 0);
+});
+
+test("invalid daily limits or evidence modes cannot alter permissions or start a reader", async t => {
+  const f = fixture(t), watch = f.open(undefined, allow);
+  const invalid = [
+    ...[-1, 1.5, null, NaN, Infinity, "12", false, Number.MAX_SAFE_INTEGER + 1].map(dailyLimit => ({ dailyLimit })),
+    ...["", "raw", "EXCERPTS", null, false, 0].map(evidenceMode => ({ evidenceMode })),
+  ];
+  for (const patch of invalid) assert.throws(() => grant(watch, { ...auto, ...patch }), { code: "invalid-input" });
+  assert.equal(f.calls.length, 0);
+  grant(watch, { ...auto, dailyLimit: 90, evidenceMode: "excerpts" });
+  await check(watch);
+  const base = JSON.parse(f.disk());
+  for (const patch of invalid) {
+    fs.writeFileSync(f.file, JSON.stringify({ ...base, automation: { ...base.automation, ...patch } }));
+    assert.equal(watch.snapshot().unavailable, true);
+    assert.equal(hasIntakeWatch(f.root), false);
+  }
+});
+
 test("older paid activity cannot run twice if the receipt leaves a full local index", async t => {
   const f = fixture(t, false);
   let rows = [];

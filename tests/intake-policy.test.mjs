@@ -134,13 +134,34 @@ test("do not send past objectives or IDs repeated in a card, and never treat a p
   }
 });
 
-test("check all requests for vetoes even when the input contains only four selected rounds", () => {
+test("check all requests for vetoes even after compressing repeated acknowledgements", () => {
   const history = [original, { ...next, request: "暂停" }, ...Array(6).fill(next)];
   const prepared = prepare([], {}, history);
-  assert.equal(prepared.facts.selectedRounds, 4);
+  assert.equal(prepared.facts.selectedRounds, 3);
   assert.equal(prepared.facts.cancelled, true);
   assert.equal(create(prepared).high, false);
   assert.equal(create(prepare([], {}, [original, ...Array(7).fill(next)])).high, true);
+});
+
+test("distinctive terms spread across replies surface a possible existing card without authorizing a merge", () => {
+  const history = [
+    { request: "请检查手机端稳定性", reply: "已复现离线结算异常，正在核对网络日志" },
+    { request: "继续", reply: "断网后结算恢复流程出现异常，定位到缓存冲突" },
+  ];
+  const related = { ...task, title: "离线结算恢复", goal: {} };
+  const other = { ...related, title: "起草采购合同", id: "unrelated" };
+  const prepared = prepare([related, other], {}, history);
+  assert.deepEqual(prepared.targets, [owner]);
+  assert.match(prepared.input, /离线结算恢复/);
+  assert.doesNotMatch(prepared.input, /起草采购合同/);
+  assert.equal(update(prepared).high, false);
+  assert.equal(create(prepared).high, false);
+  const english = prepare([{ ...related, title: "Checkout stability" }], {}, [
+    { request: "Check the mobile app", reply: "Lost network during checkout" },
+    { request: "Continue", reply: "Reproduced the stability issue during reconnect" },
+  ]);
+  assert.deepEqual(english.targets, [owner]);
+  assert.equal(create(english).high, false);
 });
 
 test("a reviewable partial match is distinct from a unique explicit goal", () => {

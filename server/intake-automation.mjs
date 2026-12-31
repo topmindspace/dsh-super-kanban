@@ -34,13 +34,15 @@ export function createIntakeAutomation({ watch, readerOptions, read, valid, avai
     } });
     try {
       const page = await source.commands["intake.discover"]({ watch: true }, signal);
-      // Keep one pass short. Later checks pick up the remaining queue.
-      let count = 0;
-      for (const row of page.rows) {
-        if (count >= 3 || view().paused || !available()) break;
+      // Yield to foreground work and stop starting new items after one
+      // minute. The next scan picks up any receipts we haven't claimed.
+      const deadline = performance.now() + 60_000;
+      // Older approvals also specified a maximum batch of three.
+      const batch = grant.dailyLimit === undefined ? page.rows.slice(0, 3) : page.rows;
+      for (const row of batch) {
+        if (performance.now() >= deadline || view().paused || !available()) break;
         const receipt = source.lookupActivity(row.token);
         if (!watch.claim(revision, receipt)) continue;
-        count++;
         let saved = false, result = { kind: "review" };
         try {
           const scoped = AbortSignal.any([signal, AbortSignal.timeout(90000)]);
@@ -59,6 +61,7 @@ export function createIntakeAutomation({ watch, readerOptions, read, valid, avai
             const state = readerOptions.getState();
             return prepareIntakeDecision({
               row: { ...row, directory: selected.row.directory, nativeId: selected.row.nativeId },
+              legacy: !readerOptions.standalone && grant.evidenceMode !== "excerpts",
               insight, projects: state.projects,
               tasks: state.tasks.concat(state.recovery.filter(item => item.task).map(item => ({ ...item.task, archived: true }))),
             });

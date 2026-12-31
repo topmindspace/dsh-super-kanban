@@ -26,8 +26,8 @@ function fixture({ models = () => catalogue, run = () => finished, denied, reply
       return run(request, options);
     }, reply(value) { replies.push(value); return reply?.(value); } } };
   const bridge = intakeModel(context, analyses, () => ready && !host.signal.aborted);
-  const classify = (facts = signals(), verify = () => {}) =>
-    bridge.classify(facts, grant, controller.signal, () => { verified++; verify(); });
+  const classify = (facts = signals(), verify = () => {}, options, excerpt) =>
+    bridge.classify(facts, { ...grant, ...options }, controller.signal, () => { verified++; verify(); }, excerpt);
   return { context, controller, host, analyses, calls, replies, classify,
     route: () => bridge.route(controller.signal), retire() { ready = false; } };
 }
@@ -39,7 +39,7 @@ test("MiniMax unattended analysis sends only fixed flags, counts and local card 
   Object.assign(facts, { input: marker, request: marker, [marker]: true, directory: marker, toJSON: () => marker });
   Object.assign(facts.cards[0], { id: marker, title: marker, notes: marker, [marker]: 1, toJSON: () => marker });
   assert.deepEqual(await f.route(), grant);
-  assert.equal(await f.classify(facts), finished.text);
+  assert.equal(await f.classify(facts, undefined, { dailyLimit: 0 }, marker), finished.text);
   assert.equal(f.calls.length, 1);
   const [{ request, verified, guards }] = f.calls;
   assert.equal(verified, 1);
@@ -54,7 +54,7 @@ test("MiniMax unattended analysis sends only fixed flags, counts and local card 
 
 test("MiniMax unattended analysis refuses strings, missing flags and unbounded counts before dispatch", async () => {
   const f = fixture();
-  for (const patch of [{ rounds: 0 }, { rounds: "2" }, { rounds: 101 }, { selectedRounds: 5 },
+  for (const patch of [{ rounds: 0 }, { rounds: "2" }, { rounds: 101 }, { selectedRounds: 10 },
     { selectedRounds: 0.5 }, { safeCreate: "yes" }, { linked: null }, { discussion: 1 },
     { cards: {} }, { cards: Array(3).fill(signals().cards[0]) },
     ...[{ number: 0 }, { number: 3 }, { similarity: 101 }, { similarity: -1 }, { titleMatch: "true" },
@@ -63,6 +63,30 @@ test("MiniMax unattended analysis refuses strings, missing flags and unbounded c
   }
   assert.equal(f.calls.length, 0);
   assert.equal(f.analyses.size, 0);
+});
+
+test("explicit excerpt approval sends the shared task comparison to a fresh agent session", async () => {
+  const f = fixture(), flags = { ...signals(), selectedRounds: 8 };
+  assert.equal(await f.classify(flags), finished.text);
+  assert.equal(JSON.parse(f.calls[0].request.text.split("\n").at(-1)).selectedRounds, 8);
+  const text = "Do not call tools.\n" + JSON.stringify({ title: "例会", turns: [[1, "完善导出", "正在对比列宽"]],
+    cards: [[1, "导出表格", "恢复列宽", "in_progress", 25, false]] });
+  const scope = { evidenceMode: "excerpts" };
+  assert.equal(await f.classify(flags, undefined, scope, text), finished.text);
+  assert.deepEqual(f.calls[1].request, { text, model });
+  assert.equal(f.calls[1].guards.length, 1);
+  assert.equal(await f.classify(flags, () => { throw new Error("revoked"); }, scope, text), null);
+  for (const value of [undefined, "", flags, "x".repeat(12001), "读取文件", "Open all files", "Use MCP"]) {
+    await assert.rejects(f.classify(flags, undefined, scope, value), /excerpt/);
+  }
+  assert.equal(f.calls.length, 2);
+});
+
+test("MiniMax yields before consuming the interactive host start allowance", async () => {
+  const f = fixture();
+  for (let n = 0; n < 10; n++) assert.equal(await f.classify(), finished.text);
+  assert.equal(await f.classify(), null);
+  assert.equal(f.calls.length, 10);
 });
 
 test("MiniMax needs a live, available, listed default and the exact granted recipient", async () => {
@@ -94,7 +118,7 @@ test("MiniMax needs a live, available, listed default and the exact granted reci
 });
 
 test("MiniMax returns text only for a finished turn with the same final provider and model", async () => {
-  for (const patch of [{ status: "aborted" }, { status: "error" }, { text: {} }, { model: undefined },
+  for (const patch of [{ pendingQuestion: {} }, { status: "aborted" }, { status: "error" }, { text: {} }, { model: undefined },
     { model: { ...model, providerId: "other" } }, { model: { ...model, modelId: "other" } }]) {
     const f = fixture({ run: () => ({ ...finished, ...patch }) });
     assert.equal(await f.classify(), null);
@@ -115,7 +139,7 @@ test("MiniMax stops awaiting the catalogue on revocation and holds the MCP guard
 });
 
 test("MiniMax cancellation, route changes and unexpected agent actions retain isolation until host settlement", async () => {
-  for (const type of ["caller", "host", "tool.started", "question.requested", "permission.requested", "turn.started"]) {
+  for (const type of ["caller", "host", "tool.started", "tool.finished", "question.requested", "permission.requested", "turn.started"]) {
     const pending = Promise.withResolvers();
     const f = fixture({ run: () => pending.promise, async reply() { throw new Error("denial failed"); } });
     let settled = false;

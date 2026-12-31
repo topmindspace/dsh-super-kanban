@@ -11,6 +11,7 @@ import { zstdCompressSync } from "node:zlib";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { packagedHost } from "./packaged-host.mjs";
+import { toolFixture, resumeTool, request, secret } from "../../tests/helpers/tool-transcripts.mjs";
 import { selectView } from "./navigation.mjs";
 
 const file = fileURLToPath(import.meta.url);
@@ -18,7 +19,20 @@ if (process.argv[1] === file && process.argv[2] === "serve" && process.send) {
   const root = process.argv[3];
   assert.equal(homedir(), root);
   assert.equal(process.env.CODEX_HOME, join(root, ".codex"));
-  const app = await packagedHost(root);
+  const model = { providerId: "fixture", modelId: "offline" };
+  const app = await packagedHost(root, { agent: {
+    models: () => ({ default: model, models: [model] }),
+    run({ text, sessionId }) {
+      const data = JSON.parse(text.split("\n").at(-1));
+      assert.equal(sessionId, undefined);
+      assert.equal(data.turns.length, 8);
+      assert.equal(data.turns[0][1], request);
+      assert.equal(data.turns.at(-1)[2], "Verified disconnect recovery for scenario 7.");
+      assert.ok(!text.includes(secret));
+      assert.doesNotMatch(text, /private-workspace|fixture-body-private|\.claude/);
+      return { status: "finished", model, text: '["action",0,"high"]' };
+    },
+  } });
   process.send({ url: app.url, headers: app.headers });
   await once(process, "disconnect");
   await app.dispose();
@@ -770,6 +784,43 @@ export async function verifyExternalSessions(browser) {
       assert.deepEqual(calls.at(-1).payload.tools, ["dsh"]);
       assert.equal(calls.filter(c => c.op === "transcript.preview").length, 1);
       await modal.locator(".sk-intake-tools summary").click();
+      await modal.getByRole("button", { name: "Turn off and clear tracking" }).click();
+      await modal.locator(".sk-intake-monitor").waitFor({ state: "detached" });
+
+      // A real bundled service, narrow layout and synthetic Claude history.
+      // The agent double above accepts only the approved eight excerpts.
+      const tools = modal.locator(".sk-intake-tools");
+      await tools.locator("summary").click();
+      await tools.getByRole("checkbox", { name: "DSH", exact: true }).uncheck();
+      await tools.getByRole("checkbox", { name: "Claude Code" }).check();
+      await tools.getByRole("combobox", { name: "On new activity" }).selectOption("suggest");
+      const scope = tools.getByRole("combobox", { name: "What AI can see" });
+      await scope.selectOption("original");
+      await tools.getByText(/cannot read the original text/).waitFor();
+      await scope.selectOption("excerpts");
+      await tools.getByRole("checkbox", { name: "No item limit" }).check();
+      assert.ok(await tools.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      await tools.getByRole("button", { name: "Allow excerpts and suggestions" }).click();
+      await modal.locator(".sk-intake-status").filter({ hasText: "No item limit" }).waitFor();
+      const { automation } = calls.filter(c => c.op === "intake.watch").at(-1).payload;
+      assert.deepEqual(automation, { mode: "suggest", evidenceMode: "excerpts", provider: "fixture",
+        model: "offline", dailyLimit: 0 });
+      const chat = toolFixture(root, "claude");
+      chat.rows[5].message.content[1].text = "The payment scenario is ready for testing.";
+      resumeTool("claude", chat, Array.from({ length: 7 }, (_, i) =>
+        ({ request: "Continue", reply: "Verified disconnect recovery for scenario " + (i + 1) + "." })));
+      await modal.getByRole("button", { name: "Check now", exact: true }).click();
+      const deadline = performance.now() + 6500;
+      let state;
+      do {
+        state = await page.evaluate(async () => (await fetch("/super-kanban/api/state")).json());
+        if (state.intakeWatch.stats.today && !state.intakeWatch.stats.processing) break;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      } while (performance.now() < deadline);
+      assert.equal(state.intakeWatch.stats.action, 1, JSON.stringify(state.intakeWatch.stats));
+      assert.equal(state.intakeWatch.stats.created, 0);
+      assert.doesNotMatch(JSON.stringify([state.intakeWatch, calls]), /Verified disconnect|non-public-tool-output/);
+      await tools.locator("summary").click();
       await modal.getByRole("button", { name: "Turn off and clear tracking" }).click();
       await modal.locator(".sk-intake-monitor").waitFor({ state: "detached" });
     } finally { await page.close(); }
