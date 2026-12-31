@@ -1,6 +1,6 @@
 # DSH 市场与发布
 
-DSH 在「插件 → 发现」中读取[市场索引](https://topmindspace.github.io/dsh-super-kanban/index.json)。若未显示「发现」，先检查实验性插件市场开关。也可在「添加插件」输入带版本号的完整包名 `dsh-super-kanban@0.13.3`。只填包名可能装到旧版。先核对[安装页](https://topmindspace.github.io/dsh-super-kanban/#install)与 [npm](https://www.npmjs.com/package/dsh-super-kanban) 的 `latest`，版本不一致时暂停安装。
+DSH 在「插件 → 发现」中读取[市场索引](https://topmindspace.github.io/dsh-super-kanban/index.json)。若未显示「发现」，先检查实验性插件市场开关。也可在「添加插件」输入带版本号的完整包名 `dsh-super-kanban@0.14.2`。只填包名可能装到旧版。先核对[安装页](https://topmindspace.github.io/dsh-super-kanban/#install)与 [npm](https://www.npmjs.com/package/dsh-super-kanban) 的 `latest`，版本不一致时暂停安装。
 
 第三方插件不会自动替换。升级前先暂停同步并导出完整备份，再按[安装与升级](INSTALL.md#3-更新插件升级)选择版本、启用并刷新。[回滚](INSTALL.md#4-回滚到旧版本)时用独立目录恢复升级前的正常备份。市场还支持固定 Git 提交。开发时可直接选择本地目录。MiniMax Code 轻应用使用[独立的成品目录或 ZIP](../platform/minimax/README.zh-CN.md)，不从 DSH 索引安装。
 
@@ -18,7 +18,7 @@ DSH 在「插件 → 发现」中读取[市场索引](https://topmindspace.githu
 
 [DSH rc.1 的宿主检查](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/boot/app-boot/src/plugin-compatibility.ts) 优先采用 `engines.dsh`，缺失时才检查 DSH 的 peer 依赖。SemVer 匹配开启 `includePrerelease`。[加载器](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/boot/app-boot/src/profile.ts) 会在应用补丁前跳过不满足要求且无豁免的插件。
 
-开发版使用 `>=0.2.1-rc.5`。只设最低版本，后续正式版和预发布版均可尝试加载。此声明只决定加载资格。已发布条目保留各自原有范围。
+插件 `0.14.2` 使用 `>=0.2.1-rc.5`。只设最低版本，后续正式版和预发布版均可尝试加载。此声明只决定加载资格。历史条目保留各自原有范围。
 
 通过[手动检查](DEVELOPMENT.md#手动核对-dsh-宿主)发现未核验的标签。发现接口变化时，优先按能力检查加载、工作区、文件、模型和侧栏行为，保留认证和权限边界。如确认某一段宿主无法安全加载，再调整清单和边界用例。
 

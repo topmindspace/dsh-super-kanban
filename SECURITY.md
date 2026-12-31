@@ -2,14 +2,14 @@
 
 ## Supported versions
 
-| Version | Supported |
+| DSH plugin version | Supported |
 | --- | --- |
-| 0.14.x | ✅ (release candidate) |
-| 0.13.x | ✅ (current release line) |
-| 0.12.x | 🟡 (previous line, best-effort fixes) |
+| 0.14.x | ✅ (current release line) |
+| 0.13.x | ✅ |
+| 0.12.x | 🟡 (best-effort fixes) |
 | < 0.12 | ❌ (end of support) |
 
-The candidate and current public release line receive security fixes. See [INSTALL.md](./docs/INSTALL.md).
+See [installation and upgrade instructions](./docs/INSTALL.md) for the DSH plugin and MiniMax Code Mini App.
 
 ## Reporting a vulnerability
 
@@ -85,14 +85,14 @@ From DSH plugin `0.13.3` and MiniMax Mini App `0.2.4`, **AI chat controls** are 
   update check, no remote configuration fetch and no telemetry.
 - The browser half may only fetch from the same origin; it does not load
   external fonts, images or scripts.
-- **Development build only.** An incomplete recovery pauses background reads, scheduled backup rotation and sync across restarts. Automatic project discovery and polling stop. Copies whose owners cannot be confirmed remain available for download and cannot be permanently removed. Keep the saved original private. Restore a trusted healthy backup or review the recovered board explicitly before resuming. Pair again after checking both boards.
-- **Development build only.** Manual scans and retries bind the displayed destination and scope. A local-only run cannot start sending chats when a model becomes available. The scanner checks the log’s working directory, source version and workspace ownership again before dispatch, retry and writeback. Changes to effective tool permissions or import destinations require a new restore preview.
+- **Recovery safeguards.** An incomplete recovery pauses background reads, scheduled backup rotation and sync across restarts. Automatic project discovery and polling stop. Copies whose owners cannot be confirmed remain available for download and cannot be permanently removed. Keep the saved original private. Restore a trusted healthy backup or review the recovered board explicitly before resuming. Pair again after checking both boards.
+- **Scan permissions.** Manual scans and retries bind the displayed destination and scope. A local-only run cannot start sending chats when a model becomes available. The scanner checks the log’s working directory, source version and workspace ownership again before dispatch, retry and writeback. Changes to effective tool permissions or import destinations require a new restore preview.
 - New boards use local rules for scans. Turn on network analysis in Board Settings after reviewing the provider and data scope. Restoring a backup preserves an existing opt-out and leaves analysis off if the restored route differs.
   Quick chat sends a model request only when the user submits text.
 
 ### Where model requests go (data recipients)
 
-In development builds, project planning sends the displayed instructions and the entered goal after confirmation. Existing titles are checked locally for duplicates. A cross-tool handoff is a separate editable draft built locally from a single card. It may include excerpts from private notes. Check the text before copying it.
+Project planning sends the displayed instructions and the entered goal after confirmation. Existing titles are checked locally for duplicates. A cross-tool handoff is a separate editable draft built locally from a single card. It may include excerpts from private notes. Check the text before copying it.
 
 - The DSH session inbox uses local rules. The board’s **Use AI to analyze chats** setting controls scans, manual reassessment, automatic cross-tool analysis and continuation draft polishing. One-time cross-tool analysis, user-initiated prioritization, project reviews and memory refinement use the selected model independently of this switch.
 - For native MiniMax chats, **Refine with AI** sends the extracted title and up to 4,000 characters from the latest final reply after confirmation. It excludes manual edits and pasted earlier replies. The Mini App uses a fresh `agent:run` request for each confirmed refinement, prioritization or review. These requests may use credits. The host agent may have workspace or tool permissions. The app declines tool requests and attempts to cancel on tool events, but preauthorized operations may already have run.

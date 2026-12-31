@@ -6,7 +6,7 @@ Turn unfinished work from a chat into a task you can pick up tomorrow. You can m
 
 Requires MiniMax Code desktop `>=3.1.20`. DSH is optional. Already installed? Follow the [upgrade steps](#upgrade-or-remove).
 
-If an internal test build has a higher version, save drafts, pause sync, export a full backup and quit both apps. Keep the installation and its data intact. Test in a separate user environment.
+If you used an internal test build, save drafts, pause sync, export a full backup and quit both apps. Keep the installation and its data intact. Test in a separate user environment.
 
 You can compare replies with outstanding promises, review a project brief and draft a request for missing evidence on the original task. To try a [local build](#build-from-source), use sample data in a separate test data directory.
 
@@ -75,14 +75,14 @@ Consider this fictional reply. “Fixed the sign-in button. The English interfac
 
 | Action | What it reads or sends |
 | --- | --- |
-| Check this chat automatically after saving (candidate) | Off by default. Reopening or returning to the board checks the latest reply by ID, including chats outside the most recent 50 |
+| Check this chat automatically after saving | Off by default. Reopening or returning to the board checks the latest reply by ID, including chats outside the most recent 50 |
 | Track this chat | Off by default. Listens for that chat’s updates while the Mini App runs, even when the inbox closes |
 | Start auto-discovery | Off by default. Events across chats may include replies. Only tracked chats and those linked to open tasks get local suggestions. Others contribute metadata only |
 | Pause tracking | Stops events but keeps suggestions. Unloading the page also stops tracking. Unlinking a task leaves separate tracking active |
 | Check linked chats for updates | Compares timestamps with up to 50 recent chats. Select a chat to read its latest reply. Intermediate offline turns cannot be replayed |
 | Refine with AI → Confirm refinement | Sends the extracted title and up to 4,000 characters of the latest final reply once. Manual edits and pasted earlier replies stay out of this request |
 
-**The candidate includes the reminder extension in the same installation.** In a local chat, use `/kanban-remind en` for English, `/kanban-remind on` for Chinese or `/kanban-remind off` to disable it. A reminder can appear after a successful turn even with the board closed. It operates independently of automatic checks and never forwards chat content or calls a model.
+**One installation includes the Mini App and optional chat reminders.** In a local chat, use `/kanban-remind en` for English, `/kanban-remind on` for Chinese or `/kanban-remind off` to disable it. A reminder can appear after a successful turn even with the board closed. It operates independently of automatic checks and never forwards chat content or calls a model.
 
 **Catch up after a break.** Select **Check this chat automatically after saving** when creating or linking a task. For an existing link, extract the original chat again and select **Enable automatic checks**. A fingerprint alone cannot recover an ID. Open the board from the original chat to extract it. Use **Automatic checks** in the inbox to check now or stop individual checks. You can select up to 20 chats. A stopped board records no intermediate turns. When reopened it checks the latest permitted replies. Ask next time can prompt again.
 
@@ -92,7 +92,7 @@ Tracking native MiniMax chats never calls AI, changes cards or accepts work auto
 
 In **Today** or **Projects**, choose **Find recent tasks**. The board suggests tasks locally from seven days of chat titles across tools, without a model. Choose **Select suggestions**, review titles and projects, then confirm. Only visible selections count. The board skips previously imported chats and matching titles in the same project. Review similar titles yourself. Reopen the picker on the same page within five minutes to **Undo batch**. Only untouched new cards without references from the latest batch move to the trash.
 
-**Mini App candidate `0.3.2`.** Select **Find across tools** in Tasks or the session inbox. Search by title, tool, project or folder and expand the range to 30 days. Loading more preserves edits and selections. Each search covers up to 8 pages and 200 candidates from accessible local indexes. Create up to 50 tasks per batch. Use the host shortcut above the list for the host’s own chats.
+In Mini App `0.3.2`, select **Find across tools** in Tasks or the session inbox. Search by title, tool, project or folder and expand the range to 30 days. Loading more preserves edits and selections. Each search covers up to 8 pages and 200 candidates from accessible local indexes. Create up to 50 tasks per batch. Use the host shortcut above the list for the host’s own chats.
 
 - To check progress, choose **Extract from conversation** on a result. Review a reply to create or update a task without connecting a folder or enabling tracking. Paste the reply for title-only sources. Selections expire five minutes after discovery, even when you load more pages.
 
@@ -127,7 +127,7 @@ While the board runs an AI analysis, its chat tools pause for all chats to preve
 
 ## Data & access
 
-- **Automatic checks in the development build.** Opting in stores chat IDs, fingerprints, link identifiers and expiry times separately in `context.dataDir/super-kanban/session-follow.json`. This local plaintext file contains no chat text and stays out of backups, sync and MCP. Entries expire after 30 days and are removed on the next check or board save. Unlinking, archiving, completing or deleting the task also ends the check. A host permission denial clears the list.
+- **Automatic checks.** Opting in stores chat IDs, fingerprints, link identifiers and expiry times separately in `context.dataDir/super-kanban/session-follow.json`. This local plaintext file contains no chat text and stays out of backups, sync and MCP. Entries expire after 30 days and are removed on the next check or board save. Unlinking, archiving, completing or deleting the task also ends the check. A host permission denial clears the list.
 - **Chat controls.** The host-managed MCP tools use a separate grant on the board. Task results may enter chat history or reach the model.
 - **Chats.** `session:read` covers every user chat, even when you pick one. Check access under **Mini Apps → Installed → App actions → View details**. Some versions use permission switches. After revocation the app may learn of a denial on its next read. Saved cards remain.
 - **Agent.** Confirm each request for refinement, ranking, planning or review. Automatic analysis across tools requires a separate grant. The host agent runs through `agent:run` and may use remote models, credits, files, shell commands and tools. The board requests text only, denies tool requests and tries to cancel when a tool starts. Preauthorized actions may still run. Stopped or timed-out requests may still incur charges.
@@ -164,9 +164,9 @@ node platform/scripts/check-minimax.mjs
 Use `dist/minimax/super-kanban/` or the ZIP with its checksum from the same build. Check **Maintenance & backup → Interface build** against `CLIENT_BUILD` in `miniapp/client/board.js`. React and ReactDOM MIT notices are in `miniapp/client/`.
 
 <details>
-<summary>Release files for the changes listed on 2026-12-30</summary>
+<summary>Release files for the changes listed on 2026-12-31</summary>
 
-Mini App public release `0.2.4` · [source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.2.4) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip.sha256)
+Mini App public release `0.3.2` · [source](https://github.com/topmindspace/dsh-super-kanban/tree/minimax-v0.3.2) · [ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.3.2/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.3.2/super-kanban.zip.sha256)
 
 The version in `.minimax-plugin/plugin.json` must match the release tag. The minimum desktop version is listed in `miniapp/miniapp.json` as `>=3.1.20`.
 

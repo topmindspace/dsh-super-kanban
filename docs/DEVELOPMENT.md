@@ -238,7 +238,7 @@ await page.screenshot({ path: "board-light.png" });
   node -p "require(require('os').homedir() + '/.dsh/profiles/desktop/node_modules/dsh-super-kanban/package.json').version"
   ```
 
-- **演练升级**　在同时兼容新旧插件的宿主中，按[隔离验证](INSTALL.md#8-开发者隔离环境安装与升级验证)用两份解包目录检查旧卡、升级、回退和恢复。已发布版本可直接指定包名 `dsh-super-kanban@0.13.3`。
+- **演练升级**　在同时兼容新旧插件的宿主中，按[隔离验证](INSTALL.md#8-开发者隔离环境安装与升级验证)用两份解包目录检查旧卡、升级、回退和恢复。已发布版本可直接指定包名 `dsh-super-kanban@0.14.2`。
 - **文档同步**：涉及安装/升级/UI 入口的改动，需同步更新 [INSTALL.md](INSTALL.md)、[TROUBLESHOOTING.md](TROUBLESHOOTING.md)、[MARKET.md](MARKET.md) 以及中英文 README 的截图与描述。
 - **文档检查（CI 强制）**：`npm run check:docs` 会校验公开文档的相对链接与锚点、README 中英结构（章节数 / 表格 / 代码块 / 截图集合）、截图引用、GitHub Pages 落地页与历史 `plugin/` 布局残留；`npm run check:version` 会校验 `package.json`、`CHANGELOG.md`、`docs/index.json`、`SECURITY.md` 与文档中兼容范围的一致性。改文档后核对文档与隐私，涉及版本和兼容说明时加验版本。聚合检查已覆盖的项目无需重复。
 - **发布包与文档版本**　README 的默认安装入口保持动态。正式版验包后，随市场更新核对折叠区的版本示例和兼容范围。安装时以公开索引与 npm `latest` 一致的版本为准。
@@ -261,7 +261,7 @@ node scripts/check-dsh-host.mjs "$DSH_CLI" --latest --smoke
 
 #### DSH 0.4.0-rc.2 与 0.4.1-alpha.1
 
-从 `dsh-v0.4.0-rc.1` 对照官方 [rc.2](https://github.com/deepseek-ai/deepseek-harness/tree/29eacede0b60be1d4943f53ab40854d55a207ffd) 和 [alpha.1](https://github.com/deepseek-ai/deepseek-harness/tree/c66d0951286d8351e85186dc50d660ae2703ba4c)。两版 CLI 均要求 Node.js `^24.22.3 || >=26.13.1`。插件 `0.13.3` 精确支持这两个宿主。保留历史市场范围对照。当前源码只声明最低版本。用官方加载器核对下限、后续预发布版和跨主版本的加载资格。按宿主实际提供的接口启用功能，身份未知时拒绝访问。
+从 `dsh-v0.4.0-rc.1` 对照官方 [rc.2](https://github.com/deepseek-ai/deepseek-harness/tree/29eacede0b60be1d4943f53ab40854d55a207ffd) 和 [alpha.1](https://github.com/deepseek-ai/deepseek-harness/tree/c66d0951286d8351e85186dc50d660ae2703ba4c)。两版 CLI 均要求 Node.js `^24.22.3 || >=26.13.1`。插件 `0.13.3` 的历史市场记录精确列出这两个宿主。从 `0.14.2` 起，插件清单和市场记录只声明最低版本。用官方加载器核对下限、后续预发布版和跨主版本的加载资格。按宿主实际提供的接口启用功能，身份未知时拒绝访问。
 
 - 加载器仍按包含预发布版本的规则核对 `engines.dsh`。保留宿主的配置解析、插件分组和令牌认证。使用上述两版官方 CLI 分别试装，复测匿名拒绝、所有者建卡、导出和重启。
 - 工作区控制器新增的安装目录许可不由看板代选。文件核对走现有 `workspaceFiles.stat`，按会话核对路径、版本和可选大小。文件变化后重新核对。无需调用新二进制读取接口。
