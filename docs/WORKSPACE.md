@@ -1,6 +1,6 @@
 # Super Kanban 个人工作台
 
-这份说明覆盖开发中的 DSH 版与 MiniMax Code 实验包。产品名沿用 **Super Kanban**。源码仓和已发布的 DSH 插件继续使用 `dsh-super-kanban`，MiniMax Code 安装名为 `super-kanban`。两个安装包共用代码，数据各自保存在宿主提供的位置。
+**Super Kanban** 提供 DSH 插件和 MiniMax Code 轻应用。源码仓和 DSH 插件使用 `dsh-super-kanban`，MiniMax Code 安装名为 `super-kanban`。两个安装包共用代码，数据各自保存在宿主提供的位置。
 
 首次使用请先看[两端怎么选](../README.md)与[同屏演示](media/super-kanban-dual.mp4)。本文保留完整的功能边界，维护者另见[发版清单](RELEASE.md)。
 
@@ -173,7 +173,7 @@ node "$PLUGIN_SERVER_DIR/brief-once.mjs" "$BOARD_DATA_DIR"
 
 ## 两个安装包分别提供什么
 
-以下列出 DSH 插件 `0.14.2`、MiniMax 轻应用 `0.3.2` 候选版的能力。公开安装包请核对[版本与兼容范围](INSTALL.md)。
+下表按 [DSH 插件 `0.14.2`](INSTALL.md) 和 [MiniMax 轻应用 `0.3.2`](../platform/minimax/README.zh-CN.md) 列出两端功能。安装和升级前请核对宿主版本与所需权限。
 
 | 能力 | DSH | MiniMax Code |
 | --- | --- | --- |

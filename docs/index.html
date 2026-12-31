@@ -116,23 +116,23 @@
     </section>
     <section id="install">
       <h2>安装与升级</h2>
-      <p class="intro">选一端，或<a href="#agent-install">让智能体帮你装</a>。两端独立发布，请分别核对已装版本和目标版本。已装更高版本的内部试装包时，请先看<a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md">隔离试装说明</a>，不要覆盖现有安装。</p>
+      <p class="intro">选一端，或<a href="#agent-install">让智能体帮你装</a>。两端独立发布。升级前请确认目标版本更高且兼容。已装同版本或更高版本的内部试装包时，请先看<a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md">隔离试装说明</a>，不要覆盖现有安装。</p>
       <div class="grid">
         <article>
           <h3 class="host"><img src="./media/deepseek-harness.png" width="36" height="36" alt="">DeepSeek Harness</h3>
           <p><strong>安装</strong>　<span>插件 → 添加插件</span>，输入下方包名。</p>
           <div class="row" data-copy="复制包名"><code data-latest-version="npm">正在获取版本…</code><span role="status"></span></div>
           <p><strong>打开</strong>　启用并刷新，点左侧「任务看板」。</p>
-          <p><strong>升级</strong>　先备份。没有「更新」按钮时，只有确认目标版本更高且兼容，才卸载重装。</p>
-          <div class="links"><a href="#dsh-market">兼容范围</a><a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md">其他安装方式</a></div>
+          <p><strong>升级</strong>　备份后在插件页点「更新」。没有按钮时，先核对版本和来源，再按指南操作。</p>
+          <div class="links"><a href="#dsh-market">兼容范围与市场索引</a><a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md">其他安装方式</a><a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#按安装来源升级">按来源升级</a></div>
         </article>
         <article>
           <h3 class="host"><img src="./media/minimax-code.png" width="36" height="36" alt="">MiniMax Code</h3>
           <p><strong>安装</strong>　轻应用 →<span>「创建」旁的下拉箭头</span> → <span>从 Git 仓库导入</span>，粘贴链接。</p>
           <div class="row" data-copy="复制导入链接"><a href="https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban">查看成品目录</a><span role="status"></span></div>
           <p><strong>打开</strong>　轻应用 → 已安装 → Super Kanban → 使用。</p>
-          <p><strong>升级</strong>　手动更新，或<a href="#agent-install">请智能体升级</a>。</p>
-          <div class="links"><a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md">作者市场与升级指南</a><a href="https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip">下载 ZIP</a></div>
+          <p><strong>升级</strong>　作者市场安装的可在「管理 → 市场」检查更新。Git 导入或手动安装的请校验新版 ZIP，避免重复导入。</p>
+          <div class="links"><a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md#安装">作者市场安装</a><a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/platform/minimax/README.zh-CN.md#升级和卸载">升级指南</a><a href="https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.3.2/super-kanban.zip">下载 ZIP</a><a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#minimax-code-轻应用">校验文件与源码</a></div>
         </article>
       </div>
       <p class="subtitle">MiniMax Code 需桌面端 3.1.20 或更高版本，读取权限覆盖全部对话。两端数据默认分开，升级前请暂停配对并备份。</p>
@@ -150,11 +150,12 @@
       </details>
       <details><summary>打开自动扫描后，AI 会自动替我选重点吗？</summary>
         <p>在 DeepSeek Harness 中，新看板默认用本机规则自动扫描。核对接收模型后，可在「看板设置」开启「使用 AI 分析会话」。片中用「查看明细」确认公众号稿更新到了原卡。</p>
-        <p>MiniMax Code 的会话跟踪默认关闭。片中从当前会话提取剪辑意见，核对后保存。</p>
+        <p>MiniMax Code 的会话跟踪默认关闭。轻应用已包含可选提醒扩展，在本地对话输入 <code>/kanban-remind on</code> 开启中文提醒。看板关闭时也可在成功结束一轮后提醒你，提醒本身不会调用模型或写卡。</p>
         <p>两端都可以在「今日」单独使用「AI 帮我排序」。确认后只发送匿名编号、日期和排序因素。由你决定是否设为今日重点，验收也要单独确认。</p>
       </details>
-      <details><summary>还能从哪些智能体会话建卡？</summary>
-        <p>两端都能从本机查找 Codex、OpenCode、Claude Code、WorkBuddy 和 Antigravity 的会话。DSH 也可选 MiniMax Code，轻应用也可查 DSH。打开「今日 → 会话收件箱 → 从其他工具建卡」，先选来源和目录，再选要读取的会话。</p>
+      <details><summary>怎么找到其他工具的会话，关掉看板还能跟踪吗？</summary>
+        <p>从「任务」或「会话收件箱」点「跨工具发现」，直接搜标题、工具、项目或目录。两端都能在本机查找 Codex、OpenCode、Claude Code、WorkBuddy 和 Antigravity 的会话。DSH 也可选 MiniMax Code，轻应用也可查 DSH。</p>
+        <p>在「本机工具」选择来源和跟踪方式。关掉看板后，宿主服务仍在运行时会继续检查。服务暂停后，重开可补查近 7 天。自动 AI 研判需另行授权，可只收建议，也可允许高把握时建待办或追加备注，存疑的留在「待看动态」。</p>
         <p>pi 和 Grok Build 需手动勾选。Grok Build 2.x 只能列出会话信息，正文需另行粘贴。部分来源处于实验阶段。<a href="https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md">查看各工具的读取范围</a></p>
       </details>
     </section>

@@ -39,7 +39,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 Help me install or update Super Kanban using https://github.com/topmindspace/dsh-super-kanban. Confirm whether I use DSH or MiniMax Code. Check the official release and permissions. If already installed, upgrade only after verifying a newer version and backing up my data.
 ```
 
-If an internal test build has a higher version, save drafts, pause sync, export a full backup and quit both apps. Test in a separate user environment with a fresh data directory. Keep the existing installation intact. DSH profiles can share board storage. To [roll back](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#export-restore-points-and-recovery), restore a healthy pre-upgrade backup in a separate data directory.
+If you used an internal test build, save drafts, pause sync, export a full backup and quit both apps. Test in a separate user environment with a fresh data directory. Keep the existing installation intact. DSH profiles can share board storage. To [roll back](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#export-restore-points-and-recovery), restore a healthy pre-upgrade backup in a separate data directory.
 
 ## First steps
 
@@ -51,7 +51,9 @@ If an internal test build has a higher version, save drafts, pause sync, export 
 
 ## What can the apps read?
 
-**Candidate builds.** DSH plugin `0.14.2` and MiniMax Code Mini App `0.3.2` add **Find across tools**. Filter chats and extract progress directly in Tasks or the inbox. Opt in to tracking by tool. A separate AI grant can allow suggestions or create to-dos and append notes when model and local evidence agree. The service checks the last seven days on restart.
+**Find across tools.** Starting with DSH plugin `0.14.2` and MiniMax Code Mini App `0.3.2`, filter chats and extract progress in Tasks or the inbox. Opt in to tracking by tool. Tracking continues with the board closed while the service runs. MiniMax Code may suspend the service. On restart it checks the past seven days.
+
+AI review requires separate permission. You can share filtered excerpts from chats and matching tasks. Choose suggestions only or allow automatic changes when the model and local evidence agree. The board can create a to-do or append a note to a single matching task.
 
 Recent suggestions use local titles and require no model. AI chat controls start off. Once enabled, all host chats with access to the board tools can receive task titles, IDs and statuses in the selected scope. Creation access lets them add tasks directly. Revoke access from the board header at any time. Restarting the service clears it.
 
@@ -60,15 +62,13 @@ New DSH boards scan sessions with local rules by default. Turn this off in board
 [Other local tools](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/LOCAL-TOOLS.md) · [Migration and sync](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/WORKFLOWS.en.md#continue-in-another-app) · [Troubleshooting](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/TROUBLESHOOTING.md) · [Security and privacy](https://github.com/topmindspace/dsh-super-kanban/blob/main/SECURITY.md)
 
 <details>
-<summary>Release examples and compatibility · changelog dated 2026-12-30</summary>
+<summary>Release examples and compatibility · changelog dated 2026-12-31</summary>
 
-DSH plugin `dsh-super-kanban@0.13.3` and MiniMax Code Mini App `0.2.4` ([ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.2.4/super-kanban.zip.sha256)).
+DSH plugin `dsh-super-kanban@0.14.2` and MiniMax Code Mini App `0.3.2` ([ZIP](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.3.2/super-kanban.zip) · [SHA-256](https://github.com/topmindspace/dsh-super-kanban/releases/download/minimax-v0.3.2/super-kanban.zip.sha256)).
 
-Plugin `0.13.3` supports DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1 || 0.4.0-alpha.2 || 0.4.0-alpha.3 || 0.4.0-rc.1 || 0.4.0-rc.2 || 0.4.1-alpha.1`.
+Plugin `0.14.2` requires DSH `>=0.2.1-rc.5`. Newer releases and prereleases can load the plugin if the host allows it. Individual features depend on host APIs and permissions.
 
 The official DSH CLI packages for `0.4.0-rc.2` and `0.4.1-alpha.1` require Node.js `^24.22.3 || >=26.13.1`.
-
-**Candidate 0.14.2 only** DSH `>=0.2.1-rc.5`. Later releases and prereleases can try to load the plugin. Features depend on host APIs and permissions. Reviewed versions are tracked separately. Published packages retain the range above.
 
 </details>
 

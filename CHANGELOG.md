@@ -5,13 +5,9 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-**正式版本**　DSH 插件 `0.13.3`，MiniMax Code 轻应用 `0.2.4`。
+**正式版本**　DSH 插件 [`0.14.2`](https://github.com/topmindspace/dsh-super-kanban/releases/tag/v0.14.2)，MiniMax Code 轻应用 [`0.3.2`](https://github.com/topmindspace/dsh-super-kanban/releases/tag/minimax-v0.3.2)。
 
-**Public releases.** DSH plugin `0.13.3` and MiniMax Code Mini App `0.2.4`.
-
-**候选版本**　DSH 插件 `0.14.2`，MiniMax Code 轻应用 `0.3.2`。下方日期为候选记录日期，公开下载与市场仍指向上方正式版。
-
-**Candidates.** DSH plugin `0.14.2` and MiniMax Code Mini App `0.3.2`. The date below records the candidate. Public downloads and listings still point to the releases above.
+**Public releases.** DSH plugin [`0.14.2`](https://github.com/topmindspace/dsh-super-kanban/releases/tag/v0.14.2) and MiniMax Code Mini App [`0.3.2`](https://github.com/topmindspace/dsh-super-kanban/releases/tag/minimax-v0.3.2).
 
 ## [Unreleased]
 
