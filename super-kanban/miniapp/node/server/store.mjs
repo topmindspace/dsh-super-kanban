@@ -30,6 +30,7 @@ import { dateOnly, validProjectMemories, normalizeProjects, normalizeTaskPlannin
 import { importStart, importTarget, normalizeRefs, normalizeConnections, normalizeSourceScanIssues, normalizeExternalExclusions, validExternalExclusion, sourceKey, REF_LIMIT, SOURCE_IGNORE_LIMIT, validSourceId, localFileRecord, FILE_LIMIT } from "./source-records.mjs";
 
 import { normalizeSessionExclusions } from "./session-exclusions.mjs";
+import { pruneSessionFollows } from "./session-follow.mjs";
 
 export const STORE_VERSION = 2;
 // Only local quarantined writes use this envelope. An older v2 host sees a
@@ -1316,7 +1317,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     stamps.set(stateFile, stamp(stateFile));
   }
 
-  function writeChecked(file, data, restorePoint, installCopies, releaseRecovery) {
+  function writeChecked(file, data, restorePoint, installCopies, releaseRecovery, checkGrant) {
     const pending = file === stateFile && budgetLedger?.pendingFor(data.usage.date);
     const json = JSON.stringify(file === stateFile ? boardDocument(data, pending) : data);
     const before = restorePoint && JSON.stringify({
@@ -1326,6 +1327,9 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     const recovery = {};
     return writeLease(() => {
       assertBoardCurrent();
+      // A different window can revoke automatic writes without changing
+      // state.json. Check the grant under the lease used by that window.
+      checkGrant?.();
       const releasing = file === stateFile && quarantined && !data.recoveryRequired;
       if (releasing && (releaseRecovery !== true || !data.pairEpoch || data.pairEpoch === quarantinedEpoch))
         throw recoveryConflict();
@@ -1355,6 +1359,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         // the old board and its independent fence in place.
         if (releasing) recordRecovery({ release: data.pairEpoch });
         if (entering) recordRecovery({ before: stamps.get(stateFile) });
+        if (standalone && file === stateFile) pruneSessionFollows(dir, data);
         writeJson(file, data, false, json, file === stateFile);
       } catch (error) {
         if (entering && recoveryStamp) clearRecovery();
@@ -1443,10 +1448,9 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
           const unsafeSources = !standalone && damagedSourceScope(raw);
           if (unsafeSources) restrictSourceScope(state, unsafeSources);
           // Local only. Importing a backup must not revive a previous sync cursor.
-          if (typeof stateRead.data.syncEpoch === "string" && /^[a-f0-9-]{36}$/.test(stateRead.data.syncEpoch))
-            state.syncEpoch = stateRead.data.syncEpoch;
-          if (typeof stateRead.data.pairEpoch === "string" && /^[a-f0-9-]{36}$/.test(stateRead.data.pairEpoch))
-            state.pairEpoch = stateRead.data.pairEpoch;
+          for (const key of ["syncEpoch", "pairEpoch", "intakeEpoch"]) {
+            if (typeof raw[key] === "string" && /^[a-f0-9-]{36}$/.test(raw[key])) state[key] = raw[key];
+          }
           const lost = lostVersion || unsafeScope || losesHistory || lostDeadline || lostTaskData || lostCollectionRows(raw, state);
           if (version > STORE_VERSION) stateWriteBlocked = true;
           else if (lost || unsafeSources) {
@@ -1633,7 +1637,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     return budgetLedger ? budgetLedger.applyFloor(current) : current;
   }
 
-  function saveState(state, { dirtyTasks, dirtyTaskIds, restorePoint, installCopies, releaseRecovery } = {}) {
+  function saveState(state, { dirtyTasks, dirtyTaskIds, restorePoint, installCopies, releaseRecovery, checkGrant } = {}) {
     if (stateConflict) throw conflict(stateFile);
     if (stateWriteBlocked) throw Object.assign(new Error("state-file-unavailable"), { code: "storage-unavailable" });
     const lastSavedAt = state.savedAt;
@@ -1652,7 +1656,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
     // Limit recovery history, never the owner’s durable native session exclusions.
     if (state.deletedLog.length > 50) state.deletedLog = state.deletedLog.slice(-50);
     state.recovery = retainRecovery(state.recovery || []);
-    try { writeChecked(stateFile, state, restorePoint, installCopies, releaseRecovery); }
+    try { writeChecked(stateFile, state, restorePoint, installCopies, releaseRecovery, checkGrant); }
     catch (error) { state.savedAt = lastSavedAt; throw error; }
   }
 

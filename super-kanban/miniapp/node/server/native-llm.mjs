@@ -31,11 +31,6 @@ export function llmOf(ctx) {
   }
 }
 
-/** @returns {boolean} whether the host composition exposes the native LLM service. */
-export function llmAvailable(ctx) {
-  return Boolean(llmOf(ctx));
-}
-
 export const TIMEOUT_MS = 60_000;
 export const MAX_OUTPUT_TOKENS = 4096;
 

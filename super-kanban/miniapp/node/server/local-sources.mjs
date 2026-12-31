@@ -19,7 +19,8 @@ export async function readLocalIndex({ tool, directory, discover = false, ids, m
   const intake = importSince !== undefined;
   if (intake && (!Number.isSafeInteger(importSince) || importSince <= 0 || !directory || discover ||
       linkedIds || matchOnly || matchDirectories || page?.filter !== "new" || page.allTime)) throw new Error("invalid");
-  const since = intake ? Math.max(importSince, now - 7 * DAY) : linkedIds || page?.allTime ? 1 : Math.max(1, now - 7 * DAY);
+  const days = page?.titlesOnly && page.days === 30 ? 30 : 7;
+  const since = intake ? Math.max(importSince, now - 7 * DAY) : linkedIds || page?.allTime ? 1 : Math.max(1, now - days * DAY);
   const until = intake ? now : now + CLOCK_SKEW_MS;
   directory = indexDirectory(directory);
   const normalizedMatchDirs = matchDirectories ? [...new Set(matchDirectories.map(indexDirectory).filter(Boolean))] : null;
@@ -108,8 +109,9 @@ export async function readLocalIndex({ tool, directory, discover = false, ids, m
       // Apply identical eligibility rules before pagination in all three views.
       // One Antigravity conversation can deliberately span several workspaces.
       // Keep it browsable everywhere but never guess a destination for automatic intake.
-      const singleHome = intake && tool === "antigravity"
-        ? " AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(workspace_uris) THEN CASE WHEN json_type(workspace_uris) = 'array' THEN workspace_uris END END) AS peer WHERE peer.type <> 'text' OR local_directory(peer.value) IS NOT local_directory(dirs.value))" : "";
+      const shared = tool === "antigravity"
+        ? "EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(workspace_uris) THEN CASE WHEN json_type(workspace_uris) = 'array' THEN workspace_uris END END) AS peer WHERE peer.type <> 'text' OR local_directory(peer.value) IS NOT local_directory(dirs.value))" : "";
+      const singleHome = intake && shared ? ` AND NOT ${shared}` : "";
       const from = `FROM ${spec.table} WHERE ${spec.visible}${singleHome}${rawRange} AND ${at} BETWEEN ? AND ?
         AND typeof(${raw}) IN ('integer','real') AND cast(${raw} AS INTEGER) = ${raw}
         AND typeof(${spec.id}) = 'text' AND length(${spec.id}) BETWEEN 1 AND 160
@@ -137,7 +139,10 @@ export async function readLocalIndex({ tool, directory, discover = false, ids, m
       } else {
         const displayTitle = `CASE WHEN typeof(${title}) = 'text' THEN substr(${title},1,160) END`;
         if (page) db.function("source_include", { deterministic: true }, (id, label) => Number(includeId(id) && matchesText(id, label)));
-        const select = `SELECT DISTINCT ${spec.id} AS id, ${displayTitle} AS title, ${at} AS at ${from} AND ${dir} = ?` +
+        // The next workspace may be many pages away. Flag ambiguity on
+        // the first title read without projecting any other directory.
+        const flag = shared && page?.titlesOnly ? `, ${shared} AS shared` : "";
+        const select = `SELECT DISTINCT ${spec.id} AS id, ${displayTitle} AS title, ${at} AS at${flag} ${from} AND ${dir} = ?` +
           (page ? ` AND source_include(${spec.id}, ${displayTitle}) = 1` : "");
         if (linkedIds) {
           rows = [];
@@ -159,7 +164,9 @@ export async function readLocalIndex({ tool, directory, discover = false, ids, m
   // refs and identity checks. A newer Grok index may replace the ACP log.
   const pageRows = linkedIds ? rows : rows.slice(0, SOURCE_LIMIT);
   const pasteOnly = tool === "grok" ? pageRows.filter(row => !row.log).map(row => row.id) : [];
-  return { more, ...warning, ...(skipped && { skipped }), ...(pasteOnly.length && { pasteOnly }), rows: normalizeRefs(pageRows.map((row) => ({
+  const shared = tool === "antigravity" ? pageRows.filter(row => row.shared).map(row => row.id) : [];
+  return { more, ...warning, ...(skipped && { skipped }), ...(pasteOnly.length && { pasteOnly }),
+    ...(shared.length && { shared }), rows: normalizeRefs(pageRows.map((row) => ({
     tool, directory, nativeId: row.id, title: row.title || row.id, at: row.at,
     titleFallback: row.titleFallback === true || !row.title?.trim(),
   }))) };

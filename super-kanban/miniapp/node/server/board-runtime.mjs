@@ -22,9 +22,10 @@ export function standaloneDataDir(runtime) {
 // Owner UI only. New DSH endpoints and actions stay unavailable until
 // reviewed here. This is not an agent/MCP permission set.
 const READS = new Set(["/state", "/events", "/merge-candidates", "/export", "/brief-schedule"]);
-const WRITES = new Set(["/paired-sync", "/backup-schedule", "/package/export", "/package/preview", "/package/restore", "/brief-schedule", "/delivery-files", "/command", "/backup", "/backup/preview", "/backup/restore"]);
+const WRITES = new Set(["/session-follow", "/paired-sync", "/backup-schedule", "/package/export", "/package/preview", "/package/restore", "/brief-schedule", "/delivery-files", "/command", "/backup", "/backup/preview", "/backup/restore"]);
 const COMMANDS = new Set([
   "agent.access", "intake.discover", "intake.create", "intake.undo",
+  "intake.watch", "intake.check", "intake.seen", "intake.route",
   "handoff.wait",
   "transcript.preview", "transcript.apply",
   "external.folders", "external.sessions", "external.create",

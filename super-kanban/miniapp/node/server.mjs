@@ -7,9 +7,11 @@ import { createKanbanService } from "./server/service.mjs";
 import { hasPairedSync } from "./server/paired-sync.mjs";
 import { hasBackupSchedule } from "./server/backup-schedule.mjs";
 import { hasBriefSchedule } from "./server/brief-schedule.mjs";
+import { hasIntakeWatch } from "./server/intake-watch.mjs";
 import { json, readBody } from "./server/http.mjs";
 import { standaloneDataDir, standaloneRoute } from "./server/board-runtime.mjs";
 import { handleBoardMcp } from "./board-mcp.mjs";
+import { intakeModel } from "./intake-model.mjs";
 
 const PAGE_FILES = new Map([
   ["/", "index.html"],
@@ -56,6 +58,7 @@ export async function start(context) {
   // MiniMax does not distinguish a page-initiated analysis from a user chat
   // at its MCP endpoint. Hold both tools across all tabs until runs settle.
   const analyses = new Set();
+  runtime.intakeModel = intakeModel(context, analyses, () => ready && !closing && !signal.aborted);
   const getService = () => service ??= createKanbanService({ runtime });
   async function respond(req, res) {
     const { method, headers } = req;
@@ -89,15 +92,14 @@ export async function start(context) {
       const body = await readBody(req, { limit: 256, timeoutMs: 3000, keepSocketOnLimit: true }).catch(() => null);
       if (typeof body?.requestId !== "string" || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(body.requestId) ||
           typeof body.running !== "boolean" || Object.keys(body).length !== 2) return reject(400, "invalid-input");
-      if (body.running) {
-        if (analyses.size >= 16) return reject(409, "busy");
-        analyses.add(body.requestId);
-      } else analyses.delete(body.requestId);
+      if (body.running && analyses.size >= 16) return reject(409, "busy");
+      runtime.intakeModel.manual(body.requestId, body.running);
       return json(res, 200, { ok: true });
     }
     if (!standaloneRoute(method, route)) return reject(404, "not-found");
     // Defer private state loading until the first permitted API call.
-    // Never forward the host context or its Agent and Session services.
+    // Only the fixed classifier can use the host. No generic Agent or
+    // Session service is reachable from the board.
     return getService().handle(req, res, { route, url, method });
   }
   // Limit incomplete requests without imposing an idle timeout on SSE.
@@ -117,6 +119,7 @@ export async function start(context) {
   function dispose() {
     closing ??= new Promise(resolve => {
       signal.removeEventListener("abort", dispose);
+      runtime.intakeModel.dispose();
       server.close(resolve);
       try { service?.stop(); }
       finally { server.closeAllConnections(); }
@@ -129,7 +132,7 @@ export async function start(context) {
     signal.throwIfAborted();
     await checkLoopbackGuard(listen, signal);
     signal.throwIfAborted();
-    if (hasBriefSchedule(dataDir) || hasBackupSchedule(dataDir) || hasPairedSync(dataDir)) {
+    if (hasBriefSchedule(dataDir) || hasBackupSchedule(dataDir) || hasPairedSync(dataDir) || hasIntakeWatch(dataDir)) {
       getService();
     }
     signal.addEventListener("abort", dispose, { once: true });

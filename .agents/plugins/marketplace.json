@@ -3,9 +3,9 @@
   "plugins": [
     {
       "name": "super-kanban",
-      "version": "0.2.4",
+      "version": "0.3.2",
       "displayName": "Super Kanban · 个人工作台",
-      "description": "从本机会话推荐任务，批量建卡。授权后可在对话中查询看板和新建待办。",
+      "description": "跨工具发现会话，跟踪待办与进展。可选 AI 研判、自动建卡和聊天提醒。",
       "category": "Productivity",
       "author": "topmindspace",
       "source": {

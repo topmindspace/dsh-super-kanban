@@ -259,7 +259,8 @@ function inspectIndex({ directory, discover = false, now = Date.now(), page, hom
   home = indexDirectory(home);
   const offset = page?.offset ?? 0;
   if (!home || (!discover && !directory) || !Number.isSafeInteger(offset) || offset < 0) throw new Error("invalid");
-  const since = page?.allTime ? 1 : Math.max(1, now - 7 * 86400000);
+  const days = page?.titlesOnly && page.days === 30 ? 30 : 7;
+  const since = page?.allTime ? 1 : Math.max(1, now - days * 86400000);
   const query = String(page?.query || "").toLowerCase();
   const storage = folder(path.join(folder(home), "storages"));
   const file = path.join(storage, "workspace.json");
