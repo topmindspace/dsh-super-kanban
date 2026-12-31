@@ -754,6 +754,24 @@ export async function verifyExternalSessions(browser) {
       assert.equal(calls.filter(c => c.op === "transcript.preview" && c.payload.intake).length, 1);
       assert.ok(calls.every(c => ["transcript.preview", "intake.discover"].includes(c.op)));
       assert.doesNotMatch(JSON.stringify(calls), /private-workspace|fixture-body-private/);
+      await page.keyboard.press("Escape");
+      await modal.locator(".sk-intake-tools summary").click();
+      for (const source of await modal.locator(".sk-intake-tools label").all()) {
+        if ((await source.innerText()).trim() !== "DSH") await source.locator("input").uncheck();
+      }
+      await modal.getByRole("button", { name: "Allow automatic tracking for selected tools" }).click();
+      await modal.locator(".sk-intake-monitor").waitFor();
+      await modal.getByRole("button", { name: "Close", exact: true }).click();
+      await page.reload();
+      await page.locator(".sk-intake-open .sk-intake-count").first().waitFor();
+      await page.locator(".sk-intake-open").first().click();
+      await entries.filter({ hasText: dshExamples.en.second }).first().waitFor();
+      assert.ok(calls.at(-1).payload.watch);
+      assert.deepEqual(calls.at(-1).payload.tools, ["dsh"]);
+      assert.equal(calls.filter(c => c.op === "transcript.preview").length, 1);
+      await modal.locator(".sk-intake-tools summary").click();
+      await modal.getByRole("button", { name: "Turn off and clear tracking" }).click();
+      await modal.locator(".sk-intake-monitor").waitFor({ state: "detached" });
     } finally { await page.close(); }
     for (const lang of ["zh", "en"]) await check(browser, host, lang);
   } finally {

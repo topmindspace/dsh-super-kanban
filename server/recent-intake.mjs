@@ -1,5 +1,5 @@
-// One-off, user-reviewed imports. The worker receives the same title-only
-// queries as the folder picker. No connection, transcript or model call.
+// One-off discovery and explicit background grants share title-only queries.
+// Only a foreground review issues a selection for a transcript or task write.
 import { createHash, randomUUID } from "node:crypto";
 import { createTitleReader, clean, folderRow, identity, importReceipts, invalid, only, sourceLabel, stale } from "./external-import.mjs";
 import { indexDirectory, sourceKey, SOURCE_LIMIT } from "./source-records.mjs";
@@ -85,6 +85,13 @@ function shortlist(candidates, tools, index, earlier, limit) {
     const { title, projectId, input } = item;
     if (represented.has(input.tool) && (suggestions.length >= limit ||
         (item.hint && suggestions.length + review.length >= limit))) continue;
+    if (item.owner) {
+      item.reason = "other";
+      item.hint = "update";
+      suggestions.push(item);
+      represented.add(input.tool);
+      continue;
+    }
     const match = title && compare(item);
     const known = title && (match?.known || index.names.has(sameTitle(projectId, title)));
     item.reason = !title ? "untitled" : match || known ? "similar" : item.hint ? "other" : "recommended";
@@ -128,16 +135,26 @@ function sourceScope(state, workspaces) {
     return !sources.some(source => source.tool === tool && source.directory === directory &&
       (source.paused || (source.scope.startsWith("project:") ? !projects.has(source.scope.slice(8)) : hidden.has(source.scope.slice(3)))));
   }
-  return { allowed, work, projects, sources };
+  return { allowed, work, projects, sources, hidden };
 }
 
-function boardIndex(state, workspaces) {
-  const { allowed, work, projects, sources } = sourceScope(state, workspaces);
-  const receipts = importReceipts(state), linked = new Set(state.externalImportExclusions);
+function boardIndex(state, workspaces, watch, bindings = watch?.bindings) {
+  const { allowed, work, projects, sources, hidden } = sourceScope(state, workspaces);
+  const receipts = importReceipts(state), suppressed = new Set(state.externalImportExclusions), linked = new Set(suppressed);
   const names = new Set(), destinations = new Map();
+  const owners = new Map(), byId = new Map();
+  function claim(key, task) {
+    if (owners.has(key) && owners.get(key) !== task) owners.set(key, null);
+    else owners.set(key, task);
+  }
+  if (watch) for (const task of state.tasks) byId.set(task.id, task);
   for (const task of [...state.tasks, ...state.recovery.map(item => item.task)]) {
     if (!task) continue;
-    for (const ref of task.externalRefs || []) linked.add(sourceKey(ref));
+    if (watch && task.createIntent) claim(task.createIntent, task);
+    for (const ref of task.externalRefs || []) {
+      linked.add(sourceKey(ref));
+      if (watch) claim(sourceKey(ref), task);
+    }
     names.add(sameTitle(task.projectId, task.title));
   }
   // Match exact directory bindings, never project names or folder basenames.
@@ -150,31 +167,82 @@ function boardIndex(state, workspaces) {
   for (const source of sources) {
     if (!source.paused && source.scope.startsWith("project:")) bind(source.directory, source.scope.slice(8));
   }
-  function excluded(input, row, digest) {
-    if (!allowed(input) || sources.some(source => source.tool === input.tool &&
-      source.directory === input.directory && source.ignored?.includes(row.nativeId))) return "changed";
-    if (receipts.has(digest) || linked.has(sourceKey(row))) return "source";
+  function denied(input, row) {
+    return !allowed(input) || sources.some(source => source.tool === input.tool &&
+      source.directory === input.directory && source.ignored?.includes(row.nativeId));
   }
-  return { receipts, names, projects, destinations, excluded, tasks: state.tasks };
+  function excluded(input, row, digest) {
+    if (denied(input, row)) return "changed";
+    if (receipts.has(digest) || linked.has(sourceKey(row)) || bindings?.has(digest)) return "source";
+  }
+  // null = forbidden or conflicting owner. undefined = a genuinely new chat.
+  // An invalid existing association must never fall through to creation.
+  function watchedOwner({ input, row, digest, shared }, polling = false) {
+    const activity = watch.pending.get(digest);
+    if (!polling && (activity?.tool !== row.tool || activity.at !== row.at)) return null;
+    if (shared || denied(input, row) || suppressed.has(sourceKey(row))) return null;
+    const destination = destinations.get(input.directory);
+    if (destination === "") return null;
+    const linkedTask = owners.get(sourceKey(row));
+    let owner = owners.get(digest);
+    if (linkedTask !== undefined) {
+      if (owner !== undefined && owner !== linkedTask) return null;
+      owner = linkedTask;
+    }
+    const target = watch.bindings?.get(digest) || activity?.target;
+    if (target) {
+      const current = byId.get(target.id);
+      if (!current || current.createdAt !== target.createdAt || (owner !== undefined && owner !== current)) return null;
+      owner = current;
+    }
+    if (!owner) return owner;
+    if (byId.get(owner.id) !== owner || owner.archived || owner.status === "done" ||
+        (destination && destination !== owner.projectId) || (owner.projectId && !projects.has(owner.projectId)) ||
+        (owner.workspaceId && (hidden.has(owner.workspaceId) || work.get(owner.workspaceId) !== input.directory))) return null;
+    const ref = owner.externalRefs?.find(item => sourceKey(item) === sourceKey(row));
+    if (ref && (indexDirectory(ref.directory) !== input.directory || !sources.some(source =>
+      source.tool === input.tool && source.directory === input.directory &&
+      (owner.projectId && source.scope === "project:" + owner.projectId ||
+       owner.workspaceId && source.scope === "ws:" + owner.workspaceId)))) return null;
+    return owner;
+  }
+  return { receipts, names, projects, destinations, excluded, watchedOwner, tasks: state.tasks };
 }
 
+const ownerChoice = task => task && ({ id: task.id, title: task.title, createdAt: task.createdAt,
+  updatedAt: task.updatedAt, projectId: task.projectId || "" });
+const activityOf = ({ row, digest }) => ({ tool: row.tool, digest, at: row.at });
 export function createRecentIntake({ standalone, preview, resolveDshHome, getState, workspaces, commit, create, remove, blocked,
-  isCurrent, handoff }) {
+  isCurrent, handoff, getWatch }) {
   const reader = createTitleReader({ preview, resolveDshHome, standalone });
+  const background = createTitleReader({ preview, resolveDshHome, standalone });
   const choices = new Map(), batches = new Map(), cursors = new Map();
   function check(signal) {
     if (signal.aborted || blocked() || (isCurrent && !isCurrent())) throw stale();
   }
   // Keep offsets, membership and title filters on the server. The caller
   // can only continue an existing search, never supply a path or an offset.
-  function start({ tools, days = 7 }) {
+  function permission(tools, revision) {
+    const access = getWatch?.();
+    if (!access?.revision || (revision && access.revision !== revision) ||
+        tools?.some(tool => !access.tools.includes(tool))) throw stale();
+    return access;
+  }
+  function start({ tools, days = 7, watch }) {
+    if (watch !== undefined && (watch !== true || days !== 7)) throw invalid();
+    const access = watch ? permission() : getWatch?.();
+    if (watch && tools === undefined) tools = [...access.tools];
     if (!Array.isArray(tools) || !tools.length || tools.length > 8 || new Set(tools).size !== tools.length ||
-        tools.some(tool => !sourceLabel(tool) || tool === (standalone ? "minimax" : "dsh")) ||
+        tools.some(tool => !sourceLabel(tool) || tool === (standalone ? "minimax" : "dsh") ||
+          (watch && !access.tools.includes(tool))) ||
         ![7, 30].includes(days)) throw invalid();
-    const receipts = importReceipts(getState());
+    const receipts = watch ? null : importReceipts(getState());
+    // Manual browsing still skips sessions already appended under a live
+    // grant. Hide them before pagination, even after activity was marked seen.
+    if (receipts && access?.bindings) for (const digest of access.bindings.keys()) receipts.add(digest);
     const query = days === 7 ? page : { ...page, days };
-    const titles = receipts.size ? { ...query, receipts } : query;
-    return { tools, days, query, titles, shown: new Map(), pending: [], skipped: 0, round: 0,
+    const titles = receipts?.size ? { ...query, receipts } : query;
+    return { tools, days, query, titles, watch: watch && access.revision, shown: new Map(), pending: [], skipped: 0, round: 0,
       streams: tools.map(tool => ({ tool, jobs: [], offset: 0, done: false })) };
   }
   function remember(pool, value, until) {
@@ -182,26 +250,31 @@ export function createRecentIntake({ standalone, preview, resolveDshHome, getSta
     if (until) pool.get(token).until = until;
     return token;
   }
-  async function discover(payload, signal) {
-    only(payload, payload?.next === undefined ? ["tools", "days"] : ["next"]);
-    check(signal);
-    const previous = payload.next === undefined ? null : reader.lookup(cursors, payload.next);
-    // Work on a copy. An aborted or failed read leaves the previous page
-    // usable, with exactly the same lifetime as the original selection.
-    const scan = previous ? { ...previous, shown: new Map(previous.shown), pending: [...previous.pending],
-      streams: previous.streams.map(stream => ({ ...stream, jobs: [...stream.jobs] })) } : start(payload);
-    const { tools, query, days, shown } = scan;
-    const group = reader.discovery(tools, signal), registry = workspaces();
+  async function loadTitles(scan, signal, channel) {
+    const { tools, query, days } = scan;
+    const polling = channel === background;
+    const waiting = new Set();
+    if (scan.watch) {
+      const grant = permission(tools, scan.watch);
+      for (const [digest, item] of grant.pending) if (!scan.shown.has(digest)) waiting.add(item.tool);
+      if (!polling) for (const stream of scan.streams) if (!waiting.has(stream.tool)) {
+        stream.done = true;
+        stream.jobs.length = 0;
+      }
+    }
+    const group = channel.discovery(tools, signal), registry = workspaces();
     const retried = new Set();
-    await group.each(async tool => {
+    const visit = async tool => {
       const stream = scan.streams.find(entry => entry.tool === tool);
       const { jobs } = stream;
       // Drain overflow before fetching more titles from the same busy tool.
       if (scan.pending.filter(entry => entry.input.tool === tool).length >= Math.ceil(SOURCE_LIMIT / tools.length)) return;
       if (!jobs.length && !stream.done) {
         check(signal);
-        const catalog = await group.one(tool, abort => reader.read({ tool, discover: true,
-          page: stream.offset ? { ...query, offset: stream.offset } : query }, abort), tools.length > 1 && !stream.offset);
+        if (scan.watch && tool !== tools[0]) permission(tools, scan.watch);
+        const catalog = await group.one(tool, abort => channel.read({ tool, discover: true,
+          page: stream.offset ? { ...query, offset: stream.offset } : query }, abort),
+        tools.length > 1 && !stream.offset && !waiting.has(tool));
         if (!catalog) { stream.done = !stream.offset; return; }
         if (stream.offset) retried.add(tool);
         stream.done = !catalog.more || !catalog.directories.length;
@@ -219,10 +292,13 @@ export function createRecentIntake({ standalone, preview, resolveDshHome, getSta
         if (failed) retried.add(tool);
         const input = { tool, directory, page: offset ? { ...scan.titles, offset } : scan.titles };
         if (!sourceScope(getState(), registry).allowed(input)) continue;
-        const result = await group.one(tool, abort => reader.page(input, abort));
+        // A second host process can revoke the grant even while our own
+        // scheduler's signal is still live. Recheck before the next read.
+        if (scan.watch) permission(tools, scan.watch);
+        const result = await group.one(tool, abort => channel.page(input, abort));
         if (!result) {
           // A transiently locked index must not silently discard this page.
-          jobs.push({ directory, leaf, offset, failed: true });
+          if (!polling) jobs.push({ directory, leaf, offset, failed: true });
           continue;
         }
         if (result.more) jobs.push({ directory, leaf, offset: offset + SOURCE_LIMIT });
@@ -230,56 +306,114 @@ export function createRecentIntake({ standalone, preview, resolveDshHome, getSta
         for (const original of result.rows) if (recent(original.at, days)) {
           // Do not retain adapter-specific payloads or any transcript text.
           const { nativeId, title, titleFallback, at, incarnation, pasteOnly } = original;
-          const row = { tool, directory, nativeId, title, at, ...(titleFallback && { titleFallback: true }),
+          const row = { tool, directory, nativeId, at, ...(!polling && { title, ...(titleFallback && { titleFallback: true }) }),
             ...(tool === "dsh" && { incarnation }), ...(tool === "grok" && pasteOnly && { pasteOnly: true }) };
           scan.pending.push({ input, row, folder: leaf, digest: identity(row), shared: sharedSession(result, row) });
         }
       }
-    });
+    };
+    // Poll one source at a time. Foreground title reads keep both their
+    // reader slots, cursors and choices even while a poll is running.
+    if (polling) {
+      for (const tool of tools) await visit(tool);
+    } else await group.each(visit);
     check(signal);
-    if (previous && reader.lookup(cursors, payload.next) !== previous) throw stale();
-    const index = boardIndex(getState(), workspaces());
-    const seen = new Map();
-    for (const candidate of scan.pending) {
-      const { input, row, digest } = candidate;
-      if (!recent(row.at, days) || index.excluded(input, row, digest) || shown.has(digest)) { scan.skipped++; continue; }
-      if (seen.has(digest)) {
-        const first = seen.get(digest);
-        if (first.input.directory !== input.directory) first.ambiguous = true;
-        scan.skipped++;
-      } else seen.set(digest, { ...candidate });
-    }
-    const candidates = [...seen.values()].map(candidate => {
-      const { row, input } = candidate, sourceTitle = titleOf(row);
-      const dest = index.destinations.get(input.directory);
-      const ambiguous = candidate.ambiguous || candidate.shared;
-      const hint = ambiguous || dest === "" ? "ambiguous" : reviewHint(sourceTitle);
-      return { ...candidate, title: clipText(sourceTitle, TITLE_TEXT_LIMIT), hint,
-        projectId: ambiguous ? "" : dest || "" };
-    });
-    const earlier = [...shown.values()].filter(item => !index.excluded(item.input, item.row, item.digest));
-    const items = shortlist(candidates, tools, index, earlier, Math.min(SOURCE_LIMIT, MAX_RESULTS - shown.size));
-    const rows = items.map(item => {
-      const { row, digest, input, folder, title, projectId, reason, hint, similarTitle } = item;
-      const saved = { row, input, digest, at: row.at, sourceTitle: titleOf(row), projects: index.projects, shared: item.shared };
-      const token = remember(choices, saved, scan.until);
-      scan.until ??= choices.get(token).until;
-      shown.set(digest, { title, projectId, input, row, digest });
-      seen.delete(digest);
-      return { title, tool: input.tool, folder, at: row.at, projectId, reason, token,
-        ...(hint && hint !== "other" && { hint }), ...(similarTitle && { similarTitle }),
-        ...(row.pasteOnly && { pasteOnly: true }) };
-    });
-    scan.pending = [...seen.values()];
-    const more = !!scan.pending.length || scan.streams.some(stream => stream.jobs.length || !stream.done);
     const status = group.status();
     scan.warning ||= status.warning;
     const prior = (scan.errors || []).filter(item => !retried.has(item.tool) ||
       scan.streams.find(stream => stream.tool === item.tool).jobs.some(job => job.failed));
     scan.errors = [...new Map([...prior, ...status.errors].map(item => [item.tool, item])).values()];
+  }
+  const remaining = scan => scan.streams.some(stream => stream.jobs.length || !stream.done);
+  async function scan(tools, signal) {
+    check(signal);
+    const batch = start({ tools, watch: true });
+    const found = new Map();
+    for (let i = 0; i < MAX_ROUNDS && remaining(batch); i++) {
+      await loadTitles(batch, signal, background);
+      for (const item of batch.pending) {
+        const previous = found.get(item.digest);
+        if (previous && previous.input.directory !== item.input.directory) previous.shared = true;
+        else if (!previous || previous.row.at < item.row.at) found.set(item.digest, item);
+      }
+      batch.pending = [];
+    }
+    // Recheck against the latest board after all asynchronous reads. Only
+    // irreversible receipts and activity times leave this method.
+    check(signal);
+    const index = boardIndex(getState(), workspaces(), permission(tools, batch.watch));
+    const rows = [];
+    for (const item of found.values()) {
+      if (recent(item.row.at) && index.watchedOwner(item, true) !== null) rows.push(activityOf(item));
+    }
+    return { rows, incomplete: !!(batch.warning || batch.errors?.length || remaining(batch)) };
+  }
+  async function discover(payload, signal) {
+    only(payload, payload?.next === undefined ? ["tools", "days", "watch"] : ["next"]);
+    check(signal);
+    const previous = payload.next === undefined ? null : reader.lookup(cursors, payload.next);
+    // Work on a copy. An aborted or failed read leaves the previous page
+    // usable, with exactly the same lifetime as the original selection.
+    const scan = previous ? { ...previous, shown: new Map(previous.shown), pending: [...previous.pending],
+      streams: previous.streams.map(stream => ({ ...stream, jobs: [...stream.jobs] })) } : start(payload);
+    const { tools, days, shown } = scan;
+    let access;
+    for (;;) {
+      scan.round++;
+      await loadTitles(scan, signal, reader);
+      access = scan.watch ? permission(tools, scan.watch) : getWatch?.();
+      if (!scan.watch || !remaining(scan) || scan.round >= MAX_ROUNDS || scan.errors.length) break;
+      // Seen or superseded activities must not leave the user clicking
+      // through empty pages to get to a single update in a quieter folder.
+      const before = scan.pending.length;
+      scan.pending = scan.pending.filter(({ digest, row }) =>
+        !shown.has(digest) && access.pending.get(digest)?.at === row.at);
+      scan.skipped += before - scan.pending.length;
+      if (scan.pending.length) break;
+    }
+    if (previous && reader.lookup(cursors, payload.next) !== previous) throw stale();
+    const index = boardIndex(getState(), workspaces(), scan.watch && access, access?.bindings);
+    const seen = new Map();
+    for (const candidate of scan.pending) {
+      const { input, row, digest } = candidate;
+      const owner = scan.watch ? index.watchedOwner(candidate) : undefined;
+      if (!recent(row.at, days) || (scan.watch ? owner === null : index.excluded(input, row, digest)) ||
+          shown.has(digest)) { scan.skipped++; continue; }
+      if (seen.has(digest)) {
+        const first = seen.get(digest);
+        if (first.input.directory !== input.directory) first.ambiguous = true;
+        scan.skipped++;
+      } else seen.set(digest, { ...candidate, owner: ownerChoice(owner) });
+    }
+    if (scan.watch) for (const [digest, item] of seen) if (item.ambiguous) seen.delete(digest);
+    const candidates = [...seen.values()].map(candidate => {
+      const { row, input } = candidate, sourceTitle = titleOf(row);
+      const dest = index.destinations.get(input.directory);
+      const ambiguous = candidate.ambiguous || candidate.shared;
+      const hint = candidate.owner ? "" : ambiguous || dest === "" ? "ambiguous" : reviewHint(sourceTitle);
+      return { ...candidate, title: clipText(sourceTitle, TITLE_TEXT_LIMIT), hint,
+        projectId: candidate.owner ? candidate.owner.projectId : ambiguous ? "" : dest || "" };
+    });
+    const earlier = [...shown.values()].filter(item => !index.excluded(item.input, item.row, item.digest));
+    const items = shortlist(candidates, tools, index, earlier, Math.min(SOURCE_LIMIT, MAX_RESULTS - shown.size));
+    const rows = items.map(item => {
+      const { row, digest, input, folder, title, projectId, reason, hint, similarTitle } = item;
+      const saved = { row, input, digest, at: row.at, sourceTitle: titleOf(row), projects: index.projects,
+        shared: item.shared, watch: scan.watch, owner: item.owner };
+      const token = remember(choices, saved, scan.until);
+      scan.until ??= choices.get(token).until;
+      shown.set(digest, { title, projectId, input, row, digest });
+      seen.delete(digest);
+      return { title, tool: input.tool, folder, at: row.at, projectId, reason, token,
+        ...(item.owner && { owner: item.owner }),
+        ...(hint && hint !== "other" && { hint }), ...(similarTitle && { similarTitle }),
+        ...(row.pasteOnly && { pasteOnly: true }) };
+    });
+    scan.pending = [...seen.values()];
+    const more = !!scan.pending.length || remaining(scan);
     let next = "";
     if (previous) cursors.delete(payload.next);
-    if (more && shown.size < MAX_RESULTS && ++scan.round < MAX_ROUNDS) {
+    if (more && shown.size < MAX_RESULTS && scan.round < MAX_ROUNDS) {
       // Do not allow unbounded queues of unreviewed local metadata.
       if (cursors.size >= 5) cursors.delete(cursors.keys().next().value);
       next = remember(cursors, scan, scan.until);
@@ -288,22 +422,46 @@ export function createRecentIntake({ standalone, preview, resolveDshHome, getSta
     return { rows, skipped: scan.skipped, more, next, warning: scan.warning, errors: scan.errors, expiresAt: scan.until || 0 };
   }
 
+  function reviewedOwner(index, saved) {
+    const task = index.watchedOwner(saved);
+    if (task === null || JSON.stringify(ownerChoice(task)) !== JSON.stringify(saved.owner) ||
+        (task && !validProject(index, saved, task.projectId))) throw stale();
+    return task;
+  }
+  function resolveWatched(tokens) {
+    if (!Array.isArray(tokens) || !tokens.length || tokens.length > MAX_RESULTS || new Set(tokens).size !== tokens.length) throw invalid();
+    check(reader.signal);
+    const access = permission();
+    const index = boardIndex(getState(), workspaces(), access);
+    return tokens.map(token => {
+      const saved = reader.lookup(choices, token);
+      if (saved.watch !== access.revision || !access.tools.includes(saved.input.tool) || !recent(saved.at)) throw stale();
+      reviewedOwner(index, saved);
+      return activityOf(saved);
+    });
+  }
   function transcriptSelection({ token }) {
     const saved = reader.lookup(choices, token);
     const { row, input, digest } = saved;
     function current() {
       check(reader.signal);
       if (reader.lookup(choices, token) !== saved || !recent(row.at, input.page.days)) throw stale();
-      const index = boardIndex(getState(), workspaces());
-      if (index.excluded(input, row, digest)) throw stale();
+      const access = saved.watch ? permission([input.tool], saved.watch) : getWatch?.();
+      const index = boardIndex(getState(), workspaces(), saved.watch && access, access?.bindings);
+      if (!saved.watch && index.excluded(input, row, digest)) throw stale();
       return index;
     }
-    const owner = () => { current(); };
+    const owner = () => {
+      const index = current();
+      if (saved.watch) return reviewedOwner(index, saved);
+    };
     function validateCreate(title, projectId = "") {
       const index = current();
+      if (saved.watch && reviewedOwner(index, saved)) throw stale();
       if (!validProject(index, saved, projectId) || index.names.has(sameTitle(projectId, title))) throw stale();
     }
-    return { row, input, owner, digest, tag: sourceLabel(input.tool), intake: true, signal: reader.signal, validateCreate };
+    return { row, input, owner, digest, tag: sourceLabel(input.tool), intake: true, signal: reader.signal, validateCreate,
+      ...(saved.owner && { watchOwner: true }) };
   }
 
   function validProject(index, saved, projectId) {
@@ -323,6 +481,11 @@ export function createRecentIntake({ standalone, preview, resolveDshHome, getSta
       pages.set(saved.input, null);
       return { saved, token, title, projectId };
     });
+    const watched = items.filter(item => item.saved.watch);
+    if (watched.length) {
+      const access = permission();
+      if (watched.some(({ saved }) => saved.watch !== access.revision || !access.tools.includes(saved.input.tool))) throw stale();
+    }
     // Only revisit pages that were checked. Never hold a board write lock
     // during I/O, or use the title supplied by the client as source proof.
     const group = reader.discovery([...pages.keys()], signal);
@@ -334,12 +497,17 @@ export function createRecentIntake({ standalone, preview, resolveDshHome, getSta
       pages.set(input, result);
     });
     check(signal);
-    const index = boardIndex(getState(), workspaces());
+    const access = watched.length ? permission() : getWatch?.();
+    const index = boardIndex(getState(), workspaces(), watched.length && access, access?.bindings);
     const skippedItems = [];
     const ready = items.filter(({ saved, token, title, projectId }) => {
       const skip = reason => { skippedItems.push({ token, reason }); return false; };
       const { input, digest, at, sourceTitle } = saved;
       if (reader.lookup(choices, token) !== saved || !recent(at, input.page.days)) return skip("changed");
+      if (saved.watch) {
+        if (saved.watch !== access.revision || !access.tools.includes(input.tool)) throw stale();
+        if (reviewedOwner(index, saved)) return skip("source");
+      }
       if (!validProject(index, saved, projectId)) return skip("project");
       const result = pages.get(input);
       if (result === undefined) return skip("unavailable");
@@ -385,6 +553,7 @@ export function createRecentIntake({ standalone, preview, resolveDshHome, getSta
   }
 
   return { commands: { "intake.discover": discover, "intake.create": createBatch, "intake.undo": undo },
-    transcriptSelection,
-    clear() { reader.clear(); choices.clear(); batches.clear(); cursors.clear(); } };
+    transcriptSelection, scan, resolveWatched,
+    lookupActivity: token => activityOf(reader.lookup(choices, token)),
+    clear() { reader.clear(); background.clear(); choices.clear(); batches.clear(); cursors.clear(); } };
 }

@@ -263,6 +263,7 @@ test("the host, client and bundle files exist", () => {
     "server/sync-plan.mjs",
     "server/sync-ledger.mjs",
     "server/brief-schedule.mjs",
+    "server/intake-watch.mjs",
     "server/brief-events.mjs",
     "server/brief-once.mjs",
     "server/analyzer-rules.mjs",

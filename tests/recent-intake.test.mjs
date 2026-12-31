@@ -755,3 +755,222 @@ for (const standalone of [true, false]) {
     assert.equal((await snapshot()).tasks.length, 0);
   });
 }
+
+// A standing grant admits metadata only. The inbox must issue its own
+// short-lived choices after rechecking the source and the owning task.
+function watchedFixture(data, customize) {
+  const state = createEmptyState(), calls = [];
+  const grant = { revision: "A", tools: ["codex", "claude"], pending: new Map(), bindings: new Map() };
+  const signal = new AbortController().signal;
+  const intake = createRecentIntake({ standalone: false, blocked: () => false, getState: () => state,
+    getWatch: () => grant, workspaces: () => [], commit: () => assert.fail("unapproved write"),
+    preview: async input => {
+      assert.equal(input.page.titlesOnly, true);
+      assert.equal(input.turnRequest, undefined);
+      calls.push(input);
+      return customize ? customize(input, grant) : fake(data)(input);
+    } });
+  const discover = (payload = { watch: true }) => intake.commands["intake.discover"](payload, signal);
+  const poll = async () => {
+    const result = await intake.scan([...grant.tools], signal);
+    grant.pending = new Map(result.rows.map(item => [item.digest, item]));
+    return result;
+  };
+  return { state, grant, calls, intake, signal, discover, poll };
+}
+
+test("watch polls fair title pages without user choices and cannot widen an explicit grant", async () => {
+  const at = Date.now(), data = Array.from({ length: 52 }, (_, i) => row("work-" + i, "Review issue " + i, { at: at - i }));
+  data.push(row("quiet", "What about mobile?", { tool: "claude", at: at - 9999 }));
+  const { grant, intake, signal, calls, discover, poll } = watchedFixture(data, async input => {
+    const result = await fake(data)(input);
+    if (result.directories) return result;
+    const start = input.page.offset;
+    return { rows: result.rows.slice(start, start + 50), more: result.rows.length > start + 50 };
+  });
+  await assert.rejects(intake.scan(["minimax"], signal));
+  await assert.rejects(discover({ watch: true, tools: ["pi"] }));
+  await assert.rejects(discover({ watch: true, days: 30 }));
+  assert.equal(calls.length, 0);
+  const result = await poll();
+  assert.equal(result.incomplete, false);
+  assert.equal(result.rows.length, 53);
+  assert.ok(result.rows.every(item => Object.keys(item).sort().join() === "at,digest,tool" && /^[a-f0-9]{64}$/.test(item.digest)));
+  assert.ok(!JSON.stringify(result).includes("quiet"));
+  assert.equal(calls.filter(input => input.page.offset === 50).length, 1);
+  const first = await discover();
+  assert.ok(first.next && first.rows.some(item => item.tool === "claude"));
+  const visible = first.rows[0];
+  const activity = intake.lookupActivity(visible.token);
+  assert.deepEqual(intake.resolveWatched([visible.token]), [activity]);
+  assert.throws(() => intake.resolveWatched([visible.token, visible.token]));
+  grant.pending.delete(activity.digest);
+  assert.throws(() => intake.resolveWatched([visible.token]));
+  const otherRow = first.rows[1];
+  const selected = intake.transcriptSelection(otherRow);
+  grant.revision = "B";
+  assert.throws(selected.owner);
+  assert.throws(() => intake.resolveWatched([otherRow.token]));
+  await assert.rejects(discover({ next: first.next }));
+  await assert.rejects(intake.commands["intake.create"]({ items: [pick(otherRow)] }, signal));
+  const [manual] = (await discover({ tools: ["codex"] })).rows;
+  assert.ok(intake.lookupActivity(manual.token).digest);
+  assert.throws(() => intake.resolveWatched([manual.token]));
+});
+
+test("watch matches active receipt, linked and explicit append owners only, then rechecks each revision", async () => {
+  const data = ["receipt", "connected", "appended", "new", "ignored", "suppressed", "trash", "ambiguous", "done", "other-project"]
+    .map(id => row(id, "Improve " + id));
+  const { state, grant, intake, signal, poll, discover } = watchedFixture(data);
+  state.projects = [{ id: projectId, updatedAt: "project-revision" }, { id: "other", updatedAt: "other" }];
+  state.localSources = [{ ...key, ignored: ["ignored"] }];
+  state.externalImportExclusions = ["codex:suppressed"];
+  const { importIdentity } = await import("../server/source-records.mjs");
+  const task = (id, props = {}) => ({ id, title: "Card " + id, status: "in_progress", projectId,
+    createdAt: "created", updatedAt: "revision", ...props });
+  const receipt = (index, props) => task(data[index].nativeId, { createIntent: importIdentity(data[index]), ...props });
+  const appended = task("append-target");
+  grant.bindings.set(importIdentity(data[2]), { id: appended.id, createdAt: appended.createdAt });
+  state.tasks = [receipt(0), task("linked", { externalRefs: [data[1]] }), appended,
+    receipt(7), receipt(7, { id: "second-task" }), receipt(8, { status: "done" }), receipt(9, { projectId: "other" })];
+  state.recovery = [{ task: receipt(6) }];
+  const pollResult = await poll();
+  assert.deepEqual(new Set(pollResult.rows.map(r => r.digest)), new Set(data.slice(0, 4).map(importIdentity)));
+  const { rows } = await discover();
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.filter(item => item.owner).map(item => item.owner.id).sort(), ["append-target", "linked", "receipt"]);
+  assert.ok(!JSON.stringify(rows).includes(directory));
+  for (const item of rows.filter(r => r.owner)) {
+    const choice = intake.transcriptSelection(item);
+    assert.equal(choice.watchOwner, true);
+    assert.equal(choice.owner().id, item.owner.id);
+    assert.equal(item.projectId, projectId);
+    assert.equal(item.owner.projectId, projectId);
+    assert.throws(() => choice.validateCreate("Different title", projectId));
+  }
+  const ownerRow = rows.find(item => item.owner?.id === appended.id);
+  const selected = intake.transcriptSelection(ownerRow);
+  const refused = await intake.commands["intake.create"]({ items: [pick(ownerRow, "Not a new card")] }, signal);
+  assert.equal(refused.created, 0);
+  assert.equal(refused.skippedItems[0].reason, "source");
+  appended.updatedAt = "changed";
+  assert.throws(selected.owner);
+  assert.throws(() => intake.resolveWatched([ownerRow.token]));
+  state.localSources[0].paused = true;
+  assert.deepEqual((await discover()).rows, []);
+  state.localSources[0].paused = false;
+  state.tasks.splice(state.tasks.indexOf(appended), 1);
+  assert.equal((await poll()).rows.length, 3, "a missing explicit target cannot become a new task");
+  state.tasks[1].externalRefs[0] = { ...data[1], directory: other };
+  assert.equal((await poll()).rows.length, 2);
+});
+
+test("watch does not issue choices from an in-flight revoked scan or stale activity", async () => {
+  const item = row("example", "Review pending changes");
+  let revoke = true;
+  const { poll, discover, grant, intake } = watchedFixture([item], (input, grant) => {
+    if (!input.discover && revoke) grant.tools = [];
+    return fake([item])(input);
+  });
+  await assert.rejects(poll());
+  grant.tools = ["codex"];
+  revoke = false;
+  await poll();
+  const old = (await discover()).rows[0];
+  item.at++;
+  assert.deepEqual((await discover()).rows, []);
+  await poll();
+  assert.throws(() => intake.resolveWatched([old.token]));
+  const [fresh] = (await discover()).rows;
+  assert.equal(fresh.at, item.at);
+  revoke = true;
+  await assert.rejects(discover());
+});
+
+test("manual discovery cannot create or review a second card for a watched append, including older choices", async () => {
+  const data = [row("once", "Review documentation")];
+  const { state, grant, intake, signal, discover, poll } = watchedFixture(data);
+  const manual = () => discover({ tools: ["codex"] });
+  await poll();
+  const [original] = (await manual()).rows;
+  const selected = intake.transcriptSelection(original);
+  const key = intake.lookupActivity(original.token).digest;
+  const task = { id: "linked", createdAt: "created", updatedAt: "revision", title: "Original card" };
+  state.tasks.push(task);
+  grant.bindings.set(key, { id: task.id, createdAt: task.createdAt });
+  assert.equal((await discover()).rows[0].owner.id, task.id);
+  assert.deepEqual((await manual()).rows, []);
+  assert.throws(selected.owner);
+  assert.throws(() => selected.validateCreate("Other title"));
+  const skipped = await intake.commands["intake.create"]({ items: [pick(original)] }, signal);
+  assert.deepEqual(skipped.skippedItems, [{ token: original.token, reason: "source" }]);
+  grant.pending.clear();
+  assert.deepEqual((await manual()).rows, []);
+  grant.bindings.clear();
+  assert.equal((await manual()).rows.length, 1);
+});
+
+test("a watch excludes ambiguous folders and continues past source errors without exposing private text", async () => {
+  const data = [row("shared", "Check release"), row("failing", "Review copy", { tool: "claude" }),
+    row("valid", "Do this", { directory: other })];
+  const { grant, poll, discover } = watchedFixture(data, async input => {
+    if (input.tool === "claude") throw new Error(privateText);
+    return fake(data)(input);
+  });
+  grant.tools.push("antigravity");
+  data[0].tool = "antigravity";
+  data.push({ ...data[0], directory: other });
+  const result = await poll();
+  assert.equal(result.incomplete, true);
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0].tool, "codex");
+  const visible = await discover();
+  assert.deepEqual(visible.rows.map(item => item.title), ["Do this"]);
+  assert.ok(!JSON.stringify([result, visible]).includes(privateText));
+});
+
+test("watch automatically steps past previously seen folders to the first pending activity", async () => {
+  const data = Array.from({ length: 7 }, (_, i) => row("session-" + i, "Verify change " + i,
+    { directory: path.join(directory, "project-" + i), at: Date.now() - i }));
+  const { grant, calls, discover, poll, intake } = watchedFixture(data);
+  const { rows } = await poll();
+  assert.equal(rows.length, 7);
+  grant.pending = new Map([[rows.at(-1).digest, rows.at(-1)]]);
+  calls.length = 0;
+  const result = await discover();
+  assert.deepEqual(result.rows.map(item => item.title), ["Verify change 6"]);
+  assert.equal(result.next, "");
+  assert.ok(calls.every(input => input.tool === "codex"), "no re-read of sources with nothing pending");
+  assert.deepEqual(intake.resolveWatched([result.rows[0].token]), [rows.at(-1)]);
+  grant.pending.clear();
+  calls.length = 0;
+  assert.deepEqual((await discover()).rows, []);
+  assert.equal(calls.length, 0, "an empty activity inbox is not a request for a new scan");
+});
+
+test("watch stops queued title reads if a different window revokes permission during folder lookup", async () => {
+  const data = [row("private", "Improve the app")];
+  const { poll, calls } = watchedFixture(data, (input, grant) => {
+    if (input.discover) grant.revision = "revoked";
+    return fake(data)(input);
+  });
+  await assert.rejects(poll());
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].discover);
+});
+
+test("an unavailable tool with pending activities counts as incomplete even when other tools work", async () => {
+  const data = [row("old", "Review this"), row("other", "Add notes", { tool: "claude" })];
+  let absent = false;
+  const { poll, grant } = watchedFixture(data, input => {
+    if (absent && input.tool === "codex") throw Error("missing");
+    return fake(data)(input);
+  });
+  assert.equal((await poll()).rows.length, 2);
+  absent = true;
+  const result = await poll();
+  assert.equal(result.incomplete, true);
+  assert.deepEqual(result.rows.map(row => row.tool), ["claude"]);
+  grant.pending.clear();
+  assert.equal((await poll()).incomplete, false, "never-installed optional tools need no warning");
+});

@@ -69,7 +69,7 @@ function changes(fields, task, insight) {
   return patch;
 }
 
-export function createTranscriptReview({ standalone, select, read, dshHome, getState, commit }) {
+export function createTranscriptReview({ standalone, select, read, dshHome, getState, commit, watchRevision, acknowledgeSaved }) {
   const tickets = new Map();
   let lifetime = new AbortController(), active = 0;
   const resolve = key => {
@@ -127,14 +127,23 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
       if (payload?.detached === true) {
         if (!known(payload, ["manual", "detached"]) || payload.manual !== true) throw invalid();
       } else if (!known(payload, ["token", "manual", "history",
-          ...(payload?.intake === true ? ["intake"] : standalone ? [] : ["nativeId"])]) ||
+          ...(payload?.intake === true ? ["intake", "adviceTicket"] : standalone ? [] : ["nativeId"])]) ||
           (payload.history !== undefined && (typeof payload.history !== "boolean" || payload.manual)) ||
           typeof payload.token !== "string" || typeof payload.manual !== "boolean" ||
           (!standalone && !payload.intake && typeof payload.nativeId !== "string")) throw invalid();
       const { selected, task } = resolve(payload);
       const target = revision(task);
+      // Re-open an AI recommendation only for the exact exchange used in
+      // its preview. A new answer with an unchanged index timestamp counts.
+      const advice = payload.adviceTicket === undefined ? null : tickets.get(payload.adviceTicket);
+      if (payload.adviceTicket !== undefined && (!advice || payload.history || payload.manual ||
+          advice.key.manual || advice.key.history || !advice.key.intake || advice.key.token !== payload.token ||
+          advice.target !== target || advice.revoked?.aborted || advice.until <= Date.now())) throw stale();
+      const grant = selected.intake && !payload.manual ? watchRevision?.() : null;
       const result = await inspect(selected, payload, signal);
       if (signal.aborted || selected.signal?.aborted || target !== revision(selected.owner())) throw stale();
+      if (advice && (advice.version !== result.revision || advice.until <= Date.now() ||
+          tickets.get(payload.adviceTicket) !== advice)) throw stale();
       const now = Date.now(), ticket = randomUUID();
       for (const [id, value] of tickets) {
         if (value.until > now && tickets.size < 64) break;
@@ -144,7 +153,7 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
       // just the active project revisions, never task bodies or pasted text.
       const projectVersions = (selected.detached || selected.intake) &&
         new Map(getState().projects.filter(p => !p.archived).map(p => [p.id, p.updatedAt]));
-      tickets.set(ticket, { key: payload, revoked: selected.signal, until: now + 300000, target, version: result.revision, projectVersions });
+      tickets.set(ticket, { key: payload, revoked: selected.signal, until: now + 300000, target, version: result.revision, projectVersions, grant });
       return { ticket, ...(result.insight && { insight: result.insight }),
         ...(task && { owner: { id: task.id, createdAt: task.createdAt, updatedAt: task.updatedAt, title: task.title,
           status: task.status, progress: task.progress ?? null, nextSteps: task.nextSteps || [], reportedFiles: task.reportedFiles || [] } }) };
@@ -172,6 +181,7 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
       const patch = changes(payload.fields, current.task, fresh.insight);
       const task = commit(current.selected, current.task, patch, payload.projectId);
       tickets.delete(payload.ticket);
+      if (saved.grant) acknowledgeSaved?.([saved.key.token], saved.grant, payload.appendTo && task);
       return { id: task.id, createdAt: task.createdAt, title: task.title };
     },
   };

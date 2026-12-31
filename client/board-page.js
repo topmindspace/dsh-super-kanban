@@ -1935,7 +1935,7 @@ function BoardPage(props) {
       { className: cx("sk-slimbar", fullViews && rootWidth < 760 && "has-view-row", mode === "projects" && "is-project-view", isNarrow && rootWidth > 0 && rootWidth < 420 && "is-small-pane") },
       viewSwitch,
       openIntake && !["today", "projects", "maintenance"].includes(mode) &&
-        h(IntakeButton, { onClick: openIntake, compact: true }),
+        h(IntakeButton, { onClick: openIntake, compact: true, pending: data.intakeWatch?.pending }),
       (showFilters || (firstUse && (showProjectFilter || includedWorkspaces.length))) && (!standalone || showProjectFilter) ? h(
             "span",
             { className: "sk-ws-picker" },
@@ -2198,12 +2198,12 @@ function BoardPage(props) {
           onContinue: surfaceActive && !connectionExpired && !error ? beginContinuation : null,
           onRank: surfaceActive && !connectionExpired && !error && (standalone ? !!host.reviewProject : aiRoute?.ok && chatRouteSnapshot(aiRoute))
             ? setRankPlan : null,
-          onIntake: openIntake, onInbox: openInbox, inboxCount: feed.count, tracking: feed.tracking,
+          onIntake: openIntake, intakePending: data.intakeWatch?.pending, onInbox: openInbox, inboxCount: feed.count, tracking: feed.tracking,
           onPlan: (snapshot = collection) => setPlan(dailyPlanDraft(snapshot, signals)),
           onProject: canCreate && !tasks.length && !projects.length && !scopeValue ? () => setMode("projects") : null,
           onNew: canCreate && !selectedProject?.archived ? () => openNewTask("backlog") : null })
       : mode === "projects"
-      ? h(ProjectsView, { projectChoices, standalone, onIntake: openIntake, onExternal: openExternal, memoryInventory, onMemory: setMemoryId, onExample: () => setReviewPlan(sampleProjectReview()), searchFieldRef: searchRef, pageHeading: surface === "page", onScan: !standalone && !tasks.length ? () => startScan("incremental") : null, scanBusy:scanBlocked || scanRunning, onSources: standalone || surface === "side" ? null : setLocalScope, connections: data?.localSources, projects, workspaces, tasks: projectInventory, historicalIds, signals: projectSignals, onOpen: openProject, onWorkspace: openWorkspaceProject, onNew: canCreate ? () => setProjectEditor("new") : null,
+      ? h(ProjectsView, { projectChoices, standalone, onIntake: openIntake, intakePending: data.intakeWatch?.pending, onExternal: openExternal, memoryInventory, onMemory: setMemoryId, onExample: () => setReviewPlan(sampleProjectReview()), searchFieldRef: searchRef, pageHeading: surface === "page", onScan: !standalone && !tasks.length ? () => startScan("incremental") : null, scanBusy:scanBlocked || scanRunning, onSources: standalone || surface === "side" ? null : setLocalScope, connections: data?.localSources, projects, workspaces, tasks: projectInventory, historicalIds, signals: projectSignals, onOpen: openProject, onWorkspace: openWorkspaceProject, onNew: canCreate ? () => setProjectEditor("new") : null,
           listCache: projectList, inspecting: Boolean(drawerId), recovering, onInbox: canCreate ? openInboxFor : null,
           onLinked: async match => {
             const fresh = await reload(true);
@@ -2416,7 +2416,7 @@ function BoardPage(props) {
         else await finishCreatedCard(task);
       } }) : null,
     intake && !recovering && intake.boardId === data.storage?.boardId && intake.epoch === data.storage?.instanceId ? h(RecentIntake, {
-      scope: intake, undoRef: intakeUndo, host, route: aiRoute, active: surfaceActive,
+      scope: intake, undoRef: intakeUndo, watch: data.intakeWatch, host, route: aiRoute, active: surfaceActive,
       projects, tasks: data.tasks, writeBlock, expired: connectionExpired, onRefresh: () => reload(true),
       onBrowse: () => {
         setIntake(null);

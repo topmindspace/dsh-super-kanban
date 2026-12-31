@@ -76,7 +76,11 @@ export function recentIntakeFixture() {
   const at = Date.now() - 1000;
   return {
     extraTasks: 0,
-    chatAnswer: JSON.stringify([[1, "skip", "May already be done"]]),
+    chatAnswer: JSON.stringify([[1, "skip", 0, "May already be done"]]),
+    async readSyntheticTurn({ turnRequest }) {
+      assert.equal(turnRequest.row.title, "Update help");
+      return { revision: "fixture", insight: { request: "Refresh the help center", reply: "Guide already published." } };
+    },
     prepareState(state) {
       const root = state.localSources[0].directory;
       state.projects.push({ id: "p_" + crypto.randomUUID(), name: state.projects[0].name, archived: false });
@@ -140,10 +144,15 @@ export async function verifyRecentIntake(page, url, fixture, language) {
   await page.keyboard.press("Escape");
   assert.equal(model.length, 0);
   await button("AI 研判").click();
+  await button("读取正文并匹配任务").click();
+  await modal.getByText(/Guide already published/).first().waitFor();
+  assert.equal(model.length, 0);
   await button("发送这一次").click();
   await rows.getByText(/May already be done/).waitFor();
   assert.equal(model.length, 1);
   assert.match(model[0].input, /Update help/);
+  assert.match(model[0].input, /Refresh the help center/);
+  assert.match(model[0].input, /Guide already published/);
   assert.doesNotMatch(JSON.stringify(model[0]), /Fix layout|Daily notes|mobile|claude|codex|测试项目|private/i);
   assert.equal(await checked.count(), 1, "model suggestions never change the user's selection");
   await modal.getByRole("button", { name: label("取消勾选 AI 建议跳过或重复的 {0} 项").replace("{0}", "1") }).click();
@@ -242,7 +251,7 @@ export async function verifyRecentIntake(page, url, fixture, language) {
   assert.equal(await submit.count(), 0);
   // Projects also checks its own folder matches when first opened.
   assert.deepEqual(calls.map(item => item.op).filter(op => op !== "source.matches"),
-    ["intake.discover", "intake.create", "intake.discover", "intake.undo", "intake.discover",
+    ["intake.discover", "transcript.preview", "intake.create", "intake.discover", "intake.undo", "intake.discover",
       "intake.create", "intake.create", "intake.create"]);
   await button("重新查找").click();
   await button("放弃编辑").click();
@@ -253,4 +262,94 @@ export async function verifyRecentIntake(page, url, fixture, language) {
   await modal.locator(".sk-source-warnings summary").click();
   await button("重试").waitFor();
   assert.equal(calls.filter(item => item.op === "intake.create").length, 4, "no automatic writes when refreshing expired results");
+}
+
+// A generic chat title contains no clue about the destination. The real
+// index, transcript and matching code identify it from the exchange.
+export function watchIntake(language) {
+  let home;
+  const label = key => language === "en" ? en[key] : key;
+  return {
+    options: {
+      extraTasks: 0, chatAnswer: JSON.stringify([[1, "update", 1, "Matching goal with new progress"]]),
+      prepareState(state) {
+        Object.assign(state.tasks[0], { title: "Checkout stability", progress: 25,
+          createdAt: new Date(Date.now() - 86400000).toISOString(), attention: null,
+          goal: { text: "Restore offline checkout", status: "active", source: "task" } });
+      },
+      async readSyntheticSource(input) {
+        return input.tool === "minimax" ? readLocalIndex(input, { home, env: {} }) : { directories: [], rows: [] };
+      },
+    },
+    async verify(page, url, fixture) {
+      home = fixture.temporaryHome;
+      const db = createMiniMaxIndex(home);
+      try {
+        const id = db.add(home, { title: "Wednesday notes", at: Date.now() - 9000 });
+        db.addTurn(id, { request: "Test checkout stability after disconnect", reply: "Offline checkout restored.\nNext step: Verify reconnect" });
+        const calls = [], model = [];
+        page.on("request", req => {
+          if (req.url().endsWith("/api/command")) calls.push(req.postDataJSON());
+          if (req.url().endsWith("/api/chat")) model.push(req.postDataJSON());
+        });
+        await page.goto(url + "/?lang=" + language);
+        const modal = page.locator(".sk-recent-intake");
+        const open = () => page.locator(".sk-intake-open").first().click();
+        const button = key => modal.getByRole("button", { name: label(key), exact: true });
+        await open();
+        await modal.locator(".sk-intake-tools summary").click();
+        const choices = modal.locator(".sk-intake-tools input");
+        await modal.getByRole("checkbox", { name: "MiniMax Code", exact: true }).waitFor();
+        for (const option of await choices.all()) if (await option.isChecked()) await option.uncheck();
+        await modal.getByRole("checkbox", { name: "MiniMax Code", exact: true }).check();
+        await button("授权并自动跟踪所选工具").click();
+        await page.locator(".sk-intake-count").filter({ hasText: /^1$/ }).first().waitFor();
+        assert.deepEqual(calls.find(c => c.op === "intake.watch").payload.tools, ["minimax"]);
+        await button("关闭").click();
+        await open();
+        const row = modal.locator(".sk-intake-row").filter({ hasText: "Wednesday notes" });
+        const tabs = modal.locator(".sk-intake-tabs button");
+        await tabs.nth(2).click();
+        await row.getByRole("checkbox").check();
+        await button("AI 研判").click();
+        assert.equal(calls.filter(c => c.op === "transcript.preview").length, 0);
+        await button("读取正文并匹配任务").click();
+        await modal.locator(".sk-retro-key").getByText(/Checkout stability/).waitFor();
+        assert.equal(model.length, 0);
+        await button("发送这一次").click();
+        await row.getByText(/Matching goal/).waitFor();
+        assert.deepEqual((await tabs.allTextContents()).map(text => Number(text.split(" ").pop())), [1, 0, 0, 0, 1]);
+        assert.equal(model.length, 1);
+        assert.match(model[0].input, /Offline checkout restored/);
+        assert.match(model[0].input, /Restore offline checkout/);
+        assert.doesNotMatch(model[0].input, /t_delivery|mm-1|kanban-browser|report\.md/);
+        assert.equal(await modal.locator(".sk-modal-foot .primary").count(), 1);
+        assert.ok((await modal.locator(".sk-modal-foot .primary").innerText()).includes(label("核对更新")));
+        await row.locator(".sk-intake-extract").click();
+        const review = page.locator(".sk-turn-review");
+        await review.locator(".sk-turn-pick").getByText(/Checkout stability/).first().waitFor();
+        assert.ok(calls.at(-1).payload.adviceTicket);
+        assert.equal(calls.some(c => c.op === "transcript.apply"), false);
+        await review.getByRole("button", { name: label("保存进展"), exact: true }).click();
+        await modal.locator(".sk-intake-reviewed").waitFor();
+        assert.equal(fixture.readState().tasks.length, 1);
+        assert.match(fixture.readState().tasks[0].notes, /Offline checkout restored/);
+        assert.equal(fixture.readState().tasks[0].progress, 25);
+        assert.equal(calls.some(c => c.op === "intake.create"), false);
+        db.addTurn(id, { request: "Check again", reply: "Reconnect verified.", at: Date.now() });
+        await button("立即检查").click();
+        await page.locator(".sk-intake-count").filter({ hasText: /^1$/ }).first().waitFor();
+        await button("查看动态").click();
+        await row.getByText(/Checkout stability/).waitFor();
+        await row.getByRole("checkbox").check();
+        assert.equal(await row.locator("input.sk-input").count(), 0);
+        await button("标为看过").click();
+        await row.waitFor({ state: "detached" });
+        await modal.locator(".sk-intake-tools summary").click();
+        await button("关闭并清除跟踪记录").click();
+        await modal.locator(".sk-intake-monitor").waitFor({ state: "detached" });
+        assert.equal(model.length, 1);
+      } finally { db.close(); }
+    },
+  };
 }

@@ -91,6 +91,7 @@ import { createTranscriptReview } from "./transcript-review.mjs";
 import { previewLocalIndex } from "./local-sources.mjs";
 import { createExternalImport } from "./external-import.mjs";
 import { createRecentIntake } from "./recent-intake.mjs";
+import { createIntakeWatch } from "./intake-watch.mjs";
 import { createBoardTools } from "./board-tools.mjs";
 import { createScanTaskIndex, matchSplitSubjects } from "./scan-task-index.mjs";
 import { createSessionExclusionIndex, pageSessionExclusions } from "./session-exclusions.mjs";
@@ -263,6 +264,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       boardInstanceId = randomUUID();
       externalImport?.clear();
       recentIntake.clear();
+      if (!portable) intakeWatch.reset();
       boardTools.clear();
       transcriptReview.clear();
     },
@@ -1008,6 +1010,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
       projects: state.projects,
       ideas: state.ideas,
       localSources: localSources?.metadataSources() || [],
+      intakeWatch: intakeWatch.snapshot(),
       writeOverlaps: fileWriteOverlaps(),
       agentAccess: boardTools.access(),
       storage: { boardId, instanceId: boardInstanceId, writable: !storageFailed && !loaded.stateWriteBlocked,
@@ -3797,6 +3800,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   }
   const recentIntake = createRecentIntake({
     standalone, preview: localPreview,
+    getWatch: () => intakeWatch.view(),
     resolveDshHome: () => resolveBoardHome(process.env.DSH_HOME),
     getState: () => state,
     workspaces: () => standalone ? [] : boardWorkspaces({ forSources: true }),
@@ -3805,6 +3809,26 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     create: (payload, receipt) => ops["task.create"](payload, receipt, null, standalone ? null : "manual"),
     remove: payload => ops["task.batch"](payload),
   });
+  const intakeWatch = createIntakeWatch({
+    dataDir: store.dir, withCurrentBoard: store.withCurrentBoard, standalone, boardId: () => boardId,
+    blocked: () => actionsBlocked() || !isBoardCurrent(),
+    scan: (tools, signal) => recentIntake.scan(tools, signal),
+    onChange: () => { if (!stopped) emitChanged("settings"); },
+  });
+  // The task transaction always wins. A stale local watch receipt must
+  // never turn a successful card save into a retry of that write.
+  function acknowledgeSaved(tokens, revision, target) {
+    if (!revision || !tokens.length) return;
+    try {
+      const rows = tokens.map(token => recentIntake.lookupActivity(token)).filter(Boolean);
+      if (target && rows.length === 1) rows[0] = { ...rows[0], target: { id: target.id, createdAt: target.createdAt } };
+      if (rows.length) intakeWatch.ack(rows, revision);
+    } catch { /* a later refresh can still offer the activity for review */ }
+  }
+  function watchRevision() {
+    const watch = intakeWatch.snapshot();
+    return watch.enabled ? watch.revision : null;
+  }
   const boardTools = createBoardTools({
     available: standalone, onChange: () => { if (!stopped) emitChanged("settings"); },
     getState: () => state,
@@ -3924,6 +3948,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
 
   const transcriptReview = createTranscriptReview({
     getState: () => state,
+    watchRevision, acknowledgeSaved,
     standalone, read: transcriptRead, dshHome: () => resolveBoardHome(process.env.DSH_HOME),
     select: key => key.intake === true ? recentIntake.transcriptSelection(key)
       : (externalImport || localSources).transcriptSelection(key),
@@ -3958,6 +3983,23 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     ...localSources?.commands,
     ...externalImport?.commands,
     ...recentIntake.commands,
+    async "intake.create"(payload, signal) {
+      const revision = watchRevision();
+      const batch = await recentIntake.commands["intake.create"](payload, signal);
+      acknowledgeSaved(batch.createdTokens, revision);
+      return batch;
+    },
+    "intake.watch"({ instanceId, ...payload }, signal) {
+      if (instanceId !== boardInstanceId) throw conflict(t("候选已过期，请重新查找。"));
+      return intakeWatch.commands["intake.watch"](payload, signal);
+    },
+    "intake.check": intakeWatch.commands["intake.check"],
+    "intake.seen"(payload) {
+      if (!Array.isArray(payload.tokens) || !payload.tokens.length || payload.tokens.length > 200 ||
+          payload.tokens.some(token => typeof token !== "string") || typeof payload.expectedRevision !== "string" ||
+          Object.keys(payload).some(key => !["tokens", "expectedRevision"].includes(key))) throw badRequest("invalid-input");
+      return intakeWatch.ack(recentIntake.resolveWatched(payload.tokens), payload.expectedRevision);
+    },
     "agent.access": boardTools.access,
     ...transcriptReview.commands,
     "handoff.wait"(payload) {
@@ -5896,6 +5938,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
           if (replaced || op === "board.reset") {
             boardInstanceId = randomUUID();
             recentIntake.clear();
+            intakeWatch.reset();
             boardTools.clear();
             lastManualScan = null;
           }
@@ -6054,6 +6097,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     briefSchedule.start();
     void backupSchedule.start();
     pairedSync.start();
+    intakeWatch.start();
     if (standalone) return;
     aiRoute.subscribeEvents();
     try {
@@ -6162,6 +6206,7 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
     briefSchedule.stop();
     backupSchedule.stop();
     pairedSync.stop();
+    intakeWatch.stop();
     for (const client of sessionReadClients) client.abort(Object.assign(new Error("stopped"), { code: "stopped" }));
     sessionReadClients.clear();
     coldTurns.clear();
