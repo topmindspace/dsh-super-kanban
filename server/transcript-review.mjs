@@ -87,7 +87,7 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
     if (!known(target, ["id", "createdAt", "updatedAt", "projectId"]) ||
         !["id", "createdAt", "updatedAt"].every(key => typeof target[key] === "string" && target[key]) ||
         typeof target.projectId !== "string") throw invalid();
-    const connecting = !standalone && !selected.detached;
+    const connecting = !standalone && !selected.detached && !selected.intake;
     const owner = () => {
       if (selected.owner()) throw stale();
       const state = getState(), task = state.tasks.find(item => item.id === target.id);
@@ -126,10 +126,11 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
     async "transcript.preview"(payload, signal) {
       if (payload?.detached === true) {
         if (!known(payload, ["manual", "detached"]) || payload.manual !== true) throw invalid();
-      } else if (!known(payload, standalone ? ["token", "manual", "history"] : ["token", "manual", "nativeId", "history"]) ||
+      } else if (!known(payload, ["token", "manual", "history",
+          ...(payload?.intake === true ? ["intake"] : standalone ? [] : ["nativeId"])]) ||
           (payload.history !== undefined && (typeof payload.history !== "boolean" || payload.manual)) ||
           typeof payload.token !== "string" || typeof payload.manual !== "boolean" ||
-          (!standalone && typeof payload.nativeId !== "string")) throw invalid();
+          (!standalone && !payload.intake && typeof payload.nativeId !== "string")) throw invalid();
       const { selected, task } = resolve(payload);
       const target = revision(task);
       const result = await inspect(selected, payload, signal);
@@ -141,7 +142,8 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
       }
       // Detached previews can be appended to a card selected later. Remember
       // just the active project revisions, never task bodies or pasted text.
-      const projectVersions = selected.detached && new Map(getState().projects.filter(p => !p.archived).map(p => [p.id, p.updatedAt]));
+      const projectVersions = (selected.detached || selected.intake) &&
+        new Map(getState().projects.filter(p => !p.archived).map(p => [p.id, p.updatedAt]));
       tickets.set(ticket, { key: payload, revoked: selected.signal, until: now + 300000, target, version: result.revision, projectVersions });
       return { ticket, ...(result.insight && { insight: result.insight }),
         ...(task && { owner: { id: task.id, createdAt: task.createdAt, updatedAt: task.updatedAt, title: task.title,
@@ -165,7 +167,8 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
       const fresh = await inspect(selected, saved.key, signal);
       if (fresh.revision !== saved.version) throw stale();
       const current = verify();
-      if (payload.projectId !== undefined && (current.task || (!standalone && !saved.key.detached))) throw invalid();
+      if (payload.projectId !== undefined && (current.task ||
+          (!standalone && !current.selected.detached && !current.selected.intake))) throw invalid();
       const patch = changes(payload.fields, current.task, fresh.insight);
       const task = commit(current.selected, current.task, patch, payload.projectId);
       tickets.delete(payload.ticket);

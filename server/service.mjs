@@ -3925,7 +3925,8 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
   const transcriptReview = createTranscriptReview({
     getState: () => state,
     standalone, read: transcriptRead, dshHome: () => resolveBoardHome(process.env.DSH_HOME),
-    select: (externalImport || localSources).transcriptSelection,
+    select: key => key.intake === true ? recentIntake.transcriptSelection(key)
+      : (externalImport || localSources).transcriptSelection(key),
     commit: (selected, owner, patch, projectId) => commitState(() => {
       // Work on the transaction's clone, never the task from the read phase.
       const current = selected.owner();
@@ -3933,11 +3934,14 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
         throw conflict(t("会话或任务已变化，请返回列表重新核对。"));
       }
       if (selected.linkTarget) selected.linkTarget(current);
+      // A recent title grants one review, never a directory connection.
+      // Keep the same receipt and duplicate guards as the title-only batch.
+      if (selected.intake && !current) selected.validateCreate(patch.title, projectId);
       const task = current || (selected.detached
         ? ops["task.create"]({ title: patch.title, projectId })
-        : standalone
+        : standalone || selected.intake
         ? ops["task.create"]({ title: patch.title, projectId, tags: [selected.tag] },
-          { id: "t_" + randomUUID(), digest: selected.digest })
+          { id: "t_" + randomUUID(), digest: selected.digest }, null, standalone ? null : "manual")
         : selected.create(patch.title));
       return ops["task.update"]({ id: task.id, expectedUpdatedAt: task.updatedAt, patch }, task);
     }),

@@ -61,7 +61,7 @@ test("source install distinguishes a linked checkout from a current browser buil
   assert.equal(read(bundle), "// old UI\n", "installer must not rebuild a live bundle");
   build();
   fs.mkdirSync(path.join(checkout, ".github"));
-  write(path.join(checkout, ".github/unreleased-dsh.json"), { version: "1.0.0", additional: ["0.4.0-rc.1"] });
+  write(path.join(checkout, ".github/unreleased-dsh.json"), { version: "1.0.0", range: ">=0.2.1-rc.5" });
   const installed = install();
   assert.match(installed.stdout, /unreleased DSH compatibility/i);
   assert.equal(installed.status, 0, installed.stderr);

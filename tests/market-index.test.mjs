@@ -63,7 +63,7 @@ test("buildMarketIndex supports the npm source without a commit", () => {
 });
 
 test("buildMarketIndex keeps older versions from a previous index", () => {
-  const oldPkg = { ...pkg, version: "0.2.0", engines: { ...pkg.engines, dsh: ">=0.2.1-rc.5 <0.3.0-0" } };
+  const oldPkg = { ...pkg, version: "0.2.0" };
   const previous = buildMarketIndex({ pkg: oldPkg, source: "git", commit: COMMIT_B, publishTimestamp: 1_690_000_000 });
   const index = buildMarketIndex({ pkg, source: "git", commit: COMMIT_A, publishTimestamp: 1_700_000_000, previous });
   const validated = validateMarketIndex(index, INDEX_URL);
@@ -151,21 +151,21 @@ test("default CLI retry and --check keep all release history; no repository or f
   }
 });
 
-test("source-only DSH pins cannot promote, rewrite or silently widen the published range", t => {
+test("a source-only DSH range cannot promote, rewrite or silently widen the published range", t => {
   const { root, output, index, run } = marketFixture(t);
   const marker = path.join(root, ".github", "unreleased-dsh.json");
   fs.mkdirSync(path.dirname(marker));
-  const published = ">=0.2.1-rc.5 <0.3.0-0 || 0.4.0-alpha.2";
-  const additional = ["0.4.0-alpha.3", "0.4.0-rc.1"];
-  index.plugins[0].versions[0].engines.dsh = published;
+  // Reproduce the transition from the last pinned npm package even after
+  // the checkout moves on to later releases.
+  const version = "0.13.3";
+  index.plugins[0].versions = [index.plugins[0].versions.find(entry => entry.version === version)];
+  const published = index.plugins[0].versions[0].engines.dsh;
   const original = JSON.stringify(index);
   fs.writeFileSync(output, original);
-  const write = (suffix, version = pkg.version) => {
-    fs.writeFileSync(marker, JSON.stringify({ version, additional: suffix }));
-    const engines = { ...pkg.engines, dsh: [published, ...suffix].join(" || ") };
-    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ ...pkg, engines }));
-  };
-  write(additional);
+  const range = pkg.engines.dsh;
+  const write = data => fs.writeFileSync(marker, JSON.stringify({ version, range, ...data }));
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ ...pkg, version }));
+  write();
   for (const args of [[], ["--check"], ["--print"]]) {
     const result = run(...args);
     assert.equal(result.status, 0, result.stderr);
@@ -177,13 +177,12 @@ test("source-only DSH pins cannot promote, rewrite or silently widen the publish
     { encoding: "utf8" });
   assert.notEqual(release.status, 0);
   assert.match(release.stderr, /source-only/i);
-  for (const suffix of [[], ["0.4.0-alpha.2"], ["0.4.0-rc.1", "0.4.0-rc.1"], ["0.4.0-rc.3"], ["0.4.1-alpha.2"], [">=0.4.0-rc.1"]]) {
-    write(suffix);
-    assert.notEqual(run("--check").status, 0);
+  for (const bad of [{ range: "" }, { range: published }, { range: ">=0.4.0-rc.1" }, { additional: ["0.4.0-rc.1"] },
+    { version: "999.0.0" }, { range: range + " || 1.0.0-alpha.1" }]) {
+    write(bad);
+    assert.match(run("--check").stderr, /unreleased-dsh/);
   }
-  write(additional, "999.0.0");
-  assert.match(run("--check").stderr, /unreleased-dsh/);
-  write(additional);
+  write();
   fs.writeFileSync(path.join(root, ".github", "market-preview.json"), "{}");
   assert.match(run("--check").stderr, /unreleased-dsh/);
   fs.unlinkSync(path.join(root, ".github", "market-preview.json"));
@@ -223,31 +222,26 @@ test("preview listings preserve the exact previous release and reject premature 
   assert.match(run("--check").stderr, /market-preview/);
 });
 
-test("future releases must exclude next-minor prereleases in the builder and the release validation path", (t) => {
+test("release checks reject pinning, upper bounds and unsupported minimums, even with a hand-edited index", (t) => {
   const { root, output, index, run } = marketFixture(t);
   // Synthetic greater than the current package, independent of the next real tag.
   const next = { ...pkg, version: "999.0.0-rc.1" };
-  const unsafe = ">=0.2.1-rc.5 <0.3.0";
-  const safe = ">=0.2.1-rc.5 <0.3.0-0";
-  for (const range of [unsafe, `${safe} || >=0.3.0-alpha.1`, `${safe} || >=0.3.0-rc.1`,
-    `${safe} || >=0.3.0-rc.2`, `${safe} || 0.3.0-rc.6`, `${safe} || >=0.4.0-alpha.2`,
-    `${safe} || 0.4.0-alpha.4`, `${safe} || >=0.4.0-alpha.3`, `${safe} || >=0.4.0-rc.1`,
-    `${safe} || 0.4.0-rc.3`, `${safe} || 0.4.1-alpha.2`, `${safe} || >=0.4.1-alpha.1`,
-    `${safe} || 0.4.1`, `${safe} || 0.4.0`, `${safe} || 0.3.0`]) {
+  for (const range of [">=0.2.1-rc.5 <0.3.0-0", ">=0.2.1-rc.5 <0.3.0-0 || 0.4.0-rc.2",
+    ">=0.2.1-rc.4", ">=0.2.1-rc.5 <1.0.0", ">=0.2.1-rc.4 <1.0.0-0", ">=0.2.1-rc.5 <1.0.0-0 || >=1.0.0"]) {
     next.engines = { ...pkg.engines, dsh: range };
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(next));
-    assert.throws(() => buildMarketIndex({ pkg: next, commit: COMMIT_B, previous: index }), /0\.3\.0-0/);
+    assert.throws(() => buildMarketIndex({ pkg: next, commit: COMMIT_B, previous: index }), /engines\.dsh must be >=0\.2\.1-rc\.5/);
     const raw = fs.readFileSync(output, "utf8");
     const result = run(`--commit=${COMMIT_B}`);
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /0\.3\.0-0/);
+    assert.match(result.stderr, /engines\.dsh must be >=0\.2\.1-rc\.5/);
     assert.equal(fs.readFileSync(output, "utf8"), raw);
     // A hand-edited matching committed manifest/index must not bypass the release gate.
     const injected = clone(index); injected.plugins[0].versions.unshift({ version: next.version, source: { type: "npm" },
       publishTimestamp: 1_700_000_000, engines: { dsh: range } });
     fs.writeFileSync(output, JSON.stringify(injected));
-    assert.match(run("--check").stderr, /0\.3\.0-0/);
-    assert.ok(runCheckVersion({ root }).failures.some((failure) => failure.includes("<0.3.0-0")));
+    assert.match(run("--check").stderr, /engines\.dsh must be >=0\.2\.1-rc\.5/);
+    assert.ok(runCheckVersion({ root }).failures.some((failure) => failure.includes("engines.dsh must be >=0.2.1-rc.5")));
     fs.writeFileSync(output, raw);
   }
   const verified = pkg.engines.dsh;

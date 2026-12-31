@@ -177,7 +177,8 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const [manual, setManual] = React.useState(!!choice.pasteOnly || !supportsTurnRead(choice.tool));
   const [history, setHistory] = React.useState(false);
   const detached = !!choice.key.detached;
-  const connecting = !standalone && !detached;
+  const intake = choice.key.intake === true;
+  const connecting = !standalone && !detached && !intake;
   const [projectId, setProject] = React.useState(choice.scope?.startsWith("project:") ? choice.scope.slice(8) : choice.projectId || "");
   const [search, setSearch] = React.useState("");
   const [limit, setLimit] = React.useState(50);
@@ -302,10 +303,12 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   // Pasted replies have no verified identity. A Cursor chat resumed in
   // Grok may have a different title. Warn on matching content, never merge.
   const titleKey = !owner && draft?.title && stepKey(draft.title);
-  const sameTitle = titleKey && tasks.some(task =>
-    turnInScope(task, projectId, choice.scope, activeProjects) && stepKey(task.title) === titleKey);
+  const sameTitle = titleKey && tasks.some(task => intake
+    ? (task.projectId || "") === projectId && projectPlanTitleKey(task.title) === projectPlanTitleKey(draft.title)
+    : turnInScope(task, projectId, choice.scope, activeProjects) && stepKey(task.title) === titleKey);
   const duplicate = sameTitle || (!owner && detached && draft && matchingLogTask(tasks, projectId, draft));
   const invalid = target && (expired || conflict) ? t("原任务或项目已变化，无法追加。请先保留编辑，再返回原卡核对。") :
+    intake && expired && !saved ? t("当前候选已失效。请先复制需要保留的编辑，再返回列表重新查找。") :
     conflict ? t("会话或任务已变化，请返回列表重新核对。") :
     projectId && !preview?.owner && !projects.some(project => !project.archived && project.id === projectId)
     ? t("原项目已不可用。请选择其他项目，或选择“未归属”。") :
@@ -329,12 +332,12 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
           progress: change.progress, files: change.files, steps: change.steps, ...(draft.retire.length && { retire: draft.retire }) };
         const result = await command("transcript.apply", { ticket: preview.ticket, fields,
           ...(append && { appendTo: turnTargetReceipt(append) }),
-          ...((standalone || detached) && !owner && projectId && { projectId }) });
+          ...(!connecting && !owner && projectId && { projectId }) });
         receipt = result.data;
         setSaved(receipt);
       }
       const task = await reviewedTask(receipt, onRefresh);
-      if (task) onOpen(task);
+      if (task) onOpen(task, { saved: true, appended: !!owner });
       else setError(t("已保存，请刷新看板后核对。"));
     } catch (e) {
       setError(receipt ? t("已保存，请刷新看板后核对。") :
@@ -353,7 +356,8 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
   const insight = draft?.insight;
   const link = connecting && draft?.append;
   const unchanged = draft && owner && !change.changed && !link;
-  const finishBlocked = saving || placing || expired || !!invalid || !!scopeBlocked || (!owner && !draft?.title.trim());
+  const finishBlocked = saving || placing || expired || !!invalid || !!scopeBlocked ||
+    (!owner && (!draft?.title.trim() || (intake && sameTitle && !saved)));
   const finish = () => {
     if (finishBlocked || pending.current || placement.current?.pending) return;
     // The follow-up is private, even when progress is saved. Ask before
@@ -544,7 +548,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
     }, false, disabled),
     historyPanel(),
     !owner && field(t("任务标题"), "title", 80),
-    !owner && (standalone || detached) && (projects.length > 0 || !!projectId) &&
+    !owner && !connecting && (projects.length > 0 || !!projectId) &&
       h("label", { className: "sk-field" }, t("项目"),
         h("select", { className: "sk-select", value: projectId, disabled,
           onChange: e => { setProject(e.target.value); setSearch(""); setLimit(50); update({}); } },
@@ -552,7 +556,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
           projectId && !projects.some(p => p.id === projectId && !p.archived) &&
             h("option", { value: projectId, disabled: true }, t("原项目（不可用）")),
           projects.filter(p => !p.archived).map(p => h("option", { key: p.id, value: p.id }, activeProjects.get(p.id))))),
-    duplicate && h("p", { role: "status" }, sameTitle ?
+    duplicate && h("p", { role: "status" }, intake ? t("已有同名任务。可追加进展，或修改标题和项目。") : sameTitle ?
       t("这个位置已有同名任务。请核对标题，继续创建会保留两张卡。") :
       t("这里已有相同进展的任务「{0}」。继续创建会保留两张卡。", [titles.get(duplicate.id) || duplicate.title])),
     pickTask(),
@@ -638,7 +642,7 @@ function TurnReview({ picker, headingId, onRefresh, onOpen, expired, standalone,
         offerTitle && choice.useTitle && button(connecting ? t("按标题建卡并关联") : t("只用标题"), () => { back(); choice.useTitle(); }, true, disabled),
         !draft && manual && preview && button(t("本地提取"), extractPaste,
           true, disabled || !pasted.trim() || pasted.length > 65536),
-        draft && button(saved || unchanged ? t("打开任务") : saving ? t("保存中…") : link ? t("关联并保存进展") : owner ? t("保存进展") : duplicate ? t("仍要新建") : t("创建任务"),
+        draft && button(saved || unchanged ? t("打开任务") : saving ? t("保存中…") : link ? t("关联并保存进展") : owner ? t("保存进展") : duplicate && !intake ? t("仍要新建") : t("创建任务"),
           finish, !duplicate || !!owner, finishBlocked))));
 }
 

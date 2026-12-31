@@ -101,6 +101,13 @@ function existingVersions(previous, name, indexUrl) {
   return previous.plugins[0].versions;
 }
 
+// Only replay legacy metadata when it is already present, unchanged, in
+// validated history. A new entry always has to pass the current range policy.
+function marketRangeProblem(pkg, published) {
+  if (published && published.engines?.dsh === pkg.engines?.dsh && compareSemver(pkg.version, "0.13.3") <= 0) return null;
+  return dshReleaseRangeProblem(pkg);
+}
+
 function confirmPublished(pkg, published, source, commit, timestamp) {
   if ((source !== null && source !== published.source.type)
     || (commit !== null && (published.source.type !== "git" || commit !== published.source.commit))
@@ -149,7 +156,7 @@ export function buildMarketIndex({
     throw new Error(`git source requires a lowercase 40-hex commit SHA, got ${JSON.stringify(sha ?? null)}`);
   }
   if (kind === "npm" && commit !== null) throw new Error("an npm source cannot pin a git commit");
-  const rangeProblem = dshReleaseRangeProblem(pkg);
+  const rangeProblem = marketRangeProblem(pkg, published);
   if (rangeProblem) throw new Error(rangeProblem);
 
   const versions = published ? [...history] : [...history, {
@@ -282,7 +289,7 @@ function main() {
     return 1;
   }
   const published = history.find((entry) => entry.version === pkg.version);
-  const rangeProblem = dshReleaseRangeProblem(pkg);
+  const rangeProblem = marketRangeProblem(pkg, published);
   if (rangeProblem) {
     console.error(`market:index: ${rangeProblem}`);
     return 1;
@@ -343,7 +350,7 @@ function main() {
       }
     }
     console.log(`✓ committed market index is valid for ${pkg.name}@${listed.version} (${listed.source.type} source)` +
-      (preview ? `; preview ${pkg.version} remains unlisted` : development ? "; source-only DSH pins excluded" : ""));
+      (preview ? `; preview ${pkg.version} remains unlisted` : development ? "; source-only DSH range excluded" : ""));
     return 0;
   }
   const json = `${JSON.stringify(index, null, 2)}\n`;

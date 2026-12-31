@@ -2,20 +2,29 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { inspectHost, latestDshTag } from "../scripts/check-dsh-host.mjs";
 import { readFileSync } from "node:fs";
+import { compareSemver } from "../scripts/check-version.mjs";
 import { dshReleaseRangeProblem } from "../scripts/validate.mjs";
 
-test("the checkout pins both reviewed DSH tags without promoting them to the market", () => {
+test("the source range admits later hosts including prereleases and preserves market declarations", () => {
   const read = path => JSON.parse(readFileSync(new URL("../" + path, import.meta.url), "utf8"));
   const pkg = read("package.json");
-  const market = read("docs/index.json").plugins[0].versions.find(item => item.version === "0.13.1");
-  const pins = ["0.4.0-rc.2", "0.4.1-alpha.1"];
-  assert.equal(pkg.engines.dsh, [market.engines.dsh, ...pins].join(" || "));
-  for (const pin of pins) {
-    assert.ok(!market.engines.dsh.includes(pin));
-    assert.equal(dshReleaseRangeProblem({ ...pkg, engines: { dsh: pin } }), null);
+  const versions = read("docs/index.json").plugins[0].versions;
+  const previous = versions.find(item => item.version === "0.13.1");
+  const published = versions.find(item => item.version === "0.13.3");
+  assert.equal(published.engines.dsh, previous.engines.dsh + " || 0.4.0-rc.2 || 0.4.1-alpha.1");
+  assert.equal(dshReleaseRangeProblem(pkg), null);
+  // app-boot includes prereleases when checking the minimum.
+  const [, min] = /^>=(\S+)$/u.exec(pkg.engines.dsh);
+  const allows = v => compareSemver(v, min) >= 0;
+  for (const version of ["0.2.1-rc.5", "0.3.0-rc.5", "0.3.0", "0.4.1-alpha.2", "0.4.1", "0.5.0-beta.3", "0.98.9",
+    "1.0.0-0", "1.0.0-rc.1", "1.0.0", "2.0.0"]) {
+    assert.ok(allows(version), version);
   }
-  for (const pin of ["0.4.0-rc.3", "0.4.0", "0.4.1-alpha.2", "0.4.1-rc.1", "0.4.1", ">=0.4.0-rc.2"]) {
-    assert.ok(dshReleaseRangeProblem({ ...pkg, engines: { dsh: pin } }), pin);
+  for (const version of ["0.2.0", "0.2.1-rc.4"]) {
+    assert.ok(!allows(version), version);
+  }
+  for (const dsh of [published.engines.dsh, "0.4.1-alpha.1", ">=0.2.1-rc.4", ">=0.2.1-rc.5 <1.0.0"]) {
+    assert.ok(dshReleaseRangeProblem({ ...pkg, engines: { dsh } }), dsh);
   }
 });
 

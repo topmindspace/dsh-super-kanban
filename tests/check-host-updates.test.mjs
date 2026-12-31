@@ -3,17 +3,20 @@ import test from "node:test";
 import { dshUpdates, miniMaxUpdate } from "../scripts/check-host-updates.mjs";
 
 const refs = (...versions) => versions.map(v => "a".repeat(40) + "\trefs/tags/dsh-v" + v).join("\n");
-const range = ">=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.5 || 0.4.0-rc.2 || 0.4.1-alpha.1";
 
-test("DSH watches parallel releases even when the highest tag has already been tested", () => {
+test("DSH tracks parallel releases independently of admission, even beyond the supported major", () => {
   const old = ["0.2.4", "0.3.0-alpha.1", "0.3.0-rc.5", "0.4.0-rc.1", "0.4.0-rc.2", "0.4.1-alpha.1"];
-  assert.deepEqual(dshUpdates(refs(...old), range), { latest: "0.4.1-alpha.1", pending: [] });
-  assert.deepEqual(dshUpdates(refs(...old, "0.4.0-rc.3", "0.4.0", "0.3.1-alpha.1", "0.4.0-rc.10"), range), {
+  const reviewed = ["0.3.0-rc.5", "0.4.0-rc.2", "0.4.1-alpha.1"];
+  assert.deepEqual(dshUpdates(refs(...old)), { latest: "0.4.1-alpha.1", pending: [] });
+  assert.deepEqual(dshUpdates(refs(...old, "0.4.0-rc.3", "0.4.0", "0.3.1-alpha.1", "0.4.0-rc.10"), reviewed), {
     latest: "0.4.1-alpha.1", pending: ["0.4.0", "0.4.0-rc.10", "0.4.0-rc.3", "0.3.1-alpha.1"],
   });
-  assert.throws(() => dshUpdates(refs("0.2.3"), range));
-  assert.throws(() => dshUpdates(refs(...old), ">=0.2.1-rc.5"));
-  assert.throws(() => dshUpdates(refs(...old), range + " || >=0.5.0"));
+  assert.deepEqual(dshUpdates(refs(...old, "0.5.0-beta.1", "1.0.0-alpha.1"), reviewed).pending,
+    ["1.0.0-alpha.1", "0.5.0-beta.1"]);
+  assert.throws(() => dshUpdates(refs("0.2.3"), reviewed));
+  for (const invalid of [[], ">=0.2.1-rc.5 <1.0.0-0", ["0.2.4"], ["0.3.0-alpha.1", "0.3.0-rc.5"], [">=0.5.0"]]) {
+    assert.throws(() => dshUpdates(refs(...old), invalid));
+  }
 });
 
 const guide = `Requires MiniMax Code 3.1.20 on macOS
