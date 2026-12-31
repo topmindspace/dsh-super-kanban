@@ -257,6 +257,19 @@ for (const standalone of [false, true]) {
     assert.equal(f.calls.length, 2, "a bare continuation cannot be classified from the title");
   });
 
+  test(host + " does not send or write from a restricted exchange even if the veto line was redacted", async t => {
+    const f = await fixture(t, standalone, "apply", { evidenceMode: "excerpts", dailyLimit: 0 });
+    const restrictions = ["如果还没修好，先不要建卡", "Do not send to AI. API key: dummy-value"];
+    for (const [i, restriction] of restrictions.entries()) {
+      await f.advance([{ ...original, request: original.request + "\n" + restriction }, continued]);
+      const data = await f.wait(stats => stats.today === i + 1 && !stats.processing);
+      assert.equal(data.intakeWatch.stats.review, 1);
+      assert.equal(data.tasks.length, 0);
+      assert.equal(f.calls.length, 0);
+      assert.doesNotMatch(f.disk(), /不要建卡|dummy-value|结算/);
+    }
+  });
+
   test(host + " holds a new task if any earlier turn changes while awaiting the model", async t => {
     const f = await fixture(t, standalone);
     f.mock.answer = () => {

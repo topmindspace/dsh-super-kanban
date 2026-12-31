@@ -412,7 +412,7 @@ export function createRecentIntake({ standalone, preview, resolveDshHome, getSta
         }
       }
       const saved = { row, input, digest, at: row.at, sourceTitle: titleOf(row), projects: index.projects,
-        shared: item.shared, watch: scan.watch, owner: item.owner,
+        shared: item.shared, watch: scan.watch, owner: item.owner, destination: index.destinations.get(input.directory),
         adviceVersion: ["action", "update"].includes(automatic?.kind) ? decision.version : undefined };
       const token = remember(choices, saved, scan.until);
       scan.until ??= choices.get(token).until;
@@ -437,9 +437,15 @@ export function createRecentIntake({ standalone, preview, resolveDshHome, getSta
     return { rows, skipped: scan.skipped, more, next, warning: scan.warning, errors: scan.errors, expiresAt: scan.until || 0 };
   }
 
+  // The folder can be rebound without editing either project or creating an
+  // owner. Keep "unassigned" and "ambiguous" distinct across async reads.
+  function sameDestination(index, saved) {
+    return index.destinations.get(saved.input.directory) === saved.destination &&
+      validProject(index, saved, saved.destination);
+  }
   function reviewedOwner(index, saved) {
     const task = index.watchedOwner(saved);
-    if (task === null || JSON.stringify(ownerChoice(task)) !== JSON.stringify(saved.owner) ||
+    if (!sameDestination(index, saved) || task === null || JSON.stringify(ownerChoice(task)) !== JSON.stringify(saved.owner) ||
         (task && !validProject(index, saved, task.projectId))) throw stale();
     return task;
   }
@@ -463,7 +469,7 @@ export function createRecentIntake({ standalone, preview, resolveDshHome, getSta
       if (reader.lookup(choices, token) !== saved || !recent(row.at, input.page.days)) throw stale();
       const access = saved.watch ? permission([input.tool], saved.watch) : getWatch?.();
       const index = boardIndex(getState(), workspaces(), saved.watch && access, access?.bindings);
-      if (!saved.watch && index.excluded(input, row, digest)) throw stale();
+      if (!saved.watch && (!sameDestination(index, saved) || index.excluded(input, row, digest))) throw stale();
       return index;
     }
     const owner = () => {
@@ -520,11 +526,11 @@ export function createRecentIntake({ standalone, preview, resolveDshHome, getSta
       const skip = reason => { skippedItems.push({ token, reason }); return false; };
       const { input, digest, at, sourceTitle } = saved;
       if (reader.lookup(choices, token) !== saved || !recent(at, input.page.days)) return skip("changed");
+      if (!sameDestination(index, saved) || !validProject(index, saved, projectId)) return skip("project");
       if (saved.watch) {
         if (saved.watch !== access.revision || !access.tools.includes(input.tool)) throw stale();
         if (reviewedOwner(index, saved)) return skip("source");
       }
-      if (!validProject(index, saved, projectId)) return skip("project");
       const result = pages.get(input);
       if (result === undefined) return skip("unavailable");
       const row = result?.rows.find(row => identity(row) === digest && row.at === at && titleOf(row) === sourceTitle);

@@ -9,15 +9,22 @@ export function regular(file, limit) {
   return info;
 }
 
-export function readSidecar(file, limit) {
+export function readSidecarBytes(file, limit) {
   if (!regular(file, limit)) return null;
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   try {
     const info = fs.fstatSync(fd);
     if (!info.isFile() || info.nlink !== 1 || info.size > limit) throw unavailable();
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(fd)));
+    return fs.readFileSync(fd);
   } catch { throw unavailable(); }
   finally { fs.closeSync(fd); }
+}
+
+export function readSidecar(file, limit) {
+  const bytes = readSidecarBytes(file, limit);
+  if (!bytes) return null;
+  try { return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+  catch { throw unavailable(); }
 }
 
 // Call only under the board lease, with a fixed service-owned destination.

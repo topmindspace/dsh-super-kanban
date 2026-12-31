@@ -25,6 +25,7 @@ async function runProjectReview(host, route, input, signal) {
 // The adapter alone can confirm that a request never reached a turn.
 // Local cancellation or a failed tool approval cannot establish that.
 function modelFailurePhase(error) {
+  if (error?.code === "NO_RESULT" && error.outcomeUnknown === true) return "outcome-unknown";
   // A typed DSH failure describes what to fix, not whether the turn ran.
   if (error?.code === "DSH_MODEL_FAILURE" && chatFailureAdvice(error.failureKind)) return "dsh-" + error.failureKind;
   if (error?.code !== "AGENT_NOT_STARTED") return "unknown";
@@ -46,6 +47,7 @@ function modelFailureNotice(phase, action) {
     return t("{0} 请求可能已计费。已保留原稿。", [advice]);
   }
   switch (phase) {
+    case "outcome-unknown": return t("MiniMax Code 未确认请求结束，可能已计费。自动研判和看板 MCP 工具已暂停。请勿重复发送，核对宿主后重启轻应用。");
     case "denied": return t("未允许使用智能体，未发送给模型。可在轻应用详情中更改权限。");
     case "approval": return t("暂时无法确认授权，未发送给模型。请保持轻应用打开后再试。");
     case "withdrawn": return t("已取消，未发送给模型。");
@@ -70,11 +72,21 @@ function reviewEcho(text, input) {
   return !original;
 }
 
+// Manual Mini App runs delegate model selection to the host. Only a
+// pinned route can promise a specific provider and model in the preview.
+function manualModelRecipient(standalone, receiver) {
+  if (standalone) return h(React.Fragment, null,
+    h("strong", null, t("通过 MiniMax Code 智能体发送")),
+    h("p", { className: "sub" }, t("接收模型由发送时的宿主设置决定，可能使用第三方服务。请先在 MiniMax Code 中核对模型。")));
+  return h(React.Fragment, null,
+    h("strong", null, t("即将发送给 {0}", [modelLabel(receiver.provider, receiver.model)])),
+    isThirdPartyProvider(receiver.provider) &&
+      h("small", null, t("第三方服务") + " · " + receiver.provider + " / " + receiver.model));
+}
+
 function ProjectModelNotice({ host, receiver, custom, planning }) {
   return h(React.Fragment, null,
-    h("strong", null, t("即将发送给 {0}", [host.standalone ? "MiniMax" : modelLabel(receiver.provider, receiver.model)])),
-    !host.standalone && isThirdPartyProvider(receiver.provider) &&
-      h("small", null, t("第三方服务") + " · " + receiver.provider + " / " + receiver.model),
+    manualModelRecipient(host.standalone, receiver),
     h("p", { className: "sub" }, planning && custom ?
       t("可能消耗额度。只发送下方目标和勾选的背景。请核对记忆原文、任务标题和状态，不附加会话。") : planning ?
       t("可能消耗额度。只发送下面的文字。项目名称、现有任务和记忆不会自动附上。") : custom ?

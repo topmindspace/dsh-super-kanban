@@ -34,34 +34,66 @@ function excerptRequest(input) {
 }
 
 export function intakeModel(context, analyses, ready) {
-  let unavailable = false, current;
+  let denied = false, unsettled = false, current, changed;
+  const manualRuns = new Map();
+  const unknownOutcome = () => unsettled || [...manualRuns.values()].includes(null);
+  const pauseReason = () => unknownOutcome() ? "outcome-unknown" : denied || current === null ? "model-unavailable" : null;
+  function status(update) {
+    const before = pauseReason(), prior = current;
+    update();
+    if (before !== pauseReason() || prior?.provider !== current?.provider || prior?.model !== current?.model) changed?.();
+  }
+  // A closed tab may never report the outcome. After the interactive wait
+  // ends, tell every window why tools are paused. Time alone cannot release
+  // the guard. Only a completion for this exact request can do so.
+  function manual(id, running) {
+    if (!running) {
+      clearTimeout(manualRuns.get(id));
+      analyses.delete(id);
+      status(() => manualRuns.delete(id));
+    } else if (!manualRuns.has(id)) {
+      analyses.add(id);
+      const timer = setTimeout(() => {
+        if (manualRuns.get(id) === timer) status(() => manualRuns.set(id, null));
+      }, 90_000);
+      timer.unref?.();
+      manualRuns.set(id, timer);
+    }
+  }
+  function dispose() {
+    for (const timer of manualRuns.values()) clearTimeout(timer);
+    manualRuns.clear();
+    changed = null;
+  }
   // Leave room for interactive use in the host's rolling start budget.
   // Check before claiming a receipt, including on rapid manual refreshes.
   const starts = [];
   function available() {
     while (starts.length && performance.now() - starts[0] >= 60000) starts.shift();
-    return !unavailable && !analyses.size && starts.length < 10;
+    return !denied && !analyses.size && starts.length < 10;
   }
   async function route(signal, explicit = false) {
-    if (explicit && !analyses.size) unavailable = false;
-    if (!ready() || signal.aborted || unavailable) return null;
+    if (!ready() || signal.aborted || unknownOutcome() || (denied && (!explicit || analyses.size))) return null;
     const scoped = AbortSignal.any([signal, context.signal, AbortSignal.timeout(8000)]);
     const stopped = Promise.withResolvers();
     const stop = () => stopped.resolve(null);
     scoped.addEventListener("abort", stop, { once: true });
     try {
-      if (["agent.models", "agent.run"].some(name => context.capabilities?.has?.(name) === false)) return null;
-      if (typeof context.agent?.run !== "function") return null;
+      if (["models", "run"].some(key => typeof context.agent?.[key] !== "function" ||
+          context.capabilities?.has?.("agent." + key) === false)) {
+        status(() => { current = null; });
+        return null;
+      }
       const { models, default: selected } = await Promise.race([context.agent.models(), stopped.promise]) || {};
       const provider = selected?.providerId, model = selected?.modelId;
       if (!scoped.aborted && ready() && typeof provider === "string" && !!provider && typeof model === "string" && !!model &&
           models.some(item => matches(item, { provider, model }))) {
-        current = { provider, model };
+        status(() => { current = { provider, model }; if (explicit) denied = false; });
         return current;
       }
     } catch { /* An older host or an unavailable permission cannot grant access. */ }
     finally { scoped.removeEventListener("abort", stop); }
-    if (!signal.aborted) current = null;
+    if (!signal.aborted) status(() => { current = null; });
     return null;
   }
   async function classify(facts, grant, signal, verify, excerpt) {
@@ -72,7 +104,10 @@ export function intakeModel(context, analyses, ready) {
     const controller = new AbortController();
     const scoped = AbortSignal.any([signal, controller.signal, context.signal, AbortSignal.timeout(60000)]);
     const stopped = Promise.withResolvers();
-    const stop = () => stopped.resolve(null);
+    const stop = () => {
+      if (analyses.has(guard)) status(() => { unsettled = true; });
+      stopped.resolve(null);
+    };
     const onEvent = event => {
       if (event?.type === "permission.requested") {
         try { Promise.resolve(context.agent.reply({ sessionId: event.sessionId, requestId: event.requestId,
@@ -93,21 +128,24 @@ export function intakeModel(context, analyses, ready) {
         const result = await context.agent.run({ text, model: { providerId: grant.provider, modelId: grant.model } },
           { signal: scoped, onEvent });
         unknown = !["finished", "aborted", "error"].includes(result?.status);
-        if (unknown) unavailable = true;
         return !scoped.aborted && result?.status === "finished" && !result.pendingQuestion && matches(result.model, grant) &&
           typeof result.text === "string" ? result.text : null;
       } catch (error) {
         unknown = ["AGENT_OUTCOME_UNKNOWN", "RESULT_UNKNOWN"].includes(error?.code);
-        if (unknown || ["PERMISSION_DENIED", "APPROVAL_REQUIRED", "NOT_PERMITTED"].includes(error?.code)) unavailable = true;
+        if (["PERMISSION_DENIED", "APPROVAL_REQUIRED", "NOT_PERMITTED"].includes(error?.code)) {
+          status(() => { denied = true; });
+        }
         return null;
       } finally {
         if (!unknown) analyses.delete(guard);
+        status(() => { unsettled = unknown; });
       }
     }
     scoped.addEventListener("abort", stop, { once: true });
     try { return await Promise.race([invoke(), stopped.promise]); }
     finally { scoped.removeEventListener("abort", stop); }
   }
-  return { route, classify, available, paused: grant => unavailable || current !== undefined &&
+  return { route, classify, manual, dispose, available, pauseReason, onChange(fn) { changed = fn; },
+    paused: grant => !!pauseReason() || current !== undefined &&
     (!current || current.provider !== grant.provider || current.model !== grant.model) };
 }

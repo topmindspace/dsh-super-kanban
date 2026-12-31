@@ -600,6 +600,31 @@ test("a busy source cannot push out explicit append targets or the only activity
   assert.equal(JSON.parse(f.disk()).rows.length, 2000);
 });
 
+test("only an unchanged, damaged local receipt can be explicitly cleared", async t => {
+  const f = fixture(t), watch = f.open();
+  set(watch, ["codex"]);
+  await check(watch);
+  const saved = JSON.parse(f.disk());
+  fs.writeFileSync(f.file, "invalid");
+  const { revision } = watch.snapshot();
+  const recover = () => watch.commands["intake.watch"]({ tools: [], expectedRevision: revision, recover: true });
+  for (const patch of [{ version: 3 }, { boardId: fingerprint("other") }, { standalone: false }]) {
+    fs.writeFileSync(f.file, JSON.stringify({ ...saved, ...patch }));
+    assert.ok(!watch.snapshot().recoverable);
+    assert.throws(recover);
+  }
+  fs.writeFileSync(f.file, JSON.stringify({ ...saved, rows: "corrupt" }));
+  assert.ok(watch.snapshot().recoverable);
+  assert.throws(recover, { code: "busy" });
+  fs.writeFileSync(f.file, "invalid");
+  fs.linkSync(f.file, join(f.root, "alias"));
+  assert.ok(!watch.snapshot().recoverable);
+  assert.throws(recover);
+  fs.unlinkSync(join(f.root, "alias"));
+  assert.equal(recover().enabled, false);
+  assert.equal(f.timers.size, 0);
+});
+
 test("corrupt, foreign, redirected and unbounded receipts never enable a reader", async t => {
   const f = fixture(t), first = f.open();
   set(first, ["codex"]);

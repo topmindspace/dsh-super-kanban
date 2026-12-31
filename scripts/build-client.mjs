@@ -15,7 +15,7 @@ import { deliveryActions, deliveryEvidence } from "../server/delivery-versions.m
 import { readTranscriptRow, pastedToolLog } from "../server/manual-transcript.mjs";
 import { pastedAntigravity } from "../server/antigravity-transcript.mjs";
 import { createSessionInsights, verificationState } from "../server/session-insights.mjs";
-import { intakeAdviceLine, intakeContext } from "../server/intake-context.mjs";
+import { hasIntakeRequest, intakeAdviceLine, intakeContext } from "../server/intake-context.mjs";
 import { createTranslator } from "../server/i18n.mjs";
 
 const root = new URL("../client/", import.meta.url);
@@ -66,6 +66,7 @@ export function assembleClient({ web = false, adapter = "", version } = {}) {
         "    " + deliveryActions.toString(),
         "    " + safeMemoryText.toString(),
         "    " + intakeAdviceLine.toString(),
+        "    " + hasIntakeRequest.toString(),
         "    " + intakeContext.toString(),
         "    " + lessonFieldSafe.toString(),
         "    " + lessonReceipt.toString(),

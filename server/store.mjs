@@ -1448,10 +1448,9 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
           const unsafeSources = !standalone && damagedSourceScope(raw);
           if (unsafeSources) restrictSourceScope(state, unsafeSources);
           // Local only. Importing a backup must not revive a previous sync cursor.
-          if (typeof stateRead.data.syncEpoch === "string" && /^[a-f0-9-]{36}$/.test(stateRead.data.syncEpoch))
-            state.syncEpoch = stateRead.data.syncEpoch;
-          if (typeof stateRead.data.pairEpoch === "string" && /^[a-f0-9-]{36}$/.test(stateRead.data.pairEpoch))
-            state.pairEpoch = stateRead.data.pairEpoch;
+          for (const key of ["syncEpoch", "pairEpoch", "intakeEpoch"]) {
+            if (typeof raw[key] === "string" && /^[a-f0-9-]{36}$/.test(raw[key])) state[key] = raw[key];
+          }
           const lost = lostVersion || unsafeScope || losesHistory || lostDeadline || lostTaskData || lostCollectionRows(raw, state);
           if (version > STORE_VERSION) stateWriteBlocked = true;
           else if (lost || unsafeSources) {

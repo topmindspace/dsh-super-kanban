@@ -80,15 +80,6 @@ function SurfacePicker({ value, onChange, className, label = t("看板形态") }
   });
 }
 
-/** 看板工具栏里的形态切换：三个图标按钮，当前形态高亮。 */
-function SurfaceSwitch({ value, onChange }) {
-  return h("div", { className: "sk-surface-switch", role: "group", "aria-label": t("看板形态") },
-    Object.entries(SURFACES).map(([id, text]) => h("button", {
-      key: id, type: "button", "aria-pressed": value === id, "aria-label": text, title: `${text} · ${SURFACE_HINTS[id]}`,
-      onClick: () => { if (value !== id) onChange(id); },
-    }, h(Icon, { name: SURFACE_ICONS[id], size: 15 }))));
-}
-
 /* ================================ icons =============================== */
 
 function Svg({ size = 16, children, ...props }) {

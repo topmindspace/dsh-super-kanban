@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { prepareIntakeDecision, resolveIntakeDecision } from "../server/intake-policy.mjs";
 import { createSessionInsights } from "../server/session-insights.mjs";
+import { hasIntakeRequest } from "../server/intake-context.mjs";
 
 const { historyInsight } = createSessionInsights(key => key);
 const title = "修复离线结算崩溃";
@@ -33,6 +34,21 @@ test("a plain continuation retains the actual request, but only local evidence c
   assert.deepEqual(create(prepare([], {}, [original])), { kind: "action", high: true, title, summary: original.reply });
   assert.equal(prepare([], {}, [next]), null);
   assert.equal(create(prepare([], {}, [{ request: "Please fix offline checkout", reply: "I located the cause of the failure." }])).high, true);
+});
+
+test("manual and automatic review distinguish acknowledgements from changes to the request", () => {
+  for (const request of ["好的，那就继续下去", "麻烦你接着推进一下", "go on", "carry on", "OK, please proceed!"]) {
+    assert.equal(hasIntakeRequest(request), false, request);
+    const follow = { ...next, request };
+    assert.equal(prepare([], {}, [follow]), null, request);
+    assert.deepEqual(create(prepare([], {}, [original, follow])),
+      { kind: "action", high: true, title, summary: next.reply }, request);
+  }
+  for (const request of ["请继续，换成离线订单", "carry on with the migration", "继续，但先不要建卡"]) {
+    assert.equal(hasIntakeRequest(request), true);
+    assert.equal(create(prepare([], {}, [original, { ...next, request }])).high, false, request);
+  }
+  assert.equal(hasIntakeRequest("好吧".repeat(250) + "改做别的"), true);
 });
 
 test("strong unique match is project-scoped, linked owners and review state are enforced", () => {
@@ -89,6 +105,14 @@ test("questions, discussion, changed objectives, cancellations and ambiguous exc
   assert.equal(update(prepare([task], {}, [original], { explicitGoal: true, goal: "另一个项目" })).high, false);
 });
 
+test("doubtful actions and skips stay visible for review, even in suggestion mode", () => {
+  for (const raw of ['["action",0,"low"]', '["skip",0,"low"]', '["update",1,"low"]']) {
+    assert.deepEqual(resolveIntakeDecision(prepare([task]), raw), { kind: "review", high: false });
+  }
+  assert.equal(create(prepare([], { hint: "clipped" })).kind, "review");
+  assert.equal(resolveIntakeDecision(prepare(), '["action",0,"medium"]').kind, "action");
+});
+
 test("model output is restricted to local numbered options and an exact, finite schema", () => {
   const prepared = prepare([task]);
   for (const result of [null, "yes", '["update",1,1]', '["update",true,"high"]', '["action",1,"high"]',
@@ -141,6 +165,37 @@ test("check all requests for vetoes even after compressing repeated acknowledgem
   assert.equal(prepared.facts.cancelled, true);
   assert.equal(create(prepared).high, false);
   assert.equal(create(prepare([], {}, [original, ...Array(7).fill(next)])).high, true);
+});
+
+test("local restrictions survive redaction, conditionals and repeated continuations", () => {
+  for (const restriction of [
+    "如果还没修好，先不要建卡", "先别建卡", "等我确认再建卡", "先别记进看板", "别自动建卡",
+    "请勿创建任务", "不要创建任务", "请勿修改现有任务", "不要新建或更新卡片", "本轮不要发给模型",
+    "等我确认再更新已有任务", "如果要更新任务，请先等我确认",
+    "不要写入看板，API key: redacted", "If tests fail, don't add a card", "Do not update this task",
+    "暂时不要发送给模型", "别把这段发给 AI", "不要上传正文", "仅在本机处理", "Do not share this with an AI",
+    "发送给模型前需要我确认", "等我确认再发给 AI", "Wait for my approval before sending this to a model",
+  ]) {
+    const turns = [{ ...original, request: original.request + "\n" + restriction }, ...Array(6).fill(next)];
+    assert.equal(prepare([], {}, turns), null, restriction);
+    assert.equal(prepare([task], { owner }, turns), null, restriction);
+    assert.doesNotMatch(JSON.stringify(historyInsight(turns)), /redacted/);
+  }
+  for (const restriction of ["先别动手", "需要我确认才执行", "先暂停，等 API key: redacted",
+    "如果可以再开始", "若供应商同意再执行", "Wait for my approval", "If tests pass, proceed"]) {
+    const turns = [{ ...original, request: original.request + "\n" + restriction }, next];
+    assert.equal(create(prepare([], {}, turns)).high, false, restriction);
+    assert.equal(update(prepare([task], { owner }, turns)).high, false, restriction);
+  }
+});
+
+test("a reused conversation cannot append an unrelated objective on ownership alone", () => {
+  const other = { ...task, title: "起草采购合同", goal: { text: "整理供应商报价" } };
+  const prepared = prepare([other], { owner });
+  assert.equal(prepared.facts.linked, true);
+  assert.equal(prepared.facts.uniqueStrongMatch, false);
+  assert.equal(update(prepared).high, false);
+  assert.equal(create(prepared).kind, "review");
 });
 
 test("distinctive terms spread across replies surface a possible existing card without authorizing a merge", () => {

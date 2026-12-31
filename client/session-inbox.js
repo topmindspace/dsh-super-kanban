@@ -549,7 +549,7 @@ function SessionInbox({ feed, boardId, handoffBoard, host, projects, tasks, visi
             feed.notice || t("来源或目标任务已变化，请保留编辑后重新选择。")),
           h("textarea", { className: "sk-textarea", rows: 8, readOnly: true, value: recovery,
             "aria-label": t("未保存的任务草稿"), "data-sk-initial-focus": true })) : validPreview ?
-        h(React.Fragment, null, h("strong", null, t("即将发送给 MiniMax 智能体的资料")),
+        h(React.Fragment, null, manualModelRecipient(true),
           note(t("可能消耗额度。智能体可能使用工具和工作区权限。“本次允许”在轻应用本次运行期间有效。请勿发送敏感内容。")),
           note(t("只提交提取的标题和最近回复摘录，不含手动编辑或粘贴的前文。")),
           h("div", { className: "sk-inbox-summary" },

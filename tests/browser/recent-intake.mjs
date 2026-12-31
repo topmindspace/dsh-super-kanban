@@ -1,8 +1,43 @@
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import en from "../../locales/en.mjs";
 import { createMiniMaxIndex } from "../helpers/minimax-index.mjs";
 import { readLocalIndex } from "../../server/local-sources.mjs";
+import { createStore } from "../../server/store.mjs";
+
+export async function verifyIntakeRecovery(page, url, fixture, language) {
+  const label = key => language === "en" ? en[key] : key;
+  const file = path.join(createStore({ dshHome: fixture.temporaryHome }).dir, "intake-watch.json");
+  const calls = [], before = fixture.readState();
+  page.on("request", req => { if (req.url().endsWith("/api/command")) calls.push(req.postDataJSON()); });
+  const modal = page.locator(".sk-recent-intake");
+  const button = key => modal.getByRole("button", { name: label(key), exact: true });
+  const open = async value => {
+    writeFileSync(file, value);
+    await page.goto(url + "/?lang=" + language);
+    await page.locator(".sk-intake-open").first().click();
+    await modal.getByText(label("本机跟踪记录无法读取，跟踪已暂停。"), { exact: true }).waitFor();
+  };
+  await open('{"version":999}');
+  assert.equal(await button("重置跟踪记录").count(), 0);
+  assert.equal(readFileSync(file, "utf8"), '{"version":999}');
+  await open("damaged");
+  await button("重置跟踪记录").click();
+  await button("取消").click();
+  assert.equal(readFileSync(file, "utf8"), "damaged");
+  await button("重置跟踪记录").click();
+  assert.ok(calls.every(call => call.op === "intake.discover"));
+  await button("确认清除并关闭跟踪").click();
+  await modal.getByText(label("已重置跟踪记录。若要继续跟踪，请重新授权。")).waitFor();
+  await button("授权并自动跟踪所选工具").waitFor();
+  const writes = calls.filter(call => call.op === "intake.watch");
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].payload.tools, []);
+  assert.equal(writes[0].payload.recover, true);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).tools, []);
+  assert.deepEqual(fixture.readState().tasks, before.tasks);
+}
 
 // Use the real title and turn readers on the same disposable index. No
 // project selection, saved connection or model is needed to get to a reply.
@@ -98,6 +133,62 @@ export function recentIntakeFixture() {
   };
 }
 
+export function reviewedBatchIntake(language) {
+  const fixture = recentIntakeFixture();
+  const label = key => language === "en" ? en[key] : key;
+  return {
+    options: {
+      ...fixture,
+      chatAnswer: JSON.stringify([[1, "action", 0, "New request"], [2, "duplicate", 0, "Same request"]]),
+      async readSyntheticSource(input) {
+        if (input.tool !== "claude") return { directories: [], rows: [] };
+        const page = await fixture.readSyntheticSource(input);
+        if (page.rows?.length) page.rows[1].title = "Fix checkout";
+        return page;
+      },
+      async readSyntheticTurn() {
+        return { revision: "fixture", insight: { request: "Fix the checkout help page", reply: "The help page is missing." } };
+      },
+    },
+    async verify(page, url, fixture) {
+      await page.goto(url + "/?lang=" + language);
+      await page.locator(".sk-intake-open").first().click();
+      const modal = page.locator(".sk-recent-intake");
+      const button = key => modal.getByRole("button", { name: label(key), exact: true });
+      const tabs = modal.locator(".sk-intake-tabs button");
+      await tabs.nth(1).click();
+      await button("勾选推荐").click();
+      await button("AI 研判").click();
+      await button("读取正文并匹配任务").click();
+      await button("发送这一次").click();
+      const duplicate = modal.locator(".sk-intake-row").filter({ hasText: "Same request" });
+      await duplicate.waitFor();
+      assert.equal(await tabs.first().getAttribute("aria-pressed"), "true");
+      assert.equal(await duplicate.getByRole("checkbox").isChecked(), false);
+      assert.equal(await duplicate.locator(".sk-intake-tag").innerText(), label("疑似重复"));
+      await tabs.nth(3).click();
+      assert.equal(await button("勾选本组").count(), 0);
+      assert.ok(await modal.locator(".sk-modal-foot .primary").isDisabled());
+      // Clearing a stale AI verdict must not unmount the focused field
+      // mid-keystroke or bring hidden selections into the create batch.
+      await duplicate.locator(".sk-intake-edit").click();
+      const input = modal.locator(".sk-intake-editor input");
+      await input.pressSequentially(" version 2");
+      assert.equal(await input.count(), 1);
+      assert.match(await input.inputValue(), /version 2/);
+      assert.ok(await modal.locator(".sk-modal-foot .primary").isDisabled());
+      await input.press("Enter");
+      assert.equal(await modal.locator(".sk-intake-editor").count(), 0);
+      await tabs.first().click();
+      await modal.locator(".sk-modal-foot .primary").click();
+      await button("撤销本次").waitFor();
+      const tasks = fixture.readState().tasks;
+      assert.ok(tasks.some(item => item.title === "Update help"));
+      assert.ok(!tasks.some(item => item.title.includes("checkout") || item.title.includes("version 2")));
+    },
+  };
+}
+
 export async function verifyRecentIntake(page, url, fixture, language) {
   const label = key => language === "en" ? en[key] : key;
   const calls = [], model = [];
@@ -154,7 +245,14 @@ export async function verifyRecentIntake(page, url, fixture, language) {
   assert.match(model[0].input, /Refresh the help center/);
   assert.match(model[0].input, /Guide already published/);
   assert.doesNotMatch(JSON.stringify(model[0]), /Fix layout|Daily notes|mobile|claude|codex|测试项目|private/i);
-  assert.equal(await checked.count(), 1, "model suggestions never change the user's selection");
+  assert.equal(await checked.count(), 0, "skip must not enter the batch the user is about to create");
+  assert.ok(await submit.isDisabled());
+  assert.equal(await rows.locator(".sk-intake-tag[data-recommended]").count(), 0);
+  assert.equal((await categories.nth(1).innerText()).split(" ").at(-1), "0");
+  assert.equal(await rows.filter({ hasText: "Update help" }).locator(".sk-intake-tag").innerText(), label("待确认"));
+  assert.equal(await button("勾选推荐").count(), 0);
+  await rows.filter({ hasText: "Update help" }).getByRole("checkbox").check();
+  assert.ok(await submit.isEnabled(), "a person may deliberately reselect a skipped item");
   await modal.getByRole("button", { name: label("取消勾选 AI 建议跳过或重复的 {0} 项").replace("{0}", "1") }).click();
   assert.equal(await checked.count(), 0);
   await rows.filter({ hasText: "Update help" }).getByRole("checkbox").check();

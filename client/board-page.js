@@ -2484,6 +2484,7 @@ function BoardPage(props) {
       workspaceId: quickCapturePayload("", tasks, sessionId).workspaceId, expired: connectionExpired, readError: error,
       onClose: () => { setChatOpen(false); setChatSeed(null); } }) : null,
     agentOpen && access && h(AgentAccessDialog, { projects, tasks: data.tasks, access, writeBlock,
+      pause: data.intakeWatch?.pauseReason === "outcome-unknown" && intakePauseMessage(data.intakeWatch),
       preferred: selectedProject && !selectedProject.archived ? selectedProject.id : "",
       pushToast, onClose: () => setAgentOpen(false), onRefresh: () => reload(true) }),
     settingsOpen

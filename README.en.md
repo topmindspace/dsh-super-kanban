@@ -51,6 +51,8 @@ If an internal test build has a higher version, save drafts, pause sync, export 
 
 ## What can the apps read?
 
+**Candidate builds.** DSH plugin `0.14.2` and MiniMax Code Mini App `0.3.2` add **Find across tools**. Filter chats and extract progress directly in Tasks or the inbox. Opt in to tracking by tool. A separate AI grant can allow suggestions or create to-dos and append notes when model and local evidence agree. The service checks the last seven days on restart.
+
 Recent suggestions use local titles and require no model. AI chat controls start off. Once enabled, all host chats with access to the board tools can receive task titles, IDs and statuses in the selected scope. Creation access lets them add tasks directly. Revoke access from the board header at any time. Restarting the service clears it.
 
 New DSH boards scan sessions with local rules by default. Turn this off in board settings. AI analysis of scans is a separate option. MiniMax tracking is off by default. Its read permission covers **all chats**. You can manage tasks without granting access. Review the content and destination before sending data to a model.
@@ -66,7 +68,7 @@ Plugin `0.13.3` supports DSH `>=0.2.1-rc.5 <0.3.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 
 
 The official DSH CLI packages for `0.4.0-rc.2` and `0.4.1-alpha.1` require Node.js `^24.22.3 || >=26.13.1`.
 
-**Unreleased source only** DSH `>=0.2.1-rc.5`. Later releases and prereleases can try to load the plugin. Features depend on host APIs and permissions. Reviewed versions are tracked separately. Published packages retain the range above.
+**Candidate 0.14.2 only** DSH `>=0.2.1-rc.5`. Later releases and prereleases can try to load the plugin. Features depend on host APIs and permissions. Reviewed versions are tracked separately. Published packages retain the range above.
 
 </details>
 

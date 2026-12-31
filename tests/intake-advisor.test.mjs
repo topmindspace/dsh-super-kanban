@@ -6,7 +6,7 @@ import { createSessionInsights } from "../server/session-insights.mjs";
 import { intakeContext } from "../server/intake-context.mjs";
 
 const client = new vm.Script(assembleClient({ web: true }) +
-  "\n;({ intakeAdvicePreview, intakeAdviceResults, intakeAdvisorReady, intakeAdvisorLimit, IntakeAdvisor })");
+  "\n;({ intakeAdvicePreview, intakeAdviceResults, intakeAdvisorReady, intakeAdvisorLimit, IntakeAdvisor, intakeCandidates, intakeView, intakePauseMessage, applyIntakeAdvice })");
 const selected = () => ["修复应用闪退", "如何进行回归测试"].map((title, i) => ({
   title, token: "private-id-" + i, selected: true, folder: "private-folder", projectId: "private-project",
   tool: "private-tool", original: "private-original", similarTitle: "private-match",
@@ -32,6 +32,39 @@ const readings = () => new Map([
 const preview = (items = selected(), records = readings(), tasks = cards(), scope = projects) =>
   rules.intakeAdvicePreview(items, records, tasks, scope);
 const { historyInsight } = createSessionInsights(text => text);
+
+test("unknown runs still explain MCP suspension after tracking is off and when a quota was also reached", () => {
+  const { intakePauseMessage: pause } = rules;
+  const watch = { paused: true, automation: {}, stats: { limit: 10, today: 10 } };
+  assert.equal(pause(null), "");
+  assert.equal(pause({ paused: true }), "");
+  assert.match(pause({ pauseReason: "outcome-unknown" }), /MCP.*restart the Mini App/);
+  assert.match(pause({ ...watch, pauseReason: "outcome-unknown" }), /MCP/);
+  assert.match(pause({ ...watch, pauseReason: "model-unavailable" }), /Check model again/);
+  assert.doesNotMatch(pause(watch), /MCP|Check model again/);
+});
+
+test("manual and automatic advice use the same groups, preserving links and excluding skips and duplicates from drafts", () => {
+  for (const automatic of [false, true]) {
+    const rows = ["action", "skip", "review", "duplicate", "processing", "update"].map(kind => {
+      const item = { ...selected()[0], reason: "recommended" };
+      const advice = { kind, ...(kind === "update" && { target: cards()[0] }) };
+      if (automatic) return rules.intakeCandidates([], [{ ...item, selected: false, automatic: advice }])[0];
+      const next = rules.applyIntakeAdvice(item, advice);
+      assert.equal(next.selected, !["skip", "duplicate"].includes(kind));
+      assert.equal(item.selected, true);
+      return next;
+    });
+    rows.push({ ...rows[1], owner: cards()[0] }, { ...rows[0], reason: "similar" });
+    const group = key => rules.intakeView(rows, new Map(), "", "", key, false);
+    for (const [key, indices] of Object.entries({ recommended: [0], other: [1, 2, 4], similar: [3, 7], update: [5, 6] })) {
+      const view = group(key);
+      assert.equal(view.count(key), indices.length);
+      assert.deepEqual(Array.from(view.visible), indices.map(i => rows[i]));
+    }
+    assert.equal(rows[1].selected || rows[3].selected, false);
+  }
+});
 
 test("continue keeps the first concrete goal, a later correction and the current answer without exposing unrelated turns", () => {
   const records = readings(), [item] = selected();
@@ -133,6 +166,36 @@ test("a changed goal leaves the old title and old work out, and no bare continua
   for (const request of ["继续", "好，继续吧！", "麻烦继续", "继续完善一下👍", "是的", "可以", "go ahead", "Keep going.", "Please continue!"]) {
     records.get(item.token).insight = { request, reply: "已处理" };
     assert.equal(preview([item], records).entries.length, 0, request);
+  }
+});
+
+test("outbound refusals stay local while a board hold allows a new, independently reviewable request", () => {
+  const records = readings(), [item] = selected();
+  const data = records.get(item.token);
+  const later = { request: "请核对发布清单", reply: "已核查第一条" };
+  for (const guard of ["不要发给模型", "如果能看就仅在本机处理", "Do not upload this conversation"]) {
+    const first = { request: "检查缓存问题\n" + guard, reply: "旧回复" };
+    for (const insight of [createSessionInsights(x => x).turnInsight(first), historyInsight([first, later])]) {
+      data.insight = insight;
+      const result = preview([item], records);
+      assert.equal(result.entries.length, 0, guard);
+      assert.match(result.omitted[0].reason, /sharing restriction/);
+      assert.ok(insight.reply, "a local review is still possible");
+    }
+  }
+  const hold = { request: "请检查缓存问题\n先别自动建卡", reply: "旧回复" };
+  data.insight = historyInsight([hold, { request: "继续", reply: "继续核对" }]);
+  const deferred = preview([item], records);
+  assert.equal(deferred.entries.length, 0);
+  assert.match(deferred.omitted[0].reason, /hold off on board changes/);
+  data.insight = historyInsight([hold, later]);
+  const approved = preview([item], records);
+  assert.equal(approved.entries.length, 1);
+  assert.match(approved.input, /核对发布清单/);
+  assert.doesNotMatch(approved.input, /缓存问题|旧回复|先别自动建卡|闪退/);
+  for (const request of ["请识别模型名称", "请区别AI和人工处理", "不要使用深色背景", "请区分任务卡和普通消息", "只在本地测试按钮"]) {
+    data.insight = historyInsight([{ request, reply: "已完成第一步" }]);
+    assert.equal(preview([item], records).entries.length, 1, request);
   }
 });
 
@@ -325,6 +388,7 @@ function fixture(dsh = false) {
     const nodes = tree => tree?.children ? [tree, ...tree.children.flatMap(nodes)] : [];
     const ui = nodes(IntakeAdvisor(props));
     return { input: ui.find(node => node.type === "pre")?.children[0],
+      notice: ui.filter(node => ["strong", "p"].includes(node.type)).flatMap(node => node.children).join(" "),
       read: ui.find(node => node.type === "button" && node.children[0] === "读取正文并匹配任务")?.props.onClick,
       send: ui.find(node => node.type === "button" && node.children[0] === "发送这一次")?.props.onClick };
   };
@@ -340,7 +404,12 @@ for (const dsh of [false, true]) test((dsh ? "DSH" : "MiniMax") + " consumes a s
   await Promise.all([read(), read()]);
   assert.deepEqual(f.calls, selected().map(item => ({ op: "transcript.preview",
     payload: { intake: true, token: item.token, manual: false, history: true, allowLatest: true } })));
-  const { input, send } = f.render();
+  const { input, send, notice } = f.render();
+  if (dsh) assert.doesNotMatch(notice, /MiniMax Code/);
+  else {
+    assert.match(notice, /MiniMax Code.*发送时.*第三方/);
+    assert.doesNotMatch(notice, /即将发送给 MiniMax/);
+  }
   assert.deepEqual(f.sent, []);
   const pending = send();
   await send();

@@ -3,6 +3,35 @@ function intakeEvidenceLabel(standalone, excerpts) {
   return excerpts ? t("关键问答和匹配任务") : standalone ? t("仅匹配分数和标记") : t("最多 4 轮问答和匹配任务（原授权）");
 }
 
+function intakePauseMessage(watch) {
+  // The host may still be running a request after tracking was turned off.
+  if (watch?.pauseReason === "outcome-unknown") {
+    return t("MiniMax Code 尚未确认上次请求结束，自动研判和看板 MCP 工具已暂停。请等待请求结束，若仍未恢复，请重启轻应用。");
+  }
+  if (!watch?.automation || !watch.paused) return "";
+  if (watch.pauseReason === "model-unavailable") {
+    return t("自动研判暂停。请在 MiniMax Code 核对模型和智能体权限，再展开「本机工具」点「重新检查模型」。");
+  }
+  if (watch.stats.limit > 0 && watch.stats.today >= watch.stats.limit) return t("今日自动处理已达上限，明天继续。");
+  if (watch.aiRemaining === 0) return t("今日分析额度已用完");
+  return t("自动研判暂停，请核对模型、权限和额度。");
+}
+
+function IntakeRecovery({ recoverable, disabled, reset }) {
+  const [confirm, setConfirm] = React.useState(false);
+  return h("div", { className: "sk-intake-status" },
+    h("strong", { role: "alert" }, t("本机跟踪记录无法读取，跟踪已暂停。")),
+    !recoverable ? h("p", null, t("请核对看板版本、数据目录和文件读写权限。原跟踪记录已保留。")) :
+      !confirm ? h("div", { className: "sk-intake-line" },
+        h("button", { type: "button", className: "sk-btn", disabled, onClick: () => setConfirm(true) }, t("重置跟踪记录"))) :
+      h(React.Fragment, null,
+        h("p", { role: "alert" }, t("将清除本机跟踪记录和授权，关闭自动跟踪与研判。已保存的任务和备注会保留。")),
+        h("div", { className: "sk-intake-line" },
+          h("button", { type: "button", className: "sk-btn", disabled, onClick: () => setConfirm(false) }, t("取消")),
+          h("button", { type: "button", className: "sk-btn danger", disabled,
+            onClick: () => { setConfirm(false); reset(); } }, t("确认清除并关闭跟踪")))));
+}
+
 function IntakePermissions({ watch, route, enabled, standalone, disabled, tools, same, save, search, stop }) {
   const grant = watch.automation;
   const [mode, setMode] = React.useState(grant?.mode || "track");
@@ -13,7 +42,8 @@ function IntakePermissions({ watch, route, enabled, standalone, disabled, tools,
   const [checking, setChecking] = React.useState(false);
   const [attempt, setAttempt] = React.useState(0);
   const automatic = mode !== "track";
-  const receiver = standalone ? hostRoute : route?.ok && chatRouteSnapshot(route);
+  const unsettled = watch.pauseReason === "outcome-unknown";
+  const receiver = standalone ? (watch.pauseReason ? null : hostRoute) : route?.ok && chatRouteSnapshot(route);
   const dailyLimit = unlimited ? 0 : Number(limit);
   const validLimit = unlimited || /^[1-9]\d*$/.test(limit) && Number.isSafeInteger(dailyLimit);
   const allowed = !automatic || validLimit && !!receiver && !checking && (standalone || enabled);
@@ -21,7 +51,7 @@ function IntakePermissions({ watch, route, enabled, standalone, disabled, tools,
     automatic && (excerpts !== (grant?.evidenceMode === "excerpts") || !sameChatRoute(receiver, grant));
   const changed = scopeChanged || automatic && (!validLimit || dailyLimit !== watch.stats.limit);
   React.useEffect(() => {
-    if (!standalone || !attempt || !automatic) return;
+    if (!standalone || !attempt || !automatic || unsettled) return;
     const controller = new AbortController();
     setChecking(true);
     inboxRequest(signal => command("intake.route", {}, signal), controller.signal, 10000)
@@ -33,7 +63,7 @@ function IntakePermissions({ watch, route, enabled, standalone, disabled, tools,
   const choose = event => {
     const next = event.target.value;
     setMode(next);
-    if (standalone && next !== "track") { setHostRoute(null); setAttempt(n => n + 1); }
+    if (standalone && next !== "track" && !unsettled) { setHostRoute(null); setAttempt(n => n + 1); }
   };
   const confirm = !scopeChanged ? t("保存每日额度") :
     standalone && automatic && excerpts ? mode === "apply" ? t("授权发送摘录并自动写卡") : t("授权发送摘录并给出建议") :
@@ -46,10 +76,10 @@ function IntakePermissions({ watch, route, enabled, standalone, disabled, tools,
           h("option", { value: "track" }, t("只跟踪，自己处理")),
           h("option", { value: "suggest" }, t("AI 自动研判，给我建议")),
           h("option", { value: "apply" }, t("AI 自动研判，高把握时写卡")))),
-      standalone && automatic && h("button", { type: "button", className: "sk-text", disabled: disabled || checking,
+      standalone && automatic && h("button", { type: "button", className: "sk-text", disabled: disabled || checking || unsettled,
         onClick: () => setAttempt(n => n + 1) }, t("重新检查模型"))),
     automatic ? h("div", { className: "sk-intake-consent" },
-      h("strong", null, checking ? t("正在检查模型…") : !standalone && !enabled ?
+      h("strong", null, unsettled ? t("正在等待上次请求结束…") : checking ? t("正在检查模型…") : !standalone && !enabled ?
         t("请先在设置中开启「使用 AI 分析会话」。") : !receiver ? t("未找到可用的研判模型。") :
         t("自动发送给 {0}", [receiver.provider + " / " + receiver.model])),
       h("div", { className: "sk-intake-line sk-intake-limits" },
@@ -85,7 +115,7 @@ function IntakePermissions({ watch, route, enabled, standalone, disabled, tools,
 
 function IntakeButton({ onClick, compact, pending }) {
   return h("button", { type: "button", className: compact ? "sk-slim-icon sk-intake-open" : "sk-btn sk-intake-open", onClick, "aria-haspopup": "dialog",
-    title: t("近 7 天，按会话标题推荐，不发送给模型。") },
+    title: t("查看近 7 天的本机会话，管理自动跟踪和 AI 研判。") },
     h(Icon, { name: "search", size: 14 }), compact ? t("跨工具发现") : t("发现近期任务"),
     pending > 0 && h("span", { className: "sk-intake-count", title: t("待看动态") }, pending));
 }
@@ -94,7 +124,7 @@ function IntakeButton({ onClick, compact, pending }) {
 // when the same title turns up in a later page or in a second tool.
 function intakeCandidates(previous, page) {
   const rows = previous.concat(page.map(item => ({
-    ...item, ...(item.automatic && { advice: { ...item.automatic, automatic: true } }), original: item.title, title: prefillTaskTitle(item.title), projectId: item.projectId || "",
+    ...item, ...(item.automatic && { advice: item.automatic }), original: item.title, title: prefillTaskTitle(item.title), projectId: item.projectId || "",
   })));
   const counts = new Map(), seen = new Map();
   for (const { original } of rows) counts.set(original, (counts.get(original) || 0) + 1);
@@ -106,22 +136,47 @@ function intakeCandidates(previous, page) {
   });
 }
 
-function intakeView(rows, names, query, tool, category, newest) {
+// Filters, badges and bulk selection share a verdict. A matched card is
+// never a new draft, and a title conflict still needs a person's review.
+function intakeCategory(row) {
+  if (row.skipped) return "other";
+  if (row.owner || row.advice?.target) return "update";
+  if (row.advice?.kind === "duplicate" || row.reason === "similar") return "similar";
+  if (row.advice) return row.advice.kind === "action" && row.title.trim() ? "recommended" : "other";
+  return row.reason === "recommended" ? "recommended" : "other";
+}
+
+function intakeFlagged(row) {
+  return row.advice?.kind === "skip" || row.advice?.kind === "duplicate";
+}
+
+function applyIntakeAdvice(row, advice) {
+  if (!advice) return row;
+  const next = { ...row, advice };
+  // The original check requested an analysis. A conflicting recommendation
+  // needs a fresh, deliberate check before that item joins a create batch.
+  if (intakeFlagged(next)) next.selected = false;
+  return next;
+}
+
+function intakeView(rows, names, query, tool, category, newest, editing) {
   const terms = query.toLowerCase().trim().split(/\s+/u).filter(Boolean);
   const matched = [], sources = new Map();
+  // Editing may invalidate a suggestion or a search term. Keep just that
+  // row in its original filter until editing ends or the filter changes.
+  const pinned = editing && editing.query === query && editing.tool === tool && editing.category === category
+    ? editing.token : null;
+  const group = row => pinned && row.token === pinned && category || intakeCategory(row);
   for (const row of rows) {
     const text = [row.original, row.title, row.owner?.title, row.advice?.target?.title,
       toolNameOf(row.tool), row.folder, names.get(row.projectId)].join(" ").toLowerCase();
-    if (!terms.every(term => text.includes(term))) continue;
+    if (row.token !== pinned && !terms.every(term => text.includes(term))) continue;
     sources.set(row.tool, (sources.get(row.tool) || 0) + 1);
     if (!tool || row.tool === tool) matched.push(row);
   }
-  const categoryOf = row => row.skipped ? "other" : row.owner || row.advice?.target ? "update" :
-    row.advice?.automatic ? row.advice.kind === "action" ? "recommended" : "other" :
-    row.reason === "untitled" ? "other" : row.reason;
-  const visible = category ? matched.filter(row => categoryOf(row) === category) : matched;
+  const visible = category ? matched.filter(row => group(row) === category) : matched;
   if (newest) visible.sort((a, b) => b.at - a.at);
-  return { visible, sources, count: key => key ? matched.filter(row => categoryOf(row) === key).length : matched.length };
+  return { visible, sources, count: key => key ? matched.filter(row => group(row) === key).length : matched.length };
 }
 
 function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, writeBlock, expired, scope, undoRef, onRefresh, onBrowse, onNative, onOpen, onClose }) {
@@ -159,6 +214,7 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
     setReceipt(value);
   }
   const [editing, setEditing] = React.useState(null);
+  const editRow = token => setEditing({ token, query, tool: toolFilter, category });
   const [outdated, setOutdated] = React.useState(false);
   React.useEffect(() => {
     if (!result?.expiresAt) return;
@@ -180,7 +236,7 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
   const available = projects.filter(project => !project.archived);
   const names = React.useMemo(() => reviewNameMap(projects), [projects]);
   const missing = id => id && !available.some(project => project.id === id);
-  const { visible, sources, count } = intakeView(rows, names, query, toolFilter, category, newest);
+  const { visible, sources, count } = intakeView(rows, names, query, toolFilter, category, newest, editing);
   const filtered = !!(query.trim() || toolFilter || category);
   const days = result?.days || 7;
   const stale = !!(outdated || toolsChanged || uncertain || watchChanged);
@@ -192,7 +248,7 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
   const drafts = selected.filter(row => !isUpdate(row));
   const hidden = rows.filter(row => row.selected).length - selected.length;
   const eligible = visible.filter(row => row.advice?.kind !== "processing" && (isUpdate(row) || row.title.trim()) && !row.skipped && !missing(row.projectId));
-  const recommended = eligible.filter(row => !isUpdate(row) && (row.advice?.automatic ? row.advice.kind === "action" : row.reason === "recommended"));
+  const recommended = eligible.filter(row => intakeCategory(row) === "recommended");
   const invalid = drafts.length > 50 ? t("每次最多创建 50 个待办，请减少选择。") :
     drafts.some(row => !row.title.trim()) ? t("请先填写任务标题。") :
     drafts.some(row => missing(row.projectId)) ? t("原项目已不可用。请选择其他项目，或选择“未归属”。") : "";
@@ -275,7 +331,9 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
   }
   const reloadList = () => watching && watch?.enabled && !toolsChanged ? showUpdates() : discover();
   async function manageWatch(op, options = {}) {
-    if (request.current || expired || writeBlock || watch.unavailable) return;
+    const recover = op === "intake.watch" && options.recover === true;
+    if (request.current || expired || writeBlock ||
+        (recover ? !watch.unavailable || !watch.recoverable : watch.unavailable)) return;
     const controller = request.current = new AbortController();
     setBusy(op);
     setWatchError("");
@@ -289,9 +347,10 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
         setRows(current => current.filter(row => !ids.has(row.token)));
         setWatchNote(t("已标记看过，再有新进展时仍会提醒。"));
       } else if (op === "intake.watch") {
-        if (toolOptions.current) toolOptions.current.open = false;
+        if (toolOptions.current) toolOptions.current.open = recover;
         if (watching) { setRows([]); setResult(null); clearFilters(); }
-        if (!data.enabled) setWatchNote(t("已关闭跟踪并清除本机跟踪记录。"));
+        if (recover) setWatchNote(t("已重置跟踪记录。若要继续跟踪，请重新授权。"));
+        else if (!data.enabled) setWatchNote(t("已关闭跟踪并清除本机跟踪记录。"));
       }
       if (op !== "intake.seen" && data.enabled && (watching || !rows.some(row => row.selected || row.dirty))) {
         setOpenAfterCheck(data.revision);
@@ -365,13 +424,12 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
     if (results) {
       // If a selected chat changes groups, keep it visible without ever
       // bringing a hidden selection into this batch. Omitted rows stay put.
-      if (category && !hidden && selected.some(row => !row.owner && results.has(row.token) &&
-          !!results.get(row.token).target !== !!row.advice?.target)) setCategory("");
-      setRows(current => current.map(row => selected.includes(row) && results.has(row.token)
-        ? { ...row, advice: results.get(row.token) } : row));
+      if (category && !hidden && selected.some(row => results.has(row.token) &&
+          intakeCategory({ ...row, advice: results.get(row.token) }) !== category)) setCategory("");
+      setRows(current => current.map(row => selected.includes(row) ? applyIntakeAdvice(row, results.get(row.token)) : row));
     }
     setAdvising(false);
-    requestAnimationFrame(() => advisorTrigger.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => (advisorTrigger.current || ref.current?.querySelector(".sk-intake-tabs [aria-pressed=true]"))?.focus({ preventScroll: true }));
   }
   function reviewTurn(event, row) {
     if (!canReview) return;
@@ -388,7 +446,7 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
       autoAdvice: !!row.automatic && ["action", "update"].includes(row.automatic.kind) && !row.advice?.ticket,
       watched: watch?.tools?.includes(row.tool),
       editedTitle: row.edited && row.title, projectId: row.projectId, at: row.at, pasteOnly: row.pasteOnly,
-      useTitle: () => setEditing(row.token) });
+      useTitle: () => editRow(row.token) });
   }
   function finishTurn(task, outcome) {
     const token = picker.choice.key.token;
@@ -403,19 +461,19 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
     else requestAnimationFrame(() => ref.current?.querySelector(".sk-intake-reviewed button")?.focus());
   }
   const candidate = row => {
-    const expanded = editing === row.token;
+    const expanded = editing?.token === row.token;
     const suggested = recommended.includes(row);
     const locked = row.advice?.kind === "processing" || row.skipped && row.skipped !== "title";
     const projectName = row.projectId ? names.get(row.projectId) || t("项目不可用") : t("未归属");
     const edit = expanded ? t("收起编辑") : t("编辑");
-    const toggle = () => setEditing(expanded ? null : row.token);
+    const toggle = () => expanded ? setEditing(null) : editRow(row.token);
     const extract = row.pasteOnly ? t("粘贴回复提取") : isUpdate(row) ? t("核对更新") : t("从正文提取");
     return h("div", { key: row.token, className: "sk-intake-row", "data-selected": row.selected || undefined },
       h("label", { className: "sk-intake-choice" },
         h("input", { type: "checkbox", checked: !!row.selected, disabled: disabled || !!locked, "aria-label": titleOf(row),
           onChange: event => {
             change([row], { selected: event.target.checked });
-            if (event.target.checked && !row.owner && !row.title.trim()) setEditing(row.token);
+            if (event.target.checked && !row.owner && !row.title.trim()) editRow(row.token);
           } }),
         h("span", null,
           h("span", { className: "sk-intake-title" }, row.title.trim() || (row.owner ? t("未命名会话") : t("请补充标题"))),
@@ -429,7 +487,7 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
           !row.skipped && row.advice && h("small", { className: "sk-intake-advice" },
             "AI · ", advice[row.advice.kind], row.advice.reason && " · " + row.advice.reason))),
       h("span", { className: "sk-intake-tag", "data-recommended": suggested || undefined },
-        row.skipped ? t("已跳过") : isUpdate(row) ? t("更新进展") : row.reason === "similar" ? t("疑似重复") : suggested ? t("推荐") : t("待确认")),
+        row.skipped ? t("已跳过") : isUpdate(row) ? t("更新进展") : intakeCategory(row) === "similar" ? t("疑似重复") : suggested ? t("推荐") : t("待确认")),
       row.owner && h("span", { className: "sk-intake-edit" }, h("span", null, projectName)),
       !locked && !row.owner && h("button", { type: "button", className: "sk-intake-edit", onClick: toggle, disabled,
         title: edit, "aria-label": edit + " · " + titleOf(row), "aria-expanded": expanded },
@@ -452,11 +510,12 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
   const manual = (text, onClick) => h("button", { type: "button", className: "sk-text sk-link-text", disabled, onClick }, text);
   const recent = watch?.recent?.map(entry => ({ ...entry, task: tasks.find(task =>
     !task.archived && sameTaskChoice(entry.task, task)) })).filter(entry => entry.task);
+  const pause = intakePauseMessage(watch);
   const room = Math.max(0, 50 - selected.length);
   const group = category === "other" || category === "similar" || category === "update";
-  const flagged = row => ["skip", "duplicate"].includes(row.advice?.kind);
-  const reconsider = selected.filter(flagged);
-  const choices = (group ? eligible : recommended).filter(row => !row.selected && !flagged(row));
+  const reconsider = selected.filter(intakeFlagged);
+  const excluded = visible.filter(row => !row.selected && row.advice?.reason && intakeFlagged(row));
+  const choices = (group ? eligible : recommended).filter(row => !row.selected && !intakeFlagged(row));
   const selectLabel = choices.length > room && room ? t("勾选前 {0} 项", [room]) : group ? t("勾选本组") : t("勾选推荐");
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "",
     onMouseDown: event => { if (event.target === event.currentTarget) escape(); } },
@@ -496,10 +555,8 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
             t("今日处理 {0}/{1}", [watch.stats.today, watch.stats.limit]),
           !!watch.stats.processing && " · " + t("正在研判…"),
           !!watch.stats.queued && " · " + t("排队 {0}", [watch.stats.queued]),
-          watch.automation.mode === "apply" && " · " + t("本次授权已建 {0} 张，已更新 {1} 次", [watch.stats.created, watch.stats.updated]),
-          watch.paused && h("p", null, watch.stats.limit > 0 && watch.stats.today >= watch.stats.limit ? t("今日自动处理已达上限，明天继续。") :
-            watch.aiRemaining === 0 ? t("今日分析额度已用完") :
-            t("自动研判暂停，请核对模型、权限和额度。"))),
+          watch.automation.mode === "apply" && " · " + t("本次授权已建 {0} 张，已更新 {1} 次", [watch.stats.created, watch.stats.updated])),
+        pause && h("p", { className: "sk-intake-status", role: "status" }, pause),
         !!recent?.length && h("details", { className: "sk-intake-log" },
           h("summary", null, t("最近自动处理（{0}）", [recent.length])),
           recent.map(({ task, at, applied }, i) => h("div", { key: i, className: "sk-intake-line" },
@@ -507,7 +564,9 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
             manual(t(applied === "created" ? "已新建「{0}」" : "已更新「{0}」", [task.title]),
               () => leave(() => onOpen(taskChoice(task))))))),
         watch?.incomplete && watch.enabled && h("p", { className: "sub" }, t("本次未能检查所有记录。已保留先前动态。")),
-        watch?.unavailable && h("p", { role: "alert" }, t("本机跟踪记录无法读取，跟踪已暂停。")),
+        watch?.unavailable && h(IntakeRecovery, { key: watch.revision, recoverable: watch.recoverable,
+          disabled: disabled || !!writeBlock,
+          reset: () => manageWatch("intake.watch", { tools: [], instanceId: scope.epoch, recover: true }) }),
         watchError && h("p", { role: "alert" }, watchError),
         watchNote && h("p", { role: "status", className: "sub" }, watchNote),
         h("details", { className: "sk-intake-tools", ref: toolOptions },
@@ -557,6 +616,8 @@ function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, 
             categories.map(([key, name]) => h("button", { type: "button", key, disabled, "aria-pressed": key === category,
               onClick: () => setCategory(key) }, name, " ", count(key)))),
           choices.length > 0 && room > 0 && action(selectLabel, () => change(choices.slice(0, room), { selected: true }), disabled || stale),
+          excluded.length > 0 && h("span", { className: "sub", role: "status" },
+            t("AI 建议跳过或重复的 {0} 项未勾选，可逐项重新勾选。", [excluded.length])),
           reconsider.length > 0 && manual(t("取消勾选 AI 建议跳过或重复的 {0} 项", [reconsider.length]),
             () => change(reconsider, { selected: false })),
           selected.length > 0 && manual(t("清空选择"), () => change(selected, { selected: false }))),

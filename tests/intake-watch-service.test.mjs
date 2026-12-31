@@ -65,7 +65,13 @@ function fixture(t, standalone, tool) {
     assert.equal(hasIntakeWatch(root), standalone);
     return revision;
   };
-  const sidecar = () => JSON.parse(fs.readFileSync(join(store.dir, "intake-watch.json"), "utf8"));
+  const file = join(store.dir, "intake-watch.json");
+  const sidecar = () => JSON.parse(fs.readFileSync(file, "utf8"));
+  function restartWith(record) {
+    service.stop();
+    fs.writeFileSync(file, record);
+    service = open();
+  }
   async function advance(restart) {
     const before = titles, bodies = reads;
     resumeTool(tool, source, [{ request: "Review the offline flow", reply: "Progress: 84%\nOffline checkout verified" }]);
@@ -89,7 +95,7 @@ function fixture(t, standalone, tool) {
     const { status, data } = await request(service, "/export");
     assert.equal(status, 200);
     const text = JSON.stringify(data);
-    for (const local of [source.id, source.directory, revision, "intakeWatch", "intake-watch"]) {
+    for (const local of [source.id, source.directory, revision, "intakeWatch", "intakeEpoch", "intake-watch"]) {
       assert.ok(!text.includes(local));
     }
     assert.deepEqual(data.state.localSources || [], []);
@@ -104,13 +110,62 @@ function fixture(t, standalone, tool) {
     });
     assert.equal(result.status, 200, JSON.stringify(result.data));
   }
-  return { run, current, pending, configure, activate, advance, backup, restore, get reads() { return reads; } };
+  return { run, current, pending, configure, activate, advance, backup, restore, restartWith, sidecar,
+    get titles() { return titles; }, get reads() { return reads; } };
 }
 
 const fields = { summary: "Tested checkout", steps: [], files: [], status: "in_progress", progress: 84 };
 const preview = (f, row, expected) => f.run("transcript.preview", { intake: true, token: row.token, manual: false }, expected);
+
+test("DSH reset revokes tracking in the same commit even if the old receipt survives", async t => {
+  const f = fixture(t, false, "codex");
+  await f.activate();
+  const stale = JSON.stringify(f.sidecar());
+  await f.run("board.reset", { rescan: false });
+  f.restartWith(stale);
+  assert.equal((await f.current()).intakeWatch.enabled, false);
+});
+
 for (const standalone of [true, false]) {
   const host = standalone ? "MiniMax" : "DSH";
+  test(host + " never resumes a pre-restore grant even if the process exited before clearing its receipt", async t => {
+    const f = fixture(t, standalone, "codex");
+    let revision = await f.activate();
+    // Cover the first replacement of a legacy grant and later replacements.
+    for (let i = 0; i < 2; i++) {
+      const stale = JSON.stringify(f.sidecar());
+      await f.restore(await f.backup(revision));
+      const reads = f.titles;
+      f.restartWith(stale);
+      t.mock.timers.tick(300000);
+      assert.equal((await f.current()).intakeWatch.enabled, false);
+      assert.equal(f.titles, reads);
+      await f.run("intake.check", { expectedRevision: revision }, 409);
+      revision = (await f.configure(["codex"])).revision;
+      await f.run("intake.check", { expectedRevision: revision });
+      f.restartWith(JSON.stringify(f.sidecar()));
+      assert.equal((await f.current()).intakeWatch.enabled, true);
+    }
+  });
+
+  test(host + " can discard only the reviewed, corrupt watch record without granting access or losing tasks", async t => {
+    const f = fixture(t, standalone, "codex");
+    await f.run("task.create", { title: "Keep this card" });
+    f.restartWith("{");
+    const { storage, intakeWatch } = await f.current();
+    assert.ok(intakeWatch.unavailable && intakeWatch.recoverable);
+    const repair = { instanceId: storage.instanceId, expectedRevision: intakeWatch.revision, tools: [], recover: true };
+    await f.run("intake.watch", { ...repair, tools: ["codex"] }, 400);
+    const status = await f.run("intake.watch", repair);
+    assert.equal(status.unavailable, false);
+    assert.equal(status.enabled, false);
+    assert.equal(f.titles, 0);
+    assert.equal((await f.current()).tasks[0].title, "Keep this card");
+    await f.configure(["codex"]);
+    await f.run("intake.watch", repair, 409);
+    assert.equal((await f.current()).intakeWatch.enabled, true);
+  });
+
   test(host + " discovers unseen activity without a page, then updates the original card only after review", async t => {
     const f = fixture(t, standalone, "codex"), revision = await f.activate();
     const [row] = await f.pending();

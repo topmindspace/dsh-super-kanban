@@ -144,10 +144,16 @@ test("only a requested intake fallback can use a verified latest exchange, never
     if (input.turnRequest.history) throw new Error(issue);
     return previewLocalIndex(input, options);
   } });
-  const { token } = (await b.run("intake.discover", { tools: ["minimax"] })).rows[0];
-  const key = { token, intake: true, manual: false };
-  await b.rejected("transcript.preview", { ...key, allowLatest: true }, 400);
+  const choose = async () => (await b.run("intake.discover", { tools: ["minimax"] })).rows[0];
+  const initial = { token: (await choose()).token, intake: true, manual: false };
+  await b.rejected("transcript.preview", { ...initial, allowLatest: true }, 400);
   await b.rejected("transcript.preview", { ...await b.source(), manual: false, history: true, allowLatest: true }, 400);
+  // Opening the source just bound this previously unassigned directory.
+  // The original selection cannot read even a fallback in the new scope.
+  await b.rejected("transcript.preview", { ...initial, history: true, allowLatest: true });
+  const fresh = await choose();
+  assert.equal(fresh.projectId, b.projectId);
+  const key = { ...initial, token: fresh.token };
   assert.deepEqual(reads, []);
   const input = { ...key, history: true, allowLatest: true };
   const data = await b.run("transcript.preview", input);

@@ -28,7 +28,7 @@ function fixture({ models = () => catalogue, run = () => finished, denied, reply
   const bridge = intakeModel(context, analyses, () => ready && !host.signal.aborted);
   const classify = (facts = signals(), verify = () => {}, options, excerpt) =>
     bridge.classify(facts, { ...grant, ...options }, controller.signal, () => { verified++; verify(); }, excerpt);
-  return { context, controller, host, analyses, calls, replies, classify,
+  return { context, controller, host, analyses, calls, replies, classify, bridge,
     route: () => bridge.route(controller.signal), retire() { ready = false; } };
 }
 
@@ -117,6 +117,24 @@ test("MiniMax needs a live, available, listed default and the exact granted reci
   assert.equal(stale.analyses.size, 0);
 });
 
+test("lost host capabilities pause a previous recipient and recover when available", async () => {
+  for (const key of ["run", "models"]) {
+    const f = fixture();
+    assert.deepEqual(await f.route(), grant);
+    const run = f.context.agent[key];
+    delete f.context.agent[key];
+    assert.equal(await f.route(), null);
+    assert.equal(f.bridge.paused(grant), true);
+    assert.equal(f.bridge.pauseReason(), "model-unavailable");
+    f.context.agent[key] = run;
+    assert.deepEqual(await f.route(), grant);
+    assert.equal(f.bridge.paused(grant), false);
+    f.context.capabilities.has = name => name !== "agent." + key;
+    assert.equal(await f.route(), null);
+    assert.equal(f.bridge.pauseReason(), "model-unavailable");
+  }
+});
+
 test("MiniMax returns text only for a finished turn with the same final provider and model", async () => {
   for (const patch of [{ pendingQuestion: {} }, { status: "aborted" }, { status: "error" }, { text: {} }, { model: undefined },
     { model: { ...model, providerId: "other" } }, { model: { ...model, modelId: "other" } }]) {
@@ -135,13 +153,37 @@ test("MiniMax stops awaiting the catalogue on revocation and holds the MCP guard
   const unknown = fixture({ run: () => ({ status: "unknown", text: finished.text }) });
   assert.equal(await unknown.classify(), null);
   assert.equal(unknown.analyses.size, 1);
+  assert.equal(unknown.bridge.pauseReason(), "outcome-unknown");
   assert.equal(await unknown.route(), null);
+});
+
+test("a lost manual page reports a stalled run to other windows without expiring the MCP guard", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(), changes = [];
+  f.bridge.onChange(() => changes.push(f.bridge.pauseReason()));
+  f.bridge.manual("one", true);
+  f.bridge.manual("two", true);
+  f.bridge.manual("two", false);
+  assert.equal(f.bridge.available(), false);
+  t.mock.timers.tick(89_999);
+  assert.equal(f.bridge.pauseReason(), null);
+  t.mock.timers.tick(1);
+  assert.equal(f.bridge.paused(grant), true);
+  assert.deepEqual([...f.analyses], ["one"]);
+  f.bridge.manual("one", true);
+  f.bridge.manual("two", false);
+  assert.equal(f.bridge.pauseReason(), "outcome-unknown");
+  f.bridge.manual("one", false);
+  assert.equal(f.bridge.available(), true);
+  assert.deepEqual(changes, ["outcome-unknown", null]);
 });
 
 test("MiniMax cancellation, route changes and unexpected agent actions retain isolation until host settlement", async () => {
   for (const type of ["caller", "host", "tool.started", "tool.finished", "question.requested", "permission.requested", "turn.started"]) {
     const pending = Promise.withResolvers();
     const f = fixture({ run: () => pending.promise, async reply() { throw new Error("denial failed"); } });
+    const transitions = [];
+    f.bridge.onChange(() => transitions.push(f.bridge.pauseReason()));
     let settled = false;
     const result = f.classify().then(value => { settled = true; return value; });
     await turn();
@@ -156,6 +198,8 @@ test("MiniMax cancellation, route changes and unexpected agent actions retain is
     assert.equal(settled, true, type);
     assert.equal(await result, null);
     assert.equal(f.analyses.size, 1);
+    assert.equal(f.bridge.paused(grant), true);
+    assert.equal(f.bridge.pauseReason(), "outcome-unknown");
     assert.deepEqual(f.replies, type === "permission.requested"
       ? [{ sessionId: "session", requestId: "request", decision: "deny" }] : []);
     assert.equal(await f.classify(), null);
@@ -163,6 +207,8 @@ test("MiniMax cancellation, route changes and unexpected agent actions retain is
     pending.resolve(finished);
     await turn();
     assert.equal(f.analyses.size, 0);
+    assert.equal(f.bridge.paused(grant), false);
+    assert.deepEqual(transitions.slice(-2), ["outcome-unknown", null]);
   }
 });
 
@@ -176,8 +222,10 @@ test("MiniMax distinguishes preflight denial, a busy board, and an unconfirmed a
     const f = fixture({ run() { throw Object.assign(new Error("private host error"), { code }); } });
     assert.equal(await f.classify(), null);
     assert.equal(f.analyses.size, code.endsWith("_UNKNOWN") ? 1 : 0, code);
+    assert.equal(f.bridge.pauseReason(), code.endsWith("_UNKNOWN") ? "outcome-unknown" : "model-unavailable");
     assert.equal(await f.route(), null);
     assert.equal(await f.classify(), null);
     assert.equal(f.calls.length, 1);
+    assert.deepEqual(await f.bridge.route(f.controller.signal, true), code.endsWith("_UNKNOWN") ? null : grant);
   }
 });

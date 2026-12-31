@@ -228,10 +228,9 @@ export function standaloneBackupState(file, point, { allowRecovery = false } = {
     const allowed = new Set(Object.keys(defaults));
     // Local snapshots are exact preimages. Validate the private marker here
     // but never copy it into portable content or accept it from uploaded JSON.
-    if (local && typeof raw?.syncEpoch === "string" && /^[a-f0-9-]{36}$/.test(raw.syncEpoch))
-      allowed.add("syncEpoch");
-    if (local && typeof raw?.pairEpoch === "string" && /^[a-f0-9-]{36}$/.test(raw.pairEpoch))
-      allowed.add("pairEpoch");
+    if (local) for (const key of ["syncEpoch", "pairEpoch", "intakeEpoch"]) {
+      if (typeof raw?.[key] === "string" && /^[a-f0-9-]{36}$/.test(raw[key])) allowed.add(key);
+    }
     if (!local) {
       for (const name of ["savedAt", "scanHistory", "reviewSeen", "reviewDeferred"]) allowed.delete(name);
       allowed.add("stats");

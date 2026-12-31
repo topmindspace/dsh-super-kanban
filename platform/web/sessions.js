@@ -189,10 +189,13 @@ function miniMaxAgent(app, prompt) {
           await setAnalysisRunning(requestId, true);
           guarded = true;
           if (cancelled || signal.aborted || !miniMaxLive()) throw { code: "CANCELLED" };
-          return await app.agent.run({ requestId, text }, { onEvent });
+          const response = await app.agent.run({ requestId, text }, { onEvent });
+          if (!["finished", "aborted", "error"].includes(response?.status)) throw { code: "RESULT_UNKNOWN" };
+          return response;
         } catch (error) {
           if (!guarded) throw { code: "AGENT_NOT_STARTED", reason: "BUSY" };
           unknown = error?.code === "RESULT_UNKNOWN" || error?.code === "AGENT_OUTCOME_UNKNOWN";
+          if (unknown) throw { code: "NO_RESULT", outcomeUnknown: true };
           // Only a direct run rejection can confirm non-dispatch. In particular,
           // the local timeout/abort race also uses CANCELLED after dispatch.
           const reason = error?.code;
