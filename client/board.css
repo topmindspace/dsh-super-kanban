@@ -2434,6 +2434,10 @@ button.sk-project-deadline:focus-visible{outline:2px solid var(--sk-blue);outlin
 .sk-intake-open svg{flex:none}
 .sk-intake-open .sk-intake-count{min-width:18px;line-height:18px;padding:0 5px;border-radius:12px;
   font-size:11px;text-align:center;background:var(--sk-accent);color:var(--sk-on-accent,#fff)}
+.sk-intake-consent,.sk-intake-status{padding:8px 10px;background:var(--sk-surface-2);font-size:12px;line-height:1.6;border-radius:8px;overflow-wrap:anywhere}
+.sk-intake-consent strong,.sk-intake-status strong{color:var(--sk-ink)}
+.sk-intake-tools .sk-intake-consent p,.sk-intake-status p{margin:4px 0 0}
+.sk-intake-tools .sk-select{max-width:100%}
 .sk-intake-monitor{padding:6px 10px;background:var(--sk-surface-2);border-radius:8px;font-size:12px}
 .sk-intake-row>span.sk-intake-edit{cursor:default}
 .sk-recent-intake .sk-retro-key li>div{min-width:0}
@@ -2463,8 +2467,8 @@ button.sk-project-deadline:focus-visible{outline:2px solid var(--sk-blue);outlin
 .sk-intake-row .sk-intake-extract{justify-self:end;text-align:end;line-height:1.4}
 .sk-intake-row .sk-intake-advice{color:var(--sk-brand-accent)}
 .sk-intake-more .sub{font-size:12px}
-.sk-intake-tools{font-size:12px;color:var(--sk-ink-2)}
-.sk-intake-tools summary{cursor:pointer;padding-block:2px}
+.sk-intake-log,.sk-intake-tools{font-size:12px;color:var(--sk-ink-2)}
+.sk-intake-log summary,.sk-intake-tools summary{cursor:pointer;padding-block:2px}
 .sk-intake-tools .sk-intake-line{gap:0 16px;padding-block:6px}
 .sk-intake-tools p{margin-bottom:8px}
 .sk-intake-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(74px,15%) minmax(80px,19%) minmax(72px,15%);

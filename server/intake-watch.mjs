@@ -1,5 +1,5 @@
-// Local, owner-approved monitoring of index activity. The timer has no model,
-// transcript reader or task writer. The grant and cursors never enter state.json.
+// The timer only checks indexes. Optional model work needs a separate grant
+// and an exclusive claim for that activity. Neither enters state.json.
 import fs from "node:fs";
 import { dirname, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -9,7 +9,7 @@ import { LOCAL_TOOLS } from "./source-records.mjs";
 import { regular, readSidecar, writeSidecar, unavailable } from "./private-sidecar.mjs";
 
 const MAX_ROWS = 2000, MAX_BYTES = 2 * 1024 * 1024;
-const INTERVAL = 300000, WINDOW = 7 * 86400000;
+const INTERVAL = 300000, WINDOW = 7 * 86400000, DAILY_LIMIT = 12;
 const file = dir => join(dir, "intake-watch.json");
 const digest = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const validAt = at => Number.isSafeInteger(at) && at > 0 && at <= 8640000000000000;
@@ -26,9 +26,31 @@ function validTools(tools, standalone) {
     tools.every(tool => standalone ? tool === "dsh" || (LOCAL_TOOLS.includes(tool) && tool !== "minimax")
       : LOCAL_TOOLS.includes(tool));
 }
-function validTarget(value) {
-  return fields(value, ["id", "createdAt"]) && validSessionId(value.id) && typeof value.createdAt === "string" &&
-    value.createdAt.length <= 40 && Number.isFinite(Date.parse(value.createdAt));
+const validDate = value => typeof value === "string" && value.length <= 40 && Number.isFinite(Date.parse(value));
+function validTarget(value, revision = false) {
+  return fields(value, revision ? ["id", "createdAt", "updatedAt"] : ["id", "createdAt"]) &&
+    validSessionId(value.id) && validDate(value.createdAt) && (!revision || validDate(value.updatedAt));
+}
+const validName = (text, limit) => typeof text === "string" && text.trim() && text.length <= limit && !/\p{Cc}/u.test(text);
+function validAutomation(value, stored = false) {
+  const keys = ["mode", "provider", "model"];
+  if (stored) keys.push("since");
+  return fields(value, keys) && ["suggest", "apply"].includes(value.mode) &&
+    validName(value.provider, 100) && validName(value.model, 200) && (!stored || validAt(value.since));
+}
+function validDecision(value, stored = false) {
+  if (stored && value?.kind === "processing") return fields(value, ["kind", "claimedAt"]) && validAt(value.claimedAt);
+  if (!["action", "update", "skip", "duplicate", "review"].includes(value?.kind)) return false;
+  const keys = ["kind"];
+  if (value.version !== undefined) {
+    if (!digest(value.version)) return false;
+    keys.push("version");
+  }
+  if (value.target !== undefined) {
+    if (value.kind !== "update" || !validTarget(value.target, true)) return false;
+    keys.push("target");
+  }
+  return fields(value, keys);
 }
 
 function read(dir, boardId, standalone) {
@@ -40,15 +62,34 @@ function read(dir, boardId, standalone) {
   const initial = empty(boardId, standalone);
   if (!regular(file(dir), MAX_BYTES)) return initial;
   const value = readSidecar(file(dir), MAX_BYTES);
-  if (!fields(value, Object.keys(initial)) || value.version !== 1 || value.boardId !== boardId ||
+  // A v1 grant is always metadata-only. Never infer consent from a stored
+  // tool list or accept a partially upgraded file.
+  const keys = Object.keys(initial);
+  if (value?.version === 2) keys.push("automation", "created", "updated", "through", "lastClaim", "today");
+  if (value?.version === 2 && value.recent !== undefined) {
+    keys.push("recent");
+    if (!Array.isArray(value.recent) || value.recent.length > 12 ||
+        value.recent.some(entry => !fields(entry, ["task", "at", "applied"]) || !validTarget(entry.task) ||
+          !validAt(entry.at) || !["created", "updated"].includes(entry.applied))) throw unavailable();
+  }
+  if (!fields(value, keys) || ![1, 2].includes(value.version) || value.boardId !== boardId ||
       value.standalone !== standalone || typeof value.revision !== "string" ||
       !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value.revision) ||
       !validTools(value.tools, standalone) || (value.lastCheckedAt !== 0 && !validAt(value.lastCheckedAt)) ||
       typeof value.incomplete !== "boolean" || !Array.isArray(value.rows) || value.rows.length > MAX_ROWS) throw unavailable();
+  if (value.version === 2 && (!value.tools.length || !validAutomation(value.automation, true) ||
+      !validAt(value.through) || value.through < value.automation.since ||
+      !Number.isInteger(value.today) || value.today < 0 || value.today > DAILY_LIMIT ||
+      (value.today ? !validAt(value.lastClaim) : value.lastClaim !== 0) ||
+      ![value.created, value.updated].every(n => Number.isSafeInteger(n) && n >= 0))) throw unavailable();
   const seen = new Set();
   for (const row of value.rows) {
     const keys = ["tool", "digest", "at", "pending"];
     if (row?.target !== undefined) keys.push("target");
+    if (row?.decision !== undefined) {
+      if (!value.automation || !row.pending || row.at <= value.automation.since || !validDecision(row.decision, true)) throw unavailable();
+      keys.push("decision");
+    }
     if (!fields(row, keys) || !value.tools.includes(row.tool) || !validAt(row.at) || !digest(row.digest) ||
         seen.has(row.digest) || typeof row.pending !== "boolean" ||
         (row.target !== undefined && !validTarget(row.target))) throw unavailable();
@@ -67,17 +108,40 @@ export function hasIntakeWatch(dataDir) {
 }
 
 export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, boardId, blocked, scan, onChange,
+  validateAutomation, onActivity,
   now = Date.now, repeat = setInterval, cancel = clearInterval }) {
   let timer, active, stopped = false, delayed = false, suspended = false;
+  function permitted(config) {
+    if (!config) return false;
+    const { mode, provider, model } = config;
+    try { return validateAutomation?.({ mode, provider, model }) === true; }
+    catch { return false; }
+  }
+  const eligible = (data, row, at) => data.automation && row.pending && !row.decision &&
+    row.at > data.through && row.at <= at;
+  function retire(row) {
+    row.pending = false;
+    delete row.decision;
+  }
   const load = () => {
     if (suspended) throw unavailable();
     const data = read(dataDir, boardId(), standalone);
     const at = now();
+    if (data.today && at > data.lastClaim && new Date(at).toDateString() !== new Date(data.lastClaim).toDateString()) {
+      data.today = data.lastClaim = 0;
+    }
     // Activity ages out of the inbox. A user-approved match must survive a
     // quiet project resuming later, until the grant is withdrawn or pruned.
     data.rows = data.rows.filter(row => {
-      if (recent(row.at, at)) return true;
-      row.pending = false;
+      if (recent(row.at, at) || (data.automation && row.at > at)) {
+        // A previous process may have dispatched before disappearing. Leave
+        // that item for a person instead of silently charging a second time.
+        if (row.decision?.kind === "processing" && at - row.decision.claimedAt >= INTERVAL) {
+          row.decision = { kind: "review" };
+        }
+        return true;
+      }
+      retire(row);
       return !!row.target;
     });
     return data;
@@ -88,13 +152,24 @@ export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, board
     catch { data = empty(null, standalone); failed = true; }
     const { revision, tools, lastCheckedAt } = data;
     const pending = new Map(), bindings = new Map();
-    for (const { pending: unread, ...row } of data.rows) {
+    const stats = { queued: 0, processing: 0, action: 0, update: 0, skip: 0, duplicate: 0, review: 0,
+      created: data.created ?? 0, updated: data.updated ?? 0, today: data.today ?? 0, limit: DAILY_LIMIT };
+    const at = now();
+    for (const item of data.rows) {
+      const { pending: unread, ...row } = item;
+      if (row.decision) stats[row.decision.kind]++;
+      else if (eligible(data, item, at)) {
+        stats.queued++;
+        if (internal) row.queued = true;
+      }
       if (unread) pending.set(row.digest, row);
       if (row.target) bindings.set(row.digest, row.target);
     }
     return { revision, tools, enabled: tools.length > 0, lastCheckedAt, incomplete: data.incomplete || delayed,
+      automation: data.automation ?? null, stats,
+      paused: !!data.automation && (stopped || blocked() || stats.today >= DAILY_LIMIT || !permitted(data.automation)),
       running: active?.revision === revision, unavailable: failed,
-      ...(internal ? { pending, bindings } : { pending: pending.size }) };
+      ...(internal ? { pending, bindings } : { pending: pending.size, ...(data.recent && { recent: data.recent }) }) };
   }
   const snapshot = () => project(false);
   const view = () => project(true);
@@ -104,11 +179,17 @@ export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, board
       // take each tool's newest first so busy indexes cannot starve others.
       const counts = new Map();
       data.rows.sort((a, b) => b.at - a.at);
-      data.rows = data.rows.map(row => {
-        const rank = row.target ? -1 : counts.get(row.tool) || 0;
-        if (!row.target) counts.set(row.tool, rank + 1);
+      const ranked = data.rows.map(row => {
+        const rank = row.target ? -2 : row.decision ? -1 : counts.get(row.tool) || 0;
+        if (rank >= 0) counts.set(row.tool, rank + 1);
         return { rank, row };
-      }).sort((a, b) => a.rank - b.rank).slice(0, MAX_ROWS).map(item => item.row);
+      }).sort((a, b) => a.rank - b.rank);
+      data.rows = ranked.slice(0, MAX_ROWS).map(item => item.row);
+      // If a receipt must be pruned, never let its rediscovery turn into
+      // a second paid dispatch. Older activity stays available manually.
+      if (data.automation) for (const { row } of ranked.slice(MAX_ROWS)) {
+        if (row.decision || !row.pending) data.through = Math.max(data.through, row.at);
+      }
       data.incomplete = true;
     }
     writeSidecar(file(dataDir), data, MAX_BYTES);
@@ -135,7 +216,7 @@ export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, board
   // The revision protects grants, not the read cursor. Merge fresh results
   // into the *latest* cursor under the board lease after all index I/O.
   async function collect(job, initial) {
-    let result;
+    let result, schedule = false;
     const { tools } = initial;
     try {
       result = await scan(tools, job.controller.signal);
@@ -156,25 +237,37 @@ export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, board
           const prior = latest.get(row.digest);
           if (prior && prior.tool !== row.tool) throw unavailable();
           found.add(row.digest);
-          if (!prior || row.at > prior.at) latest.set(row.digest, {
-            ...prior, tool: row.tool, digest: row.digest, at: row.at, pending: true,
-          });
+          if (!prior || row.at > prior.at) {
+            const entry = { tool: row.tool, digest: row.digest, at: row.at, pending: true };
+            if (prior?.target) entry.target = prior.target;
+            if (data.automation && row.at > at && row.at > data.automation.since) entry.decision = { kind: "review" };
+            latest.set(row.digest, entry);
+          }
         }
         // A slower service can finish after another has reported new activity.
         // Retire only the original unread stamp, never a later turn or binding.
         if (!result.incomplete) for (const row of initial.rows) {
           const current = latest.get(row.digest);
-          if (row.pending && !found.has(row.digest) && current?.at === row.at) current.pending = false;
+          if (row.pending && !found.has(row.digest) && current?.at === row.at) retire(current);
         }
         data.rows = [...latest.values()];
         data.lastCheckedAt = at;
         data.incomplete = result.incomplete;
         save(data);
+        schedule = !!data.automation && data.today < DAILY_LIMIT &&
+          data.rows.some(row => eligible(data, row, at)) && permitted(data.automation);
       });
       delayed = false;
     } catch { delayed = true; }
     active = null;
     onChange();
+    // No async I/O under the board lease. The consumer claims each current
+    // activity separately before reading any transcript or calling a model.
+    if (schedule && !stopped && onActivity) {
+      const failed = () => { if (!stopped && snapshot().revision === job.revision) delayed = true; };
+      try { Promise.resolve(onActivity(job.revision)).catch(failed); }
+      catch { failed(); }
+    }
   }
   function run(data) {
     arm(data.tools.length);
@@ -200,12 +293,24 @@ export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, board
     } catch { delayed = true; abort(); }
   }
   function configure(payload) {
-    if (!fields(payload, ["tools", "expectedRevision"]) || !validTools(payload.tools, standalone)) throw invalid();
+    const keys = ["tools", "expectedRevision"];
+    if (payload?.automation !== undefined) keys.push("automation");
+    if (!fields(payload, keys) || !validTools(payload.tools, standalone)) throw invalid();
+    const config = payload.automation;
+    if (config != null && (!payload.tools.length || !validAutomation(config))) throw invalid();
     const data = withCurrentBoard(() => {
       const prior = load();
       check(prior, payload.expectedRevision);
+      if (config && !permitted(config)) throw stale();
+      const since = now();
       const next = { ...empty(prior.boardId, standalone), revision: randomUUID(), tools: [...payload.tools],
         rows: prior.rows.filter(row => payload.tools.includes(row.tool)) };
+      if (config) Object.assign(next, { version: 2, automation: { ...config, since },
+        through: since, created: 0, updated: 0, today: 0, lastClaim: 0 });
+      for (const row of next.rows) {
+        delete row.decision;
+        if (config && row.pending && row.at > since) row.decision = { kind: "review" };
+      }
       save(next);
       return next;
     });
@@ -214,6 +319,36 @@ export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, board
     onChange();
     return snapshot();
   }
+  // Claim before any model work, durably and under the same lock as
+  // acknowledgements. Even timeout, process exit or an unparseable result
+  // consumes this claim and one local daily slot.
+  function decide(revision, activity, decision) {
+    let changed;
+    try {
+      changed = withCurrentBoard(() => {
+        const data = load(), at = now();
+        check(data, revision);
+        if (!permitted(data.automation)) return false;
+        const row = data.rows.find(item => item.digest === activity?.digest);
+        if (!row?.pending || row.tool !== activity.tool || row.at !== activity.at) return false;
+        if (decision) {
+          if (row.decision?.kind !== "processing") return false;
+          row.decision = decision;
+        } else {
+          if (data.today >= DAILY_LIMIT || !eligible(data, row, at)) return false;
+          data.lastClaim = at;
+          data.today++;
+          row.decision = { kind: "processing", claimedAt: at };
+        }
+        save(data);
+        return true;
+      });
+    } catch { return false; }
+    if (changed) onChange();
+    return changed;
+  }
+  const claim = (revision, activity) => decide(revision, activity);
+  const finish = (revision, activity, decision) => validDecision(decision) && decide(revision, activity, decision);
   async function refresh(payload) {
     if (!fields(payload, ["expectedRevision"])) throw invalid();
     const data = load();
@@ -231,13 +366,27 @@ export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, board
       check(data, expectedRevision === undefined ? data.revision : expectedRevision);
       const latest = new Map(data.rows.map(row => [row.digest, row]));
       let updated = false;
-      for (const { tool, digest: key, at: stamp, target } of rows) {
+      for (const { tool, digest: key, at: stamp, target, applied, savedTask } of rows) {
         if (!data.tools.includes(tool)) continue;
         if (!digest(key) || !validAt(stamp) || (target !== undefined && !validTarget(target))) throw invalid();
         const prior = latest.get(key);
         if ((!target && !recent(stamp, at)) || stamp > at + INTERVAL ||
             (prior && (stamp < prior.at || tool !== prior.tool))) continue;
-        latest.set(key, { ...prior, tool, digest: key, at: stamp, pending: false, ...(target && { target }) });
+        if (applied !== undefined) {
+          if (!["created", "updated"].includes(applied)) throw invalid();
+          if (data.automation?.mode !== "apply" || expectedRevision === undefined || !permitted(data.automation) ||
+              !prior?.pending || stamp !== prior.at ||
+              !["processing", applied === "created" ? "action" : "update"].includes(prior.decision?.kind)) continue;
+          data[applied]++;
+          if (validTarget(savedTask)) {
+            // Keep references only. Resolve the current title from the board
+            // at display time, and never open a replacement with a reused ID.
+            data.recent = [{ task: savedTask, applied, at }, ...(data.recent || [])].slice(0, 12);
+          }
+        }
+        const entry = { ...prior, tool, digest: key, at: stamp, ...(target && { target }) };
+        retire(entry);
+        latest.set(key, entry);
         updated = true;
       }
       if (updated) {
@@ -262,5 +411,5 @@ export function createIntakeWatch({ dataDir, withCurrentBoard, standalone, board
     } catch { /* do not roll back a committed restore */ }
   }
   return { start: tick, stop() { stopped = true; arm(false); }, reset, snapshot, view,
-    pending: () => view().pending, ack, commands: { "intake.watch": configure, "intake.check": refresh } };
+    pending: () => view().pending, ack, claim, finish, commands: { "intake.watch": configure, "intake.check": refresh } };
 }

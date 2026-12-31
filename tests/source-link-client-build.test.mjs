@@ -22,7 +22,7 @@ test("source-linked builds preserve the file on no-op and never truncate an open
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const file = path.join(directory, "client.js"), source = path.join(directory, "client/main.js");
   fs.mkdirSync(path.dirname(source));
-  for (const relative of ["package.json", "scripts/build-client.mjs", "server/i18n.mjs", "server/acceptance.mjs", "server/delivery-versions.mjs", "server/todo-progress.mjs", "server/session-plan.mjs", "server/portable-handoff.mjs", "server/analysis-text.mjs", "server/project-plan.mjs", "server/projects.mjs", "server/session-insights.mjs", "server/antigravity-transcript.mjs", "server/manual-transcript.mjs", "server/brief-events.mjs", "server/portfolio-actions.mjs", "server/http.mjs", "locales/en.mjs"]) {
+  for (const relative of ["package.json", "scripts/build-client.mjs", "server/i18n.mjs", "server/acceptance.mjs", "server/delivery-versions.mjs", "server/todo-progress.mjs", "server/session-plan.mjs", "server/portable-handoff.mjs", "server/analysis-text.mjs", "server/project-plan.mjs", "server/projects.mjs", "server/session-insights.mjs", "server/intake-context.mjs", "server/antigravity-transcript.mjs", "server/manual-transcript.mjs", "server/brief-events.mjs", "server/portfolio-actions.mjs", "server/http.mjs", "locales/en.mjs"]) {
     const target = path.join(directory, relative);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(new URL("../" + relative, import.meta.url), target);

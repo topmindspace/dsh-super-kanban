@@ -1,3 +1,57 @@
+// This control only drafts a grant. Changing a selection never submits it.
+function IntakePermissions({ watch, route, enabled, standalone, disabled, tools, same, save, search, stop }) {
+  const grant = watch.automation;
+  const [mode, setMode] = React.useState(grant?.mode || "track");
+  const [hostRoute, setHostRoute] = React.useState(grant || null);
+  const [checking, setChecking] = React.useState(false);
+  const [attempt, setAttempt] = React.useState(0);
+  const automatic = mode !== "track";
+  const receiver = standalone ? hostRoute : route?.ok && chatRouteSnapshot(route);
+  const allowed = !automatic || !!receiver && !checking && (standalone || enabled);
+  const changed = !watch.enabled || !same || mode !== (grant?.mode || "track") ||
+    automatic && receiver && !sameChatRoute(receiver, grant);
+  React.useEffect(() => {
+    if (!standalone || !attempt || !automatic) return;
+    const controller = new AbortController();
+    setChecking(true);
+    inboxRequest(signal => command("intake.route", {}, signal), controller.signal, 10000)
+      .then(({ data }) => { if (!controller.signal.aborted) setHostRoute(chatRouteSnapshot(data)); })
+      .catch(() => { if (!controller.signal.aborted) setHostRoute(null); })
+      .finally(() => { if (!controller.signal.aborted) setChecking(false); });
+    return () => controller.abort();
+  }, [attempt, automatic, standalone]);
+  const choose = event => {
+    const next = event.target.value;
+    setMode(next);
+    if (standalone && next !== "track") { setHostRoute(null); setAttempt(n => n + 1); }
+  };
+  const confirm = mode === "apply" ? t("授权自动研判和写卡") : mode === "suggest" ? t("授权自动研判") :
+    grant ? t("关闭 AI，仅保留跟踪") : watch.enabled ? t("更新跟踪范围") : t("授权并自动跟踪所选工具");
+  return h(React.Fragment, null,
+    h("div", { className: "sk-intake-line" },
+      h("label", null, t("发现新动态后"), " ",
+        h("select", { value: mode, disabled, className: "sk-select", onChange: choose },
+          h("option", { value: "track" }, t("只跟踪，自己处理")),
+          h("option", { value: "suggest" }, t("AI 自动研判，给我建议")),
+          h("option", { value: "apply" }, t("AI 自动研判，高把握时写卡")))),
+      standalone && automatic && h("button", { type: "button", className: "sk-text", disabled: disabled || checking,
+        onClick: () => setAttempt(n => n + 1) }, t("重新检查模型"))),
+    automatic ? h("div", { className: "sk-intake-consent" },
+      h("strong", null, checking ? t("正在检查模型…") : !standalone && !enabled ?
+        t("请先在设置中开启「使用 AI 分析会话」。") : !receiver ? t("未找到可用的研判模型。") :
+        t("自动发送给 {0}", [receiver.provider + " / " + receiver.model])),
+      h("p", null, t("仅处理授权后有新活动的会话，会回看此前的上下文。每次授权每天最多处理 12 条，可能消耗额度。"),
+        standalone ? t("只发送本机提取的匹配分数和判断标记。宿主智能体可能有文件和工具权限，仍需遵守宿主授权。") :
+          t("会发送会话标题、最多 4 轮问答摘录和至多 2 张相关任务的标题、目标、状态、进度及重复标记。")),
+      h("p", null, mode === "apply" ? t("模型与本机证据一致时，自动新建待办或向原卡追加备注。不会改状态、进度或验收。有疑问的留在待看动态。") :
+        t("仅生成建议，任务不会自动改变。"))) :
+      h("p", { className: "sub" }, t("在本机记录待看动态和已确认的任务对应关系。后台不提取问答、不调用模型、不改卡。关闭跟踪会清除这些记录。")),
+    h("div", { className: "sk-intake-line" }, search,
+      changed && h("button", { type: "button", className: "sk-btn" + (automatic ? " primary" : ""),
+        disabled: disabled || !tools.length || !allowed,
+        onClick: () => save(automatic ? { mode, provider: receiver.provider, model: receiver.model } : null) }, confirm), stop));
+}
+
 function IntakeButton({ onClick, compact, pending }) {
   return h("button", { type: "button", className: compact ? "sk-slim-icon sk-intake-open" : "sk-btn sk-intake-open", onClick, "aria-haspopup": "dialog",
     title: t("近 7 天，按会话标题推荐，不发送给模型。") },
@@ -9,7 +63,7 @@ function IntakeButton({ onClick, compact, pending }) {
 // when the same title turns up in a later page or in a second tool.
 function intakeCandidates(previous, page) {
   const rows = previous.concat(page.map(item => ({
-    ...item, original: item.title, title: prefillTaskTitle(item.title), projectId: item.projectId || "",
+    ...item, ...(item.automatic && { advice: { ...item.automatic, automatic: true } }), original: item.title, title: prefillTaskTitle(item.title), projectId: item.projectId || "",
   })));
   const counts = new Map(), seen = new Map();
   for (const { original } of rows) counts.set(original, (counts.get(original) || 0) + 1);
@@ -32,13 +86,14 @@ function intakeView(rows, names, query, tool, category, newest) {
     if (!tool || row.tool === tool) matched.push(row);
   }
   const categoryOf = row => row.skipped ? "other" : row.owner || row.advice?.target ? "update" :
+    row.advice?.automatic ? row.advice.kind === "action" ? "recommended" : "other" :
     row.reason === "untitled" ? "other" : row.reason;
   const visible = category ? matched.filter(row => categoryOf(row) === category) : matched;
   if (newest) visible.sort((a, b) => b.at - a.at);
   return { visible, sources, count: key => key ? matched.filter(row => categoryOf(row) === key).length : matched.length };
 }
 
-function RecentIntake({ host, route, active, projects, tasks, watch, writeBlock, expired, scope, undoRef, onRefresh, onBrowse, onNative, onOpen, onClose }) {
+function RecentIntake({ host, route, aiEnabled, active, projects, tasks, watch, writeBlock, expired, scope, undoRef, onRefresh, onBrowse, onNative, onOpen, onClose }) {
   const ref = React.useRef(null), request = React.useRef(null);
   const native = host.standalone ? "minimax" : "dsh";
   const picker = useTurnPicker(), headingId = React.useId();
@@ -55,6 +110,8 @@ function RecentIntake({ host, route, active, projects, tasks, watch, writeBlock,
   const [watchNote, setWatchNote] = React.useState("");
   const [openAfterCheck, setOpenAfterCheck] = React.useState(null);
   const toolOptions = React.useRef(null);
+  const activityKey = watch?.automation ? [watch.pending, watch.stats.processing, watch.stats.today,
+    watch.stats.review, watch.stats.skip, watch.stats.action, watch.stats.update].join("/") : "";
   const [result, setResult] = React.useState(null);
   const [rows, setRows] = React.useState([]);
   const [query, setQuery] = React.useState("");
@@ -103,8 +160,8 @@ function RecentIntake({ host, route, active, projects, tasks, watch, writeBlock,
   const isUpdate = row => !!(row.owner || row.advice?.target);
   const drafts = selected.filter(row => !isUpdate(row));
   const hidden = rows.filter(row => row.selected).length - selected.length;
-  const eligible = visible.filter(row => (isUpdate(row) || row.title.trim()) && !row.skipped && !missing(row.projectId));
-  const recommended = eligible.filter(row => !isUpdate(row) && row.reason === "recommended");
+  const eligible = visible.filter(row => row.advice?.kind !== "processing" && (isUpdate(row) || row.title.trim()) && !row.skipped && !missing(row.projectId));
+  const recommended = eligible.filter(row => !isUpdate(row) && (row.advice?.automatic ? row.advice.kind === "action" : row.reason === "recommended"));
   const invalid = drafts.length > 50 ? t("每次最多创建 50 个待办，请减少选择。") :
     drafts.some(row => !row.title.trim()) ? t("请先填写任务标题。") :
     drafts.some(row => missing(row.projectId)) ? t("原项目已不可用。请选择其他项目，或选择“未归属”。") : "";
@@ -219,7 +276,7 @@ function RecentIntake({ host, route, active, projects, tasks, watch, writeBlock,
     }
   }
   React.useEffect(() => {
-    if (watch?.enabled && watch.pending > 0) showUpdates();
+    if (watch?.enabled && (watch.pending > 0 || watch.automation)) showUpdates();
     else discover();
     return () => { request.current?.abort(); request.current = null; };
   }, []);
@@ -230,6 +287,16 @@ function RecentIntake({ host, route, active, projects, tasks, watch, writeBlock,
         leaving || rows.some(row => row.selected || row.dirty)) return;
     showUpdates();
   }, [openAfterCheck, watch, busy]);
+  // Refresh model results without losing any manual choices, filters or open previews.
+  const activityRef = React.useRef(activityKey);
+  React.useEffect(() => {
+    if (!activityKey || activityRef.current === activityKey) return;
+    if (watch?.running || busy || watch?.stats.processing || !watching || !active || expired ||
+        stale || advising || picker.choice || leaving || editing || filtered || selected.length ||
+        rows.some(row => row.selected || row.dirty)) return;
+    activityRef.current = activityKey;
+    showUpdates();
+  }, [activityKey, watch?.running, busy, watching, active, expired, stale, advising, picker.choice, leaving, editing, filtered, selected.length]);
   const create = () => {
     if (stale || writeBlock || invalid || !drafts.length) return;
     if (result.expiresAt <= Date.now()) return setOutdated(true);
@@ -260,7 +327,7 @@ function RecentIntake({ host, route, active, projects, tasks, watch, writeBlock,
     clipped: t("标题不完整"), ambiguous: t("项目归属不明确"),
     known: t("看板或回收站中有相似任务"), repeated: t("与本次其他候选相似"),
   };
-  const advice = { action: t("建议建卡"), update: t("建议更新"), review: t("待确认"), skip: t("建议跳过"), duplicate: t("疑似重复") };
+  const advice = { processing: t("正在研判…"), action: t("建议建卡"), update: t("建议更新"), review: t("待确认"), skip: t("建议跳过"), duplicate: t("疑似重复") };
   const canReview = !disabled && !stale && !writeBlock && active;
   const canAdvise = intakeAdvisorReady(host, route);
   function closeAdvisor(results) {
@@ -287,6 +354,7 @@ function RecentIntake({ host, route, active, projects, tasks, watch, writeBlock,
     }
     picker.start(event, { key: { intake: true, token: row.token }, title: row.original, tool: row.tool,
       owner: row.owner, suggested: !row.owner && matched, adviceTicket: row.advice?.ticket,
+      autoAdvice: !!row.automatic && ["action", "update"].includes(row.automatic.kind) && !row.advice?.ticket,
       watched: watch?.tools?.includes(row.tool),
       editedTitle: row.edited && row.title, projectId: row.projectId, at: row.at, pasteOnly: row.pasteOnly,
       useTitle: () => setEditing(row.token) });
@@ -306,7 +374,7 @@ function RecentIntake({ host, route, active, projects, tasks, watch, writeBlock,
   const candidate = row => {
     const expanded = editing === row.token;
     const suggested = recommended.includes(row);
-    const locked = row.skipped && row.skipped !== "title";
+    const locked = row.advice?.kind === "processing" || row.skipped && row.skipped !== "title";
     const projectName = row.projectId ? names.get(row.projectId) || t("项目不可用") : t("未归属");
     const edit = expanded ? t("收起编辑") : t("编辑");
     const toggle = () => setEditing(expanded ? null : row.token);
@@ -328,7 +396,7 @@ function RecentIntake({ host, route, active, projects, tasks, watch, writeBlock,
             t("更新目标 · {0}", [row.owner?.title || row.advice.target.title])),
           !row.skipped && !isUpdate(row) && row.similarTitle && row.similarTitle !== row.title && h("small", null, t("相似任务 · {0}", [row.similarTitle])),
           !row.skipped && row.advice && h("small", { className: "sk-intake-advice" },
-            "AI · ", advice[row.advice.kind], " · ", row.advice.reason))),
+            "AI · ", advice[row.advice.kind], row.advice.reason && " · " + row.advice.reason))),
       h("span", { className: "sk-intake-tag", "data-recommended": suggested || undefined },
         row.skipped ? t("已跳过") : isUpdate(row) ? t("更新进展") : row.reason === "similar" ? t("疑似重复") : suggested ? t("推荐") : t("待确认")),
       row.owner && h("span", { className: "sk-intake-edit" }, h("span", null, projectName)),
@@ -351,6 +419,8 @@ function RecentIntake({ host, route, active, projects, tasks, watch, writeBlock,
   const categories = [["", t("全部")], ["recommended", t("推荐")], ["other", t("待确认")], ["similar", t("疑似重复")]];
   if (count("update") || category === "update") categories.push(["update", t("更新进展")]);
   const manual = (text, onClick) => h("button", { type: "button", className: "sk-text sk-link-text", disabled, onClick }, text);
+  const recent = watch?.recent?.map(entry => ({ ...entry, task: tasks.find(task =>
+    !task.archived && sameTaskChoice(entry.task, task)) })).filter(entry => entry.task);
   const room = Math.max(0, 50 - selected.length);
   const group = category === "other" || category === "similar" || category === "update";
   const flagged = row => ["skip", "duplicate"].includes(row.advice?.kind);
@@ -388,6 +458,20 @@ function RecentIntake({ host, route, active, projects, tasks, watch, writeBlock,
           watching && manual(t("查找其他会话"), () => leave(() => discover(7))),
           action(t("查看动态"), () => leave(showUpdates), disabled || !!watch.running),
           manual(t("立即检查"), () => manageWatch("intake.check"))),
+        watch?.automation && h("div", { className: "sk-intake-status", role: "status" },
+          h("strong", null, watch.automation.mode === "apply" ? t("高把握自动写卡") : t("自动研判，仅建议")),
+          " · ", t("今日处理 {0}/{1}", [watch.stats.today, watch.stats.limit]),
+          !!watch.stats.processing && " · " + t("正在研判…"),
+          !!watch.stats.queued && " · " + t("排队 {0}", [watch.stats.queued]),
+          watch.automation.mode === "apply" && " · " + t("本次授权已建 {0} 张，已更新 {1} 次", [watch.stats.created, watch.stats.updated]),
+          watch.paused && h("p", null, watch.stats.today >= watch.stats.limit ? t("今日自动处理已达上限，明天继续。") :
+            t("自动研判暂停，请核对模型、权限和额度。"))),
+        !!recent?.length && h("details", { className: "sk-intake-log" },
+          h("summary", null, t("最近自动处理（{0}）", [recent.length])),
+          recent.map(({ task, at, applied }, i) => h("div", { key: i, className: "sk-intake-line" },
+            h("small", { title: boardTime(at) }, shortTime(at)),
+            manual(t(applied === "created" ? "已新建「{0}」" : "已更新「{0}」", [task.title]),
+              () => leave(() => onOpen(taskChoice(task))))))),
         watch?.incomplete && watch.enabled && h("p", { className: "sub" }, t("本次未能检查所有记录。已保留先前动态。")),
         watch?.unavailable && h("p", { role: "alert" }, t("本机跟踪记录无法读取，跟踪已暂停。")),
         watchError && h("p", { role: "alert" }, watchError),
@@ -403,20 +487,20 @@ function RecentIntake({ host, route, active, projects, tasks, watch, writeBlock,
           watch && !watch.unavailable && h("p", { className: "sub" },
             t("范围包括所选工具当前和新增的可访问本机目录。"),
             t("开启后每 5 分钟检查所选工具近 7 天的会话标题和活动时间。关掉看板后服务仍运行就会继续，服务重启会补查。"),
-            host.standalone && t("MiniMax Code 可能在看板关闭后暂停服务。"),
-            t("在本机记录待看动态和已确认的任务对应关系。后台不提取问答、不调用模型、不改卡。关闭跟踪会清除这些记录。")),
+            host.standalone && t("MiniMax Code 可能在看板关闭后暂停服务。")),
           watch?.enabled && h("p", { className: "sub" }, t("正在跟踪 · {0}", [watch.tools.map(toolNameOf).join(" · ")])),
-          h("div", { className: "sk-intake-line" },
-            action(t("查找所选工具"), () => leave(discover), disabled || !tools.length),
-            watch && !watch.unavailable && (!watch.enabled || !sameTools(watch.tools)) &&
-              action(watch.enabled ? t("更新跟踪范围") : t("授权并自动跟踪所选工具"), () => {
-                const save = () => manageWatch("intake.watch", { tools, instanceId: scope.epoch });
+          !watch || watch.unavailable ? action(t("查找所选工具"), () => leave(discover), disabled || !tools.length) :
+            h(IntakePermissions, { key: watch.revision, watch, route, enabled: aiEnabled, standalone: host.standalone,
+              disabled: disabled || !!writeBlock, tools, same: sameTools(watch.tools),
+              search: action(t("查找所选工具"), () => leave(discover), disabled || !tools.length),
+              save: automation => {
+                const save = () => manageWatch("intake.watch", { tools, instanceId: scope.epoch, ...(automation && { automation }) });
                 if (watching) leave(save); else save();
-              }, disabled || !tools.length || !!writeBlock),
-            watch?.enabled && action(t("关闭并清除跟踪记录"), () => {
-              const stop = () => manageWatch("intake.watch", { tools: [], instanceId: scope.epoch });
-              if (watching) leave(stop); else stop();
-            }, disabled || !!writeBlock))),
+              },
+              stop: watch.enabled && action(t("关闭并清除跟踪记录"), () => {
+                const stop = () => manageWatch("intake.watch", { tools: [], instanceId: scope.epoch });
+                if (watching) leave(stop); else stop();
+              }, disabled || !!writeBlock) })),
         toolsChanged && !busy && h("p", { className: "sub", role: "status" }, t("工具选择已变化。点击「查找所选工具」更新候选。")),
         result?.errors?.length > 0 && h("details", { className: "sk-source-warnings" },
           h("summary", null, t("部分工具未能检查")),

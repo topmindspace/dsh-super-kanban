@@ -105,15 +105,25 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
     };
     return { selected: { ...selected, owner, ...(connecting && { linkTarget: selected.link }) }, task: owner() };
   }
-  async function inspect(selected, { manual, history = false }, signal) {
+  async function inspect(selected, { manual, history = false, allowLatest }, signal) {
     if (selected.detached) return { revision: "pasted" };
     if (active >= 2) throw conflict(t("正在读取本地会话，请稍后重试"));
     const scoped = AbortSignal.any([lifetime.signal, signal, selected.signal].filter(Boolean));
     active++;
     try {
       const { row, input } = selected;
-      const result = await read({ turnRequest: { row, input, metadataOnly: manual, ...(history && { history }),
+      const exchange = all => read({ turnRequest: { row, input, metadataOnly: manual, ...(all && { history: true }),
         ...(row.tool === "dsh" && { dshHome: dshHome() }), language: currentLanguage() } }, { signal: scoped });
+      let result;
+      try { result = await exchange(history); }
+      catch (error) {
+        // Only the initial interactive AI preview may offer a labelled
+        // single-turn fallback. Never retry a denied, changed or stale read.
+        if (!allowLatest || !["incomplete", "oversize", "unsupported"].includes(error?.message)) throw error;
+        scoped.throwIfAborted();
+        selected.owner();
+        result = { ...await exchange(false), latestOnly: true };
+      }
       scoped.throwIfAborted();
       if (!result?.revision || (!manual && !result.insight)) throw new Error("unsupported");
       return result;
@@ -127,7 +137,9 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
       if (payload?.detached === true) {
         if (!known(payload, ["manual", "detached"]) || payload.manual !== true) throw invalid();
       } else if (!known(payload, ["token", "manual", "history",
-          ...(payload?.intake === true ? ["intake", "adviceTicket"] : standalone ? [] : ["nativeId"])]) ||
+          ...(payload?.intake === true ? ["intake", "adviceTicket", "allowLatest", "ignoreAdvice"] : standalone ? [] : ["nativeId"])]) ||
+          (payload.allowLatest !== undefined && (payload.allowLatest !== true || payload.history !== true)) ||
+          (payload.ignoreAdvice !== undefined && (payload.ignoreAdvice !== true || payload.adviceTicket !== undefined || payload.allowLatest)) ||
           (payload.history !== undefined && (typeof payload.history !== "boolean" || payload.manual)) ||
           typeof payload.token !== "string" || typeof payload.manual !== "boolean" ||
           (!standalone && !payload.intake && typeof payload.nativeId !== "string")) throw invalid();
@@ -136,12 +148,15 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
       // Re-open an AI recommendation only for the exact exchange used in
       // its preview. A new answer with an unchanged index timestamp counts.
       const advice = payload.adviceTicket === undefined ? null : tickets.get(payload.adviceTicket);
-      if (payload.adviceTicket !== undefined && (!advice || payload.history || payload.manual ||
-          advice.key.manual || advice.key.history || !advice.key.intake || advice.key.token !== payload.token ||
+      if (payload.adviceTicket !== undefined && (!advice || payload.history !== undefined || payload.manual ||
+          advice.key.manual || !advice.key.intake || advice.key.token !== payload.token ||
           advice.target !== target || advice.revoked?.aborted || advice.until <= Date.now())) throw stale();
       const grant = selected.intake && !payload.manual ? watchRevision?.() : null;
-      const result = await inspect(selected, payload, signal);
+      const automatic = !advice && !payload.manual && !payload.ignoreAdvice && !payload.allowLatest && selected.adviceVersion;
+      const request = automatic || advice?.key.history ? { ...payload, history: true } : payload;
+      const result = await inspect(selected, request, signal);
       if (signal.aborted || selected.signal?.aborted || target !== revision(selected.owner())) throw stale();
+      if (automatic && automatic !== result.revision) throw stale();
       if (advice && (advice.version !== result.revision || advice.until <= Date.now() ||
           tickets.get(payload.adviceTicket) !== advice)) throw stale();
       const now = Date.now(), ticket = randomUUID();
@@ -153,8 +168,12 @@ export function createTranscriptReview({ standalone, select, read, dshHome, getS
       // just the active project revisions, never task bodies or pasted text.
       const projectVersions = (selected.detached || selected.intake) &&
         new Map(getState().projects.filter(p => !p.archived).map(p => [p.id, p.updatedAt]));
-      tickets.set(ticket, { key: payload, revoked: selected.signal, until: now + 300000, target, version: result.revision, projectVersions, grant });
-      return { ticket, ...(result.insight && { insight: result.insight }),
+      // Replay exactly the scope that yielded the evidence. A failed history
+      // read on save must not silently turn into an unrelated last-turn read.
+      const { allowLatest, adviceTicket, ...key } = request;
+      if (result.latestOnly) delete key.history;
+      tickets.set(ticket, { key, revoked: selected.signal, until: now + 300000, target, version: result.revision, projectVersions, grant });
+      return { ticket, ...(result.latestOnly && { latestOnly: true }), ...(result.insight && { insight: result.insight }),
         ...(task && { owner: { id: task.id, createdAt: task.createdAt, updatedAt: task.updatedAt, title: task.title,
           status: task.status, progress: task.progress ?? null, nextSteps: task.nextSteps || [], reportedFiles: task.reportedFiles || [] } }) };
     },

@@ -11,7 +11,7 @@ import { verifyPortfolioMock } from "./portfolio-review.mjs";
 import { verifyToday, verifyTodayAdvisorRouteDrain, verifyTodayAdvisor, verifyUrgentToday, verifyScheduleConflict } from "./today.mjs";
 import { seedLongBoard, verifyLongBoard } from "./long-board.mjs";
 import { verifyDailyWork, verifyProjectTaskDestination } from "./daily-work.mjs";
-import { crossToolIntake, recentIntakeFixture, verifyRecentIntake, watchIntake } from "./recent-intake.mjs";
+import { crossToolIntake, recentIntakeFixture, verifyRecentIntake, watchIntake, automaticIntake } from "./recent-intake.mjs";
 import { splitSessionCards, verifySessionInbox, verifySplitSession } from "./session-inbox.mjs";
 import { verifyBoardWriteAccess } from "./board-write-access.mjs";
 import { verifyTaskTags } from "./task-tags.mjs";
@@ -218,6 +218,8 @@ try {
       await run("CrossToolIntake-" + language, crossTool.options, crossTool.verify);
       const watch = watchIntake(language);
       await run("WatchIntake-" + language, watch.options, watch.verify);
+      const automatic = automaticIntake(language);
+      await run("AutomaticIntake-" + language, automatic.options, automatic.verify);
       await run("SessionInbox", { extraTasks: 0, linkedContinuation: true }, (page, url, fixture) => verifySessionInbox(page, url, fixture, language));
       await run("TaskTags", { extraTasks: 2 }, (page, url, fixture) => verifyTaskTags(page, url, fixture, language));
       await run("DeadlineShortcut", { extraTasks: 2, overdueTasks: true }, (page, _url, fixture) => verifyDeadlineShortcut(page, fixture, language));

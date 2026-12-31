@@ -530,8 +530,8 @@ function SettingsModal({ standalone, settings, writeBlock, onRetryWrite, route, 
             h("div", null, h("b", null, t("使用 AI 分析会话")), h("p", { id: titleId + "-privacy" },
               t("开启后，所选模型会收到会话摘要，以及当前关联卡片的标题和状态（如有）。"),
               " ", draft.aiEnabled
-                ? (draft.autoScan ? t("自动扫描也可调用模型；验收由你确认。") : t("仅手动扫描和重新分析会发送会话摘要。验收由你确认。")) +
-                  " " + t("只有点击「AI 润色」才会发送续做草稿。")
+                ? (draft.autoScan ? t("自动扫描也可调用模型；验收由你确认。") : t("手动扫描和重新分析会发送会话摘要。验收由你确认。")) +
+                  " " + t("只有点击「AI 润色」才会发送续做草稿。") + " " + t("关闭此选项也会暂停跨工具自动研判。")
                 : t("关闭后，扫描和重新分析只用本地规则，续做草稿的「AI 润色」不可用。快聊（含「润色」模式）仍可单独调用模型。"))),
             h("button", { type: "button", className: cx("sk-switch", draft.aiEnabled && "on"), role: "switch",
               "aria-checked": draft.aiEnabled, "aria-label": t("使用 AI 分析会话"), "aria-describedby": titleId + "-privacy",
