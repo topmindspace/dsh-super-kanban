@@ -277,6 +277,9 @@ function SessionInbox({ feed, boardId, handoffBoard, host, projects, tasks, visi
         t("未能确认保存，请刷新看板后核对。"));
       return;
     }
+    if (draft.follow && !draft.fixed && feed.canFollow && !(await feed.changeFollow("add", row.id, data))) {
+      pushToast(t("任务已保存，自动补查未确认。请在收件箱核对。"), "info");
+    }
     // Stay on this list without reading a second reply. Resolve the receipt
     // against the live owner, never against an old title or a reused ID.
     if (nextId) {
@@ -343,7 +346,7 @@ function SessionInbox({ feed, boardId, handoffBoard, host, projects, tasks, visi
   const savedTask = savedRow && (sameTaskChoice(receipt, savedRow.task) ? savedRow.task :
     savedRow.shared?.find(item => sameTaskChoice(receipt, item)));
   const receiptName = savedTask && [destinations.get(savedTask.projectId), titles.get(savedTask.id) || savedTask.title].filter(Boolean).join(" · ");
-  const clear = () => { setOlder(null); setReceipt(null); setFilter("all"); setHidden(false); setQuery(""); feed.reset(); };
+  const clear = () => { setOlder(null); setReceipt(null); setFilter("all"); setHidden(false); setQuery(""); feed.forget?.(); feed.reset(); };
   const pause = button(t("暂停跟踪"), feed.pause, false, !!busy);
   const tracking = feed.watching && h("div", { className: "sk-inbox-line" },
     h("strong", null, feed.tracking), pause);
@@ -351,7 +354,7 @@ function SessionInbox({ feed, boardId, handoffBoard, host, projects, tasks, visi
     if (!standalone) return onExternal ? t("先选 DSH 会话，或从其他工具导入。选中后再读取回复。") :
       t("这里提取 DSH 会话。要从 MiniMax Code 等工具建卡，请到「项目」连接。");
     if (!source.list) return t("仅可提取当前会话。MiniMax 授权覆盖所有对话，“本次允许”在轻应用本次运行期间有效。");
-    return t("MiniMax 授权覆盖所有对话，“本次允许”在轻应用本次运行期间有效。最近 50 条先列标题，点选后才提取最新回复。");
+    return t("MiniMax 授权覆盖所有对话，“本次允许”在轻应用本次运行期间有效。最近 50 条先列标题，点选或开启自动补查后读取最新回复。");
   }
   const projectLabel = item => destinations.get(item.projectId) || t("未归属");
   const list = () => h(React.Fragment, null,
@@ -369,6 +372,16 @@ function SessionInbox({ feed, boardId, handoffBoard, host, projects, tasks, visi
       button(t("开启自动发现"), () => feed.watch(null), false, !!busy),
       note(t("轻应用运行时提醒新动态。只为已关联或跟踪的会话整理建议。关闭收件箱后仍继续，可随时暂停。"))),
     tracking,
+    feed.retryClear && h("div", { className: "sk-inbox-line", role: "alert" },
+      note(t("本页已暂停补查，本机记录尚未清除。")), button(t("重试清除"), feed.forget, false, !!busy)),
+    !feed.retryClear && feed.following?.length > 0 && h("details", { className: "sk-review-diff" },
+      h("summary", null, t("自动补查 · {0} 条会话", [feed.following.length])),
+      note(t("重开看板时只查这些会话的最新回复，超过最近 50 条也能查。不会自动改卡。")),
+      button(feed.checking ? t("正在补查…") : t("立即补查"), () => feed.checkSaved(true), false, !!busy || feed.checking),
+      feed.following.map(link => h("div", { key: link.key, className: "sk-inbox-line" },
+        h("span", null, titles.get(link.id), " · ", t("会话 {0}", [link.number]), " · ", t("至 {0}", [new Date(link.expiresAt).toLocaleDateString(displayLocale())])),
+        button(t("查看最新回复"), () => read(link.sessionId), false, !!busy),
+        button(t("停止补查"), () => feed.changeFollow("remove", link.sessionId), false, !!busy)))),
     boardId && h(ReconcileProgress, { feed, boardId, projects, handoffBoard, onCommitment: setCommitment, disabled: !canCreate || expired || !!busy, onRefresh }),
     feed.check && h("section", { className: "sk-catchup", role: "status" },
       h("strong", null, t("已核对 {0} 个关联会话 · {1} 个有更新", [feed.check.seen, feed.check.newer])),
@@ -509,7 +522,16 @@ function SessionInbox({ feed, boardId, handoffBoard, host, projects, tasks, visi
     field(t("下一步"), "steps", 2, 840),
     !task && field(t("验收条件"), "criteria", 2, 600),
     h(SessionActions, { draft, change, update, busy: !!busy || newer || running || conflict }),
-    standalone && note(t("保存时仅用会话指纹匹配后续进展，不保存原始会话 ID。")));
+    feed.canFollow && !feed.retryClear && !running && !expired && !uncertain && !conflict && !newer &&
+      h("div", { className: "sk-inbox-summary" },
+        draft.fixed ? (feed.following.some(link => link.sessionId === row.id)
+          ? button(t("停止补查"), () => feed.changeFollow("remove", row.id), false, !!busy)
+          : button(t("开启自动补查"), () => feed.changeFollow("add", row.id, task), false, !!busy || !canCreate)) :
+          h("label", { className: "sk-inbox-check" },
+            h("input", { type: "checkbox", checked: !!draft.follow, disabled: !!busy || !canCreate,
+              onChange: e => setDraft({ ...draft, follow: e.target.checked }) }), t("保存后自动补查此会话")),
+        note(t("开启后，会话 ID 单独保存在本机，30 天内有效。重开或返回看板时按授权读取最新回复，只提示进展。"))),
+    standalone && note(t("任务卡只保存会话指纹。自动补查设置不会备份或同步。")));
   return h("div", { className: "sk-modal-mask", "data-window-drag-exclude": "" },
     h("section", { ref, className: "sk-modal sk-session-inbox", role: "dialog", "aria-label": t("会话收件箱"),
       "aria-modal": commitment ? undefined : "true", inert: commitment ? inertProp(true) : undefined },
@@ -555,7 +577,7 @@ function SessionInbox({ feed, boardId, handoffBoard, host, projects, tasks, visi
         recap ? h(React.Fragment, null, button(t("返回列表"), close),
           button(t("打开任务"), () => { setDraft(null); onOpen(latest.id); }, true, !!busy || expired)) :
         h(React.Fragment, null,
-          !draft && (feed.items.length > 0 || feed.check) && button(t("清空并停止"), clear, false, !!busy),
+          !draft && (feed.items.length > 0 || feed.check || feed.following?.length > 0 || feed.checking) && button(t("清空并停止"), clear, false, !!busy),
           draft && button(t("返回列表"), close, false, !!busy),
           !draft && button(t("关闭"), onClose, false, !!busy),
           draft && (uncertain || conflict || newer || !canCreate) && button(t("复制草稿"), () => copyWithToast(

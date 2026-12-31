@@ -27,6 +27,12 @@ function mergeSessionRows(previous, incoming, replace = false) {
       next.set(old.id, old);
       continue;
     }
+    // Returning to a tab can deliver the very same revision. Never replace
+    // an active review or reset a previously dismissed suggestion in that case.
+    if (value.followed && old?.hostStamp === value.stamp && (old.selected || old.followed || old.event)) {
+      next.set(old.id, old);
+      continue;
+    }
     const newStamp = value.stamp && old?.hostStamp !== value.stamp;
     const changed = !old || newStamp || old.status !== value.status || value.event;
     const keep = !changed && !value.selected;

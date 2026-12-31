@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- MiniMax 开发版同包提供可选聊天提醒。在会话收件箱为指定关联开启自动补查后，重开看板可按 ID 查询最近 50 条之外的最新回复。建议须手动确认，本机补查记录不备份、不同步。
+- 新增 `node scripts/check-host-updates.mjs`，分别检查 DSH 并行版本和 MiniMax Code macOS 更新，不改兼容范围。
+- **English.** MiniMax bundles optional chat reminders and opt-in checks for selected linked chats beyond the latest 50. Review updates before applying them. Local checks stay out of backups and sync. A read-only command checks parallel DSH releases and MiniMax Code macOS updates.
+
 ## [0.13.3] - 2026-12-30
 
 DSH 插件 `0.13.3` 和 MiniMax Code 轻应用 `0.2.4` 独立发布。升级前请暂停同步，导出含附件的完整备份。

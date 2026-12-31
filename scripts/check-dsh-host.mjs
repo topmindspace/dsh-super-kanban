@@ -7,8 +7,14 @@ import { pathToFileURL } from "node:url";
 import { ROOT, compareSemver } from "./check-version.mjs";
 import { assertReceivedTasks, packageInfo, testDsh } from "./dsh-test-host.mjs";
 
-export function latestDshTag(refs) {
-  let latest;
+export function officialDshRefs() {
+  return execFileSync("git", [
+    "ls-remote", "--tags", "--refs", "https://github.com/deepseek-ai/deepseek-harness.git", "refs/tags/dsh-v*",
+  ], { encoding: "utf8", timeout: 30000, stdio: "pipe", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+}
+
+export function dshTags(refs) {
+  const tags = [];
   for (const line of refs.split(/\r?\n/)) {
     const match = /^([a-f0-9]{40})\s+refs\/tags\/dsh-v(.+)$/u.exec(line);
     if (!match) continue;
@@ -17,10 +23,14 @@ export function latestDshTag(refs) {
     try { compareSemver(version, version); } catch { continue; }
     const identifiers = version.split("+")[0].replace("-", ".").split(".");
     if (identifiers.some(part => /^0\d+$/u.test(part))) continue;
-    if (!latest || compareSemver(version, latest.version) > 0) latest = { version, sha };
+    tags.push({ version, sha });
   }
-  if (!latest) throw new Error("No official DSH version tags found");
-  return latest;
+  if (!tags.length) throw new Error("No official DSH version tags found");
+  return tags.sort((a, b) => compareSemver(b.version, a.version));
+}
+
+export function latestDshTag(refs) {
+  return dshTags(refs)[0];
 }
 
 export function inspectHost({ source, index, boot, version, latest }) {
@@ -59,9 +69,7 @@ async function main([cli, ...flags]) {
   }
   let host, phase = "checking upstream tags";
   try {
-    const latest = flags.includes("--latest") ? latestDshTag(execFileSync("git", [
-      "ls-remote", "--tags", "--refs", "https://github.com/deepseek-ai/deepseek-harness.git", "refs/tags/dsh-v*",
-    ], { encoding: "utf8", timeout: 30000, stdio: "pipe", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } })) : null;
+    const latest = flags.includes("--latest") ? latestDshTag(officialDshRefs()) : null;
     if (latest) console.log("Highest official tag:", "dsh-v" + latest.version, latest.sha);
     phase = "loading the trusted npm CLI and its app-boot";
     host = testDsh(cli);

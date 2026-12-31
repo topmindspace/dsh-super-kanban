@@ -75,13 +75,18 @@ Consider this fictional reply. “Fixed the sign-in button. The English interfac
 
 | Action | What it reads or sends |
 | --- | --- |
+| Check this chat automatically after saving (development build) | Off by default. Reopening or returning to the board checks the latest reply by ID, including chats outside the most recent 50 |
 | Track this chat | Off by default. Listens for that chat’s updates while the Mini App runs, even when the inbox closes |
 | Start auto-discovery | Off by default. Events across chats may include replies. Only tracked chats and those linked to open tasks get local suggestions. Others contribute metadata only |
 | Pause tracking | Stops events but keeps suggestions. Unloading the page also stops tracking. Unlinking a task leaves separate tracking active |
 | Check linked chats for updates | Compares timestamps with up to 50 recent chats. Select a chat to read its latest reply. Intermediate offline turns cannot be replayed |
 | Refine with AI → Confirm refinement | Sends the extracted title and up to 4,000 characters of the latest final reply once. Manual edits and pasted earlier replies stay out of this request |
 
-Tracking never calls AI, changes cards or accepts work automatically. Select **Clear and stop** in the list to clear unsaved suggestions and chat titles.
+**The development build includes the reminder extension in the same installation.** In a local chat, use `/kanban-remind en` for English, `/kanban-remind on` for Chinese or `/kanban-remind off` to disable it. A reminder can appear after a successful turn even with the board closed. It operates independently of automatic checks and never forwards chat content or calls a model.
+
+**Catch up after a break.** Select **Check this chat automatically after saving** when creating or linking a task. For an existing link, extract the original chat again and select **Enable automatic checks**. A fingerprint alone cannot recover an ID. Open the board from the original chat to extract it. Use **Automatic checks** in the inbox to check now or stop individual checks. You can select up to 20 chats. A stopped board records no intermediate turns. When reopened it checks the latest permitted replies. Ask next time can prompt again.
+
+Tracking never calls AI, changes cards or accepts work automatically. Select **Clear and stop** in the list to clear unsaved suggestions and local automatic checks.
 
 ## Batch creation and chat controls
 
@@ -97,6 +102,7 @@ While the board runs an AI analysis, its chat tools pause for all chats to preve
 
 ## Data & access
 
+- **Automatic checks in the development build.** Opting in stores chat IDs, fingerprints, link identifiers and expiry times separately in `context.dataDir/super-kanban/session-follow.json`. This local plaintext file contains no chat text and stays out of backups, sync and MCP. Entries expire after 30 days and are removed on the next check or board save. Unlinking, archiving, completing or deleting the task also ends the check. A host permission denial clears the list.
 - **Chat controls.** The host-managed MCP tools use a separate grant on the board. Task results may enter chat history or reach the model.
 - **Chats.** `session:read` covers every user chat, even when you pick one. Check access under **Mini Apps → Installed → App actions → View details**. Some versions use permission switches. After revocation the app may learn of a denial on its next read. Saved cards remain.
 - **Agent.** Confirm each request for refinement, ranking, planning or review. The host agent runs through `agent:run` and may use remote models, credits, files, shell commands and tools. The board requests text only, denies tool requests and tries to cancel when a tool starts. Preauthorized actions may still run. Stopped or timed-out requests may still incur charges.
@@ -142,6 +148,8 @@ The version in `.minimax-plugin/plugin.json` must match the release tag. The min
 </details>
 
 ## Tested environment
+
+**Development build on MiniMax Code 3.1.31, macOS arm64.** An isolated desktop profile loaded the local combined package and tested main chat events with the board stopped, a standalone window and denied access. A local model stub supplied the reply. Packaged browser tests used a simulated chat bridge for automatic checks and revocation.
 
 **0.2.4 trial on MiniMax Code 3.1.30, macOS arm64.** A live model searched and created tasks in an isolated Mini App. Cross-tool suggestions, batch creation, duplicate handling and undo used synthetic chats. Windows desktop testing is pending.
 

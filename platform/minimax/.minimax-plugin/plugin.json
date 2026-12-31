@@ -14,5 +14,6 @@
   ],
   "apps": [],
   "skills": [],
+  "hooks": ["hooks/hooks.json"],
   "mcpServers": ["servers.mcp.json"]
 }

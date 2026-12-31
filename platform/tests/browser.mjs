@@ -11,6 +11,7 @@ import { createEmptyState } from "../../server/store.mjs";
 import { verifyRecoveryIsolation } from "../../tests/browser/recovery-isolation.mjs";
 import { packagedHost } from "./packaged-host.mjs";
 import { inboxAndBackup } from "./inbox-and-backup.mjs";
+import { verifyAutomaticChecks } from "./session-follow.mjs";
 import { verifyChatIdentity } from "./session-identity.mjs";
 import { verifyExternalSessions } from "./external-sessions.mjs";
 import { verifyProjectFocusUI } from "../../tests/browser/project-focus.mjs";
@@ -451,6 +452,7 @@ try {
   assert.deepEqual(errors, []);
   await inboxAndBackup(browser, url);
   await verifyChatIdentity(browser, url);
+  await verifyAutomaticChecks(chromiumHost, home);
   await verifyRecoveredBoard(chromiumHost, home);
   await verifyProjectWork(chromiumHost, home);
   await verifyScheduledBriefs(chromiumHost, home);

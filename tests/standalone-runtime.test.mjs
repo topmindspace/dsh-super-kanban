@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -669,4 +669,126 @@ test("Mini App personal plans need no workspace or session and have board-local 
   assert.equal(result.status, "done");
   assert.equal(result.acceptedAt, undefined);
   assert.equal((await other.state()).tasks.length, 0);
+});
+
+const followKey = id => createHash("sha256").update("mm-session/v1:" + id).digest("hex");
+async function followDraft(board, sessionId) {
+  const { id, createdAt, updatedAt } = await board.run("task.create", {
+    title: "Private review", captureKey: followKey(sessionId), captureStamp: 17,
+  });
+  return { action: "add", id, createdAt, updatedAt, sessionId };
+}
+
+test("session follow is explicit, private, restart-safe and scoped to the current owner and board", async t => {
+  const { open } = fixture(t);
+  let board = open();
+  const { boardId } = (await board.state()).storage;
+  const post = input => request(board.service, "/session-follow", { boardId, ...input });
+  const sessionId = "private-" + randomUUID(), draft = await followDraft(board, sessionId);
+  assert.deepEqual((await post({ action: "list" })).data, { ok: true, rows: [] });
+  assert.equal((await request(board.service, "/session-follow")).status, 403);
+  assert.equal((await post({ ...draft, sessionId: "../unsafe" })).status, 400);
+  assert.equal((await post({ ...draft, text: "no transcript" })).status, 400);
+  assert.equal((await post({ action: "add", sessionId })).status, 400);
+  for (const extra of [{ boardId: "wrong" }, { sessionId: "other" }, { id: "other" },
+    { createdAt: "wrong" }, { updatedAt: "wrong" }]) {
+    assert.equal((await post({ ...draft, ...extra })).status, 409);
+  }
+  const start = Date.now(), added = await post(draft), ttl = 30 * 86400000;
+  assert.equal(added.status, 200);
+  const { expiresAt } = added.data.rows[0];
+  assert.ok(expiresAt >= start + ttl && expiresAt <= Date.now() + ttl);
+  assert.deepEqual(added.data.rows, [{ id: draft.id, createdAt: draft.createdAt, sessionId, key: followKey(sessionId), expiresAt }]);
+  const dir = path.join(board.dataDir, "super-kanban");
+  const sidecar = path.join(dir, "session-follow.json");
+  if (process.platform !== "win32") assert.equal(fs.statSync(sidecar).mode & 0o077, 0);
+  assert.equal(fs.readFileSync(sidecar, "utf8").includes("Private review"), false);
+  for (const result of [await board.state(), (await request(board.service, "/export")).data,
+    fs.readFileSync(path.join(dir, "state.json"), "utf8")]) {
+    assert.equal(JSON.stringify(result).includes(sessionId), false);
+  }
+  board.stop();
+  board = open();
+  assert.deepEqual((await post({ action: "list" })).data, added.data);
+  assert.deepEqual((await post({ action: "remove", sessionId })).data.rows, []);
+  assert.equal(fs.readFileSync(sidecar, "utf8").includes(sessionId), false);
+  assert.equal((await post(draft)).data.rows.length, 1);
+  assert.deepEqual((await post({ action: "clear" })).data.rows, []);
+  assert.equal(fs.readFileSync(sidecar, "utf8").includes(sessionId), false);
+  const dsh = createKanbanService({ ctx: { logger: { info() {}, warn() {} } } });
+  try { assert.equal((await request(dsh, "/session-follow", { boardId, action: "list" })).status, 404); }
+  finally { dsh.stop(); }
+});
+
+test("session follow never revives on unlink/relink, reopen, unarchive, deletion or replacement", async t => {
+  const board = fixture(t).open();
+  const { boardId } = (await board.state()).storage;
+  const post = input => request(board.service, "/session-follow", { boardId, ...input });
+  for (const reason of ["unlink", "done", "archive", "delete", "restore"]) {
+    const sessionId = randomUUID(), draft = await followDraft(board, sessionId), { id } = draft;
+    assert.equal((await post(draft)).data.rows.length, 1);
+    if (reason === "unlink") {
+      const captureKey = followKey(sessionId);
+      const released = await board.run("task.update", { id, expectedUpdatedAt: draft.updatedAt, patch: { unlinkCapture: captureKey } });
+      await board.run("task.update", { id, expectedUpdatedAt: released.updatedAt, patch: { captureKey, captureStamp: 17 } });
+    } else if (reason === "done") {
+      await board.run("task.accept", { id });
+      await board.run("task.move", { id, status: "backlog" });
+    } else if (reason === "archive") {
+      await board.run("task.archive", { id, archived: true });
+      await board.run("task.archive", { id, archived: false });
+    } else if (reason === "delete") {
+      await board.run("task.delete", { id });
+      await followDraft(board, sessionId);
+    } else {
+      const backup = (await request(board.service, "/export")).data;
+      const { expectedSavedAt, backupHash } = (await request(board.service, "/backup/preview", backup)).data.data;
+      const restored = await request(board.service, "/backup/restore", backup, {
+        "x-super-kanban-expected-saved-at": expectedSavedAt, "x-super-kanban-backup-hash": backupHash,
+      });
+      assert.equal(restored.status, 200);
+    }
+    assert.deepEqual((await post({ action: "list" })).data.rows, [], reason);
+  }
+});
+
+test("session follow caps active grants, never renews on read and expires on the deadline", async t => {
+  const board = fixture(t).open();
+  const { boardId } = (await board.state()).storage;
+  const post = input => request(board.service, "/session-follow", { boardId, ...input });
+  const first = await followDraft(board, randomUUID());
+  assert.equal((await post(first)).data.rows.length, 1);
+  for (let i = 1; i < 20; i++) assert.equal((await post(await followDraft(board, randomUUID()))).data.rows.length, i + 1);
+  const blocked = await post(await followDraft(board, randomUUID()));
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.data.message, "session-follow-limit");
+  const renewed = (await post(first)).data.rows;
+  assert.equal(renewed.length, 20);
+  const end = Math.max(...renewed.map(row => row.expiresAt));
+  t.mock.method(Date, "now", () => end);
+  assert.deepEqual((await post({ action: "list" })).data.rows, []);
+  t.mock.restoreAll();
+  assert.deepEqual((await post({ action: "list" })).data.rows, []);
+});
+
+test("session follow checks secondary links under the board lease and fails closed on a damaged private file", async t => {
+  const { open } = fixture(t), board = open(), sessionId = randomUUID();
+  const { boardId } = (await board.state()).storage;
+  const first = await followDraft(board, randomUUID());
+  const next = await board.run("task.update", { id: first.id, expectedUpdatedAt: first.updatedAt,
+    patch: { captureKey: followKey(sessionId), captureStamp: 14, appendCapture: true } });
+  const other = open();
+  const post = (target, input) => request(target.service, "/session-follow", { boardId, ...input });
+  const added = await post(board, { ...first, sessionId, updatedAt: next.updatedAt });
+  assert.equal(added.status, 200);
+  assert.deepEqual((await post(other, { action: "list" })).data, added.data);
+  await board.run("task.update", { id: first.id, expectedUpdatedAt: next.updatedAt, patch: { unlinkCapture: followKey(first.sessionId) } });
+  assert.equal((await post(other, { action: "list" })).status, 409);
+  assert.deepEqual((await post(board, { action: "list" })).data, added.data);
+  const sidecar = path.join(board.dataDir, "super-kanban", "session-follow.json");
+  fs.writeFileSync(sidecar, "{broken");
+  assert.equal((await post(board, { action: "list" })).status, 503);
+  await board.run("task.create", { title: "Unrelated work" });
+  assert.equal(fs.readFileSync(sidecar, "utf8"), "{broken");
+  assert.deepEqual((await post(board, { action: "clear" })).data.rows, []);
 });

@@ -307,6 +307,12 @@ DSH 首次正式保存看板或首次读取有效的旧版看板时，持写锁�
 本机账本保留最近三个实际预留过额度的不同本地日期。跨时区返回其中一天时，按该日预留数和当前记录的较高值计算剩余额度。兼容旧版单日账本，不跨日搬移成功次数和 token。
 `usage.calls` 统计成功的研判与润色。`usage.tokens` 累加模型服务实际报告的 token，涵盖纠错重试及失败尝试。恢复旧备份时保留当日预算和用量的较高值。
 
+### POST `/session-follow`（仅 MiniMax 轻应用）
+
+开发版的本机自动补查设置，仅供通过宿主认证的看板页面使用。JSON 请求包含 `boardId` 和 `action`。用 `list` 查询、`clear` 清空、`remove` 按 `sessionId` 取消。用 `add` 时提供 `sessionId, id, createdAt, updatedAt`，服务在写锁内核对任务版本、唯一归属和会话指纹。最多 20 条，单条 30 天有效，列表读取不会续期。
+
+成功返回 `{ok:true, rows:[{sessionId,id,createdAt,key,expiresAt}]}`，有效期使用毫秒时间戳。关联失效或达到上限返回 409。会话 ID 只保留在本机私有文件中，不写入任务、备份、同步包或 MCP。宿主的对话授权另行检查，收到拒绝时清除设置。
+
 ### GET `/job-receipts`（仅 DSH）
 
 请求参数为任务的 `id`、`createdAt`、`updatedAt`。沿用 DSH 所有者鉴权。仅当本机设置 `settings.jobReceipts` 为 `true` 时读取，默认关闭时返回 403，任务版本冲突返回 409。返回 `{ ok: true, jobs: [{ nodeId, runId, status, updatedAt }] }`，无匹配时数组为空。只读当前运行的状态。文件格式、限制和重跑规则见[后台作业回执](JOB-RECEIPTS.md)。不提供派发、重试或验收写入口。

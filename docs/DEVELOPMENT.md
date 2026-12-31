@@ -245,6 +245,8 @@ await page.screenshot({ path: "board-light.png" });
 
 ### 手动核对 DSH 宿主
 
+先运行 `node scripts/check-host-updates.mjs`。它只读查询 DSH 官方 Git 标签和 MiniMax Code 国内 macOS 正式更新源。DSH 按每条固定的主、次、补丁版本线分别对比，能发现较早分支后来发布的新候选版。MiniMax 对比英文安装指南中最新的 macOS 实测版本。退出码 `0` 表示未发现更高版本，`1` 表示有待验版本，`2` 表示至少一端未能核实。检查不会下载宿主或改变兼容范围。发现新版本后请单独验证，不能据此认定兼容。
+
 使用已核对来源的官方 npm CLI 可执行文件。脚本会执行它并加载相邻的 `@deepseek-ai/dsh-app-boot`，仅适用于能解析该模块的安装。下例假设 `DSH_CLI` 已指向这个文件。
 
 ```bash
