@@ -14,6 +14,13 @@ const { inboxRequest, sessionChange, sessionDraft, refreshSessionDraft, sessionI
   code + "\n;({ inboxRequest, sessionChange, sessionDraft, refreshSessionDraft, sessionInsight, sessionOwnerLookup, sessionWording, sessionTargets, suggestedSessionTarget, sessionWatermark, catchupReport, mergeSessionRows, replyChanges, replySnapshot })",
   { createSessionInsights, CAPTURE_LINK_LIMIT, captureLinks, sessionStepChoices, t: s => s, setTimeout, clearTimeout, AbortController, URL });
 
+test("returning to a Mini App keeps the current review for the same host revision", () => {
+  const row = { id: "fixture", title: "Review", order: 2, selected: true, stamp: 8, hostStamp: 8, status: "idle" };
+  const update = { id: row.id, title: row.title, order: 3, followed: {}, stamp: 8, status: "idle" };
+  assert.equal(mergeSessionRows([row], [update])[0], row);
+  assert.equal(mergeSessionRows([row], [{ ...update, stamp: 9 }])[0].order, 3);
+});
+
 test("link and review-only operations never replace notes with their displayed translation", () => {
   const row = { id: "chat", stamp: 15 };
   const insight = sessionInsight({ title: "Event", text: "Summary: Handout ready" });

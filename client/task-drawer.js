@@ -203,7 +203,7 @@ function CaptureLinks({ task, feed, busy, reviewRemoval }) {
         "aria-label": rows.length > 1 ? t("解除关联") + " · " + link.label : undefined,
         onClick: event => reviewRemoval(event, undefined, link) }, t("解除关联")))),
     rows.some(row => !row.title) && h("p", { className: "sk-note-tiny" },
-      t("只保存会话指纹。可在收件箱补查近期会话后核对标题。")));
+      t("卡片只保存会话指纹。可在会话收件箱核对标题和自动补查设置。")));
 }
 
 function CaptureRemovalDialog({ receipt, task, guarded, onClose, onChanged, pushToast }) {

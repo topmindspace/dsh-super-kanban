@@ -30,6 +30,7 @@ import { dateOnly, validProjectMemories, normalizeProjects, normalizeTaskPlannin
 import { importStart, importTarget, normalizeRefs, normalizeConnections, normalizeSourceScanIssues, normalizeExternalExclusions, validExternalExclusion, sourceKey, REF_LIMIT, SOURCE_IGNORE_LIMIT, validSourceId, localFileRecord, FILE_LIMIT } from "./source-records.mjs";
 
 import { normalizeSessionExclusions } from "./session-exclusions.mjs";
+import { pruneSessionFollows } from "./session-follow.mjs";
 
 export const STORE_VERSION = 2;
 // Only local quarantined writes use this envelope. An older v2 host sees a
@@ -1355,6 +1356,7 @@ export function createStore({ dshHome, dataDir, logger } = {}) {
         // the old board and its independent fence in place.
         if (releasing) recordRecovery({ release: data.pairEpoch });
         if (entering) recordRecovery({ before: stamps.get(stateFile) });
+        if (standalone && file === stateFile) pruneSessionFollows(dir, data);
         writeJson(file, data, false, json, file === stateFile);
       } catch (error) {
         if (entering && recoveryStamp) clearRecovery();

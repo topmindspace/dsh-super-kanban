@@ -44,6 +44,7 @@ From DSH plugin `0.13.3` and MiniMax Mini App `0.2.4`, **AI chat controls** are 
 
 ### Where data lives
 
+- **Development build, MiniMax only.** The optional in-chat reminder uses transient turn state and does not send chat content to the Mini App. Automatic checks require a separate opt-in per linked chat. The Mini App stores the original chat ID and binding in plaintext in `context.dataDir/super-kanban/session-follow.json`. Protect that directory. Entries are valid for 30 days and pruned on access or board writes. The file is excluded from exports, sync, MCP and model requests. The host's chat permission applies to all user chats. Only selected IDs are automatically queried, on reopen or returning to the page. A denial is detected on read. Use **Clear and stop** before changing accounts or sharing a device.
 - In MiniMax Code Mini App 0.2.2 and later, manual package transfers and incoming paired packages use private temporary directories under `context.dataDir/super-kanban/`. Allow space there for the upload and its decrypted copy. DSH continues to use the system temporary directory. Pairing has a separate opt-in for the exchange folder.
 - The Mini App stores its board in `context.dataDir/super-kanban/`. Both editions may retain restore points, delivery copies, local pairing credentials, sync history and encrypted scheduled backups. Protect each directory separately. See the [file inventory](docs/INSTALL.md).
 

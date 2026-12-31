@@ -55,6 +55,14 @@ function miniMaxConversations(app) {
   };
   const cancel = id => { try { Promise.resolve(app.agent.cancel(id)).catch(() => {}); } catch {} };
   return Object.freeze({
+    async follow(payload, signal) {
+      checkMiniMaxRead(signal);
+      const result = await apiRequest("/session-follow", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload), signal: signal || AbortSignal.timeout(5000), cache: "no-store" });
+      checkMiniMaxRead(signal);
+      if (!result?.ok || !Array.isArray(result.rows) || result.rows.length > 20) throw new Error("follow-unavailable");
+      return result.rows;
+    },
     onReadDenied(listener) {
       denied.add(listener);
       return () => denied.delete(listener);

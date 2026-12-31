@@ -172,6 +172,7 @@ export const REQUIRED_SERVER_FILES = [
   "server/ptc-dispatch.mjs",
   "server/private-sidecar.mjs",
   "server/handoff-wait.mjs",
+  "server/session-follow.mjs",
   "server/package-lock.mjs",
   "server/sync-baseline.mjs",
   "server/sync-plan.mjs",

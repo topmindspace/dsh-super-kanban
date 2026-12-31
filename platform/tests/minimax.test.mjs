@@ -375,6 +375,14 @@ test("MiniMax ZIP installs independently and serves only the standalone owner bo
   const plugin = JSON.parse(await read(".minimax-plugin/plugin.json"));
   assert.equal(plugin.name, "super-kanban");
   assert.equal(plugin.schemaVersion, 1);
+  assert.deepEqual(plugin.hooks, ["hooks/hooks.json"]);
+  assert.deepEqual(JSON.parse(await read(plugin.hooks[0])), { modules: ["./register.tsx"] });
+  assert.deepEqual(names.filter(name => name.startsWith("super-kanban/hooks/")).sort(), [
+    "super-kanban/hooks/hooks.json", "super-kanban/hooks/register.tsx", "super-kanban/hooks/state.ts",
+  ]);
+  const reminder = String(await read("hooks/register.tsx"));
+  assert.match(reminder, /export const register: Register/);
+  assert.doesNotMatch(reminder, /ctx\.(?:store|mcp|http|agent|model|prompt)\b|e\.(?:answer|input|output)\b|e\.prompt\??\./);
   assert.deepEqual(plugin.mcpServers, ["servers.mcp.json"]);
   const mcp = JSON.parse(await read(plugin.mcpServers[0]));
   assert.equal(mcp.schemaVersion, 1);

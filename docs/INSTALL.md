@@ -39,7 +39,7 @@ https://github.com/topmindspace/dsh-super-kanban/tree/minimax-dist/super-kanban
 
 **第一次使用**　在「今日」输入一件事，回车保存。演示里的「河畔夜市」是虚构示例，安装后不会自动出现。[跟着示例试一遍](WORKFLOWS.md#第一次打开看板)
 
-只安装可信来源的插件。DSH 新看板默认用本机规则扫描会话，可在「看板设置」关闭。MiniMax 的会话跟踪默认关闭，读取授权覆盖全部对话。只记待办无需使用模型。[数据与权限](../SECURITY.md)
+只安装可信来源的插件。DSH 新看板默认用本机规则扫描会话，可在「看板设置」关闭。MiniMax 的会话跟踪默认关闭，读取授权覆盖全部对话。只记待办无需使用模型。开发版把聊天提醒扩展与轻应用放在同一个插件目录，更新时保留整个目录结构。[自动补查的本机记录和停用方式](../platform/minimax/README.zh-CN.md#自动跟进和-ai-授权)[数据与权限](../SECURITY.md)
 
 ---
 

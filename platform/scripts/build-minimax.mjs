@@ -12,6 +12,7 @@ const ID = "super-kanban";
 const OUTPUT = join(ROOT, "dist/minimax");
 const PACKAGE_FILES = [
   ".minimax-plugin/plugin.json", "package.json", "catalog.json", "icon.png", "servers.mcp.json",
+  "hooks/hooks.json", "hooks/register.tsx", "hooks/state.ts",
   "miniapp/miniapp.json", "miniapp/node/server.mjs", "miniapp/node/board-mcp.mjs",
   "README.md", "README.zh-CN.md",
 ];

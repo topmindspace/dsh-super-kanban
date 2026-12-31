@@ -10,6 +10,7 @@ import { describeBackupAgent } from "./backup-agent.mjs";
 import { createBackupSchedule } from "./backup-schedule.mjs";
 import { createBriefSchedule } from "./brief-schedule.mjs";
 import { createHandoffWaits } from "./handoff-wait.mjs";
+import { sessionFollow } from "./session-follow.mjs";
 import { commandPlan, standaloneCommand, standaloneDataDir, standaloneRoute } from "./board-runtime.mjs";
 import { isSimpleTodo, sessionStepChoices } from "./session-plan.mjs";
 import { captureFields, applyCaptureFields, assertCaptureOwner, mergedCapturesMatch, assertInboxVersion, inboxVersion, reviewedProgress } from "./session-capture.mjs";
@@ -5695,6 +5696,15 @@ export function createKanbanService({ ctx: hostContext, runtime, syncHome, aiSca
           (readersBlocked() && route === "/sessions"))) {
         req.resume?.();
         throw recoveryConflict();
+      }
+      if (standalone && method === "POST" && route === "/session-follow") {
+        if (!/^application\/json(?:\s*;|\s*$)/i.test(req.headers?.["content-type"] || "")) throw badRequest("invalid-content-type");
+        const instance = boardInstanceId;
+        const input = await readBody(req, { limit: 4096 });
+        if (stopped || instance !== boardInstanceId) throw conflict("session-follow-stale");
+        if (state.recoveryRequired && input?.action !== "clear") throw recoveryConflict();
+        json(res, 200, { ok: true, rows: sessionFollow(store, boardId, state, input) });
+        return;
       }
       if (packageOp) {
         if (route === "/backup-schedule") {
