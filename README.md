@@ -66,6 +66,8 @@ DSH 插件 `dsh-super-kanban@0.13.3`，MiniMax Code 轻应用 `0.2.4`（[ZIP](ht
 
 DSH `0.4.0-rc.2` 和 `0.4.1-alpha.1` 的官方 CLI 均要求 Node.js `^24.22.3 || >=26.13.1`。
 
+**仅限未发布源码** DSH `>=0.2.1-rc.5`。后续正式版和预发布版均可尝试加载，具体功能取决于宿主接口和授权。已核验版本单独记录。已发布包仍使用上面的范围。
+
 </details>
 
 <details>
@@ -73,7 +75,7 @@ DSH `0.4.0-rc.2` 和 `0.4.1-alpha.1` 的官方 CLI 均要求 Node.js `^24.22.3 |
 
 源码开发需要 Node.js `>=22.19.0`。[独立 CLI 要求](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/INSTALL.md#桌面版与独立-cli-的-node-版本)
 
-DSH 会在加载前检查兼容范围，预发布版也参与匹配。我们逐版验证后才加入新的预发布版。在开发目录可运行 `node scripts/check-dsh-host.mjs <官方 npm CLI 路径>`，分别查看源码和已发布条目的准入结果。
+在开发目录可运行 `node scripts/check-dsh-host.mjs <官方 npm CLI 路径>`，分别查看源码和已发布条目的准入结果。
 
 [已发布版本](https://github.com/topmindspace/dsh-super-kanban/releases) · [更新记录](https://github.com/topmindspace/dsh-super-kanban/blob/main/CHANGELOG.md) · [贡献指南](https://github.com/topmindspace/dsh-super-kanban/blob/main/CONTRIBUTING.md) · [开发与测试](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/DEVELOPMENT.md) · [投稿与发布](https://github.com/topmindspace/dsh-super-kanban/blob/main/docs/RELEASE.md)
 

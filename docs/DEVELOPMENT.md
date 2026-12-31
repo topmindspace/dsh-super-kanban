@@ -245,7 +245,7 @@ await page.screenshot({ path: "board-light.png" });
 
 ### 手动核对 DSH 宿主
 
-先运行 `node scripts/check-host-updates.mjs`。它只读查询 DSH 官方 Git 标签和 MiniMax Code 国内 macOS 正式更新源。DSH 按每条固定的主、次、补丁版本线分别对比，能发现较早分支后来发布的新候选版。MiniMax 对比英文安装指南中最新的 macOS 实测版本。退出码 `0` 表示未发现更高版本，`1` 表示有待验版本，`2` 表示至少一端未能核实。检查不会下载宿主或改变兼容范围。发现新版本后请单独验证，不能据此认定兼容。
+先运行 `node scripts/check-host-updates.mjs`。它只读查询 DSH 官方 Git 标签和 MiniMax Code 国内 macOS 正式更新源。DSH 从 0.3.0 预发布版起按 X.Y.Z 分组，对照 `scripts/check-host-updates.mjs` 的 `REVIEWED_DSH` 记录，能发现较早分支后来发布的新候选版。各组只记最高已核验版本，与清单中的加载范围分开。MiniMax 对比英文安装指南中最新的 macOS 实测版本。退出码 `0` 表示未发现更高版本，`1` 表示有待验版本，`2` 表示至少一端未能核实。检查不会下载宿主或改变兼容范围。发现新版本后，按接口变动选择验证。
 
 使用已核对来源的官方 npm CLI 可执行文件。脚本会执行它并加载相邻的 `@deepseek-ai/dsh-app-boot`，仅适用于能解析该模块的安装。下例假设 `DSH_CLI` 已指向这个文件。
 
@@ -257,11 +257,11 @@ node scripts/check-dsh-host.mjs "$DSH_CLI" --latest --smoke
 - 默认离线核对 CLI 和加载器版本，分别以源码清单和本地市场首项调用官方检查器，不使用兼容豁免。市场被拒会单列，源码被拒、数据缺失或检查失败会返回非零。
 - `--latest` 才通过 `git ls-remote` 查询官方 `dsh-v*` 标签，按 SemVer 取最高版本，打印标签和对象号。CLI 版本不一致或查询失败时返回非零并跳过试装。版本相同仍需核对安装来源。
 - `--smoke` 在源码获准后检查 `client.js`，用临时 HOME 和 Web profile 离线安装。验证匿名拒绝、所有者建卡、导出及重启回读。默认测试不下载宿主，此命令不更新版本或市场，也不替代桌面验收。
-- 有新标签时对照[准入规则](MARKET.md#预发布版的准入)，用已核实的新宿主复查。审核加载、工作区、文件、模型和侧栏契约后再提交精确声明、源码标记和正反测试。运行 `npm run check:preview` 并复测试装，保留旧版负例。
+- 有新标签时对照[准入规则](MARKET.md#预发布版的准入)。覆盖范围内的版本无需逐个修改清单。先检查加载、工作区、文件、模型和侧栏契约，按风险补测。接口行为无法从源码和自动化判断时再试装。核验完成后更新 `REVIEWED_DSH` 中对应 X.Y.Z 的记录。
 
 #### DSH 0.4.0-rc.2 与 0.4.1-alpha.1
 
-从 `dsh-v0.4.0-rc.1` 对照官方 [rc.2](https://github.com/deepseek-ai/deepseek-harness/tree/29eacede0b60be1d4943f53ab40854d55a207ffd) 和 [alpha.1](https://github.com/deepseek-ai/deepseek-harness/tree/c66d0951286d8351e85186dc50d660ae2703ba4c)。两版 CLI 均要求 Node.js `^24.22.3 || >=26.13.1`。插件 `0.13.3` 精确支持这两个宿主。保留 `0.13.1` 市场记录不支持这两个宿主的对照和相邻未核版本的拒绝用例。
+从 `dsh-v0.4.0-rc.1` 对照官方 [rc.2](https://github.com/deepseek-ai/deepseek-harness/tree/29eacede0b60be1d4943f53ab40854d55a207ffd) 和 [alpha.1](https://github.com/deepseek-ai/deepseek-harness/tree/c66d0951286d8351e85186dc50d660ae2703ba4c)。两版 CLI 均要求 Node.js `^24.22.3 || >=26.13.1`。插件 `0.13.3` 精确支持这两个宿主。保留历史市场范围对照。当前源码只声明最低版本。用官方加载器核对下限、后续预发布版和跨主版本的加载资格。按宿主实际提供的接口启用功能，身份未知时拒绝访问。
 
 - 加载器仍按包含预发布版本的规则核对 `engines.dsh`。保留宿主的配置解析、插件分组和令牌认证。使用上述两版官方 CLI 分别试装，复测匿名拒绝、所有者建卡、导出和重启。
 - 工作区控制器新增的安装目录许可不由看板代选。文件核对走现有 `workspaceFiles.stat`，按会话核对路径、版本和可选大小。文件变化后重新核对。无需调用新二进制读取接口。

@@ -56,7 +56,7 @@ test("release checks catch stale npm commands after rollback instructions and im
   const root = temporary(t);
   fs.mkdirSync(path.join(root, "docs"));
   const save = (file, value) => fs.writeFileSync(path.join(root, file), typeof value === "string" ? value : JSON.stringify(value));
-  const pkg = { name: "dsh-super-kanban", version: "1.2.10", engines: { dsh: ">=0.2.1-rc.5 <0.3.0-0", node: ">=22.19.0" } };
+  const pkg = { name: "dsh-super-kanban", version: "1.2.10", engines: { dsh: ">=0.2.1-rc.5", node: ">=22.19.0" } };
   save("package.json", pkg);
   save("docs/index.json", { plugins: [{ name: pkg.name, versions: [pkg] }] });
   save("SECURITY.md", "| 1.2.x | ✅ |");
@@ -87,20 +87,20 @@ test("both READMEs and installation guide keep unreleased hosts separate from th
   const root = temporary(t);
   for (const name of [".github", "docs"]) fs.mkdirSync(path.join(root, name));
   const version = "1.2.10", name = "dsh-super-kanban";
-  const published = ">=0.2.1-rc.5 <0.3.0-0", pin = "0.4.0-rc.1";
+  const published = ">=0.2.1-rc.5 <0.3.0-0", range = ">=0.2.1-rc.5";
   const save = (file, obj) => fs.writeFileSync(path.join(root, file), JSON.stringify(obj));
-  save("package.json", { name, version, engines: { dsh: published + " || " + pin, node: ">=22.19.0" } });
-  save(".github/unreleased-dsh.json", { version, additional: [pin] });
+  save("package.json", { name, version, engines: { dsh: range, node: ">=22.19.0" } });
+  save(".github/unreleased-dsh.json", { version, range });
   save("docs/index.json", { plugins: [{ name, versions: [{ version, engines: { dsh: published } }] }] });
   for (const file of ["README.md", "README.en.md", "docs/INSTALL.md"]) {
     const guide = path.join(root, file);
     const errors = () => runCheckVersion({ root }).failures.filter(msg => msg.startsWith(file + ":"));
     const label = file.endsWith(".en.md") ? "**Unreleased source only**" : "**仅限未发布源码**";
-    const text = "dsh-super-kanban@1.2.10 `>=22.19.0`\nDSH `" + published + "`\n" + label + "　DSH `" + pin + "`";
+    const text = "dsh-super-kanban@1.2.10 `>=22.19.0`\nDSH `" + published + "`\n" + label + "　DSH `" + range + "`";
     fs.writeFileSync(guide, text);
     assert.deepEqual(errors(), []);
-    for (const bad of [text.replace(label, ""), text.replace(pin, "0.4.0-rc.2"),
-      text.replace(published, published + " || " + pin), text + "\nDSH `" + published + " || 0.4.0-rc.99`"]) {
+    for (const bad of [text.replace(label, ""), text.replace(range, "0.4.0-rc.2"),
+      text.replace(published, published + " || " + range), text + "\nDSH `" + published + " || 0.4.0-rc.99`"]) {
       fs.writeFileSync(guide, bad);
       assert.ok(errors().length > 0);
     }
@@ -111,19 +111,19 @@ test("a candidate keeps public npm pins and host support on the indexed release"
   const root = temporary(t);
   for (const name of [".github", "docs"]) fs.mkdirSync(path.join(root, name));
   const name = "dsh-super-kanban", version = "1.3.0", latest = "1.2.10";
-  const published = ">=0.2.1-rc.5 <0.3.0-0", pin = "0.4.0-rc.1";
+  const published = ">=0.2.1-rc.5 <0.3.0-0", range = ">=0.2.1-rc.5";
   const save = (file, obj) => fs.writeFileSync(path.join(root, file), JSON.stringify(obj));
-  save("package.json", { name, version, engines: { dsh: published + " || " + pin, node: ">=22.19.0" } });
+  save("package.json", { name, version, engines: { dsh: range, node: ">=22.19.0" } });
   save(".github/market-preview.json", { candidate: version, latest });
   save("docs/index.json", { plugins: [{ name, versions: [{ version: latest, engines: { dsh: published } }] }] });
   const errors = text => {
     fs.writeFileSync(path.join(root, "README.md"), text);
     return runCheckVersion({ root }).failures.filter(msg => msg.startsWith("README.md:"));
   };
-  const text = "dsh-super-kanban@1.2.10 `>=22.19.0`\nDSH `" + published + "`\n**候选版 1.3.0 新增** DSH `" + pin + "`";
+  const text = "dsh-super-kanban@1.2.10 `>=22.19.0`\nDSH `" + published + "`\n**仅限候选版 1.3.0** DSH `" + range + "`";
   assert.deepEqual(errors(text), []);
   for (const bad of [text + "\ndsh-super-kanban@1.3.0", text.replace(latest, "1.2.9"),
-    text.replace("候选版", "正式版"), text.replace(pin, "0.4.0-rc.2"), text.replace(published, published + " || " + pin)]) {
+    text.replace("候选版", "正式版"), text.replace(range, "0.4.0-rc.2"), text.replace(published, published + " || " + range)]) {
     assert.ok(errors(bad).length > 0);
   }
 
@@ -137,7 +137,7 @@ test("a candidate keeps public npm pins and host support on the indexed release"
   git("commit", "-qm", "candidate");
   fs.unlinkSync(path.join(root, ".github/market-preview.json"));
   const promoted = structuredClone(previous);
-  promoted.plugins[0].versions.unshift({ version, source: { type: "npm" }, engines: { dsh: published + " || " + pin } });
+  promoted.plugins[0].versions.unshift({ version, source: { type: "npm" }, engines: { dsh: range } });
   save("docs/index.json", promoted);
   assert.deepEqual(errors(text), []);
   git("commit", "-qam", "published");

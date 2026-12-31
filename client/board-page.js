@@ -452,7 +452,8 @@ function BoardPage(props) {
   const writeBlock = boardWriteBlock(data, connectionExpired, error);
   const canCreate = !writeBlock;
   const openIntake = surface === "page" && canCreate && !recovering
-    ? () => setIntake({ boardId: data.storage?.boardId, epoch: data.storage?.instanceId }) : null;
+    ? () => setIntake({ boardId: data.storage?.boardId, epoch: data.storage?.instanceId,
+      projectId: inboxOpen?.projectId ?? (selectedProject && !selectedProject.archived ? selectedProject.id : "") }) : null;
   const onRetryWrite = connectionExpired ? null : () => reload(true);
   const retryTrigger = React.useRef(null);
   React.useLayoutEffect(() => {
@@ -1933,6 +1934,8 @@ function BoardPage(props) {
       "div",
       { className: cx("sk-slimbar", fullViews && rootWidth < 760 && "has-view-row", mode === "projects" && "is-project-view", isNarrow && rootWidth > 0 && rootWidth < 420 && "is-small-pane") },
       viewSwitch,
+      openIntake && !["today", "projects", "maintenance"].includes(mode) &&
+        h(IntakeButton, { onClick: openIntake, compact: true }),
       (showFilters || (firstUse && (showProjectFilter || includedWorkspaces.length))) && (!standalone || showProjectFilter) ? h(
             "span",
             { className: "sk-ws-picker" },
@@ -2392,16 +2395,8 @@ function BoardPage(props) {
             await reload(true);
           } })
       : null,
-    intake && !recovering && intake.boardId === data.storage?.boardId && intake.epoch === data.storage?.instanceId ? h(RecentIntake, {
-      scope: intake, undoRef: intakeUndo,
-      standalone, projects, writeBlock, expired: connectionExpired, onRefresh: () => reload(true),
-      onBrowse: () => {
-        setIntake(null);
-        if (standalone) setExternalOpen(true);
-        else setLocalScope({ scope: "new" });
-      },
-      onClose: () => setIntake(null) }) : null,
     inboxOpen && host.conversations && surfaceActive && !recovering ? h(SessionInbox, { feed, host, projects, handoffBoard: data, boardId: data.storage?.boardId, visibleTasks: visible, tasks: data.tasks, canCreate, pushToast,
+      onIntake: openIntake,
       onExternal: openExternal || (surface === "page" && !connectionExpired && !standalone ? () => {
         setInboxOpen(null);
         setLocalScope({ scope: "new" });
@@ -2420,6 +2415,21 @@ function BoardPage(props) {
         }
         else await finishCreatedCard(task);
       } }) : null,
+    intake && !recovering && intake.boardId === data.storage?.boardId && intake.epoch === data.storage?.instanceId ? h(RecentIntake, {
+      scope: intake, undoRef: intakeUndo, host, route: aiRoute, active: surfaceActive,
+      projects, tasks: data.tasks, writeBlock, expired: connectionExpired, onRefresh: () => reload(true),
+      onBrowse: () => {
+        setIntake(null);
+        if (standalone) setExternalOpen(true);
+        else { setInboxOpen(null); setLocalScope({ scope: "new" }); }
+      },
+      onNative: openInbox && (() => { setIntake(null); if (!inboxOpen) openInbox(); }),
+      onOpen: task => {
+        setIntake(null);
+        setInboxOpen(null);
+        openTaskDrawer(task.id, false, null, null, task);
+      },
+      onClose: () => setIntake(null) }) : null,
     externalOpen && standalone && surfaceActive ? h(ExternalSessionPicker, {
       projects, tasks, canCreate, expired: connectionExpired,
       defaultProjectId: inboxOpen?.projectId ?? (selectedProject && !selectedProject.archived ? selectedProject.id : ""),

@@ -733,6 +733,28 @@ export async function verifyExternalSessions(browser) {
     closed = once(child, "exit");
     const [host] = await Promise.race([once(child, "message"), closed]);
     assert.equal(typeof host?.url, "string", "isolated Mini App did not start");
+    // Direct review from the cross-tool result list must work without the
+    // native chat API, a saved connection or a trip through the folder picker.
+    const page = await browser.newPage({ locale: "en-US", viewport: { width: 360, height: 640 }, extraHTTPHeaders: host.headers });
+    try {
+      const calls = [];
+      page.on("request", req => { if (req.url().endsWith("/api/command")) calls.push(req.postDataJSON()); });
+      await page.goto(host.url);
+      await page.locator(".sk-intake-open").click();
+      const modal = page.locator(".sk-recent-intake");
+      const entries = modal.locator(".sk-intake-row");
+      await entries.first().waitFor();
+      assert.ok(await entries.filter({ hasText: "Codex" }).count());
+      await modal.getByRole("searchbox").fill("DSH offline");
+      if (!await entries.count()) await modal.locator(".sk-intake-more .sk-btn").click();
+      await entries.filter({ hasText: dshExamples.en.second }).locator(".sk-intake-extract").click();
+      const review = page.locator(".sk-turn-review");
+      await review.getByRole("button", { name: "Review all turns" }).waitFor();
+      assert.ok((await review.innerText()).includes(dshExamples.en.second));
+      assert.equal(calls.filter(c => c.op === "transcript.preview" && c.payload.intake).length, 1);
+      assert.ok(calls.every(c => ["transcript.preview", "intake.discover"].includes(c.op)));
+      assert.doesNotMatch(JSON.stringify(calls), /private-workspace|fixture-body-private/);
+    } finally { await page.close(); }
     for (const lang of ["zh", "en"]) await check(browser, host, lang);
   } finally {
     if (child?.connected) child.disconnect();

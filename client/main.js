@@ -2260,6 +2260,7 @@ window.__ModuleLoader__.load({
     /* include:reply-placement.js */
     /* include:transcript-review.js */
     /* include:session-inbox.js */
+    /* include:intake-advisor.js */
     /* include:recent-intake.js */
     /* include:board-page.js */
 

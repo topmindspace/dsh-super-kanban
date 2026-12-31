@@ -62,6 +62,18 @@ for (const version of [2, 3]) test("DSH workspace v" + version + " only opens re
   assert.deepEqual(files, new Set([f.file, cache]));
 });
 
+test("DSH extends only requested title discovery pages to thirty days", t => {
+  const f = fixture(t);
+  f.add("recent", { at: now - 25 * day });
+  f.add("old", { at: now - 31 * day });
+  f.commit();
+  assert.equal(f.list({ days: 30 }).rows.length, 0);
+  assert.equal(f.discover({ titlesOnly: true }).directories.length, 0);
+  const page = { titlesOnly: true, days: 30 };
+  assert.deepEqual(f.discover(page).directories, [{ directory: first, at: now - 25 * day }]);
+  assert.deepEqual(f.list(page).rows.map(r => r.nativeId), ["recent"]);
+});
+
 test("title inbox skips only imported DSH incarnations before filling its page", t => {
   const f = fixture(t);
   f.add("first");

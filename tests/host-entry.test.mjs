@@ -76,11 +76,12 @@ function fakeCtx(admit) {
   return { ctx, captured, connection };
 }
 
-function setup(t, admit) {
+function setup(t, admit, customize) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "sk-host-"));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
   const { ctx, captured, connection } = fakeCtx(admit);
+  customize?.(ctx);
   apply(ctx);
   t.after(() => {
     for (const dispose of captured.disposers.splice(0)) {
@@ -96,6 +97,22 @@ function setup(t, admit) {
   });
   return { home, captured, connection };
 }
+
+test("host capabilities govern registration independently of the version string", t => {
+  assert.throws(() => apply({ version: "2.0.0", effect: () => assert.fail("unexpected startup") }), /effect and inject/);
+  const { captured } = setup(t, undefined, ctx => {
+    ctx.version = "2.0.0";
+    const inject = ctx.inject;
+    ctx.inject = (deps, use) => inject(deps, scope => {
+      if (deps.includes("tools")) delete scope.effect;
+      if (deps.includes("webServer")) delete scope.webServer.register;
+      use(scope);
+    });
+  });
+  assert.equal(captured.registered, undefined);
+  assert.equal(captured.tools.size, 0);
+  assert.ok(captured.warnings.some(message => message.includes("webServer.register")));
+});
 
 async function callHandler(registered, { url = `${API_PREFIX}/ping`, method = "GET", headers = {}, peer } = {}) {
   const res = new MockResponse();

@@ -92,6 +92,11 @@ Tracking never calls AI, changes cards or accepts work automatically. Select **C
 
 In **Today** or **Projects**, choose **Find recent tasks**. The board suggests tasks locally from seven days of chat titles across tools, without a model. Choose **Select suggestions**, review titles and projects, then confirm. Only visible selections count. The board skips previously imported chats and matching titles in the same project. Review similar titles yourself. Reopen the picker on the same page within five minutes to **Undo batch**. Only untouched new cards without references from the latest batch move to the trash.
 
+**Development build.** Select **Find across tools** in Tasks or the session inbox. Search by title, tool, project or folder and expand the range to 30 days. Loading more preserves edits and selections. Each search covers up to 8 pages and 200 candidates from accessible local indexes. Create up to 50 tasks per batch. Use the host shortcut above the list for the host’s own chats.
+
+- To check progress, choose **Extract from conversation** on a result. Review a reply to create or update a task without connecting a folder or enabling tracking. Paste the reply for title-only sources. Selections expire five minutes after discovery, even when you load more pages.
+- Filter by suggestion, review or possible duplicate. When a model is available, select 1–12 items and choose **AI analysis**. Check the titles and recipient before sending. Hidden selections, transcripts, project and folder metadata are excluded. Suggestions leave selections unchanged. You can deselect items marked as skipped or duplicate in one step.
+
 If a chat from another tool has a title but no readable reply, choose **Use title only** to continue editing the draft. To record progress, paste a reply and check it before saving.
 
 Open **More board actions → AI chat controls**. Choose **Search tasks** or **Search and create tasks**, select one project or **Unassigned** and save. In your host chat, ask “What’s still open in Super Kanban?” With creation enabled, try “Create a Super Kanban task called Review trial feedback.”

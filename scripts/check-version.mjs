@@ -108,16 +108,16 @@ function checkRangeClaim(file, absolute, range, label, development) {
   const spans = lines.flatMap(line => line.split("`")).map(compact);
   if (!spans.includes(expected)) return `${file}: does not state the exact ${label} range (${range})`;
   if (label !== "DSH") return null;
-  const firstBranch = expected.split("||")[0];
-  if (spans.some(part => part.startsWith(firstBranch) && part !== expected)) {
+  const floor = expected.split(/<|\|\|/u)[0];
+  if (floor && spans.some(part => part.startsWith(floor) && part !== expected && part !== compact(development?.range))) {
     return `${file}: conflicting DSH ranges for the same release`;
   }
-  if (development?.additional) {
+  if (development?.range) {
     const en = file === "README.en.md";
     const heading = development.candidate
-      ? (en ? "**Candidate " + development.candidate + " adds**" : "**候选版 " + development.candidate + " 新增**")
+      ? (en ? "**Candidate " + development.candidate + " only**" : "**仅限候选版 " + development.candidate + "**")
       : (en ? "**Unreleased source only**" : "**仅限未发布源码**");
-    const declaration = heading + " DSH `" + development.additional + "`";
+    const declaration = heading + " DSH `" + development.range + "`";
     if (!lines.some(line => compact(line).startsWith(compact(declaration)))) {
       return `${file}: distinguish the published DSH range from ${declaration}`;
     }
@@ -276,15 +276,15 @@ function checkMarketIndexVersion(root, pkg, failures) {
     if (preview || (latest === pkg.version && latestRecord.engines?.dsh === pkg.engines?.dsh && pendingPromotion(root, index, pkg))) {
       const release = entry.versions[preview ? 0 : 1];
       if (compareSemver(pkg.version, release.version) <= 0) failures.push("market preview must follow the latest published version");
-      // A candidate may add host pins, but the public package still has
-      // the range in the first market record until npm promotion.
+      // State the full candidate range separately. The new declaration may
+      // replace a list of pins, so the published range need not be a prefix.
       const published = release.engines?.dsh;
       const range = pkg.engines?.dsh;
-      if (!published || (range !== published && !range?.startsWith(published + " || "))) {
-        failures.push("market preview: cannot separate the published DSH range from the candidate");
+      if (!published || !range) {
+        failures.push("market preview: missing published or candidate DSH range");
         return;
       }
-      return { published, latest: release.version, candidate: pkg.version, additional: range.slice(published.length + 4) };
+      return { published, latest: release.version, candidate: pkg.version, range: range !== published ? range : null };
     }
   } catch (error) { failures.push(error.message); return; }
   if (latest === pkg.version && latestRecord.engines?.dsh !== pkg.engines?.dsh) {

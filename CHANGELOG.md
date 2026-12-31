@@ -11,8 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- 两端在任务页和会话收件箱新增「跨工具发现」。可一次浏览多个工具和目录的近期标题，按项目、来源和推荐分类筛选，直接提取一条回复来新建或更新任务。批量操作只处理当前可见的勾选项。
+- 可选 AI 研判在预览并确认后，每次只发送最多 12 个已选标题。建议附理由，保留原勾选，由用户决定是否排除或建卡。
+- DSH 源码只设最低版本，后续正式版和预发布版可尝试加载。已核验的宿主版本单独记录，MiniMax Code 继续只设最低版本。已发布包和市场索引不变。
+- **English.** In Tasks and the session inbox, find recent chats across tools and folders, filter suggestions and extract a reply to create or update a task. Optional AI analysis reviews up to 12 visible selected titles after confirmation. You decide what to keep. The DSH source build accepts later releases and prereleases independently of the list of reviewed versions. MiniMax Code retains its minimum version. Published packages and the market index are unchanged.
+
 - MiniMax 开发版同包提供可选聊天提醒。在会话收件箱为指定关联开启自动补查后，重开看板可按 ID 查询最近 50 条之外的最新回复。建议须手动确认，本机补查记录不备份、不同步。
-- 新增 `node scripts/check-host-updates.mjs`，分别检查 DSH 并行版本和 MiniMax Code macOS 更新，不改兼容范围。
+- 新增 `node scripts/check-host-updates.mjs`，分别检查 DSH 并行版本和 MiniMax Code macOS 更新，仅报告待核验的版本。
 - **English.** MiniMax bundles optional chat reminders and opt-in checks for selected linked chats beyond the latest 50. Review updates before applying them. Local checks stay out of backups and sync. A read-only command checks parallel DSH releases and MiniMax Code macOS updates.
 
 ## [0.13.3] - 2026-12-30

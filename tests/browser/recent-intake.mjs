@@ -1,6 +1,73 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import en from "../../locales/en.mjs";
+import { createMiniMaxIndex } from "../helpers/minimax-index.mjs";
+import { readLocalIndex } from "../../server/local-sources.mjs";
+
+// Use the real title and turn readers on the same disposable index. No
+// project selection, saved connection or model is needed to get to a reply.
+export function crossToolIntake(language) {
+  let home;
+  const label = key => language === "en" ? en[key] : key;
+  return {
+    options: { extraTasks: 0, readSyntheticSource: input => {
+      assert.ok(home);
+      return input.tool === "minimax" ? readLocalIndex(input, { home, env: {} }) : { directories: [], rows: [] };
+    } },
+    async verify(page, url, fixture) {
+      home = fixture.temporaryHome;
+      const db = createMiniMaxIndex(home), now = Date.now() - 5000;
+      for (let i = 0; i < 4; i++) {
+        const id = db.add(path.join(home, "product-" + i), { title: "Fix onboarding " + i, at: now - i * 60000 });
+        if (i === 3) db.addTurn(id, { request: "Fix onboarding 3", reply: "Progress: 60%\nTested the offline cache.\nNext step: Simulate reconnect" });
+      }
+      db.add(path.join(home, "product-5"), { title: "Review billing", at: now - 20 * 86400000 });
+      db.close();
+      const calls = [];
+      page.on("request", req => { if (req.url().endsWith("/api/command")) calls.push(req.postDataJSON()); });
+      await page.goto(url + "/?lang=" + language);
+      await page.locator("[data-sk-view=board]").click();
+      const modal = page.locator(".sk-recent-intake"), review = page.locator(".sk-turn-review");
+      const button = (root, key) => root.getByRole("button", { name: label(key), exact: true });
+      await button(page, "跨工具发现").click();
+      await modal.locator(".sk-intake-tools summary").click();
+      const tool = modal.getByRole("checkbox", { name: "MiniMax Code", exact: true });
+      await tool.check();
+      await button(modal, "查找所选工具").click();
+      const rows = modal.locator(".sk-intake-row");
+      await rows.nth(2).waitFor();
+      assert.equal(await rows.count(), 3);
+      const loaded = page.waitForResponse(r => r.url().endsWith("/api/command") && r.request().postDataJSON().payload.days === 30);
+      await modal.getByLabel(label("查找时间范围")).selectOption("30");
+      assert.ok((await loaded).ok());
+      await rows.first().getByRole("checkbox").check();
+      await button(modal, "加载更多会话").click();
+      await rows.filter({ hasText: "Review billing" }).waitFor();
+      assert.equal(await rows.count(), 5);
+      assert.deepEqual(Object.keys(calls.at(-1).payload), ["next"]);
+      assert.ok(calls.every(c => c.op === "intake.discover"));
+      const target = rows.filter({ hasText: "Fix onboarding 3" });
+      const extract = target.locator(".sk-intake-extract");
+      await extract.click();
+      await button(review, "梳理全部轮次").waitFor();
+      assert.deepEqual(Object.keys(calls.at(-1).payload).sort(), ["intake", "manual", "token"]);
+      await page.keyboard.press("Escape");
+      await target.locator(".sk-intake-extract:focus").waitFor();
+      await extract.click();
+      await button(review, "创建任务").click();
+      await modal.locator(".sk-intake-reviewed").waitFor();
+      assert.equal(await rows.count(), 4);
+      assert.ok(await rows.first().getByRole("checkbox").isChecked());
+      const state = fixture.readState();
+      assert.equal(state.tasks.length, 2);
+      assert.equal(state.localSources.length, 1);
+      const added = state.tasks.find(item => item.id !== "t_delivery");
+      assert.equal(added.progress, 60);
+      assert.ok(!added.externalRefs?.length && !added.sessions?.length);
+      assert.deepEqual(calls.map(c => c.op).slice(-3), ["transcript.preview", "transcript.preview", "transcript.apply"]);
+    },
+  };
+}
 
 // The normal API, picker, deduplication, write and undo all run. Only the
 // external indexes are synthetic; they live under this fixture's own home.
@@ -9,6 +76,7 @@ export function recentIntakeFixture() {
   const at = Date.now() - 1000;
   return {
     extraTasks: 0,
+    chatAnswer: JSON.stringify([[1, "skip", "May already be done"]]),
     prepareState(state) {
       const root = state.localSources[0].directory;
       state.projects.push({ id: "p_" + crypto.randomUUID(), name: state.projects[0].name, archived: false });
@@ -28,9 +96,10 @@ export function recentIntakeFixture() {
 
 export async function verifyRecentIntake(page, url, fixture, language) {
   const label = key => language === "en" ? en[key] : key;
-  const calls = [];
+  const calls = [], model = [];
   page.on("request", request => {
     if (request.url().endsWith("/api/command")) calls.push(request.postDataJSON());
+    if (request.url().endsWith("/api/chat")) model.push(request.postDataJSON());
   });
   await page.goto(url + "/?lang=" + language);
   await page.locator("[data-sk-view=today]").click();
@@ -52,8 +121,37 @@ export async function verifyRecentIntake(page, url, fixture, language) {
   assert.equal(await rows.getByRole("combobox").count(), 0);
   assert.ok(await submit.isDisabled());
   const before = fixture.readState();
+  const categories = modal.locator(".sk-intake-tabs button");
+  for (const index of [2, 3]) {
+    await categories.nth(index).click();
+    await button("勾选本组").click();
+    assert.equal(await checked.count(), 1, "only visible, titled items in this group");
+    await button("清空选择").click();
+  }
+  await categories.first().click();
   await button("勾选推荐").click();
   assert.equal(await checked.count(), 2);
+  const source = modal.getByRole("combobox", { name: label("按工具筛选") });
+  await source.selectOption("claude");
+  assert.equal(await checked.count(), 1);
+  await button("AI 研判").click();
+  assert.equal(model.length, 0);
+  assert.deepEqual(await modal.locator(".sk-retro-key strong").allTextContents(), ["Update help"]);
+  await page.keyboard.press("Escape");
+  assert.equal(model.length, 0);
+  await button("AI 研判").click();
+  await button("发送这一次").click();
+  await rows.getByText(/May already be done/).waitFor();
+  assert.equal(model.length, 1);
+  assert.match(model[0].input, /Update help/);
+  assert.doesNotMatch(JSON.stringify(model[0]), /Fix layout|Daily notes|mobile|claude|codex|测试项目|private/i);
+  assert.equal(await checked.count(), 1, "model suggestions never change the user's selection");
+  await modal.getByRole("button", { name: label("取消勾选 AI 建议跳过或重复的 {0} 项").replace("{0}", "1") }).click();
+  assert.equal(await checked.count(), 0);
+  await rows.filter({ hasText: "Update help" }).getByRole("checkbox").check();
+  await source.selectOption("");
+  assert.equal(await checked.count(), 2);
+  assert.deepEqual(fixture.readState().tasks, before.tasks);
   const bulk = modal.getByRole("combobox", { name: label("批量归入项目") });
   const labels = await bulk.locator("option").allTextContents();
   assert.notEqual(labels.at(-2), labels.at(-1));
@@ -63,8 +161,9 @@ export async function verifyRecentIntake(page, url, fixture, language) {
   assert.equal(await rows.count(), 2);
   assert.equal(await checked.count(), 1);
   assert.ok((await submit.innerText()).includes("1"));
-  await rows.first().getByRole("button").click();
+  await rows.first().locator(".sk-intake-edit").click();
   await rows.first().getByRole("textbox").fill("Update mobile help");
+  assert.equal(await rows.locator(".sk-intake-advice").count(), 0);
   await page.keyboard.press("Escape");
   await button("继续编辑").click();
   assert.equal(await search.inputValue(), "mobile");
@@ -73,7 +172,7 @@ export async function verifyRecentIntake(page, url, fixture, language) {
   await page.setViewportSize({ width: 320, height: 680 });
   assert.equal(await rows.nth(1).getByRole("textbox").inputValue(), "Update mobile help");
   await modal.getByRole("checkbox", { name: /Fix layout.*2/ }).check();
-  await rows.filter({ hasText: label("疑似重复") }).getByRole("button").click();
+  await rows.filter({ hasText: label("疑似重复") }).locator(".sk-intake-edit").click();
   await rows.filter({ hasText: label("疑似重复") }).getByRole("combobox").selectOption(projectId);
   assert.equal(await checked.count(), 3);
   assert.ok(await modal.locator(".sk-intake-row,.sk-modal-body,.sk-modal-foot").evaluateAll(items =>
@@ -125,7 +224,7 @@ export async function verifyRecentIntake(page, url, fixture, language) {
   assert.equal(await button("撤销本次").count(), 0, "an all-skipped batch cannot undo the previous batch");
   const skipped = rows.filter({ hasText: label("已跳过") });
   await skipped.getByRole("checkbox").check();
-  await skipped.getByRole("button").click();
+  await skipped.locator(".sk-intake-edit").click();
   await skipped.getByRole("textbox").fill("New title");
   let expired = false;
   await page.route("**/api/command", async route => {

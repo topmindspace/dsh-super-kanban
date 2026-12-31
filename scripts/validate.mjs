@@ -259,24 +259,12 @@ export function isSemverRange(value) {
     .every((part) => part.trim().split(/\s+/).every((token) => RANGE_TOKEN.test(token)));
 }
 
-const VERIFIED_DSH_PINS = [
-  "0.3.0-rc.1", "0.3.0-rc.2", "0.3.0-rc.3", "0.3.0-rc.4", "0.3.0-rc.5",
-  "0.4.0-alpha.1", "0.4.0-alpha.2", "0.4.0-alpha.3", "0.4.0-rc.1",
-  "0.4.0-rc.2", "0.4.1-alpha.1",
-];
-
-// app-boot checks engines.dsh with includePrerelease:true. A plain <0.3.0
-// therefore accepts 0.3.0-0, alpha and rc. The published 0.12.1 metadata is
-// immutable. Check new package versions, never the historical market rows.
+// app-boot includes prereleases. Declare the minimum host API level only.
+// The separate update check tracks versions reviewed by maintainers.
+const DSH_RANGE = ">=0.2.1-rc.5";
 export function dshReleaseRangeProblem(pkg) {
-  const range = pkg.engines?.dsh;
-  if (pkg.version === "0.12.1" && range === ">=0.2.1-rc.5 <0.3.0") return null;
-  // This is our tested host line, not a replacement for the SemVer parser.
-  // A decision to support a new DSH minor should update this policy and its host tests together.
-  const ceiling = "<0.3.0-0";
-  if (isSemverRange(range) && range.split("||").every((branch) =>
-    VERIFIED_DSH_PINS.includes(branch.trim()) || branch.trim().split(/\s+/u).includes(ceiling))) return null;
-  return `package.json: every engines.dsh range branch for a new release must include ${ceiling} or exactly pin ${VERIFIED_DSH_PINS.join(" or ")}; DSH includes prereleases`;
+  if (pkg.engines?.dsh === DSH_RANGE) return null;
+  return `package.json: engines.dsh must be ${DSH_RANGE} for new releases (including prereleases)`;
 }
 
 /** Normalized `https://github.com/<owner>/<repo>` from package.json. */
@@ -760,25 +748,22 @@ function checkSyntax(root, problem, note, failures) {
   if (failures.length === before) note(`JavaScript syntax (${files.length} files)`);
 }
 
-// Source development may extend a published range without bumping the
-// package. Only an explicit, exact suffix is allowed. Never treat this as
-// a release candidate or pass the extended range to the index builder.
+// A source-only range must never change the public record or ship under
+// the same version. A candidate removes this marker and has its own version.
 export function unreleasedDsh(root, pkg, versions) {
   const file = path.join(root, ".github", "unreleased-dsh.json");
   if (!fs.existsSync(file)) return null;
   const marker = readJson(file);
   const latest = versions?.[0];
   const published = latest?.engines?.dsh;
-  const extra = marker?.additional;
   if (fs.existsSync(path.join(root, ".github", "market-preview.json")) ||
       marker?.version !== pkg.version || latest?.version !== pkg.version ||
-      !isSemverRange(published) || !Array.isArray(extra) || !extra.length ||
-      new Set(extra).size !== extra.length ||
-      extra.some(pin => !VERIFIED_DSH_PINS.includes(pin) || published.split("||").some(part => part.trim() === pin)) ||
-      pkg.engines?.dsh !== [published, ...extra].join(" || ")) {
-    throw new Error("unreleased-dsh.json requires the indexed version and only the declared extra DSH pins, without a release candidate");
+      !isSemverRange(published) || published === marker?.range ||
+      marker?.range !== pkg.engines?.dsh || dshReleaseRangeProblem(pkg) ||
+      Object.keys(marker).some(key => !["version", "range"].includes(key))) {
+    throw new Error("unreleased-dsh.json requires the indexed version and the exact new source range, without a release candidate");
   }
-  return { published, additional: extra.join(" || ") };
+  return { published, range: marker.range };
 }
 
 // Only the explicitly reviewed candidate may lag its package version. Do

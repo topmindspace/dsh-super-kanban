@@ -37,6 +37,10 @@ function sendJson(res, status, body) {
 }
 
 export function apply(ctx) {
+  // Check the capabilities we actually need before starting any workers.
+  if (typeof ctx?.effect !== "function" || typeof ctx?.inject !== "function") {
+    throw new Error("[super-kanban] DSH plugin API requires effect and inject");
+  }
   const service = createKanbanService({ ctx });
 
   ctx.effect(() => {
@@ -50,7 +54,7 @@ export function apply(ctx) {
   // Optional host capability. Cordis owns the registration lifetime. Use
   // plain JSON schemas so the plugin needs no second copy of the host SDK.
   ctx.inject(["tools"], toolCtx => {
-    if (typeof toolCtx.tools?.register !== "function") return;
+    if (typeof toolCtx?.tools?.register !== "function" || typeof toolCtx.effect !== "function") return;
     const register = ({ name, description, inputSchema }) => toolCtx.tools.register({
       name, description, parameters: structuredClone(inputSchema),
       output: { schema: { type: "string" }, render: (_args, text) => [{ type: "text", text }] },
@@ -72,6 +76,10 @@ export function apply(ctx) {
   });
 
   ctx.inject(["connection", "webServer"], (webCtx) => {
+    if (typeof webCtx?.webServer?.register !== "function" || typeof webCtx.effect !== "function") {
+      ctx.logger?.warn?.("[super-kanban] API unavailable: DSH requires webServer.register and effect");
+      return;
+    }
     webCtx.effect(
       () =>
         webCtx.webServer.register({

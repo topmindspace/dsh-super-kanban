@@ -7,19 +7,24 @@ import { compareSemver } from "./check-version.mjs";
 const macFeed = "https://filecdn.minimax.chat/public/minimax-agent-prod/release/latest-mac.yml";
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
-// An RC on 0.4.0 can ship after an alpha on 0.4.1. Compare each X.Y.Z
-// separately, ignoring superseded prereleases and the legacy range.
-export function dshUpdates(refs, range) {
-  const [legacy, ...pins] = range.split("||").map(part => part.trim());
-  const floor = legacy.match(/\s<(\d+\.\d+\.\d+-0)$/u)?.[1];
-  if (!floor || !pins.length || pins.some(pin => compareSemver(pin, floor) < 0)) {
-    throw new Error("Expected a bounded DSH range followed by exact pins");
-  }
+// Keep the latest reviewed tag for each active X.Y.Z line, independent of
+// engines.dsh. An RC on 0.4.0 can ship after an alpha on 0.4.1.
+const REVIEWED_DSH = ["0.3.0-rc.5", "0.4.0-rc.2", "0.4.1-alpha.1"];
+export function dshUpdates(refs, reviewed = REVIEWED_DSH) {
+  const floor = "0.3.0-0";
   const line = version => version.split(/[-+]/u, 1)[0];
+  const checks = new Map();
+  if (!Array.isArray(reviewed) || !reviewed.length) throw new Error("Missing reviewed DSH versions");
+  for (const version of reviewed) {
+    if (compareSemver(version, floor) < 0 || checks.has(line(version))) throw new Error("Invalid DSH review record");
+    checks.set(line(version), version);
+  }
   const tags = dshTags(refs).filter(tag => compareSemver(tag.version, floor) >= 0);
   if (!tags.length) throw new Error("No current DSH tags");
-  const pending = tags.filter(({ version }) => !pins.some(pin =>
-    line(pin) === line(version) && compareSemver(pin, version) >= 0));
+  const pending = tags.filter(({ version }) => {
+    const checked = checks.get(line(version));
+    return !checked || compareSemver(version, checked) > 0;
+  });
   return { latest: tags[0].version, pending: pending.map(tag => tag.version) };
 }
 
@@ -37,11 +42,11 @@ export function miniMaxUpdate(feed, readme) {
 async function main() {
   let status = 0;
   try {
-    const { latest, pending } = dshUpdates(officialDshRefs(), JSON.parse(read("../package.json")).engines.dsh);
+    const { latest, pending } = dshUpdates(officialDshRefs());
     console.log("DSH 最高标签", latest, pending.length ? "待验证 " + pending.join(", ") : "未发现新版本");
     if (pending.length) status = 1;
   } catch {
-    console.error("DSH 未核对，请检查官方 Git 标签和 package.json 的 engines.dsh");
+    console.error("DSH 未核对，请检查官方 Git 标签和 REVIEWED_DSH 记录");
     status = 2;
   }
   try {

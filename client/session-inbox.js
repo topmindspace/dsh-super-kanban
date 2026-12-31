@@ -23,7 +23,7 @@ function EarlierReplyFields({ draft, disabled, update }) {
         t("未找到可补入的标题、目标或验收条件，请直接编辑下方字段。"))));
 }
 
-function SessionInbox({ feed, boardId, handoffBoard, host, projects, tasks, visibleTasks, defaultProjectId, canCreate, stepLimit, expired, onClose, onOpen, onSave, onRefresh, onExternal, pushToast }) {
+function SessionInbox({ feed, boardId, handoffBoard, host, projects, tasks, visibleTasks, defaultProjectId, canCreate, stepLimit, expired, onClose, onOpen, onSave, onRefresh, onExternal, onIntake, pushToast }) {
   const ref = React.useRef(null), controller = React.useRef(null);
   const { review, setReview: setDraft } = feed;
   const recovery = review?.recovery;
@@ -366,8 +366,9 @@ function SessionInbox({ feed, boardId, handoffBoard, host, projects, tasks, visi
       standalone && !expired && button(t("提取当前会话"), () => read(), true, !!busy),
       source.list && !expired && button(t("发现最近会话"), () => discover(), !standalone, !!busy),
       source.list && !expired && feed.linked > 0 && button(t("检查关联会话有没有更新"), () => discover(true), false, !!busy),
-      onExternal && h("button", { type: "button", className: "sk-text sk-link-text", onClick: onExternal, disabled: !!busy },
-        t("从其他工具建卡"))),
+      onIntake && button(t("跨工具发现"), onIntake, false, !!busy),
+      onExternal && h("button", { type: "button", className: "sk-text sk-link-text", onClick: onExternal, disabled: !!busy,
+        title: t("按目录查找") }, h(Icon, { name: "folder", size: 14 }), t("从其他工具建卡"))),
     source.watch && !feed.watching && !expired && h("div", { className: "sk-inbox-discovery" },
       button(t("开启自动发现"), () => feed.watch(null), false, !!busy),
       note(t("轻应用运行时提醒新动态。只为已关联或跟踪的会话整理建议。关闭收件箱后仍继续，可随时暂停。"))),

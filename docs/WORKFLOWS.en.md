@@ -33,6 +33,11 @@ Batch creation and host chat controls are available from DSH plugin `0.13.3` and
 3. Check the count and confirm. The board skips previously imported chats and identical titles in the same project, including matches in the trash. It never merges tasks automatically.
 4. Choose **Undo batch** if needed. You can reopen the picker on the same page for five minutes to undo the latest batch. Do this before reloading. Only untouched new cards without references move to the trash.
 
+**Development build.** Select **Find across tools** in Tasks or the session inbox. Search by title, tool, project or folder and expand the range to 30 days. Loading more preserves edits and selections. Each search covers up to 8 pages and 200 candidates from accessible local indexes. Create up to 50 tasks per batch. Use the host shortcut above the list for the host’s own chats.
+
+- To check progress, choose **Extract from conversation** on a result. Review a reply to create or update a task without connecting a folder or enabling tracking. Paste the reply for title-only sources. Selections expire five minutes after discovery, even when you load more pages.
+- Filter by suggestion, review or possible duplicate. When a model is available, select 1–12 items and choose **AI analysis**. Check the titles and recipient before sending. Hidden selections, transcripts, project and folder metadata are excluded. Suggestions leave selections unchanged. You can deselect items marked as skipped or duplicate in one step.
+
 **Can you see a title but no reply?** Check read access, the chat format and whether the exchange is complete. For a simple reminder, choose **Create from title and link** for a connected DSH source or **Use title only** to review a MiniMax draft. The board never infers progress from a title. To record progress, paste a reply and check the details before saving.
 
 ## Search and create tasks in chat
